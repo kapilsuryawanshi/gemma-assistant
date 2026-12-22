@@ -1,0 +1,30 @@
+# ---- Gemma's personal data: memory, journal, conversation, reminders ----
+# Never commit this folder. It holds what Gemma has learned about you.
+Gemma/
+soul.md
+memory.md
+
+# ---- Downloaded models (large, fetched during setup) ----
+*.onnx
+*.onnx.json
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+*.egg-info/
+.pytest_cache/
+
+# ---- Editors and OS clutter ----
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---- Logs and temporary files ----
+*.log
+*.tmp

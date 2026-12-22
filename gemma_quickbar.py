@@ -1,0 +1,923 @@
+"""
+gemma_quickbar.py - the quick bar: a small text box next to Gemma's face for typed requests.
+
+    Click the face, or press Ctrl+Alt+Space in any app, and the bar opens beside her.
+    Text you had selected comes along ("From Outlook: ..."), so you only say what to do with it.
+
+    Chips ........... Reply to this, Summarize, Fix grammar, Rewrite, Transcribe, Translate:
+                      a click writes the instruction into the box (edit it or add to it, then
+                      send); click the chip again, or empty the box, to drop it
+    Enter ........... send            Shift+Enter ... new line            Esc ... close
+    Right Ctrl ...... while the bar is open, hold it and speak: your words appear in the box while
+                      you talk, ready to edit and send (see SEND_WHEN_SPOKEN below)
+    Mic ............. the same with the mouse: hold the button while you talk, or click it once
+                      to start and click again to stop
+    Paste ........... a long text becomes the text to work on; a copied picture is attached
+    Attach... ....... a text file or an image
+    Capture area .... drag over part of the screen to attach it as a picture
+    Expand .......... continue in the chat window (gemma_chat.py), taking this conversation along
+
+The answer is written into the bar, not spoken. "Speak it" reads it out; while she reads, the
+button says "Stop speaking", and that button, Esc or a tap of Right Ctrl stops her.
+Every request stands on its own: Gemma sees only what's in the box and what's attached at that
+moment, never the bar's earlier requests or answers. Attachments stay in the bar and go with
+every request until you remove them (x) or press New. The Shorter button sends the last answer
+as the text to work on.
+
+Pictures need a model that can see images; if it can't, the bar shows Ollama's error.
+Everything here runs in the face window's tkinter thread: gemma_face.Face passes calls in.
+"""
+
+import base64
+import ctypes
+import io
+import os
+import time
+import tkinter as tk
+from tkinter import filedialog
+
+try:
+    from PIL import Image, ImageGrab
+except ImportError:
+    Image = ImageGrab = None
+
+BG, PANEL, CARD, BORDER = "#10131A", "#1A1F28", "#242A35", "#343B49"
+TEXT, SOFT, MUTED = "#E6EAF0", "#C9D1DC", "#9AA4B2"
+ACCENT, ACCENT_SOFT, ON_ACCENT = "#6EE1FF", "#173842", "#0E1116"
+WARN, ERROR = "#FFC864", "#FF8A7A"
+
+ACTIONS = [("reply", "Reply to this"), ("summarize", "Summarize"), ("fix", "Fix grammar"),
+           ("rewrite", "Rewrite"), ("transcribe", "Transcribe"), ("translate", "Translate")]
+
+# What a chip writes into the box. Sent unchanged, Gemma gets the chip's full instructions
+# (ASK_ACTIONS in gemma_assistant.py); anything you add after it is sent as well.
+CHIP_TEXT = {
+    "reply": "Write a reply to this.",
+    "summarize": "Summarize this.",
+    "fix": "Fix the grammar and spelling.",
+    "rewrite": "Rewrite this so it reads clearly.",
+    "transcribe": "Write out the text in this picture.",
+    "translate": "Translate this into English.",
+}
+
+CONTINUE_SECONDS = 180     # reopen the bar within this long and the last answer is still there
+LONG_PASTE = 280            # pasted text longer than this becomes "the text to work on"
+MAX_IMAGES = 4
+MAX_FILE_CHARS = 200_000
+TEXT_FILES = (".txt", ".md", ".csv", ".log", ".json", ".py", ".xml", ".html", ".htm", ".ini",
+              ".yaml", ".yml", ".eml")
+IMAGE_FILES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")
+ASK_LABELS_SHORT = dict(ACTIONS)   # a chip's name, shown as the question if the box was empty
+SEND_WHEN_SPOKEN = False    # True: what you say is sent as soon as you stop talking
+MIC_HOLD = 0.35             # a Mic press longer than this is hold-to-talk; a shorter one is a click
+
+
+# ================================================================ Windows helpers
+
+CF_UNICODETEXT = 13
+
+if os.name == "nt":
+    from ctypes import wintypes
+
+    _user32 = ctypes.WinDLL("user32", use_last_error=True)
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _user32.OpenClipboard.argtypes = [wintypes.HWND]
+    _user32.OpenClipboard.restype = wintypes.BOOL
+    _user32.CloseClipboard.restype = wintypes.BOOL
+    _user32.EmptyClipboard.restype = wintypes.BOOL
+    _user32.GetClipboardData.argtypes = [wintypes.UINT]
+    _user32.GetClipboardData.restype = wintypes.HANDLE
+    _user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+    _user32.SetClipboardData.restype = wintypes.HANDLE
+    _user32.GetClipboardSequenceNumber.restype = wintypes.DWORD
+    _user32.GetForegroundWindow.restype = wintypes.HWND
+    _user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    _user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    _user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    _user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+    _user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+    _user32.BringWindowToTop.argtypes = [wintypes.HWND]
+    _kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+    _kernel32.GlobalAlloc.restype = wintypes.HANDLE
+    _kernel32.GlobalLock.argtypes = [wintypes.HANDLE]
+    _kernel32.GlobalLock.restype = ctypes.c_void_p
+    _kernel32.GlobalUnlock.argtypes = [wintypes.HANDLE]
+    _kernel32.GlobalFree.argtypes = [wintypes.HANDLE]
+    _kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+    _user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+    _user32.GetAsyncKeyState.restype = ctypes.c_short
+
+
+def _open_clipboard():
+    for _ in range(25):  # another app may be holding it for a moment
+        if _user32.OpenClipboard(None):
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def clipboard_text():
+    """The clipboard's text, or None (empty, a picture, or not Windows)."""
+    if os.name != "nt" or not _open_clipboard():
+        return None
+    try:
+        handle = _user32.GetClipboardData(CF_UNICODETEXT)
+        if not handle:
+            return None
+        ptr = _kernel32.GlobalLock(handle)
+        if not ptr:
+            return None
+        try:
+            return ctypes.wstring_at(ptr)
+        finally:
+            _kernel32.GlobalUnlock(handle)
+    finally:
+        _user32.CloseClipboard()
+
+
+def set_clipboard_text(text):
+    if os.name != "nt":
+        return
+    data = (text + "\0").encode("utf-16-le")
+    handle = _kernel32.GlobalAlloc(0x0002, len(data))  # GMEM_MOVEABLE
+    if not handle:
+        return
+    ptr = _kernel32.GlobalLock(handle)
+    ctypes.memmove(ptr, data, len(data))
+    _kernel32.GlobalUnlock(handle)
+    if not _open_clipboard():
+        _kernel32.GlobalFree(handle)
+        return
+    try:
+        _user32.EmptyClipboard()
+        if not _user32.SetClipboardData(CF_UNICODETEXT, handle):
+            _kernel32.GlobalFree(handle)  # on success Windows owns the memory
+    finally:
+        _user32.CloseClipboard()
+
+
+def foreground_title():
+    if os.name != "nt":
+        return ""
+    buf = ctypes.create_unicode_buffer(300)
+    _user32.GetWindowTextW(_user32.GetForegroundWindow(), buf, 300)
+    return buf.value
+
+
+def _wait_for_keys_up(timeout=1.0):
+    """Wait until Alt, Shift and Space are let go, so our Ctrl+C isn't read as Ctrl+Alt+C."""
+    end = time.time() + timeout
+    while time.time() < end:
+        if not any(_user32.GetAsyncKeyState(vk) & 0x8000 for vk in (0x12, 0x10, 0x20)):
+            return
+        time.sleep(0.02)
+
+
+def grab_selection(wait=0.6):
+    """Copy whatever is selected in the window in front, then put the clipboard back.
+
+    Returns (text or None, that window's title). Called from a normal thread, never the
+    tkinter one. Only text is put back: if the clipboard held a picture, it's replaced.
+    """
+    if os.name != "nt":
+        return None, None
+    title = foreground_title()
+    if title.startswith("Gemma"):  # the face or the bar itself is in front: nothing to grab
+        return None, None
+    from pynput.keyboard import Controller, Key
+    _wait_for_keys_up()
+    time.sleep(0.05)
+    before = _user32.GetClipboardSequenceNumber()
+    old = clipboard_text()
+    kb = Controller()
+    with kb.pressed(Key.ctrl):
+        kb.press("c")
+        kb.release("c")
+    end = time.time() + wait
+    while time.time() < end and _user32.GetClipboardSequenceNumber() == before:
+        time.sleep(0.02)
+    if _user32.GetClipboardSequenceNumber() == before:
+        return None, title  # nothing was selected, and the clipboard wasn't touched
+    time.sleep(0.08)  # some apps put several formats on the clipboard one after another
+    text = clipboard_text()
+    if old is not None:
+        set_clipboard_text(old)
+    text = (text or "").strip()
+    return (text or None), title
+
+
+def bring_to_front(win):
+    """Give a window keyboard focus, even though another app is in front."""
+    win.deiconify()
+    win.lift()
+    if os.name == "nt":
+        try:
+            hwnd = int(win.wm_frame(), 16)
+            fg = _user32.GetForegroundWindow()
+            fg_thread = _user32.GetWindowThreadProcessId(fg, None) if fg else 0
+            me = _kernel32.GetCurrentThreadId()
+            # Windows only lets the app in front hand over focus, so borrow its input queue
+            attached = bool(fg_thread and fg_thread != me and _user32.AttachThreadInput(me, fg_thread, True))
+            _user32.BringWindowToTop(hwnd)
+            _user32.SetForegroundWindow(hwnd)
+            if attached:
+                _user32.AttachThreadInput(me, fg_thread, False)
+        except Exception:
+            pass
+    win.focus_force()
+
+
+def image_to_b64(img, max_side=1600):
+    img = img.convert("RGB")
+    img.thumbnail((max_side, max_side))
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def _short(text, n):
+    text = " ".join(str(text).split())
+    return text if len(text) <= n else text[:n - 1].rstrip() + "\u2026"
+
+
+def pick_screen_area(root, font, done):
+    """Dim the main screen, let the user drag over an area, then call done(picture or None, error).
+    Hide your own window first; this waits a moment so it's gone before the dimming starts."""
+    def start():
+        ov = tk.Toplevel(root)
+        ov.overrideredirect(True)
+        ov.attributes("-topmost", True)
+        sw, sh = ov.winfo_screenwidth(), ov.winfo_screenheight()
+        ov.geometry(f"{sw}x{sh}+0+0")
+        try:
+            ov.attributes("-alpha", 0.35)
+        except tk.TclError:
+            pass
+        cv = tk.Canvas(ov, bg="black", highlightthickness=0, cursor="crosshair")
+        cv.pack(fill="both", expand=True)
+        cv.create_text(sw // 2, 48, text="Drag over the area to capture \u00b7 Esc to cancel",
+                       fill="white", font=font(14, "bold"))
+        st = {}
+
+        def press(e):
+            st.update(x0=e.x, y0=e.y, rx=e.x_root, ry=e.y_root)
+            st["rect"] = cv.create_rectangle(e.x, e.y, e.x, e.y, outline=ACCENT, width=2)
+
+        def move(e):
+            if "rect" in st:
+                cv.coords(st["rect"], st["x0"], st["y0"], e.x, e.y)
+
+        def release(e):
+            if "rect" not in st:
+                return
+            box = (min(st["rx"], e.x_root), min(st["ry"], e.y_root),
+                   max(st["rx"], e.x_root), max(st["ry"], e.y_root))
+            ov.destroy()
+            if box[2] - box[0] < 8 or box[3] - box[1] < 8:
+                done(None)
+                return
+            root.after(150, lambda: grab(box))  # let the dark overlay vanish first
+
+        def grab(box):
+            try:
+                img = ImageGrab.grab(bbox=box)
+            except Exception as e:
+                done(None, e)
+                return
+            done(img)
+
+        def cancel(_e=None):
+            ov.destroy()
+            done(None)
+
+        cv.bind("<ButtonPress-1>", press)
+        cv.bind("<B1-Motion>", move)
+        cv.bind("<ButtonRelease-1>", release)
+        ov.bind("<Escape>", cancel)
+        bring_to_front(ov)
+
+    root.after(200, start)
+
+
+# ================================================================ the bar
+
+class QuickBar:
+    """The window. Create it and call its methods only from the tkinter thread."""
+
+    def __init__(self, root, anchor, on_submit, on_cancel=None, on_speak=None, open_flag=None,
+                 on_expand=None, on_mic=None):
+        self.root, self.anchor = root, anchor          # anchor: the face window it sits next to
+        self.on_mic = on_mic                           # on_mic(True) starts recording, (False) stops
+        self.mic_button, self.mic_on, self.mic_t = None, False, 0.0
+        self._mic_click_stop = False
+        self.on_submit, self.on_cancel, self.on_speak = on_submit, on_cancel, on_speak
+        self.on_expand = on_expand                     # opens the chat window with this conversation
+        self.open_flag = open_flag                     # threading.Event, set while the bar shows
+        self.context, self.source, self.images = None, None, []   # images: [[label, base64, sent]]
+        self.context_sent = False      # the attached text already went to Gemma in this conversation
+        self._just_sent = (False, [])  # what the request now being answered sent for the first time
+        self.dictating, self.dictation_base = False, ""   # Right Ctrl held: live words in the box
+        self.speaking_now = False      # "Speak it" is reading the answer out
+        self.action = None
+        self.fresh = True        # the next request starts a new little conversation
+        self.busy = False
+        self.shown = False
+        self.result = ""
+        self.question = ""       # what you sent, shown above the answer (Copy copies it too)
+        self.out_lines = 0
+        self.last_used = 0.0
+        family = "Segoe UI" if os.name == "nt" else "DejaVu Sans"
+        self.font = lambda size, weight="normal": (family, size, weight)
+        self._build()
+
+    # ------------------------------------------------------------ building
+    def _button(self, parent, text, command, primary=False, small=False):
+        return tk.Button(
+            parent, text=text, command=command, relief="flat", bd=0, cursor="hand2",
+            bg=ACCENT if primary else PANEL, fg=ON_ACCENT if primary else SOFT,
+            activebackground="#B5F0FF" if primary else CARD,
+            activeforeground=ON_ACCENT if primary else TEXT,
+            font=self.font(9 if small else 10, "bold" if primary else "normal"),
+            padx=8 if small else 12, pady=1 if small else 4, highlightthickness=0)
+
+    def _build(self):
+        w = self.win = tk.Toplevel(self.root)
+        w.withdraw()
+        w.title("Gemma quick bar")
+        w.overrideredirect(True)
+        w.attributes("-topmost", True)
+        w.configure(bg=BORDER)
+        w.bind("<Escape>", self._escape)
+        body = tk.Frame(w, bg=BG, padx=14, pady=12)
+        body.pack(padx=1, pady=1, fill="both", expand=True)
+
+        head = tk.Frame(body, bg=BG)
+        head.pack(fill="x")
+        tk.Label(head, text="Ask Gemma", bg=BG, fg=TEXT, font=self.font(11, "bold")).pack(side="left")
+        self._button(head, "\u00d7", self.close, small=True).pack(side="right")
+        self._button(head, "New", self.new, small=True).pack(side="right", padx=(0, 6))
+        if self.on_expand is not None:
+            self._button(head, "Expand", self.expand, small=True).pack(side="right", padx=(0, 6))
+        tk.Label(head, text="Esc to close", bg=BG, fg=MUTED, font=self.font(8)).pack(side="right", padx=(0, 10))
+
+        chips = tk.Frame(body, bg=BG)
+        chips.pack(fill="x", pady=(10, 0))
+        self.chips = {}
+        for i, (key, label) in enumerate(ACTIONS):
+            ring = tk.Frame(chips, bg=BORDER)
+            ring.grid(row=i // 3, column=i % 3, padx=(0, 6), pady=(0, 6), sticky="w")
+            b = tk.Button(ring, text=label, command=lambda k=key: self._pick(k), relief="flat", bd=0,
+                          cursor="hand2", font=self.font(9), padx=10, pady=2, highlightthickness=0)
+            b.pack(padx=1, pady=1)
+            self.chips[key] = (ring, b)
+        self._paint_chips()
+
+        self.attach_box = tk.Frame(body, bg=BG)
+        self.attach_box.pack(fill="x")
+
+        tk.Label(body, text="What should Gemma do?", bg=BG, fg=MUTED, font=self.font(9)).pack(anchor="w", pady=(6, 3))
+        box = tk.Frame(body, bg=BORDER)
+        box.pack(fill="x")
+        self.input = tk.Text(box, height=3, width=52, wrap="word", bg=PANEL, fg=TEXT, insertbackground=TEXT,
+                             selectbackground="#2E5560", relief="flat", bd=0, padx=8, pady=6,
+                             font=self.font(11), undo=True, highlightthickness=0)
+        self.input.pack(padx=1, pady=1, fill="x")
+        self.input.tag_configure("partial", foreground=MUTED)   # words still being heard
+        self.input.bind("<Return>", self._enter)
+        self.input.bind("<KP_Enter>", self._enter)
+        self.input.bind("<<Paste>>", self._paste)
+        self.input.bind("<KeyRelease>", self._box_emptied, add="+")
+        tk.Label(body, text="Enter sends \u00b7 Shift+Enter for a new line \u00b7 hold Right Ctrl or use Mic to say it",
+                 bg=BG, fg=MUTED, font=self.font(8)).pack(anchor="w", pady=(4, 0))
+
+        tools = tk.Frame(body, bg=BG)
+        tools.pack(fill="x", pady=(8, 0))
+        self._button(tools, "Attach\u2026", self._attach).pack(side="left")
+        self._button(tools, "Capture area", self._capture).pack(side="left", padx=(6, 0))
+        self._button(tools, "Send", self.submit, primary=True).pack(side="right")
+        if self.on_mic is not None:
+            self.mic_button = self._button(tools, "Mic", None)
+            self.mic_button.bind("<ButtonPress-1>", self._mic_press)
+            self.mic_button.bind("<ButtonRelease-1>", self._mic_release)
+            self.mic_button.pack(side="right", padx=(0, 6))
+
+        self.note_box = tk.Frame(body, bg=BG)
+        self.note_box.pack(fill="x")
+        self.note = tk.Label(self.note_box, bg=BG, fg=WARN, font=self.font(9), justify="left",
+                             anchor="w", wraplength=400)
+
+        # the answer (hidden until the first request)
+        self.res = tk.Frame(body, bg=BG)
+        tk.Frame(self.res, bg=BORDER, height=1).pack(fill="x", pady=(12, 10))
+        top = tk.Frame(self.res, bg=BG)
+        top.pack(fill="x")
+        tk.Label(top, text="ANSWER", bg=BG, fg=MUTED, font=self.font(8, "bold")).pack(side="left")
+        self.res_status = tk.Label(top, text="", bg=BG, fg=ACCENT, font=self.font(9))
+        self.res_status.pack(side="right")
+        self.q_label = tk.Label(self.res, text="", bg=BG, fg=MUTED, font=self.font(9, "italic"),
+                                justify="left", anchor="w", wraplength=420)
+        self.q_label.pack(fill="x", pady=(6, 2))
+        self.out = tk.Text(self.res, height=3, width=52, wrap="word", bg=BG, fg=TEXT, relief="flat", bd=0,
+                           font=self.font(10), padx=0, pady=4, highlightthickness=0, cursor="arrow",
+                           selectbackground="#2E5560", state="disabled")
+        self.out.pack(fill="x")
+        self.res_buttons = tk.Frame(self.res, bg=BG)
+        self.res_buttons.pack(fill="x", pady=(8, 0))
+        self.speak_button = self._button(self.res_buttons, "Speak it", self.speak)
+        self.done_buttons = [
+            self._button(self.res_buttons, "Copy", self.copy, primary=True),
+            self.speak_button,
+            self._button(self.res_buttons, "Shorter", lambda: self.followup("Make that shorter, keeping the key points.")),
+        ]
+        self.stop_button = self._button(self.res_buttons, "Stop", self.stop)
+
+    # ------------------------------------------------------------ showing
+    def open(self, text=None, source=None):
+        """Show the bar. With text (a selection), start over with that text to work on."""
+        if text:
+            self.new()
+            self._set_context(text, source)
+        elif not self.busy and time.time() - self.last_used > CONTINUE_SECONDS:
+            self.new(keep_attachments=True)  # it's been a while: a fresh conversation, same attachments
+        self._show()
+
+    def toggle(self):
+        if self.shown:
+            self.close()
+        else:
+            self.open()
+
+    def _show(self):
+        self.shown = True
+        if self.open_flag is not None:
+            self.open_flag.set()
+        self.win.deiconify()
+        self.place()
+        bring_to_front(self.win)
+        self.input.focus_set()
+
+    def _escape(self, _event=None):
+        if self.speaking_now:  # the first Esc stops her reading aloud; the next one closes the bar
+            self.speak()
+            return "break"
+        return self.close()
+
+    def close(self, _event=None):
+        if self.busy:
+            self.stop()
+        self._mic_stop()
+        self.shown = False
+        if self.open_flag is not None:
+            self.open_flag.clear()
+        self.win.withdraw()
+        return "break"
+
+    def place(self):
+        """Sit just above the face, right edges lined up (below it if there's no room above)."""
+        w = self.win
+        w.update_idletasks()
+        bw, bh = w.winfo_reqwidth(), w.winfo_reqheight()
+        sw, sh = w.winfo_screenwidth(), w.winfo_screenheight()
+        a = self.anchor
+        if a.winfo_viewable():
+            ax, ay, aw, ah = a.winfo_rootx(), a.winfo_rooty(), a.winfo_width(), a.winfo_height()
+        else:  # face hidden: use the bottom-right corner of the screen
+            ax, ay, aw, ah = sw - 24, sh - 60, 0, 0
+        x = min(max(8, ax + aw - bw), sw - bw - 8)
+        y = ay - bh - 10
+        if y < 8:
+            y = min(ay + ah + 10, sh - bh - 8)
+        w.geometry(f"+{x}+{max(8, y)}")
+
+    # ------------------------------------------------------------ what to work on
+    def _pick(self, key):
+        """Select a chip (or unselect it): its instruction goes into the box, in place of the
+        previous chip's, keeping anything you typed after it."""
+        current = self.input.get("1.0", "end-1c").strip()
+        old = CHIP_TEXT.get(self.action)
+        rest = current[len(old):].strip() if old and current.startswith(old) else current
+        self.action = None if self.action == key else key
+        new = CHIP_TEXT.get(self.action)
+        if new:
+            text = f"{new} {rest}" if rest else new + " "  # a space, ready for you to add more
+        else:
+            text = rest
+        self._set_input(text)
+        self._paint_chips()
+        self.input.focus_set()
+
+    def _box_emptied(self, _event=None):
+        """Cleared the box? Then the chip goes too, so what's highlighted matches what's sent."""
+        if self.action and not self.input.get("1.0", "end-1c").strip():
+            self.action = None
+            self._paint_chips()
+
+    def _paint_chips(self):
+        for key, (ring, b) in self.chips.items():
+            on = key == self.action
+            ring.configure(bg=ACCENT if on else BORDER)
+            b.configure(bg=ACCENT_SOFT if on else BG, fg=ACCENT if on else SOFT,
+                        activebackground=ACCENT_SOFT if on else CARD, activeforeground=ACCENT if on else TEXT)
+
+    def _set_context(self, text, source):
+        self.context, self.source = text, source
+        self.context_sent = False
+        self._refresh_attachments()
+
+    def _clear_context(self):
+        self.context = self.source = None
+        self.context_sent = False
+        self._refresh_attachments()
+
+    def _add_image(self, img, label):
+        if len(self.images) >= MAX_IMAGES:
+            self.warn(f"Up to {MAX_IMAGES} pictures at a time.")
+            return
+        w, h = img.size
+        self.images.append([f"{label} \u00b7 {w}\u00d7{h}", image_to_b64(img), False])
+        self._refresh_attachments()
+
+    def _remove_image(self, i):
+        del self.images[i]
+        self._refresh_attachments()
+
+    def _card(self, text, detail, on_remove):
+        card = tk.Frame(self.attach_box, bg=CARD, padx=8, pady=5)
+        card.pack(fill="x", pady=(4, 0))
+        tk.Label(card, text=text, bg=CARD, fg=TEXT, font=self.font(9), anchor="w").pack(side="left")
+        self._button(card, "\u00d7", on_remove, small=True).pack(side="right")
+        if detail:
+            tk.Label(card, text=detail, bg=CARD, fg=MUTED, font=self.font(8)).pack(side="right", padx=(0, 6))
+
+    def _refresh_attachments(self):
+        for child in self.attach_box.winfo_children():
+            child.destroy()
+        if self.context:
+            where = _short(self.source or "clipboard", 28)
+            words = f"{len(self.context.split()):,} words"
+            self._card(f"From {where}: \u201c{_short(self.context, 34)}\u201d",
+                       words + (" \u00b7 goes with each request" if self.context_sent else ""),
+                       self._clear_context)
+        for i, (label, _b64, sent) in enumerate(self.images):
+            self._card(f"Picture: {label}", "goes with each request" if sent else "",
+                       lambda i=i: self._remove_image(i))
+        if self.shown:
+            self.place()
+
+    def _enter(self, event):
+        if event.state & 0x0001:  # Shift+Enter: a new line
+            return None
+        self.submit()
+        return "break"
+
+    def _paste(self, _event):
+        if ImageGrab is not None:
+            try:
+                img = ImageGrab.grabclipboard()
+            except Exception:
+                img = None
+            if Image is not None and isinstance(img, Image.Image):
+                self._add_image(img, "pasted picture")
+                return "break"
+        try:
+            clip = self.win.clipboard_get()
+        except tk.TclError:
+            return "break"
+        if len(clip) > LONG_PASTE or clip.strip().count("\n") >= 2:
+            self._set_context(clip, "pasted text")  # long text: it's the thing to work on
+            return "break"
+        return None  # a short paste goes into the instruction as usual
+
+    def _attach(self):
+        path = filedialog.askopenfilename(
+            parent=self.win, title="Attach a file for Gemma",
+            filetypes=[("Text and pictures", " ".join("*" + e for e in TEXT_FILES + IMAGE_FILES)),
+                       ("All files", "*.*")])
+        self._show()  # the file dialog takes focus away
+        if not path:
+            return
+        name = os.path.basename(path)
+        ext = os.path.splitext(name)[1].lower()
+        try:
+            if ext in IMAGE_FILES:
+                if Image is None:
+                    self.warn("Pictures need Pillow (pip install Pillow).")
+                else:
+                    self._add_image(Image.open(path), name)
+                return
+            with open(path, "rb") as fh:
+                raw = fh.read(MAX_FILE_CHARS * 4)
+            if b"\0" in raw[:4096]:
+                self.warn(f"Gemma can read text files and pictures for now, and {name} is neither. "
+                          "For a PDF or Word file, copy the text and paste it here.")
+                return
+            self._set_context(raw.decode("utf-8", errors="replace")[:MAX_FILE_CHARS], name)
+        except Exception as e:
+            self.warn(f"Couldn't open {name}: {e}")
+
+    def _capture(self):
+        if ImageGrab is None:
+            self.warn("Capturing the screen needs Pillow (pip install Pillow).")
+            return
+        self.win.withdraw()
+
+        def done(img, err=None):
+            if img is not None:
+                self._add_image(img, "screen area")
+            elif err:
+                self.warn(f"Couldn't capture the screen: {err}")
+            self._show()
+
+        pick_screen_area(self.root, self.font, done)
+
+    # ------------------------------------------------------------ sending
+    def submit(self):
+        if self.busy:
+            self.warn("Gemma is still answering. Press Stop first, or wait a moment.")
+            return
+        instruction = self.input.get("1.0", "end").strip()
+        shown = instruction      # as you typed it (chip words included), for above the answer
+        chip = CHIP_TEXT.get(self.action)
+        if chip and instruction.startswith(chip):
+            # the chip's own words: Gemma gets its full instructions instead, plus anything added
+            instruction = instruction[len(chip):].strip()
+        attached = bool(self.context or self.images)
+        # Every request stands on its own: Gemma gets this instruction and everything attached
+        # right now, and none of the bar's earlier requests or answers.
+        if not (instruction or attached):
+            self.warn("Select or paste the text to work on first, or type it in the box.")
+            return
+        if not (instruction or self.action):
+            self.warn("Your attachments are still here. Type or say what Gemma should do with them.")
+            return
+        self._send({"action": self.action, "instruction": instruction, "context": self.context,
+                    "source": self.source if self.context else None,
+                    "images": [im[1] for im in self.images], "new": True}, shown)
+
+    def _send(self, request, shown=""):
+        self.question = shown or ASK_LABELS_SHORT.get(request.get("action"), "")  # also copied by Copy
+        self.fresh = False
+        self._just_sent = (False, [])
+        self.context_sent = bool(self.context)   # only changes the label: it goes with every request
+        for im in self.images:
+            im[2] = True
+        self.action = None
+        self.input.delete("1.0", "end")
+        self._paint_chips()
+        self._refresh_attachments()
+        self._begin()
+        self.on_submit(request)
+
+    def followup(self, instruction):
+        """The Shorter button: requests stand alone, so the last answer is sent as the text."""
+        if self.busy or not self.result.strip():
+            return
+        self.input.delete("1.0", "end")
+        self._send({"action": None, "instruction": instruction, "context": self.result.strip(),
+                    "source": "the previous answer", "images": [], "new": True}, instruction)
+
+    # ------------------------------------------------------------ talking into the bar
+    def listening(self, on=True):
+        """Right Ctrl went down with the bar open (on), or the recording was dropped (off)."""
+        if on:
+            if not self.shown:
+                self._show()
+            if not self.dictating:
+                self.dictating = True
+                self.dictation_base = self.input.get("1.0", "end-1c").rstrip()  # what you'd typed
+            self.partial("")
+        else:
+            self._mic_reset()  # the recording ended without words (too short, or cancelled)
+            if self.dictating:
+                self.dictating = False
+                self._set_input(self.dictation_base)
+
+    def partial(self, text):
+        """Your words so far, while you're still talking: grey, replaced by the final text."""
+        if not self.dictating:
+            return
+        self.input.delete("1.0", "end")
+        if self.dictation_base:
+            self.input.insert("1.0", self.dictation_base + " ")
+        self.input.insert("end", text.strip() or "Listening\u2026", "partial")
+        self.input.see("end")
+
+    def spoken(self, text):
+        """What you said while holding Right Ctrl with the bar open: added to what was already in
+        the box, then sent (unless SEND_WHEN_SPOKEN is False)."""
+        if not self.shown:
+            self._show()
+        base = self.dictation_base if self.dictating else self.input.get("1.0", "end-1c").rstrip()
+        self.dictating = False
+        self._mic_reset()
+        self._set_input(f"{base} {text.strip()}".strip())
+        self.input.focus_set()  # ready for you to edit, then Enter or Send
+        if SEND_WHEN_SPOKEN and not self.busy:
+            self.submit()
+
+    # the Mic button: hold it while talking, or click to start and click again to stop
+    def _mic_press(self, _event=None):
+        if self.mic_on:                 # recording after a click: this click stops it
+            self._mic_click_stop = True
+            self._mic_stop()
+            return "break"
+        self.mic_on, self.mic_t = True, time.time()
+        self._mic_paint()
+        self.on_mic(True)
+        return "break"
+
+    def _mic_release(self, _event=None):
+        if self._mic_click_stop:
+            self._mic_click_stop = False
+            return "break"
+        if self.mic_on and time.time() - self.mic_t >= MIC_HOLD:
+            self._mic_stop()            # held down while talking: letting go ends it
+        return "break"                  # a quick click: keep recording until the next click
+
+    def _mic_stop(self):
+        if self.mic_on:
+            self.mic_on = False
+            self._mic_paint()
+            self.on_mic(False)
+
+    def _mic_reset(self):
+        """The recording is over (words arrived, or nothing usable): back to the plain button."""
+        if self.mic_on:
+            self.mic_on = False
+            self._mic_paint()
+
+    def _mic_paint(self):
+        if self.mic_button is None:
+            return
+        if self.mic_on:
+            self.mic_button.configure(text="\u25a0 Stop", bg=ERROR, fg=ON_ACCENT,
+                                      activebackground=ERROR, activeforeground=ON_ACCENT)
+        else:
+            self.mic_button.configure(text="Mic", bg=PANEL, fg=SOFT, activebackground=CARD,
+                                      activeforeground=TEXT)
+
+    def _set_input(self, text):
+        self.input.delete("1.0", "end")
+        self.input.insert("1.0", text)
+        self.input.mark_set("insert", "end")
+        self.input.see("end")
+
+    def expand(self):
+        """Carry this little conversation into the chat window and continue there."""
+        if self.busy:
+            self.stop()
+        self.close()
+        self.on_expand()
+
+    def new(self, keep_attachments=False):
+        """Start over: forget the last answer and the little conversation, and (unless
+        keep_attachments) what's attached."""
+        if self.busy:
+            self.stop()
+        self.fresh = True
+        if not keep_attachments:
+            self.context, self.source, self.images = None, None, []
+        self.context_sent = False
+        for im in self.images:
+            im[2] = False  # a new conversation: they're sent again with the next request
+        self._just_sent = (False, [])
+        self.action, self.result, self.question = None, "", ""
+        self.input.delete("1.0", "end")
+        self._paint_chips()
+        self._refresh_attachments()
+        self.clear_note()
+        self.res.pack_forget()
+        if self.shown:
+            self.place()
+
+    # ------------------------------------------------------------ the answer (calls from Gemma)
+    def _begin(self):
+        self.busy = True
+        self.result = ""
+        self.clear_note()
+        self._set_out("")
+        self.res_status.configure(text="Thinking\u2026", fg=ACCENT)
+        q = self.question if len(self.question) <= 400 else self.question[:399].rstrip() + "\u2026"
+        self.q_label.configure(text=f"You: {q}" if q else "",
+                               wraplength=max(200, self.input.winfo_width() - 4))
+        for b in self.done_buttons:
+            b.pack_forget()
+        self.stop_button.pack(side="left")
+        if not self.res.winfo_ismapped():
+            self.res.pack(fill="x")
+        self._fit()
+        self.place()
+
+    def status(self, text):
+        self.res_status.configure(text=text, fg=ACCENT)
+
+    def stream(self, fragment):
+        if not self.busy:
+            return
+        if not self.result:
+            fragment = fragment.lstrip()
+            self.res_status.configure(text="Writing\u2026")
+        self.result += fragment
+        self.out.configure(state="normal")
+        self.out.insert("end", fragment)
+        self.out.configure(state="disabled")
+        self.out.see("end")
+        self._fit()
+
+    def done(self, stopped=False):
+        self.busy = False
+        self.last_used = time.time()
+        if not self.result.strip():
+            self._set_out("(no answer)" if not stopped else "")
+            self._unsend()
+        self.res_status.configure(text="Stopped" if stopped else "Text in, text out \u00b7 not spoken", fg=MUTED)
+        self._end_buttons()
+
+    def error(self, message):
+        self.busy = False
+        self.result = ""
+        self._unsend()
+        self._set_out(message)
+        self.res_status.configure(text="Something went wrong", fg=ERROR)
+        self._end_buttons()
+
+    def warn(self, message):
+        self.note.configure(text=message)
+        self.note.pack(fill="x", pady=(8, 0))
+        if self.shown:
+            self.place()
+
+    def clear_note(self):
+        self.note.pack_forget()
+
+    def stop(self):
+        if self.busy and self.on_cancel:
+            self.on_cancel()
+
+    def copy(self):
+        """Copy what you sent and the answer together."""
+        if not self.result.strip():
+            return
+        text = f"User:\n{self.question}\n\nAssistant:\n{self.result.strip()}" if self.question \
+            else self.result.strip()
+        self.win.clipboard_clear()
+        self.win.clipboard_append(text)
+        self.res_status.configure(text="Copied", fg=ACCENT)
+
+    def _unsend(self):
+        """No answer was kept, so Gemma never saw these attachments: send them again next time."""
+        ctx, imgs = self._just_sent
+        self._just_sent = (False, [])
+        if ctx:
+            self.context_sent = False
+        for im in imgs:
+            im[2] = False
+        self._refresh_attachments()
+
+    def speak(self):
+        """Speak it / Stop speaking."""
+        if self.speaking_now:
+            self.speaking(False)
+            if self.on_speak:
+                self.on_speak(None)  # None = stop
+            return
+        if self.result.strip() and self.on_speak:
+            self.speaking(True)
+            self.on_speak(self.result.strip())
+
+    def speaking(self, on):
+        """Gemma started or stopped reading out loud."""
+        self.speaking_now = on
+        self.speak_button.configure(text="Stop speaking" if on else "Speak it")
+        if on:
+            self.res_status.configure(text="Speaking\u2026 Esc or tap Right Ctrl to stop", fg=ACCENT)
+        elif not self.busy:
+            self.res_status.configure(text="", fg=MUTED)
+
+    def _end_buttons(self):
+        self.stop_button.pack_forget()
+        for i, b in enumerate(self.done_buttons):
+            b.pack(side="left", padx=(0 if i == 0 else 6, 0))
+        self._fit()
+        self.place()
+
+    def _set_out(self, text):
+        self.out.configure(state="normal")
+        self.out.delete("1.0", "end")
+        self.out.insert("1.0", text)
+        self.out.configure(state="disabled")
+        self._fit()
+
+    def _fit(self):
+        """Grow the answer box with the text, up to 16 lines (then it scrolls)."""
+        try:
+            n = self.out.count("1.0", "end", "displaylines")
+            n = n[0] if isinstance(n, tuple) else n
+        except tk.TclError:
+            n = None
+        lines = max(3, min(16, n or 3))
+        if lines != self.out_lines:
+            self.out_lines = lines
+            self.out.configure(height=lines)
+            if self.shown:
+                self.place()

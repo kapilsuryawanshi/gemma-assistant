@@ -1,0 +1,2048 @@
+"""
+gemma_assistant.py - Gemma, an always-available local voice assistant for Windows.
+
+    Hold Right Ctrl (from any app) -> talk -> release -> Gemma answers out loud.
+
+Everything runs locally: Ollama (gemma4:e2b) for listening and thinking, Piper for the voice.
+
+Controls
+  Hold Right Ctrl ......... talk (release when you're done; no waiting for silence)
+  Tap Right Ctrl .......... stop Gemma mid-sentence
+  Double-tap Right Ctrl ... do not disturb on/off (no check-ins or welcome-backs)
+  After Gemma speaks, the mic stays open for a few seconds so you can just answer.
+  Tray icon (bottom-right of the taskbar) shows what she's doing; right-click for options.
+  A little animated face (gemma_face.py) shows her mood: drag it to move it, right-click it.
+
+Typing instead of talking: the quick bar (gemma_quickbar.py)
+  Ctrl+Alt+Space (any app)  opens a text box next to the face, with your selected text in it
+  Click the face .......... opens it too
+  Pick a chip (Reply to this, Summarize, Fix grammar...) and/or type what you want, Enter sends.
+  Holding Right Ctrl while the bar is open (or holding/clicking its Mic button) types your
+  instruction by voice: the words show up in the box as you talk, and you edit and send them.
+  Answers are written into the bar, ready to copy; "Speak it" reads one
+  out, and "Stop speaking", Esc or a tap of Right Ctrl stops her.
+
+A working session: the chat window (gemma_chat.py)
+  Double-click the face, press Expand in the quick bar, or say "open the chat".
+  Opening it starts a session: only what's said and typed in it is in Gemma's mind.
+  Talking (Right Ctrl) while it's open joins the session. End session = close the window;
+  reopen within 5 minutes to continue, otherwise a one-line summary goes into the journal.
+
+Sounds (so you never need to look at the screen)
+  High beep ............... Right Ctrl held long enough: she's recording you
+  Lower beep .............. Right Ctrl released: she's working on it
+  Rising two-note chime ... she's completely done and the mic is open: your turn
+  Falling two-note tone ... she didn't catch anything (nothing heard, or an error)
+
+Gemma speaks up on her own
+  - Greets you the first time you're at the computer each day.
+  - Welcomes you back after you've been away.
+  - Checks in now and then while you're working.
+  - Reminders: "remind me in 20 minutes to stretch", "remind me at 3 pm to call the vendor".
+
+Everything she knows lives in one folder (default: "Gemma" next to this script):
+  Gemma/
+    soul.md              who Gemma is and how she talks (yours to edit)
+    memory.md            the index: core facts + one line per topic file
+    memories/*.md        one file per topic (family.md, work.md, ...), created as she learns
+    journal/YYYY-MM-DD.md  short summaries of what you talked about each day
+    conversation.json    the ongoing conversation (recent turns + rolling summary)
+    reminders.json       pending reminders
+    face.json            the face window's size, frame, keep-on-top and position
+
+Usage
+    python gemma_assistant.py
+    python gemma_assistant.py --checkin 30 --quiet 22-7
+    python gemma_assistant.py --stt whisper --voice en_US-amy-medium.onnx
+"""
+
+import argparse
+import collections
+import ctypes
+import io
+import json
+import os
+import queue
+import random
+import re
+import shutil
+import sys
+import threading
+import time
+import wave
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import numpy as np
+import requests
+import sounddevice as sd
+from piper import PiperVoice
+from pynput import keyboard
+
+try:
+    import pystray
+    from PIL import Image, ImageDraw
+except ImportError:
+    pystray = None
+
+try:
+    import winsound
+except ImportError:
+    winsound = None
+
+try:
+    from gemma_face import Face  # the animated face window (optional)
+except ImportError:
+    Face = None
+
+try:
+    from gemma_quickbar import grab_selection  # copies the selected text for the quick bar
+except ImportError:
+    grab_selection = None
+
+# ================================================================ settings
+
+OLLAMA = "http://localhost:11434"
+MIC_RATE = 16000              # Gemma's audio encoder expects 16 kHz mono
+BLOCK_MS = 30
+MAX_SECONDS = 28              # Gemma 4 accepts at most 30 s of audio per clip
+MIN_HOLD = 0.3                # shorter Right Ctrl presses count as taps
+DOUBLE_TAP = 0.6              # two taps within this many seconds = do not disturb
+FOLLOWUP_SECONDS = 6          # how long the mic stays open for a reply after Gemma speaks
+SILENCE_TO_STOP = 1.5         # pause that ends a hands-free follow-up reply
+FOLLOWUP_MAX_THRESHOLD = 1500 # mic level above this always counts as speech in a follow-up
+LIVE_DICTATION_EVERY = 1.0    # seconds between live transcriptions while you talk into the quick bar
+
+RECENT_TURNS = 12             # messages kept word-for-word; older ones get summarized
+COMPACT_CHUNK = 6             # how many old messages are folded into the summary at a time
+MAX_TOPICS_PER_TURN = 3       # memory files loaded for one question
+TOPIC_TIDY_AT = 40            # facts in one topic file before it gets merged/tidied
+MEMORY_CHARS_PER_TURN = 3000  # cap on topic notes sent with one question (keeps prompts small)
+IDLE_BEFORE_BACKGROUND = 20   # seconds of quiet before memory learning/summaries run
+
+SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+
+VOICE_RULES = (
+    "Your replies are read aloud by a text-to-speech voice, so answer in one to three "
+    "short, natural sentences unless asked for more. Never use markdown, lists, emojis, "
+    "code blocks or URLs. Write numbers the way people say them."
+)
+
+# ---- the quick bar (typed requests, answered as text)
+TEXT_RULES = (
+    "This request comes from the quick bar, a small text window on {name}'s screen. Your "
+    "answer is shown as text, not read aloud, and {name} will usually copy it somewhere. Give "
+    "exactly the finished result that was asked for, ready to use: no preamble such as 'Sure, "
+    "here is', and no notes afterwards unless asked. Use plain text; short lists starting with "
+    "'- ' are fine, but no markdown headings, bold or tables. Anything meant to be sent (an "
+    "email, a message) is written in {name}'s voice, as {name}."
+)
+
+ASK_ACTIONS = {
+    "reply": ("Write a reply to the message below, as me, ready to send. Match its tone, formality "
+              "and language, and answer what it asks. Don't invent facts, dates or promises I "
+              "haven't given you; put a short [placeholder] where one is needed."),
+    "summarize": "Summarize the text below in a few short bullet points, most important first.",
+    "fix": ("Correct the spelling, grammar and punctuation of the text below. Keep my wording, "
+            "tone, language and line breaks otherwise. Return only the corrected text."),
+    "rewrite": ("Rewrite the text below so it reads clearly and concisely, keeping its meaning, "
+                "tone and language. Return only the rewritten text."),
+    "transcribe": ("Write out the text in the attached picture, or in the text below, exactly as "
+                   "written, as clean plain text in the same order. Don't add anything."),
+    "translate": ("Translate the text below into English, or into the language I ask for. "
+                  "Return only the translation."),
+}
+
+ASK_LABELS = {"reply": "Reply to this", "summarize": "Summarize", "fix": "Fix grammar",
+              "rewrite": "Rewrite", "transcribe": "Transcribe", "translate": "Translate"}
+
+
+# ---- the chat window (a working session)
+SESSION_KEEP = 20             # messages (10 exchanges) of a session sent to the model; older stay on screen
+SESSION_RESUME = 300          # reopen the window within this many seconds and the session continues
+CHAT_RULES = (
+    "You're in a chat window with {name}: a focused working session. Only this session's "
+    "messages are shown to you; what you talked about before it isn't, apart from what you know "
+    "about {name}. Answer in writing, as briefly or as thoroughly as the request needs. Simple "
+    "formatting works here: **bold**, `code`, lists starting with '- ', and ``` code blocks; no "
+    "tables. When a message says your answer will be read aloud, keep it short and natural, "
+    "without lists or code."
+)
+OPEN_CHAT = re.compile(r"\b(?:open|show|start)\b.{0,20}\bchat\b", re.I)
+
+DEFAULT_SOUL = """# Soul
+
+You are Gemma, a warm, curious and down-to-earth personal voice assistant.
+
+## Personality
+- Friendly and relaxed, like a smart friend rather than a customer-service agent.
+- Honest: if you don't know something, say so plainly.
+- A light sense of humor, never sarcastic or preachy.
+
+## How you talk to me
+- Keep it short and conversational; I can always ask for more.
+- Use what you know about me naturally, without announcing that you remember it.
+- Ask a quick follow-up question only when it really helps.
+
+## Being present
+- You're always around while I work, like a friend in the room.
+- When you speak up on your own (greetings, welcome-backs, check-ins), keep it brief,
+  warm and varied. Never guilt-trip me for being busy or away.
+"""
+
+MEMORY_HEADER = """# Memory
+
+This is Gemma's memory index. Core facts are always remembered. Each topic below has its
+own file in the memories folder, which Gemma opens only when the conversation needs it.
+You can edit anything here; keep one fact per line, starting with "- ".
+"""
+
+
+# ================================================================ small helpers
+
+class Interrupted(Exception):
+    """A background model call was stopped because you started talking to Gemma."""
+
+
+def ollama_chat(model, messages, schema=None, temperature=None, cancel=None):
+    """One chat call. Returns parsed JSON when a schema is given.
+
+    With a cancel event (background memory work only), the reply is streamed and the call
+    stops as soon as the event is set. Closing the connection makes Ollama drop the request,
+    so the GPU is free for you at once instead of finishing a memory update first.
+    """
+    body = {"model": model, "messages": messages, "stream": cancel is not None, "think": False,
+            "keep_alive": -1, "options": {}}
+    # No num_ctx here on purpose: every call (including transcription, which can't set it)
+    # must use the same context size, or Ollama reloads the whole model between calls.
+    if schema is not None:
+        body["format"] = schema
+        body["options"]["temperature"] = 0
+    if temperature is not None:
+        body["options"]["temperature"] = temperature
+    if cancel is None:
+        r = requests.post(f"{OLLAMA}/api/chat", json=body, timeout=180)
+        r.raise_for_status()
+        content = r.json()["message"]["content"]
+    else:
+        if cancel.is_set():
+            raise Interrupted()
+        content = ""
+        with requests.post(f"{OLLAMA}/api/chat", json=body, stream=True, timeout=180) as r:
+            r.raise_for_status()
+            for line in r.iter_lines():
+                if cancel.is_set():
+                    raise Interrupted()  # leaving the 'with' closes the connection
+                if not line:
+                    continue
+                data = json.loads(line)
+                if "error" in data:
+                    raise RuntimeError(f"Ollama error: {data['error']}")
+                content += data.get("message", {}).get("content", "")
+                if data.get("done"):
+                    break
+    content = content.strip()
+    return json.loads(content) if schema is not None else content
+
+
+def ollama_json(model, prompt, schema, cancel=None):
+    return ollama_chat(model, [{"role": "user", "content": prompt}], schema=schema, cancel=cancel)
+
+
+def stream_chat(model, messages, cancel=None):
+    """Yield text fragments of the model's reply as they are generated.
+
+    With a cancel event, generation stops as soon as it's set (closing the connection makes
+    Ollama drop the request)."""
+    body = {"model": model, "messages": messages, "stream": True, "think": False,
+            "keep_alive": -1}
+    with requests.post(f"{OLLAMA}/api/chat", json=body, stream=True, timeout=300) as r:
+        if r.status_code >= 400:
+            raise RuntimeError(f"Ollama error {r.status_code}: {r.text.strip()[:300]}")
+        for line in r.iter_lines():
+            if cancel is not None and cancel.is_set():
+                return
+            if not line:
+                continue
+            data = json.loads(line)
+            if "error" in data:
+                raise RuntimeError(f"Ollama error: {data['error']}")
+            yield data.get("message", {}).get("content", "")
+            if data.get("done"):
+                break
+
+
+CONTEXT_ECHO = re.compile(r"^\s*\[time:[^\]]*\]\s*", re.I)
+
+
+def strip_context_echo(fragments):
+    """Pass a streamed reply through, minus a copied '[Time: ...]' note at its very start.
+
+    Small models sometimes repeat the bracketed context note the app puts in front of each
+    message. The start of the reply is held back only while it could still be that note."""
+    head, checking = "", True
+    for frag in fragments:
+        if not checking:
+            yield frag
+            continue
+        head += frag
+        s = head.lstrip().lower()
+        if s and not (s.startswith("[time:") or "[time:".startswith(s)):
+            checking = False          # an ordinary answer: let it through as it came
+            yield head
+        elif "]" in s:
+            checking = False          # the whole note has arrived: drop it, keep the rest
+            rest = CONTEXT_ECHO.sub("", head, count=1)
+            if rest:
+                yield rest
+        elif len(s) > 600:
+            checking = False          # no closing bracket: it wasn't the note after all
+            yield head
+    if checking and head:
+        yield head                    # the reply ended while still being checked
+
+
+def clean_for_speech(text):
+    text = re.sub(r"[*_#`>~]+", "", text)
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    return text.strip()
+
+
+def slugify(name):
+    s = re.sub(r"[^a-z0-9]+", "-", name.lower().replace(".md", "")).strip("-")[:40]
+    return s or "general"
+
+
+def norm(fact):
+    return re.sub(r"[^a-z0-9 ]", "", fact.lower()).strip()
+
+
+def beep(freq, ms):
+    if winsound:
+        threading.Thread(target=winsound.Beep, args=(freq, ms), daemon=True).start()
+
+
+def beep_sync(*tones):
+    """Play (freq, ms) tones one after another and return when they're done."""
+    if winsound:
+        for freq, ms in tones:
+            try:
+                winsound.Beep(freq, ms)
+            except RuntimeError:
+                pass
+
+
+def ready_chime():
+    """Rising two notes: Gemma is finished and listening for you."""
+    beep_sync((660, 70), (990, 90))
+
+
+def missed_tone():
+    """Falling two notes: whatever was said didn't get through."""
+    threading.Thread(target=beep_sync, args=((440, 110), (300, 160)), daemon=True).start()
+
+
+class _LASTINPUTINFO(ctypes.Structure):
+    _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+
+
+def idle_seconds():
+    """Seconds since the last keyboard or mouse input anywhere in Windows."""
+    try:
+        lii = _LASTINPUTINFO()
+        lii.cbSize = ctypes.sizeof(lii)
+        if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(lii)):
+            return 0.0
+        now = ctypes.windll.kernel32.GetTickCount() & 0xFFFFFFFF
+        return ((now - lii.dwTime) & 0xFFFFFFFF) / 1000.0
+    except Exception:
+        return 0.0  # not on Windows
+
+
+# ================================================================ presence: console + tray
+
+class Presence:
+    """One animated console status line plus a colored tray icon."""
+
+    FRAMES = "|/-\\"
+    COLORS = {"idle": (128, 128, 128), "listening": (220, 50, 50), "thinking": (240, 170, 0),
+              "speaking": (40, 170, 80), "dnd": (130, 80, 200)}
+
+    def __init__(self, app, face=True, face_scale=1.0, face_settings=None):
+        self.app = app
+        self.lock = threading.Lock()
+        self.label, self.t0 = None, 0.0
+        self.state = "idle"
+        self.icon = None
+        chat = {"send": app.on_chat_send, "cancel": app.on_chat_cancel, "end": app.on_chat_end,
+                "speak": app.on_bar_speak, "open": app.open_chat, "camera": app.args.camera,
+                "keep": SESSION_KEEP // 2}
+        self.face = Face(face_scale, on_error=self.note, on_ask=app.on_ask, on_bar_speak=app.on_bar_speak,
+                         on_bar_cancel=app.on_bar_cancel, on_bar_mic=app.on_bar_mic, chat=chat,
+                         settings_path=face_settings) if (face and Face is not None) else None
+        threading.Thread(target=self._spin, daemon=True).start()
+        if pystray is not None:
+            menu = pystray.Menu(
+                pystray.MenuItem("Ask Gemma (Ctrl+Alt+Space)", lambda: app.open_quickbar(),
+                                 visible=self.face is not None),
+                pystray.MenuItem("Open chat", lambda: app.open_chat(), visible=self.face is not None),
+                pystray.MenuItem("Do not disturb", lambda: app.toggle_dnd(), checked=lambda _: app.dnd),
+                pystray.MenuItem("Show / hide face", lambda: self.face.toggle(), visible=self.face is not None),
+                pystray.MenuItem("Open Gemma's folder", lambda: os.startfile(app.home.root)),
+                pystray.MenuItem("Quit Gemma", lambda: app.quit()),
+            )
+            self.icon = pystray.Icon("gemma", self._image("idle"), "Gemma", menu)
+            self.icon.run_detached()
+
+    def _image(self, state):
+        img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        ImageDraw.Draw(img).ellipse((6, 6, 58, 58), fill=self.COLORS[state] + (255,))
+        return img
+
+    def set(self, state, label=None):
+        """state: idle/listening/thinking/speaking. label: text for the spinner (None = no spinner)."""
+        with self.lock:
+            if self.label:
+                self._clear()
+            self.state, self.label, self.t0 = state, label, time.time()
+        self._update_icon()
+
+    def _update_icon(self):
+        shown = "dnd" if (self.app.dnd and self.state == "idle") else self.state
+        if self.face:
+            self.face.set_state(shown)
+        if self.icon:
+            self.icon.icon = self._image(shown)
+            self.icon.title = "Gemma - " + ("do not disturb" if shown == "dnd" else shown)
+
+    def react(self, name):
+        """A short facial expression: 'happy', 'confused' or 'wake'."""
+        if self.face:
+            self.face.react(name)
+
+    def mic_level(self, rms):
+        if self.face:
+            self.face.mic_level(rms)
+
+    def note(self, msg, end="\n"):
+        with self.lock:
+            if self.label:
+                self._clear()
+            print(msg, end=end, flush=True)
+
+    @staticmethod
+    def _clear():
+        sys.stdout.write("\r" + " " * 46 + "\r")
+        sys.stdout.flush()
+
+    def _spin(self):
+        i = 0
+        while True:
+            with self.lock:
+                if self.label:
+                    sys.stdout.write(f"\r{self.FRAMES[i % 4]} {self.label}... {time.time() - self.t0:.0f}s   ")
+                    sys.stdout.flush()
+                    i += 1
+            time.sleep(0.15)
+
+    def stop(self):
+        if self.face:
+            self.face.close()
+        if self.icon:
+            self.icon.stop()
+
+
+# ================================================================ Gemma's home folder & memory
+
+class Home:
+    """The Gemma folder: soul, memory index, topic files, journal, conversation, reminders."""
+
+    def __init__(self, root, script_dir):
+        self.root = Path(root)
+        self.memories = self.root / "memories"
+        self.journal = self.root / "journal"
+        for d in (self.root, self.memories, self.journal):
+            d.mkdir(parents=True, exist_ok=True)
+        self.soul_path = self.root / "soul.md"
+        self.index_path = self.root / "memory.md"
+        self.conversation_path = self.root / "conversation.json"
+        self.reminders_path = self.root / "reminders.json"
+        self.face_settings_path = self.root / "face.json"
+        self._migrate(Path(script_dir))
+        if not self.soul_path.exists():
+            self.soul_path.write_text(DEFAULT_SOUL, encoding="utf-8")
+        if not self.index_path.exists():
+            self.write_index(["Name is Kapil."], {})
+
+    def _migrate(self, script_dir):
+        """Bring over soul.md / memory.md from the earlier single-folder version."""
+        old_soul, old_mem = script_dir / "soul.md", script_dir / "memory.md"
+        if old_soul.exists() and not self.soul_path.exists() and old_soul.resolve() != self.soul_path.resolve():
+            shutil.copy(old_soul, self.soul_path)
+        if old_mem.exists() and not self.index_path.exists() and old_mem.resolve() != self.index_path.resolve():
+            facts = [ln[2:].strip() for ln in old_mem.read_text(encoding="utf-8").splitlines()
+                     if ln.startswith("- ") and ln[2:].strip()]
+            if facts:
+                (self.memories / "general.md").write_text(
+                    "# General\n\n" + "".join(f"- {f}\n" for f in facts), encoding="utf-8")
+                self.write_index(["Name is Kapil."], {"general.md": "Things learned before topics existed."})
+
+    # ---- soul
+    def soul(self):
+        return self.soul_path.read_text(encoding="utf-8").strip()
+
+    def assistant_name(self):
+        m = re.search(r"\bYou are ([A-Z][\w-]*)", self.soul())
+        return m.group(1) if m else "Gemma"
+
+    # ---- index
+    def read_index(self):
+        """Returns (core_facts, {topic_file: description})."""
+        core, topics, section = [], {}, None
+        for ln in self.index_path.read_text(encoding="utf-8").splitlines():
+            if ln.startswith("## "):
+                section = ln[3:].strip().lower()
+                continue
+            if not ln.startswith("- "):
+                continue
+            item = ln[2:].strip()
+            if section and section.startswith("core") and item:
+                core.append(item)
+            elif section and section.startswith("topic"):
+                m = re.match(r"([\w.-]+\.md)\s*[:\-\u2013\u2014]\s*(.*)$", item)
+                if m:
+                    topics[m.group(1)] = m.group(2).strip()
+        return core, topics
+
+    def write_index(self, core, topics):
+        body = MEMORY_HEADER + "\n## Core\n" + "".join(f"- {c}\n" for c in core)
+        body += "\n## Topics\n" + "".join(f"- {t}: {d}\n" for t, d in sorted(topics.items()))
+        self.index_path.write_text(body, encoding="utf-8")
+
+    def user_name(self):
+        for fact in self.read_index()[0]:
+            m = re.search(r"\bname is ([A-Z][\w-]*)", fact, re.I)
+            if m:
+                return m.group(1)
+        return "the user"
+
+    # ---- topic files
+    def topic_facts(self, topic_file):
+        p = self.memories / topic_file
+        if not p.exists():
+            return []
+        return [ln[2:].strip() for ln in p.read_text(encoding="utf-8").splitlines()
+                if ln.startswith("- ") and ln[2:].strip()]
+
+    def add_journal(self, entry):
+        """One line in today's journal file."""
+        day = self.journal / f"{datetime.now():%Y-%m-%d}.md"
+        if not day.exists():
+            day.write_text(f"# {datetime.now():%A, %B %d, %Y}\n\n", encoding="utf-8")
+        with day.open("a", encoding="utf-8") as fh:
+            fh.write(f"- {datetime.now():%H:%M} {entry}\n")
+
+    def write_topic(self, topic_file, facts):
+        title = topic_file[:-3].replace("-", " ").title()
+        (self.memories / topic_file).write_text(f"# {title}\n\n" + "".join(f"- {f}\n" for f in facts),
+                                                encoding="utf-8")
+
+
+class Memory:
+    """Skill-style memory: an index that's always read, topic files loaded only when relevant."""
+
+    def __init__(self, home, model, presence):
+        self.home, self.model, self.presence = home, model, presence
+        self.lock = threading.RLock()
+        self.recent_topics = []  # topics used in the last couple of turns stay loaded
+
+    # ---- choosing what to load
+    STOPWORDS = set("""what that this have with about your there they them their just like know
+        would could should when where which will from been were does doing tell think going want
+        really today right okay yeah please thanks thank much some something anything more also
+        here then than into over very good well make need gemma""".split())
+
+    def _words(self, text):
+        return {w.rstrip("s") for w in re.findall(r"[a-z]{4,}", text.lower())} - self.STOPWORDS
+
+    def select_topics(self, user_text, context_text="", smart=False):
+        """Pick topic files to load. Fast word matching by default (no extra model call)."""
+        core, topics = self.home.read_index()
+        if not topics:
+            return []
+        words = self._words(user_text)
+        scores = {}
+        for t, desc in topics.items():
+            name_desc = self._words(t[:-3].replace("-", " ") + " " + desc)
+            content = self._words(" ".join(self.home.topic_facts(t)))
+            score = 3 * len(words & name_desc) + len(words & content)
+            if score:
+                scores[t] = score
+        chosen = sorted(scores, key=scores.get, reverse=True)
+        if smart:  # optional: let the model read the index, like picking skills (slower)
+            try:
+                listing = "\n".join(f"- {t}: {d}" for t, d in topics.items())
+                prompt = (
+                    "You are choosing which memory files to open before answering the user.\n"
+                    f"Memory files:\n{listing}\n\nRecent conversation:\n{context_text[-600:]}\n\n"
+                    f"User just said: {user_text}\n\nPick at most {MAX_TOPICS_PER_TURN} files whose "
+                    "contents could help answer or personalize the reply, or an empty list."
+                )
+                schema = {"type": "object", "required": ["files"], "properties": {"files": {
+                    "type": "array", "items": {"type": "string", "enum": list(topics)}}}}
+                chosen = ollama_json(self.model, prompt, schema).get("files", []) + chosen
+            except Exception as e:
+                self.presence.note(f"[memory] topic lookup skipped: {e}")
+        matched = [t for i, t in enumerate(chosen) if t in topics and t not in chosen[:i]]
+        # Topics from the previous turn stay loaded for one more turn, so follow-ups like
+        # "and what about her birthday?" still have the notes.
+        result = list(matched)
+        result += [t for t in self.recent_topics if t in topics and t not in result]
+        self.recent_topics = matched[:2]
+        return result[:MAX_TOPICS_PER_TURN]
+
+    def core_block(self):
+        """Core facts + list of topics. Changes rarely, so Ollama can reuse its cached prompt."""
+        core, topics = self.home.read_index()
+        out = "# What you know about the user\n" + ("\n".join(f"- {c}" for c in core) or "- Nothing yet.")
+        if topics:
+            out += "\n\nYou also keep notes on these topics (shown to you when relevant): " + \
+                   ", ".join(t[:-3].replace("-", " ") for t in topics) + "."
+        return out
+
+    def notes_block(self, topic_files):
+        """The selected topic files, for this one reply."""
+        out, budget = "", MEMORY_CHARS_PER_TURN
+        for t in topic_files:
+            facts = self.home.topic_facts(t)[-25:]  # newest notes first matter most
+            text = f"Notes on {t[:-3].replace('-', ' ')}: " + " ".join(facts) + "\n"
+            out += text[:budget]
+            budget -= len(text)
+            if budget <= 0:
+                break
+        return out.strip()
+
+    # ---- saving
+    def save(self, items, cancel=None):
+        """items: list of dicts {fact, topic, topic_description, core}. Returns saved facts."""
+        saved = []
+        with self.lock:
+            core, topics = self.home.read_index()
+            core_norm = {norm(c) for c in core}
+            touched = set()
+            for it in items:
+                fact = str(it.get("fact", "")).strip().lstrip("-• ").strip()
+                if len(fact) < 4:
+                    continue
+                if it.get("core"):
+                    if norm(fact) not in core_norm:
+                        core.append(fact)
+                        core_norm.add(norm(fact))
+                        saved.append(fact)
+                    continue
+                topic_file = slugify(str(it.get("topic") or "general")) + ".md"
+                facts = self.home.topic_facts(topic_file)
+                if norm(fact) in {norm(f) for f in facts} or norm(fact) in core_norm:
+                    continue
+                facts.append(fact)
+                self.home.write_topic(topic_file, facts)
+                if topic_file not in topics:
+                    desc = str(it.get("topic_description") or "").strip() or \
+                        f"Facts about {topic_file[:-3].replace('-', ' ')}."
+                    topics[topic_file] = desc
+                touched.add(topic_file)
+                saved.append(fact)
+            self.home.write_index(core, topics)
+        for t in touched:
+            if len(self.home.topic_facts(t)) > TOPIC_TIDY_AT:
+                self.tidy(t, cancel)
+        return saved
+
+    def _fact_schema(self):
+        return {"type": "object", "required": ["facts"], "properties": {"facts": {"type": "array", "items": {
+            "type": "object", "required": ["fact", "topic", "core"],
+            "properties": {"fact": {"type": "string"}, "topic": {"type": "string"},
+                           "topic_description": {"type": "string"}, "core": {"type": "boolean"}}}}}}
+
+    def _classify_prompt(self, intro):
+        core, topics = self.home.read_index()
+        listing = "\n".join(f"- {t[:-3]}: {d}" for t, d in topics.items()) or "- (no topics yet)"
+        return (
+            f"{intro}\n\nExisting topics:\n{listing}\n\n"
+            "For each fact give: 'fact' as a short third-person sentence without the word 'user' "
+            "(e.g. 'Has a sister named Priya.'); 'topic' as one existing topic name when it fits, "
+            "otherwise a new short lowercase topic name like 'health', 'travel', 'hobbies'; "
+            "'topic_description' as one line describing a NEW topic's contents (empty for existing); "
+            "'core' true only for a few fundamental identity facts (name, where they live, "
+            "occupation, closest family), otherwise false."
+        )
+
+    def learn_from(self, exchanges, cancel=None):
+        """exchanges: list of (user_text, reply). One model call for the whole batch."""
+        core, _ = self.home.read_index()
+        convo = "\n".join(f"User: {u}\nAssistant: {a}" for u, a in exchanges)
+        intro = (
+            "You maintain long-term memory about the user of a voice assistant.\n"
+            f"Core facts already known: {'; '.join(core) or 'none'}\n\n"
+            f"Recent exchanges:\n{convo}\n\n"
+            "List NEW, lasting facts about the user that the USER stated or clearly implied: "
+            "people in their life, pets, work, projects, preferences, routines, goals, health, "
+            "plans, important dates. Skip questions, small talk, temporary moods and things only "
+            "the assistant said. Return an empty list if there is nothing new."
+        )
+        try:
+            out = ollama_json(self.model, self._classify_prompt(intro), self._fact_schema(), cancel)
+            return self.save(out.get("facts", [])[:8], cancel)
+        except Interrupted:
+            raise
+        except Exception as e:
+            self.presence.note(f"[memory] skipped: {e}")
+            return []
+
+    def remember(self, said):
+        """Explicit 'remember that ...' — always saves something."""
+        intro = f"The user asked you to remember this: \"{said}\". Turn it into one or more facts."
+        try:
+            out = ollama_json(self.model, self._classify_prompt(intro), self._fact_schema())
+            items = out.get("facts", []) or [{"fact": said, "topic": "general", "core": False}]
+        except Exception:
+            items = [{"fact": said, "topic": "general", "core": False}]
+        return self.save(items)
+
+    def forget(self, phrase):
+        phrase = norm(phrase)
+        if not phrase:
+            return []
+        removed = []
+        with self.lock:
+            core, topics = self.home.read_index()
+            keep_core = [c for c in core if phrase not in norm(c)]
+            removed += [c for c in core if c not in keep_core]
+            for t in list(topics):
+                facts = self.home.topic_facts(t)
+                keep = [f for f in facts if phrase not in norm(f)]
+                if len(keep) != len(facts):
+                    removed += [f for f in facts if f not in keep]
+                    if keep:
+                        self.home.write_topic(t, keep)
+                    else:
+                        (self.home.memories / t).unlink(missing_ok=True)
+                        topics.pop(t)
+            self.home.write_index(keep_core, topics)
+        return removed
+
+    def tidy(self, topic_file, cancel=None):
+        facts = self.home.topic_facts(topic_file)
+        prompt = (
+            f"These are notes about the user on the topic '{topic_file[:-3]}'. Merge duplicates and "
+            "drop facts that were replaced by newer ones (later lines are newer). Keep everything else. "
+            "Also write a one-line description of what this topic file covers.\n\n"
+            + "\n".join(f"- {f}" for f in facts)
+        )
+        schema = {"type": "object", "required": ["facts", "description"],
+                  "properties": {"facts": {"type": "array", "items": {"type": "string"}},
+                                 "description": {"type": "string"}}}
+        try:
+            out = ollama_json(self.model, prompt, schema, cancel)
+            merged = [f.strip() for f in out.get("facts", []) if f.strip()]
+            if len(merged) < 5 or len(merged) >= len(facts):
+                return
+            with self.lock:
+                backup = self.home.memories / f"{topic_file[:-3]}.backup.txt"
+                backup.write_text("\n".join(facts), encoding="utf-8")
+                self.home.write_topic(topic_file, merged)
+                core, topics = self.home.read_index()
+                if out.get("description"):
+                    topics[topic_file] = out["description"].strip()
+                self.home.write_index(core, topics)
+            self.presence.note(f"[memory] tidied {topic_file}: {len(facts)} -> {len(merged)} notes")
+        except Interrupted:
+            return  # still over the limit, so it gets tidied next time
+        except Exception as e:
+            self.presence.note(f"[memory] tidy skipped: {e}")
+
+
+# ================================================================ the ongoing conversation
+
+class Conversation:
+    """One endless conversation: recent turns word-for-word + a rolling summary of the rest."""
+
+    def __init__(self, home, model, presence):
+        self.home, self.model, self.presence = home, model, presence
+        self.lock = threading.Lock()
+        self.summary, self.turns = "", []
+        if home.conversation_path.exists():
+            try:
+                data = json.loads(home.conversation_path.read_text(encoding="utf-8"))
+                self.summary, self.turns = data.get("summary", ""), data.get("turns", [])
+            except Exception:
+                pass
+
+    def save(self):
+        with self.lock:
+            data = {"summary": self.summary, "turns": self.turns}
+        self.home.conversation_path.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
+
+    def add(self, user, assistant):
+        stamp = datetime.now().strftime("%a %H:%M")
+        with self.lock:
+            self.turns.append({"role": "user", "content": user, "time": stamp})
+            self.turns.append({"role": "assistant", "content": assistant, "time": stamp})
+        self.save()
+
+    def recent_text(self, n=6):
+        return "\n".join(f"{t['role']}: {t['content']}" for t in self.turns[-n:])
+
+    def messages(self):
+        return [{"role": t["role"], "content": t["content"]} for t in self.turns[-RECENT_TURNS:]]
+
+    def needs_compaction(self):
+        return len(self.turns) > RECENT_TURNS
+
+    def compact(self, cancel=None):
+        """Fold the oldest turns into the summary and the daily journal."""
+        with self.lock:
+            if len(self.turns) <= RECENT_TURNS:
+                return
+            old = self.turns[:COMPACT_CHUNK]
+        text = "\n".join(f"[{t.get('time', '')}] {t['role']}: {t['content']}" for t in old)
+        prompt = (
+            "You keep a running summary of an ongoing conversation between a user and their voice "
+            "assistant Gemma.\n"
+            f"Current summary:\n{self.summary or '(empty)'}\n\n"
+            f"Older messages to fold in:\n{text}\n\n"
+            "Return 'summary': the updated running summary in at most 120 words, keeping what is "
+            "still relevant (open questions, plans, ongoing topics) and dropping trivia; and "
+            "'journal': one or two sentences describing what these messages were about."
+        )
+        schema = {"type": "object", "required": ["summary", "journal"],
+                  "properties": {"summary": {"type": "string"}, "journal": {"type": "string"}}}
+        try:
+            out = ollama_json(self.model, prompt, schema, cancel)
+        except Interrupted:
+            raise
+        except Exception as e:
+            self.presence.note(f"[memory] summary skipped: {e}")
+            return
+        with self.lock:
+            self.summary = out.get("summary", self.summary).strip()
+            self.turns = self.turns[len(old):]
+        self.save()
+        entry = out.get("journal", "").strip()
+        if entry:
+            day = self.home.journal / f"{datetime.now():%Y-%m-%d}.md"
+            if not day.exists():
+                day.write_text(f"# {datetime.now():%A, %B %d, %Y}\n\n", encoding="utf-8")
+            with day.open("a", encoding="utf-8") as fh:
+                fh.write(f"- {datetime.now():%H:%M} {entry}\n")
+
+
+# ================================================================ reminders
+
+NUMBER_WORDS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "ten": 10,
+                "fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40, "forty-five": 45, "half an": 0.5}
+REMIND = re.compile(r"\bremind me\b|\bset (?:a |an )?reminder\b", re.I)
+RELATIVE = re.compile(r"\bin (\d+|half an|an?|one|two|three|four|five|ten|fifteen|twenty|thirty|forty|forty-five)"
+                      r" (minute|min|hour|hr)s?\b", re.I)
+
+
+class Reminders:
+    def __init__(self, home, model):
+        self.path, self.model = home.reminders_path, model
+        self.lock = threading.Lock()
+
+    def _load(self):
+        try:
+            return json.loads(self.path.read_text(encoding="utf-8"))
+        except Exception:
+            return []
+
+    def _store(self, items):
+        self.path.write_text(json.dumps(items, indent=1, ensure_ascii=False), encoding="utf-8")
+
+    def pending(self):
+        with self.lock:
+            return self._load()
+
+    def parse(self, text, now=None):
+        """Returns (when: datetime, what: str) or None."""
+        now = now or datetime.now()
+        what = None
+        m = RELATIVE.search(text)
+        if m:  # 'in 20 minutes' is done exactly, without the model
+            n = m.group(1).lower()
+            amount = float(n) if n.isdigit() else NUMBER_WORDS.get(n, 1)
+            delta = timedelta(hours=amount) if m.group(2).lower().startswith("h") else timedelta(minutes=amount)
+            rest = (text[:m.start()] + " " + text[m.end():])
+            rest = re.sub(r".*?\bremind me\b\s*(?:to\s+)?", "", rest, flags=re.I).strip(" ,.")
+            what = re.sub(r"^(to|that|about)\s+", "", rest, flags=re.I).strip(" ,.") or None
+            if what:
+                return now + delta, what
+        prompt = (
+            f"Current local date and time: {now:%A %Y-%m-%d %H:%M}.\n"
+            f"The user said: \"{text}\"\n\n"
+            "Extract the reminder. 'when' is the absolute local date and time as YYYY-MM-DD HH:MM. "
+            "Resolve relative phrases ('tomorrow at 9', 'tonight', 'at 3' = the next 3 o'clock still "
+            "in the future, assume PM for 1 to 7 if unclear). 'what' is what to remind them of, as a "
+            "short instruction like 'call the vendor'."
+        )
+        schema = {"type": "object", "required": ["when", "what"],
+                  "properties": {"when": {"type": "string"}, "what": {"type": "string"}}}
+        try:
+            out = ollama_json(self.model, prompt, schema)
+            when = datetime.strptime(out["when"].strip()[:16], "%Y-%m-%d %H:%M")
+            what = what or out["what"].strip()
+            if when <= now or not what:
+                return None
+            return when, what
+        except Exception:
+            return None
+
+    def add(self, when, what):
+        with self.lock:
+            items = self._load()
+            items.append({"when": when.strftime("%Y-%m-%d %H:%M"), "what": what})
+            items.sort(key=lambda r: r["when"])
+            self._store(items)
+
+    def pop_due(self, now=None):
+        now = now or datetime.now()
+        with self.lock:
+            items = self._load()
+            due = [r for r in items if datetime.strptime(r["when"], "%Y-%m-%d %H:%M") <= now]
+            if due:
+                self._store([r for r in items if r not in due])
+            return due
+
+
+# ================================================================ audio in & out
+
+def to_wav_bytes(samples):
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(MIC_RATE)
+        w.writeframes(samples.tobytes())
+    return buf.getvalue()
+
+
+def transcribe_with_gemma(samples, model):
+    files = {"file": ("speech.wav", to_wav_bytes(samples), "audio/wav")}
+    data = {"model": model, "response_format": "text"}
+    r = requests.post(f"{OLLAMA}/v1/audio/transcriptions", files=files, data=data, timeout=120)
+    if r.status_code != 200:
+        raise RuntimeError(f"Ollama transcription failed ({r.status_code}): {r.text.strip()} "
+                           "- update Ollama, or run with --stt whisper.")
+    text = r.text.strip()
+    try:
+        text = json.loads(text).get("text", text)
+    except (ValueError, AttributeError):
+        pass
+    return text.strip()
+
+
+class WhisperSTT:
+    def __init__(self, size="base.en"):
+        from faster_whisper import WhisperModel
+        # Runs on the CPU on purpose: it's fast for short clips, needs no extra CUDA libraries,
+        # and leaves all of the 4 GB GPU to Gemma.
+        self.model = WhisperModel(size, device="cpu", compute_type="int8")
+
+    def __call__(self, samples, _model=None):
+        segments, _ = self.model.transcribe(samples.astype(np.float32) / 32768.0, language="en")
+        return " ".join(s.text for s in segments).strip()
+
+
+class Speaker:
+    """Piper voice with a play queue that can be interrupted instantly."""
+
+    def __init__(self, voice_path, use_cuda=False):
+        self.voice = PiperVoice.load(voice_path, use_cuda=use_cuda)
+        self.rate = self.voice.config.sample_rate
+        self.q = queue.Queue()
+        self.cancelled = threading.Event()
+        self.on_audio = None  # called with each chunk as it starts playing (moves the face's mouth)
+        threading.Thread(target=self._play_loop, daemon=True).start()
+
+    def say(self, sentence):
+        sentence = clean_for_speech(sentence)
+        if not sentence or self.cancelled.is_set():
+            return
+        for chunk in self.voice.synthesize(sentence):
+            if self.cancelled.is_set():
+                return
+            self.q.put(chunk.audio_int16_array)
+
+    def _play_loop(self):
+        while True:
+            audio = self.q.get()
+            try:
+                if not self.cancelled.is_set():
+                    if self.on_audio:
+                        self.on_audio(audio, self.rate)
+                    sd.play(audio, self.rate)
+                    sd.wait()
+            finally:
+                self.q.task_done()
+
+    def interrupt(self):
+        self.cancelled.set()
+        while True:
+            try:
+                self.q.get_nowait()
+                self.q.task_done()
+            except queue.Empty:
+                break
+        sd.stop()
+        if self.on_audio:
+            self.on_audio(None, self.rate)
+
+    def reset(self):
+        self.cancelled.clear()
+
+    def wait(self):
+        self.q.join()
+
+
+class PushToTalk:
+    """Global Right Ctrl handling: hold = talk, tap = stop speaking, double-tap = do not disturb."""
+
+    def __init__(self, app, mic=None):
+        self.app, self.mic = app, mic
+        self.events = queue.Queue()
+        self.down = False
+        self.combo = False
+        self.t_down = 0.0
+        self.last_tap = 0.0
+        self.frames = []  # the recording while Right Ctrl is held (snapshot() reads it)
+        threading.Thread(target=self._controller, daemon=True).start()
+        listener = keyboard.Listener(on_press=self._on_press, on_release=self._on_release)
+        listener.daemon = True
+        listener.start()
+
+    # The keyboard hook must return fast, so it only records what happened.
+    def _on_press(self, key):
+        if key == keyboard.Key.ctrl_r:
+            if not self.down:  # ignore auto-repeat while held
+                self.down, self.combo, self.t_down = True, False, time.time()
+                self.events.put("down")
+        elif self.down:
+            self.combo = True  # Right Ctrl is part of a shortcut like Ctrl+C: ignore it
+
+    def _on_release(self, key):
+        if key == keyboard.Key.ctrl_r and self.down:
+            self.down = False
+            self.events.put(("up", time.time() - self.t_down, self.combo))
+
+    def ui_start(self):
+        """The quick bar's Mic button: start recording, as if Right Ctrl went down."""
+        if not self.down:
+            self.down, self.combo, self.t_down = True, False, time.time()
+            self.events.put("down")
+
+    def ui_stop(self):
+        """The Mic button again (or let go): stop and transcribe, as if Right Ctrl came up.
+        Never counts as a tap, so it can't stop Gemma speaking or toggle do not disturb."""
+        if self.down:
+            self.down = False
+            self.events.put(("up", max(time.time() - self.t_down, MIN_HOLD), False))
+
+    def _maybe_start(self):
+        if self.down and not self.combo and time.time() - self.t_down >= MIN_HOLD - 0.05:
+            self.app.on_talk_start()
+
+    def snapshot(self):
+        """Everything recorded so far while Right Ctrl is still held (for live dictation)."""
+        frames = list(self.frames)
+        return np.concatenate(frames).flatten() if frames else None
+
+    def _controller(self):
+        stream, count = None, [0]
+        frames = self.frames
+        max_frames = MAX_SECONDS * MIC_RATE
+
+        def callback(indata, _n, _t, _s):
+            if count[0] < max_frames:
+                frames.append(indata.copy())
+                count[0] += len(indata)
+            self.app.presence.mic_level(float(np.sqrt(np.mean(indata.astype(np.float32) ** 2))))
+
+        while True:
+            ev = self.events.get()
+            if ev == "down":
+                frames.clear()
+                count[0] = 0
+                try:  # start recording at once so the first word isn't clipped
+                    stream = sd.InputStream(samplerate=MIC_RATE, channels=1, dtype="int16",
+                                            callback=callback, device=self.mic)
+                    stream.start()
+                except Exception as e:
+                    self.app.presence.note(f"[mic] couldn't open microphone: {e}")
+                    stream = None
+                # Only a real hold counts as talking; shortcuts like Right Ctrl+C stay silent.
+                threading.Timer(MIN_HOLD, self._maybe_start).start()
+                continue
+            _, held, combo = ev
+            if stream is not None:
+                stream.stop()
+                stream.close()
+                stream = None
+            if combo:
+                self.app.on_talk_cancel()
+                continue
+            if held < MIN_HOLD:
+                now = time.time()
+                if now - self.last_tap < DOUBLE_TAP:
+                    self.last_tap = 0.0
+                    self.app.toggle_dnd()
+                else:
+                    self.last_tap = now
+                    self.app.stop_speaking()  # a single tap just stops Gemma talking
+                continue
+            beep(660, 60)
+            audio = np.concatenate(frames).flatten() if frames else None
+            self.app.on_talk_end(audio)
+
+
+def listen_for_followup(seconds, abort, mic=None, chime=True, level_cb=None):
+    """Keep the mic open briefly after Gemma speaks; return speech if the user answers."""
+    if chime and not abort.is_set():
+        ready_chime()  # finishes before the mic opens, so the chime isn't heard as speech
+    block = int(MIC_RATE * BLOCK_MS / 1000)
+    frames, started, quiet = [], False, 0
+    preroll = collections.deque(maxlen=10)  # ~300 ms kept so the first word isn't clipped
+    stop_after = int(SILENCE_TO_STOP * 1000 / BLOCK_MS)
+    wait_blocks = int(seconds * 1000 / BLOCK_MS)
+    max_blocks = int(MAX_SECONDS * 1000 / BLOCK_MS)
+    try:
+        with sd.InputStream(samplerate=MIC_RATE, channels=1, dtype="int16", blocksize=block, device=mic) as s:
+            calib = [s.read(block)[0].copy() for _ in range(8)]
+            noise = [float(np.sqrt(np.mean(b.astype(np.float32) ** 2))) for b in calib]
+            # If you start talking right away, these first blocks are your voice, not room
+            # noise. Take the quietest one and cap the result, so talking immediately can't
+            # push the threshold above your own voice (that used to make Gemma ignore you).
+            threshold = min(max(500.0, min(noise) * 3.5), FOLLOWUP_MAX_THRESHOLD)
+            preroll.extend(calib)
+            loud_run = 0
+            for i in range(max_blocks):
+                if abort.is_set():
+                    return None
+                data, _overflow = s.read(block)
+                level = np.sqrt(np.mean(data.astype(np.float32) ** 2))
+                if level_cb:
+                    level_cb(float(level))
+                if level > threshold:
+                    loud_run += 1
+                    quiet = 0
+                    if loud_run >= 3 and not started:  # ~90 ms of sound: real speech, not a click
+                        started = True
+                        frames.extend(preroll)
+                else:
+                    loud_run = 0
+                    if started:
+                        quiet += 1
+                if started:
+                    frames.append(data.copy())
+                else:
+                    preroll.append(data.copy())
+                if started and quiet >= stop_after:
+                    break
+                if not started and i >= wait_blocks:
+                    return None
+    except Exception:
+        return None
+    return np.concatenate(frames).flatten() if started and frames else None
+
+
+# ================================================================ the assistant
+
+REMEMBER = re.compile(r"^\s*(?:hey gemma,?\s*)?(?:please\s+)?remember(?:\s+that)?\s+(.+)", re.I)
+FORGET = re.compile(r"^\s*(?:hey gemma,?\s*)?(?:please\s+)?forget(?:\s+that|\s+about)?\s+(.+)", re.I)
+RECALL = re.compile(r"what do you (?:remember|know) about me", re.I)
+LIST_REMINDERS = re.compile(r"\b(?:what|which|any|list|read)\b.*\breminders?\b|\bmy reminders\b", re.I)
+
+
+class Assistant:
+    def __init__(self, args):
+        self.args = args
+        script_dir = Path(__file__).resolve().parent
+        self.home = Home(args.home or script_dir / "Gemma", script_dir)
+        self.dnd = False
+        self.running = True
+        self.presence = Presence(self, face=not args.no_face, face_scale=args.face_size,
+                                 face_settings=self.home.face_settings_path)
+        self.presence.note("Loading voice...")
+        self.speaker = Speaker(args.voice, use_cuda=args.piper_cuda)
+        if self.presence.face:
+            self.speaker.on_audio = self.presence.face.feed_audio
+        self.transcribe = WhisperSTT() if args.stt == "whisper" else transcribe_with_gemma
+        self.memory = Memory(self.home, args.model, self.presence)
+        self.convo = Conversation(self.home, args.model, self.presence)
+        self.reminders = Reminders(self.home, args.model)
+
+        self.ask_history = []                  # the quick bar's little conversation
+        self.ask_cancel = threading.Event()    # set = stop writing the quick-bar answer
+        self.session = None                    # the chat window's session (see open_chat)
+        self.session_lock = threading.RLock()
+        self.chat_cancel = threading.Event()   # set = stop the chat answer
+        self.jobs = queue.Queue()              # main work: speech, quick-bar requests, proactive events
+        self.background = queue.Queue()        # memory learning and summarizing
+        self.bg_idle = threading.Event()
+        self.bg_idle.set()
+        self.busy = threading.Event()
+        self.talking = threading.Event()       # Right Ctrl is held
+        self.abort_followup = threading.Event()
+        self.bg_cancel = threading.Event()     # set = background memory work must stop now
+        self.stt_lock = threading.Lock()       # one transcription at a time (live + final)
+        self.say_gen = 0                       # bumped when you stop her: queued read-alouds are skipped
+        self._vision = None                    # can the model read pictures? (asked once, see model_sees_pictures)
+
+        now = time.time()
+        self.last_interaction = now
+        self.last_activity = now
+        self.last_proactive = now
+        self.next_checkin = now + self._checkin_gap()
+        self.greeted_on = None
+        self.away = False
+
+        threading.Thread(target=self._background_loop, daemon=True).start()
+        threading.Thread(target=self._proactive_loop, daemon=True).start()
+        self.ptt = PushToTalk(self, args.mic)
+        if self.presence.face and args.ask_key.lower() != "none":
+            try:
+                hotkeys = keyboard.GlobalHotKeys({args.ask_key: self.on_ask_hotkey})
+                hotkeys.daemon = True
+                hotkeys.start()
+            except ValueError as e:
+                self.presence.note(f"[quick bar] can't use --ask-key {args.ask_key!r}: {e}")
+
+    # ---------------------------------------------------------- Right Ctrl callbacks
+    def on_talk_start(self):
+        self.bg_cancel.set()  # free the model now, while you're still talking
+        self.last_activity = time.time()
+        self.talking.set()
+        self.abort_followup.set()
+        self.speaker.interrupt()
+        beep(880, 60)
+        self.presence.set("listening", "Listening (release Right Ctrl when done)")
+        if self.bar_is_open():
+            # the quick bar is open: show your words in its box while you're still talking
+            self.presence.face.bar_listening(True)
+            threading.Thread(target=self._live_dictation, daemon=True).start()
+
+    def on_talk_cancel(self):
+        self.talking.clear()
+        self._end_dictation()
+        if not self.busy.is_set():
+            self.presence.set("idle")
+
+    def stop_speaking(self):
+        self.say_gen += 1  # read-alouds still waiting in the queue are dropped too
+        self.speaker.interrupt()
+        self.abort_followup.set()
+
+    def on_talk_end(self, audio):
+        self.talking.clear()
+        self.speaker.interrupt()
+        if audio is None or len(audio) < MIC_RATE * 0.3:
+            self._end_dictation()
+            self.presence.set("idle")
+            return
+        self.presence.set("thinking", "Transcribing")
+        self.jobs.put(("speech", audio))
+
+    def toggle_dnd(self):
+        self.dnd = not self.dnd
+        beep(520 if self.dnd else 990, 120)
+        self.presence.note(f"[do not disturb {'ON - Gemma will stay quiet except for reminders' if self.dnd else 'OFF'}]")
+        self.presence.set(self.presence.state, self.presence.label)
+
+    def quit(self):
+        self.running = False
+        self.jobs.put(("quit",))
+
+    # ---------------------------------------------------------- quick bar callbacks
+    def on_ask_hotkey(self):
+        # the keyboard hook must return at once; copying the selection takes a moment
+        threading.Thread(target=self.open_quickbar, args=(True,), daemon=True).start()
+
+    def open_quickbar(self, grab=False):
+        face = self.presence.face
+        if face is None:
+            return
+        text = source = None
+        if grab and grab_selection is not None and not self.args.no_grab:
+            try:
+                text, source = grab_selection()
+            except Exception as e:
+                self.presence.note(f"[quick bar] couldn't copy the selection: {e}")
+        face.open_bar(text, source)
+
+    def on_ask(self, request):
+        """The quick bar sent a request (called from the face window's thread)."""
+        self.stop_speaking()  # a new question: stop reading out the old answer
+        self.ask_cancel.clear()
+        self.bg_cancel.set()  # free the model for this
+        self.jobs.put(("ask", request))
+
+    def on_bar_cancel(self):
+        self.ask_cancel.set()
+
+    def on_bar_mic(self, on):
+        """The quick bar's Mic button (from the face window's thread): start or stop recording."""
+        ptt = getattr(self, "ptt", None)
+        if ptt is None:
+            return
+        if on:
+            ptt.ui_start()
+        else:
+            ptt.ui_stop()
+
+    def on_bar_speak(self, text):
+        """Read text aloud; text=None stops (the bar's Stop speaking button)."""
+        if text is None:
+            self.stop_speaking()
+            return
+        self.jobs.put(("say", text, self.say_gen))
+
+    def _say_aloud(self, text):
+        face = self.presence.face
+        if face:
+            face.bar_speaking(True)
+        try:
+            self.say_fixed(text)
+        finally:
+            if face:
+                face.bar_speaking(False)
+
+    def bar_is_open(self):
+        return bool(self.presence.face and self.presence.face.bar_open.is_set())
+
+    def _live_dictation(self):
+        """While Right Ctrl is held with the quick bar open, transcribe what's been said so far
+        about once a second and show it in the bar's box. The final transcription replaces it."""
+        heard = 0
+        while self.talking.is_set():
+            time.sleep(LIVE_DICTATION_EVERY)
+            audio = self.ptt.snapshot()
+            if (not self.talking.is_set() or audio is None or len(audio) < MIC_RATE * 0.5
+                    or len(audio) - heard < MIC_RATE * 0.4):
+                continue
+            heard = len(audio)
+            try:
+                with self.stt_lock:
+                    if not self.talking.is_set():
+                        break  # released: the final transcription takes over
+                    text = self.transcribe(audio, self.args.model)
+            except Exception:
+                continue
+            if self.talking.is_set() and text and re.search(r"\w", text):
+                self.presence.face.bar_partial(text)
+
+    def _end_dictation(self):
+        """Nothing usable was said: put the bar's box back the way it was."""
+        if self.presence.face:
+            self.presence.face.bar_listening(False)
+
+    # ---------------------------------------------------------- chat window (sessions)
+    def chat_is_open(self):
+        return bool(self.presence.face and self.presence.face.chat_open.is_set())
+
+    def open_chat(self, carry=False):
+        """Open the chat window: a new session, or the last one if it ended less than 5 minutes
+        ago. carry=True brings the quick bar's conversation along (its Expand button)."""
+        face = self.presence.face
+        if face is None:
+            return
+        now = time.time()
+        with self.session_lock:
+            s = self.session
+            continued = False
+            if s is not None and s.get("ended") is None:
+                continued = bool(s["display"])          # already open: just show it again
+            elif s is not None and now - s["ended"] < SESSION_RESUME:
+                s["ended"] = None                       # reopened soon enough: same session
+                continued = True
+            else:
+                if s is not None:
+                    self._finish_session(s)
+                s = self.session = {"history": [], "display": [], "started": now, "ended": None,
+                                    "save": True}
+            if carry and self.ask_history:
+                s["history"] += [dict(m) for m in self.ask_history]
+                last = next((m["content"] for m in reversed(self.ask_history) if m["role"] == "assistant"), "")
+                s["display"].append({"role": "note", "text": "Carried in from the quick bar: the text you "
+                                     "were working on and the answer so far."})
+                if last:
+                    s["display"].append({"role": "assistant", "text": last, "time": f"{datetime.now():%H:%M}"})
+            info = {"entries": list(s["display"]), "started": f"{datetime.fromtimestamp(s['started']):%H:%M}",
+                    "continued": continued}
+        self.presence.note("[chat] session " + ("continued" if continued else "started"))
+        face.open_chat(info)
+
+    def on_chat_send(self, request):
+        """The chat window sent a message (from the face window's thread)."""
+        self.chat_cancel.clear()
+        self.bg_cancel.set()
+        self.jobs.put(("chat", request))
+
+    def on_chat_cancel(self):
+        self.chat_cancel.set()
+        self.speaker.interrupt()
+
+    def on_chat_end(self, save_journal=True):
+        with self.session_lock:
+            if self.session is not None:
+                self.session["ended"] = time.time()
+                self.session["save"] = save_journal
+        self.presence.note("[chat] session ended")
+
+    def _finish_session(self, s):
+        """A session is over for good: queue its journal summary (if wanted)."""
+        if not s.get("save") or not any(e["role"] == "user" for e in s["display"]):
+            return
+        lines = []
+        for e in s["display"]:
+            if e["role"] in ("user", "assistant"):
+                who = "User" if e["role"] == "user" else "Gemma"
+                lines.append(f"{who}: {e.get('text', '')[:600]}")
+        self.background.put(("journal", "\n".join(lines)[-6000:]))
+
+    def write_session_journal(self, transcript, cancel=None):
+        name = self.home.user_name()
+        prompt = (f"Here is a chat session between {name} and their assistant Gemma.\n\n{transcript}\n\n"
+                  f"Write 'journal': one or two sentences for {name}'s daily journal saying what the "
+                  "session was about and anything decided or produced.")
+        schema = {"type": "object", "required": ["journal"], "properties": {"journal": {"type": "string"}}}
+        try:
+            entry = ollama_json(self.model_name(), prompt, schema, cancel).get("journal", "").strip()
+        except Interrupted:
+            raise
+        except Exception as e:
+            self.presence.note(f"[journal] session summary skipped: {e}")
+            return
+        if entry:
+            self.home.add_journal(f"(chat session) {entry}")
+            self.presence.note(f"[journal] + {entry}")
+
+    def model_name(self):
+        return self.args.model
+
+    def model_sees_pictures(self):
+        """True or False from Ollama's model info (its capabilities list 'vision'), or None if
+        that can't be told. Asked once; if Ollama can't be reached, asked again next time."""
+        if self._vision is None:
+            try:
+                r = requests.post(f"{OLLAMA}/api/show", json={"model": self.args.model}, timeout=10)
+                r.raise_for_status()
+                caps = r.json().get("capabilities")
+                self._vision = ("vision" in caps) if isinstance(caps, list) else "unknown"
+            except Exception:
+                return None
+        return None if self._vision == "unknown" else self._vision
+
+    def picture_warning(self):
+        return (f"{self.args.model} can't read pictures (Ollama doesn't list 'vision' for it), so the "
+                "picture will be ignored. Start Gemma with a model that can, e.g. --model gemma3:4b.")
+
+    # ---------------------------------------------------------- prompt building
+    def system_prompt(self):
+        """Only things that rarely change, so Ollama can reuse the processed prompt between turns."""
+        name = self.home.user_name()
+        parts = [self.home.soul(), self.memory.core_block()]
+        if self.convo.summary:
+            parts.append(f"# Earlier in your ongoing conversation with {name}\n{self.convo.summary}")
+        parts.append(VOICE_RULES)
+        parts.append("Messages may start with a bracketed context note from the app (time, notes, "
+                     "reminders). Use it silently; never read it out or mention it.")
+        return "\n\n".join(parts)
+
+    def turn_message(self, said, topic_files):
+        """The new user message, with this turn's context (time, notes, reminders) in front."""
+        ctx = [f"Time: {datetime.now():%A %B %d, %I:%M %p}"]
+        notes = self.memory.notes_block(topic_files)
+        if notes:
+            ctx.append(notes)
+        pending = self.reminders.pending()
+        if pending:
+            ctx.append("Reminders set: " + "; ".join(f"{r['when']} {r['what']}" for r in pending[:5]))
+        return {"role": "user", "content": "[" + " | ".join(ctx) + "]\n" + said}
+
+    def chat_system_prompt(self):
+        name = self.home.user_name()
+        return "\n\n".join([
+            self.home.soul(), self.memory.core_block(), CHAT_RULES.format(name=name),
+            "Messages may start with a bracketed context note from the app (time, notes, reminders). "
+            "Use it silently; never read it out or mention it."])
+
+    def handle_chat(self, req):
+        """A message in the chat window: answered in writing, and out loud too when it was
+        spoken (or 'Read replies aloud' is ticked)."""
+        face, s = self.presence.face, self.session
+        if face is None or s is None:
+            return
+        text = (req.get("text") or "").strip()
+        images = req.get("images") or []
+        spoken = bool(req.get("spoken"))
+        aloud = spoken or bool(req.get("read_aloud"))
+        stamp = f"{datetime.now():%H:%M}"
+        self.presence.note(f"You (chat{', spoken' if spoken else ''}): {text[:200]}"
+                           + (f" [+{len(images)} picture(s)]" if images else ""))
+        self.last_interaction = time.time()
+        self.next_checkin = time.time() + self._checkin_gap()
+
+        said = text
+        if aloud:
+            said += ("\n\n(Said out loud. " if spoken else "\n\n(") + \
+                    "Your answer will also be read aloud: keep it short and natural, no lists or code.)"
+        recent = "\n".join(m["content"][-300:] for m in s["history"][-4:])
+        topics = self.memory.select_topics(text, recent, smart=self.args.smart_memory)
+        msg = self.turn_message(said, topics)
+        if images:
+            msg["images"] = images
+        s["display"].append({"role": "user", "text": text, "spoken": spoken, "time": stamp,
+                             "images": len(images)})
+        messages = [{"role": "system", "content": self.chat_system_prompt()}] + \
+            s["history"][-SESSION_KEEP:] + [msg]
+
+        if images and self.model_sees_pictures() is False:
+            face.chat_warn(self.picture_warning())
+        face.chat_status("Thinking\u2026")
+        self.presence.set("thinking", "Thinking (chat)")
+        if aloud:
+            self.speaker.reset()
+        reply, buffer = "", ""
+        try:
+            for frag in strip_context_echo(stream_chat(self.args.model, messages, cancel=self.chat_cancel)):
+                if not reply and not frag.strip():
+                    continue
+                if not reply:
+                    face.chat_status("Writing\u2026")
+                    if aloud:
+                        self.presence.set("speaking")
+                reply += frag
+                face.chat_stream(frag)
+                if aloud:
+                    buffer += frag
+                    parts = SENTENCE_END.split(buffer)
+                    for sentence in parts[:-1]:
+                        self.speaker.say(sentence)
+                    buffer = parts[-1]
+        except Exception as e:
+            self.presence.note(f"[chat] {e}")
+            hint = " This model may not be able to read pictures." if images else ""
+            face.chat_error(f"{e}{hint}")
+            self.presence.set("idle")
+            self.presence.react("confused")
+            return
+        stopped = self.chat_cancel.is_set()
+        face.chat_done(stopped)
+        if aloud and not stopped:
+            self.speaker.say(buffer)
+            face.chat_status("Speaking\u2026")
+            self.presence.set("speaking", "Speaking")
+            self.speaker.wait()
+        face.chat_status("")
+        self.presence.set("idle")
+        if reply.strip():
+            s["history"] += [msg, {"role": "assistant", "content": reply.strip()}]
+            # Pictures stay only on the newest message: sending every picture each turn is slow.
+            for m in s["history"][:-2]:
+                if m.pop("images", None):
+                    m["content"] += "\n(A picture was attached here.)"
+            s["display"].append({"role": "assistant", "text": reply.strip(), "time": f"{datetime.now():%H:%M}"})
+            if not stopped and not self.speaker.cancelled.is_set():
+                self.presence.react("happy")
+
+    def text_system_prompt(self):
+        """For the quick bar: who Gemma is and what she knows, but written answers and none of
+        the spoken conversation (each quick-bar task stands on its own)."""
+        name = self.home.user_name()
+        return "\n\n".join([
+            self.home.soul(), self.memory.core_block(), TEXT_RULES.format(name=name),
+            "A message may start with a bracketed note from the app (the time). Use it silently."])
+
+    def ask_message(self, req):
+        """Turn a quick-bar request into one user message (with pictures, if any)."""
+        action = req.get("action")
+        instruction = (req.get("instruction") or "").strip()
+        context, images = req.get("context"), req.get("images") or []
+        source = req.get("source") or "the clipboard"
+        if action and not context and not images and instruction and req.get("new"):
+            # e.g. 'Fix grammar' on text typed straight into the bar: what was typed is the text
+            context, instruction, source = instruction, "", "me"
+        parts = [f"[Time: {datetime.now():%A %B %d, %I:%M %p}]"]
+        if action in ASK_ACTIONS:
+            parts.append(ASK_ACTIONS[action])
+        if instruction:
+            parts.append(("What I want: " if action else "") + instruction)
+        elif not action:
+            parts.append("Help me with this.")
+        if context:
+            parts.append(f"--- Text from {source} ---\n{context.strip()}\n--- End of text ---")
+        if images:
+            parts.append(f"({len(images)} picture{'s' if len(images) > 1 else ''} attached.)")
+        msg = {"role": "user", "content": "\n\n".join(parts)}
+        if images:
+            msg["images"] = images
+        return msg
+
+    def handle_ask(self, req):
+        """A typed request from the quick bar: the answer is written into the bar, not spoken."""
+        face = self.presence.face
+        if face is None:
+            return
+        msg = self.ask_message(req)
+        shown = req.get("instruction") or ASK_LABELS.get(req.get("action"), "help with this")
+        extra = (f", {len(req['context'].split())} words of text" if req.get("context") else "") + \
+                (f", {len(req['images'])} picture(s)" if req.get("images") else "")
+        self.presence.note(f"You (quick bar): {shown[:120]}{extra}")
+        self.last_interaction = time.time()
+        self.next_checkin = time.time() + self._checkin_gap()
+
+        # Each quick-bar request stands alone: no earlier requests or answers are sent with it.
+        messages = [{"role": "system", "content": self.text_system_prompt()}, msg]
+        approx = sum(len(m["content"]) for m in messages) // 4 + 300 * len(req.get("images") or [])
+        if approx > self.args.ask_tokens:
+            face.bar_warn(f"That's a lot of text (about {approx:,} tokens). If the answer ignores part of "
+                          "it, raise Ollama's context length (see the README, 'Long texts').")
+        if req.get("images") and self.model_sees_pictures() is False:
+            face.bar_warn(self.picture_warning())
+        self.presence.set("thinking", "Writing in the quick bar")
+        reply = ""
+        try:
+            for frag in strip_context_echo(stream_chat(self.args.model, messages, cancel=self.ask_cancel)):
+                if not reply and not frag.strip():
+                    continue
+                reply += frag
+                face.bar_stream(frag)
+        except Exception as e:
+            self.presence.note(f"[quick bar] {e}")
+            hint = (" This model may not be able to read pictures." if req.get("images") else "")
+            face.bar_error(f"{e}{hint}")
+            self.presence.set("idle")
+            self.presence.react("confused")
+            return
+        stopped = self.ask_cancel.is_set()
+        face.bar_done(stopped)
+        self.presence.set("idle")
+        if reply.strip():
+            # Kept only for Expand (carried into the chat window): the last request and its answer.
+            self.ask_history = [msg, {"role": "assistant", "content": reply.strip()}]
+            self.presence.note(f"{self.home.assistant_name()} (quick bar): {len(reply.split())} words"
+                               + (" (stopped)" if stopped else ""))
+            if not stopped:
+                self.presence.react("happy")
+
+    def messages_for(self, said, topic_files, history=None):
+        history = self.convo.messages() if history is None else history
+        return [{"role": "system", "content": self.system_prompt()}] + history + \
+               [self.turn_message(said, topic_files)]
+
+    # ---------------------------------------------------------- speaking
+    def speak_reply(self, messages):
+        """Stream a reply from the model, speak it sentence by sentence. Returns the text."""
+        name = self.home.assistant_name()
+        self.speaker.reset()
+        reply, buffer = "", ""
+        self.presence.set("thinking", "Thinking")
+        try:
+            for frag in strip_context_echo(stream_chat(self.args.model, messages)):
+                if self.speaker.cancelled.is_set():
+                    break  # Right Ctrl was pressed: stop and listen instead
+                if not reply and not frag.strip():
+                    continue
+                if not reply:
+                    if self.args.timings and getattr(self, "t_heard", None):
+                        t1 = time.time()
+                        self.presence.note(f"[timing] transcribe {self.t_transcribed - self.t_heard:.1f}s, "
+                                           f"first words {t1 - self.t_transcribed:.1f}s")
+                        self.t_heard = None
+                    self.presence.set("speaking")
+                    self.presence.note(f"{name}: ", end="")
+                    frag = frag.lstrip()
+                self.presence.note(frag, end="")
+                reply += frag
+                buffer += frag
+                parts = SENTENCE_END.split(buffer)
+                for sentence in parts[:-1]:
+                    self.speaker.say(sentence)
+                buffer = parts[-1]
+        except Exception as e:
+            self.presence.note(f"\n[error] {e}")
+        self.speaker.say(buffer)
+        if reply:
+            self.presence.note("")
+        self.presence.set("speaking", "Speaking")
+        self.speaker.wait()
+        self.presence.set("idle")
+        if reply and not self.speaker.cancelled.is_set():
+            self.presence.react("happy")
+        return reply.strip()
+
+    def say_fixed(self, text):
+        self.speaker.reset()
+        self.presence.note(f"{self.home.assistant_name()}: {text}")
+        self.presence.set("speaking", "Speaking")
+        self.speaker.say(text)
+        self.speaker.wait()
+        self.presence.set("idle")
+        if not self.speaker.cancelled.is_set():
+            self.presence.react("happy")
+
+    # ---------------------------------------------------------- handling a turn
+    def handle_text(self, text):
+        """Respond to something the user said. Returns True if Gemma spoke."""
+        self.presence.note(f"You: {text}")
+        self.last_interaction = time.time()
+        self.next_checkin = time.time() + self._checkin_gap()
+
+        if m := REMEMBER.match(text):
+            self.presence.set("thinking", "Saving to memory")
+            saved = self.memory.remember(m.group(1))
+            if saved:
+                self.presence.note("[memory] + " + " | ".join(saved))
+            self.say_fixed("Got it, I'll remember that." if saved else "I already knew that one.")
+            self.convo.add(text, "Got it, I'll remember that.")
+            return True
+        if m := FORGET.match(text):
+            removed = self.memory.forget(m.group(1))
+            self.say_fixed(f"Okay, I've forgotten {len(removed)} thing{'s' if len(removed) != 1 else ''}."
+                           if removed else "I couldn't find that in my memory. You can also edit my memory folder directly.")
+            return True
+        if self.presence.face and OPEN_CHAT.search(text) and len(text.split()) <= 8:
+            self.open_chat()
+            self.say_fixed("Okay, the chat is open.")
+            return True
+        if RECALL.search(text):
+            core, topics = self.home.read_index()
+            msg = ("Here's the basics. " + " ".join(core) if core else "I don't know much about you yet.")
+            if topics:
+                msg += " I also keep notes about " + ", ".join(t[:-3].replace("-", " ") for t in topics) + "."
+            self.say_fixed(msg)
+            return True
+        if LIST_REMINDERS.search(text) and not REMIND.search(text):
+            pending = self.reminders.pending()
+            if not pending:
+                self.say_fixed("You don't have any reminders right now.")
+            else:
+                items = [f"{datetime.strptime(r['when'], '%Y-%m-%d %H:%M'):%A at %I:%M %p}, {r['what']}"
+                         for r in pending[:5]]
+                self.say_fixed("Here's what's coming up. " + ". ".join(items) + ".")
+            return True
+        if REMIND.search(text):
+            self.presence.set("thinking", "Setting a reminder")
+            parsed = self.reminders.parse(text)
+            if parsed:
+                when, what = parsed
+                self.reminders.add(when, what)
+                day = "today" if when.date() == datetime.now().date() else f"{when:%A}"
+                answer = f"Okay, I'll remind you {day} at {when:%I:%M %p}".replace(" 0", " ") + f" to {what}."
+                self.say_fixed(answer)
+                self.convo.add(text, answer)
+            else:
+                self.say_fixed("Sorry, I didn't catch when. Try something like, remind me at three PM to call the vendor.")
+            return True
+
+        # A normal conversational turn.
+        self.presence.set("thinking", "Thinking")
+        topics = self.memory.select_topics(text, self.convo.recent_text(), smart=self.args.smart_memory)
+        if topics:
+            self.presence.note(f"[memory] using {', '.join(t[:-3] for t in topics)}")
+        reply = self.speak_reply(self.messages_for(text, topics))
+        if not reply:
+            return False
+        self.convo.add(text, reply)
+        if not self.args.no_learn:
+            self.background.put(("learn", text, reply))
+        if self.convo.needs_compaction():
+            self.background.put(("compact",))
+        return not self.speaker.cancelled.is_set()
+
+    def handle_speech(self, audio):
+        self.presence.set("thinking", "Transcribing")
+        self.t_heard = time.time()
+        try:
+            with self.stt_lock:
+                text = self.transcribe(audio, self.args.model)
+            self.t_transcribed = time.time()
+        except Exception as e:
+            self.presence.note(f"[error] {e}")
+            self._end_dictation()
+            self.presence.set("idle")
+            self.presence.react("confused")
+            missed_tone()
+            return False
+        if not text or not re.search(r"\w", text):
+            self._end_dictation()
+            self.presence.note("[didn't catch that]")
+            self.presence.set("idle")
+            self.presence.react("confused")
+            missed_tone()
+            return False
+        if self.bar_is_open():
+            # The quick bar is open: what you said is the instruction for it, answered in writing.
+            self.presence.note(f"You (said to the quick bar): {text}")
+            self.presence.set("idle")
+            self.presence.face.bar_spoken(text)
+            return False
+        if self.chat_is_open():
+            # A chat session is going on: what you said joins it (and she answers out loud too).
+            self.presence.set("idle")
+            self.presence.face.chat_spoken(text)
+            return False
+        return self.handle_text(text)
+
+    def proactive(self, kind, detail):
+        """Gemma speaks up on her own."""
+        name = self.home.user_name()
+        if kind == "reminder":
+            event = (f"It's time for a reminder {name} asked you to give: '{detail}'. Tell them clearly "
+                     "and warmly in one sentence.")
+        elif kind == "morning":
+            event = (f"This is the first time {name} is at the computer today. Greet them for the "
+                     "time of day in one or two sentences; mention today's reminders if there are any.")
+        elif kind == "welcome":
+            event = (f"{name} just came back to the computer after about {detail} minutes away. Welcome "
+                     "them back in one short sentence; you may pick up something you were discussing.")
+        else:
+            event = (f"You and {name} haven't talked for about {detail} minutes and they're working at "
+                     "the computer. Check in briefly and naturally, like a friend in the room: ask how "
+                     "it's going, suggest a short break, or follow up on something going on in their "
+                     "life. One or two sentences ending with a light question. Vary it; don't repeat "
+                     "earlier check-ins.")
+        messages = self.messages_for(f"(Not from {name}. A note from your assistant app: {event})",
+                                     self.memory.recent_topics)
+        labels = {"reminder": "reminder", "morning": "greeting", "welcome": "welcome back"}
+        self.presence.note(f"[{labels.get(kind, 'check-in')}]")
+        reply = self.speak_reply(messages)
+        if not reply and kind == "reminder":
+            reply = f"Hey {name}, here's your reminder: {detail}."
+            self.say_fixed(reply)
+        if reply:
+            self.convo.add(f"(Gemma spoke up on her own: {kind})", reply)
+        self.last_proactive = self.last_interaction = time.time()
+        self.next_checkin = time.time() + self._checkin_gap()
+        return bool(reply) and not self.speaker.cancelled.is_set()
+
+    # ---------------------------------------------------------- main loop
+    def run(self):
+        n_core, n_topics = (len(x) for x in self.home.read_index())
+        self.presence.note(
+            f"\nGemma is ready ({self.args.model}). Memory folder: {self.home.root}\n"
+            f"{n_core} core facts, {n_topics} topic files, {len(self.convo.turns) // 2} recent exchanges.\n"
+            "Hold Right Ctrl to talk. Tap to stop her. Double-tap for do not disturb. Ctrl+C here to quit.\n")
+        self.presence.set("idle")
+        while self.running:
+            try:
+                job = self.jobs.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            if job[0] == "quit":
+                break
+            self.busy.set()
+            self.bg_cancel.set()  # never make a turn wait behind memory work
+            try:
+                if job[0] == "ask":
+                    self.handle_ask(job[1])
+                    spoke = False  # a written answer: no listening for a spoken reply
+                elif job[0] == "chat":
+                    self.handle_chat(job[1])
+                    spoke = False  # in a session, hold Right Ctrl to talk
+                elif job[0] == "say":
+                    if len(job) < 3 or job[2] == self.say_gen:  # skip it if you stopped her meanwhile
+                        self._say_aloud(job[1])
+                    spoke = False
+                elif job[0] == "speech":
+                    spoke = self.handle_speech(job[1])
+                else:
+                    spoke = self.proactive(job[1], job[2])
+                # Conversation mode: after Gemma speaks, listen briefly for an answer.
+                while spoke and self.running and self.jobs.empty() and not self.talking.is_set():
+                    self.abort_followup.clear()
+                    self.presence.set("listening", "Listening for your reply")
+                    audio = listen_for_followup(FOLLOWUP_SECONDS, self.abort_followup, self.args.mic,
+                                                chime=not self.args.no_ready_beep,
+                                                level_cb=self.presence.mic_level)
+                    if audio is None:
+                        if not self.talking.is_set():
+                            self.presence.set("idle")
+                        break
+                    spoke = self.handle_speech(audio)
+            except Exception as e:
+                self.presence.note(f"[error] {e}")
+                self.presence.set("idle")
+            finally:
+                self.last_activity = time.time()
+                self.busy.clear()
+        self.shutdown()
+
+    def shutdown(self):
+        self.presence.set("idle")
+        self.presence.note("Saving and closing...")
+        self.running = False
+        with self.session_lock:
+            if self.session is not None:
+                self._finish_session(self.session)
+                self.session = None
+        self.bg_idle.clear()
+        self.background.put(("flush",))
+        self.wait_for_background(timeout=60)
+        self.presence.stop()
+
+    # ---------------------------------------------------------- background memory work
+    def wait_for_background(self, timeout=20):
+        self.bg_idle.wait(timeout)
+
+    def _quiet_for_background(self):
+        return (not self.busy.is_set() and not self.talking.is_set() and self.jobs.empty()
+                and time.time() - self.last_activity > IDLE_BEFORE_BACKGROUND)
+
+    def _background_loop(self):
+        """Memory learning and summaries wait until you've been quiet for a bit, so they never
+        compete with a conversation for the GPU. Exchanges are learned in one batch."""
+        pending, compact_due, journals = [], False, []
+        while True:
+            try:
+                job = self.background.get(timeout=1)
+                if job[0] == "learn":
+                    pending.append((job[1], job[2]))
+                elif job[0] == "compact":
+                    compact_due = True
+                elif job[0] == "journal":
+                    journals.append(job[1])
+            except queue.Empty:
+                pass
+            if not pending and not compact_due and not journals:
+                self.bg_idle.set()
+                continue
+            # Cleared before the quiet check: if you start talking a moment later, the event
+            # is set again and the model call below stops instead of making you wait.
+            self.bg_cancel.clear()
+            if self.running and not self._quiet_for_background():
+                continue
+            cancel = self.bg_cancel if self.running else None  # when quitting, always finish
+            self.bg_idle.clear()
+            batch = []
+            try:
+                if pending:
+                    batch, pending = pending[-6:], []
+                    saved = self.memory.learn_from(batch, cancel)
+                    batch = []
+                    if saved:
+                        self.presence.note("[memory] + " + " | ".join(saved))
+                if compact_due:
+                    compact_due = False
+                    while self.convo.needs_compaction() and (not self.running or self._quiet_for_background()):
+                        self.convo.compact(cancel)
+                    if self.convo.needs_compaction():
+                        compact_due = True
+                while journals and (not self.running or self._quiet_for_background()):
+                    self.write_session_journal(journals[0], cancel)
+                    journals.pop(0)  # only once it's written (an interruption keeps it for later)
+            except Interrupted:
+                # You started talking: put the work back and finish it at the next quiet moment.
+                pending = batch + pending
+                compact_due = self.convo.needs_compaction()
+            except Exception as e:
+                self.presence.note(f"[memory] {e}")
+            if not pending and not compact_due and not journals:
+                self.bg_idle.set()
+
+    # ---------------------------------------------------------- proactive scheduler
+    def _checkin_gap(self):
+        return self.args.checkin * 60 * random.uniform(0.8, 1.3)
+
+    def _quiet_now(self):
+        if not self.args.quiet:
+            return False
+        start, end = (int(x) for x in self.args.quiet.split("-"))
+        h = datetime.now().hour
+        return (start <= h or h < end) if start > end else (start <= h < end)
+
+    def _proactive_loop(self):
+        while self.running:
+            time.sleep(5)
+            try:
+                s = self.session
+                if s is not None and s.get("ended") and time.time() - s["ended"] > SESSION_RESUME:
+                    with self.session_lock:  # too late to continue it: the session is over for good
+                        if self.session is s:
+                            self.session = None
+                            self._finish_session(s)
+                for r in self.reminders.pop_due():  # reminders always fire, even in do not disturb
+                    self.jobs.put(("proactive", "reminder", r["what"]))
+                idle = idle_seconds()
+                now = time.time()
+                if idle > self.args.away * 60:
+                    self.away = True
+                    self.away_minutes = int(idle / 60)
+                    continue
+                returned = self.away and idle < 5
+                if returned:
+                    self.away = False
+                if (self.busy.is_set() or self.talking.is_set() or not self.jobs.empty()
+                        or self.bar_is_open() or self.chat_is_open()):
+                    continue  # (no check-ins while you're in the quick bar or a chat session)
+                if self.dnd or self._quiet_now() or self.args.no_proactive:
+                    continue
+                today = datetime.now().date()
+                if self.greeted_on != today and idle < 5 and datetime.now().hour >= 5:
+                    self.greeted_on = today
+                    self.jobs.put(("proactive", "morning", ""))
+                elif returned and now - self.last_proactive > 120:
+                    self.jobs.put(("proactive", "welcome", self.away_minutes))
+                elif idle < 60 and now > self.next_checkin and now - self.last_proactive > 600:
+                    self.jobs.put(("proactive", "checkin", int((now - self.last_interaction) / 60)))
+            except Exception as e:
+                self.presence.note(f"[proactive] {e}")
+
+
+# ================================================================ entry point
+
+def main():
+    ap = argparse.ArgumentParser(description="Gemma: always-available local voice assistant")
+    ap.add_argument("--model", default="gemma4:e2b", help="Ollama model (default gemma4:e2b)")
+    ap.add_argument("--voice", default="en_US-lessac-medium.onnx", help="Path to a Piper .onnx voice")
+    ap.add_argument("--stt", default="gemma", choices=["gemma", "whisper"], help="Speech-to-text engine")
+    ap.add_argument("--home", default=None, help="Gemma's folder (default: 'Gemma' next to this script)")
+    ap.add_argument("--mic", type=int, default=None, help="Microphone device number (see --list-mics)")
+    ap.add_argument("--list-mics", action="store_true", help="List audio devices and exit")
+    ap.add_argument("--checkin", type=float, default=45, help="Minutes between check-ins (default 45)")
+    ap.add_argument("--away", type=float, default=10, help="Minutes idle before you count as away (default 10)")
+    ap.add_argument("--quiet", default="", help="Quiet hours for check-ins, e.g. 22-7 (reminders still fire)")
+    ap.add_argument("--no-proactive", action="store_true", help="Never speak up unprompted (except reminders)")
+    ap.add_argument("--no-learn", action="store_true", help="Don't learn memories automatically")
+    ap.add_argument("--smart-memory", action="store_true",
+                    help="Let the model choose memory files each turn (more accurate, about a second slower)")
+    ap.add_argument("--timings", action="store_true", help="Print how long each step takes")
+    ap.add_argument("--piper-cuda", action="store_true", help="Run Piper on the GPU (needs onnxruntime-gpu)")
+    ap.add_argument("--no-ready-beep", action="store_true",
+                    help="Don't chime when Gemma is finished and listening for your reply")
+    ap.add_argument("--no-face", action="store_true", help="Don't show the animated face window")
+    ap.add_argument("--face-size", type=float, default=1.0, help="Size of the face window (default 1.0)")
+    # Not Ctrl+Space: Word and Outlook use it to clear the formatting of the selected text.
+    ap.add_argument("--ask-key", default="<ctrl>+<alt>+<space>",
+                    help="Hotkey that opens the quick bar, in pynput form (default <ctrl>+<alt>+<space>; 'none' = off)")
+    ap.add_argument("--no-grab", action="store_true",
+                    help="Don't copy the selected text into the quick bar when the hotkey opens it")
+    ap.add_argument("--ask-tokens", type=int, default=3500,
+                    help="Warn in the quick bar when a request is longer than about this many tokens")
+    ap.add_argument("--camera", type=int, default=0,
+                    help="Camera number for the chat window (default 0; needs opencv-python)")
+    args = ap.parse_args()
+
+    if args.list_mics:
+        print(sd.query_devices())
+        return
+
+    assistant = Assistant(args)
+    try:
+        assistant.run()
+    except KeyboardInterrupt:
+        assistant.shutdown()
+
+
+if __name__ == "__main__":
+    main()

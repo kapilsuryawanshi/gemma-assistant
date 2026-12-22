@@ -1,0 +1,27 @@
+# Python dependencies for the Gemma voice assistant (gemma_assistant.py)
+# Install with:  pip install -r requirements.txt
+# Python 3.10 - 3.12 recommended.
+
+# --- Core (always needed) ---
+numpy>=1.24            # audio buffers
+requests>=2.31         # talks to the local Ollama server (chat + transcription)
+sounddevice>=0.4.6     # microphone input and speaker output (uses PortAudio)
+piper-tts>=1.3.0       # Piper text-to-speech voice (1.3+ API: PiperVoice.synthesize -> audio chunks)
+pynput>=1.7.6          # global Right Ctrl push-to-talk hotkey
+
+# --- Speech-to-text with Whisper (used by --stt whisper, the default in the start scripts) ---
+faster-whisper>=1.0.0  # local Whisper "base.en" model, runs on the CPU
+
+# --- Tray icon (optional; the assistant still runs without these) ---
+pystray>=0.19.5        # system-tray icon showing idle / listening / thinking / speaking
+Pillow>=10.0           # draws the tray icon
+
+# --- Camera in the chat window (optional; everything else works without it) ---
+opencv-python>=4.8     # reads frames from the webcam (--camera N picks which one)
+
+# --- Optional: run Piper on an NVIDIA GPU (only with --piper-cuda) ---
+# onnxruntime-gpu>=1.17
+
+# Not listed because they ship with Python or with Ollama:
+#   winsound (Windows standard library, used for beeps), ctypes, wave, argparse, etc.
+#   Ollama itself is a separate app, installed outside pip (see README).

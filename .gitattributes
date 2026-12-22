@@ -1,0 +1,12 @@
+# Normalize line endings in the repository; check out with the right ones per file type.
+* text=auto
+
+*.py   text eol=lf
+*.md   text eol=lf
+*.txt  text eol=lf
+
+# The shell script must keep Unix line endings, or bash fails with "$'\r': command not found".
+*.sh   text eol=lf
+
+# Windows batch files need CRLF line endings.
+*.bat  text eol=crlf
