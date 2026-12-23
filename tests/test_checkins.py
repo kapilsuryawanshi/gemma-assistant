@@ -266,7 +266,7 @@ def test_not_yet_changes_nothing_and_is_noted(heard):
 def test_what_you_are_doing_is_followed_up(heard):
     assert heard.check_in().endswith("?")
     assert heard.hear("The budget slides", ("log_activity", {"activity": "the budget slides"})) == (
-        "Got it, the budget slides. I'll ask you later how it went.")
+        "Got it, working on the budget slides. I'll ask you later how it went.")
     topic = heard.checkins.pick(datetime.now() + timedelta(minutes=41))
     assert topic.kind == "follow" and "the budget slides" in topic.text
     assert "the budget slides" in heard.checkins.what_i_did("today")
@@ -279,7 +279,15 @@ def test_doing_a_task_marks_it_in_progress(heard):
     assert heard.tasks.store.load()[0]["status"] == "in_progress"
 
 
-@pytest.mark.parametrize("activity", ["", "nothing", "the quarterly tax report"])
+def test_a_task_that_comes_later_is_not_started(heard):
+    heard.tasks.add_task("prepare the board deck")
+    heard.checkins.command("Probably emails, then the deck")
+    assert heard.checkins.log_activity("writing emails", "prepare the board deck") == (
+        "Got it, writing emails. I'll ask you later how it went.")
+    assert heard.tasks.store.load()[0]["status"] == "todo"
+
+
+@pytest.mark.parametrize("activity", ["", "feeling tired", "nothing", "the quarterly tax report"])
 def test_a_made_up_activity_is_not_noted(heard, activity):
     heard.checkins.asked = None
     heard.checkins.command("I'm working on emails")
@@ -305,6 +313,13 @@ def test_stop_reminding_me_is_about_the_check_in(heard):
     heard.check_in()
     assert heard.hear("Please don't remind me about it again.") == "Okay, I won't bring that up again."
     assert "reminder" in heard.hear("Don't remind me about it again")  # with no check-in open, it's about reminders
+
+
+@pytest.mark.parametrize("text", ["Not today.", "No, not now", "Not today, leave it", "Maybe later, thanks."])
+def test_not_today_needs_no_model(heard, text):
+    heard.check_in()
+    assert heard.hear(text) == "Okay, I'll leave that for today."
+    assert heard.sent == []
 
 
 def test_a_new_subject_is_not_an_answer(heard):

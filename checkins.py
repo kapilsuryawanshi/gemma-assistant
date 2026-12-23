@@ -57,9 +57,12 @@ _DAY_TALK = re.compile(
 _STOP_ASKING = re.compile(r"\b(?:stop|never|quit|don'?t (?:ever )?(?:ask|bring|mention|remind)|any ?more|again)\b", re.I)
 _LEAVE_IT = re.compile(r"^(?:please |no,? |ok(?:ay)?,? )*(?:stop|don't|do not|never) (?:ever )?(?:ask|remind|bother|nag)(?:ing)? me"
                        r"(?: about (?:it|this|that))?(?: (?:again|any ?more|ever))*(?:,? please)?[\s.!]*$", re.I)
+_NOT_TODAY = re.compile(r"^(?:no,? |nope,? )?(?:not (?:today|now|right now)|maybe later|leave it)(?:,? (?:leave it|please|thanks|thank you|"
+                        r"maybe tomorrow))*[\s.!]*$", re.I)
 # 'What's the weather like?' is a new subject; 'how about tomorrow?' and 'what was it about?' may not be.
 _NEW_SUBJECT = re.compile(r"^(?!(?:how|what) about\b)(?!.*\b(?:i|i'm|i'll|i've|my|it|that|this|them)\b)"
                           r"(?:what|who|when|where|why|how|which|is|are|does|did|do)\b", re.I)
+_TODAY = re.compile(r"\b(?:today|now|day|matters?|priorit\w+|should i|tonight|morning|afternoon|agenda)\b", re.I)
 _PLACEHOLDER = {"", "none", "null", "n/a", "unknown", "nothing", "something", "it", "that", "this"}
 _SMALL = frozenset("""a an the i i'm my me you your it its to of in on at for with and or is are was be been has have
     had do did does will would that this about from by as he she they his her their not kapil's user""".split())
@@ -315,8 +318,8 @@ class Checkins:
         since = now - _when(last["at"]) if last else None
         if last and not last.get("followed") and since >= FOLLOW_UP_AFTER:
             out.append(Topic("follow", f"follow:{last['at']}", 80, random.choice((
-                f"Earlier you were on {last['text']}. How did that go?",
-                f"How is it going with {last['text']}?")), about=last["text"]))
+                f"Earlier you were {last['text']}. How did that go?",
+                f"Are you still {last['text']}, or is it done?")), about=last["text"]))
         elif not last or since >= ASK_DOING_AFTER:
             out.append(Topic("doing", "doing", 60, random.choice((
                 "What are you working on right now?", "What are you up to at the moment?",
@@ -439,9 +442,9 @@ class Checkins:
         self._change(change)
 
     def log_activity(self, activity=None, task=None):
-        activity = re.sub(r"\s+", " ", str(activity or "")).strip(" .")
-        activity = self.personalize(re.sub(r"^(?:i'm|i am|working on|doing)\s+", "", activity, flags=re.I))
-        if activity.lower() in _PLACEHOLDER or re.match(r"(?:none|nothing|not|no)\b", activity, re.I):
+        activity = re.sub(r"\s+", " ", str(activity or "")).split(", ")[0].strip(" .")
+        activity = self.personalize(re.sub(r"^(?:i'm|i am)\s+", "", activity, flags=re.I))
+        if activity.lower() in _PLACEHOLDER or re.match(r"(?:none|nothing|not|no|feeling)\b", activity, re.I):
             return None
         said = _words(self.heard + (" " + self.answering[1] if self.answering else ""))
         if not any(w[:4] == v[:4] for w in _words(activity) for v in said):
@@ -450,12 +453,15 @@ class Checkins:
             return None
         if activity[1:2].islower():
             activity = activity[0].lower() + activity[1:]
+        if not re.match(r"(?!meeting|morning|evening|thing)\w+ing\b|on\b|in\b|at\b", activity):
+            activity = f"working on {activity}"  # so 'you were ...' always fits
         self._log(activity)
         tasks = [t for t in self.tasks.store.load() if t["status"] != "done"]
-        found = [t for t in tasks if t["title"] == task]
+        found = [t for t in tasks if t["title"] == task and any(
+            w[:4] == v[:4] for w in _words(activity) for v in _words(task))]  # 'emails, then the deck' is about emails
         found, exact = (found, True) if found else self.tasks._find(activity, tasks, tasks)
         started = ""
-        if exact and len(found) == 1 and found[0]["status"] == "todo":
+        if exact and len(found) == 1 and found[0]["status"] != "in_progress":
             self.tasks.asked = None
             self.tasks.update_task(task=found[0]["title"], status="in_progress")
             started = f" I've marked {found[0]['title']} as in progress."
@@ -500,10 +506,12 @@ class Checkins:
         if done:
             said.append(f"{name} you finished {_join(done)}.")
         if doing:
-            said.append(f"{'You also' if done else name + ' you'} told me you were on {_join(doing)}.")
+            said.append(f"{'You also' if done else name + ' you'} told me you were {_join(doing)}.")
         return " ".join(said) or None  # nothing noted: the journal may know
 
     def todays_focus(self):
+        if self.heard and not _TODAY.search(self.heard):
+            return None  # 'how do I focus better at work?'
         now = datetime.now()
         data, today = self._load(), now.date()
         brief = self._brief(data, now).text
@@ -522,6 +530,8 @@ class Checkins:
         self.answering = asked if asked and now - asked[2] <= ANSWER_WITHIN else None
         if self.answering and _LEAVE_IT.match(text):  # or it would be taken for cancelling a reminder
             return self.not_now("always")
+        if self.answering and _NOT_TODAY.match(text):
+            return self.not_now("today")
         return None
 
     def drop_question(self):
@@ -543,7 +553,8 @@ class Checkins:
         out = ("You just asked the user a question to check in with them (your last message). What they say now is "
                "probably the answer: call the function that records it. If it's about something else, call no function.")
         if topic.kind == "task":
-            out += (f"\nThe question was about the task '{topic.about}'. Which function fits the answer:\n"
+            out += (f"\nThe question was about the task '{topic.about}'. Always pass that title as task. Which function "
+                    "fits the answer:\n"
                     "- it's finished: complete_task\n"
                     "- they're working on it, or it's partly done: update_task, status in_progress\n"
                     "- they're stuck or waiting for something: update_task, status blocked\n"
@@ -551,7 +562,7 @@ class Checkins:
                     "- no, not yet, not started, or they'll do it later today: the function not_yet, without a status")
         elif topic.kind in ("doing", "brief"):
             out += ("\nIf they say what they're doing or will do now: log_activity, also when it's on the to-do list. It "
-                    "isn't finished then. If they only say that a task is finished: complete_task.")
+                    "isn't finished then. If they say they already did a task, that one is finished: complete_task.")
         elif topic.about:
             out += f"\nThe question was about: {topic.about}"
         return out
@@ -561,8 +572,8 @@ class Checkins:
         kind = self.answering[0].kind if self.answering else ""
         out = [Tool("log_activity", "Note what the user says they're doing now, or will start with now. "
                     + ("" if kind else " Use this when it isn't a task on the to-do list."), self.log_activity, {
-                        "activity": ("string", "What they're doing, in a few of their own words, like 'the budget "
-                                               "slides'", True),
+                        "activity": ("string", "What they're doing, in a few of their own words, starting with a verb: "
+                                               "'working on the budget slides', 'writing emails'", True),
                         "task": ("string", "Its title copied from the to-do list, only if it's one of those", False)})] if kind not in ("task", "note", "care") else []
         out += [
             Tool("what_i_did", "Tell the user what they worked on and finished today or yesterday, when they ask.",
