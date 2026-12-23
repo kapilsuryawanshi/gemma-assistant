@@ -9,7 +9,7 @@ A voice assistant that runs on your own computer. Say **"Hey Jarvis"** (or hold 
 
 The assistant's **name is a setting** (default **Jarvis**). It's used in every window title, menu and label ("Ask Jarvis", "Quit Jarvis"), and in its personality file. See [Choosing a name](#choosing-a-name).
 
-The project is five Python files plus whatever you download:
+The project is a handful of Python files plus whatever you download:
 
 | File | What it is |
 |---|---|
@@ -19,6 +19,7 @@ The project is five Python files plus whatever you download:
 | `Start Assistant.bat` | Windows launcher (starts the assistant in a minimized window) |
 | `start_assistant.sh` | Linux/macOS launcher |
 | `tasks.py` | The task list (keep it next to the others) |
+| `checkins.py` | What it raises on its own during the day, and what you answer (keep it next to the others) |
 | `toolbox.py` | Function calling: how reminders and other features offer the model things it can do |
 | `requirements.txt` | Python dependencies |
 | `requirements-dev.txt`, `pytest.ini`, `tests/` | The automated tests (only needed if you change the code) |
@@ -410,8 +411,20 @@ A larger context uses more GPU memory, so on a 4 GB card go up a step at a time.
 
 - **Daily greeting:** the first time you're at the computer each day (after 5 am), it opens with a warm greeting for the time of day (*"Good morning, Kapil, it's wonderful to see you."*, *"Good evening, Kapil!"*), varied from day to day. If something is going on in your life that it's keeping an eye on (see [Caring follow-ups](#caring-follow-ups)), it asks about that first and offers one way to help. Otherwise it reads the journal of the last day you talked (up to two weeks back) and asks about one thing from it, like how the presentation went. It never reads back a list of what you talked about.
 - **Welcome back:** after you've been away (default 10 minutes idle).
-- **Check-ins:** about every 45 minutes while you're working. It asks how it's going, suggests a break, or follows up on something you talked about.
+- **Check-ins:** about every 45 minutes while you're working, about one thing that matters today. See [Check-ins](#check-ins).
 - You can limit all of this with `--quiet`, `--no-proactive`, `--checkin`, or do-not-disturb.
+
+### Check-ins
+
+It helps you run your day: it looks at your tasks, reminders and memory, asks about what matters, and keeps track of what you answer.
+
+- **The first one of the day** comes about ten minutes after the greeting. It says what matters today (tasks that are overdue or due, the next two reminders, something for today from memory) and asks what you'll start with.
+- **After that**, each one is about a single thing, the most pressing first: a task that's due or overdue, what you said you were doing (*"How is it going with the budget slides?"*), something from memory, someone who's unwell, a task that's in progress or blocked, or what you're working on. It doesn't raise the same thing twice in a day, except a high-priority task that's due (every three hours). When there's nothing to ask, it's a short friendly check-in as before.
+- **Answer in your own words**, right away or within three minutes: *"yes, done"*, *"not yet, move it to Friday"*, *"I'm stuck on it"*, *"remind me about it at 4"*. It updates the task and tells you exactly what it changed. What you say you're doing is noted, and it asks later how it went.
+- **To stop it:** *"not today"* leaves something alone until tomorrow, and *"stop asking me about that"* for good.
+- **Ask any time:** *"What matters today?"* or *"What did I get done today?"* You can also tell it *"I'm working on the budget slides"* without being asked.
+- **From memory:** once a day, at a quiet moment, the model looks through notes from the last week and notes about the next two days, and picks what you still have to do. The console shows `[check-in] from memory, for today: …`. It works out dates like *"tomorrow"* from the day the note was made.
+- Questions about tasks are worded by the app, so they only name tasks and dates that are real. The model words the ones about notes, and the app replaces a question that names a day or number the note doesn't have. All of it is in `checkins.json`; delete a line under `"quiet"` to be asked about that again.
 
 ### It talks to you, not about you
 
@@ -513,6 +526,7 @@ Assistant/
   conversation.json     recent turns + rolling summary
   reminders.json        pending reminders
   tasks.json            your task list
+  checkins.json         what it asked you about, and what you said you were doing
   care.json             things going on in your life it will ask about (a sick child, an exam)
   face.json             the face window's size, frame shape, keep-on-top and position
   quickbar.json         the quick bar's size, if you've resized it
@@ -554,10 +568,11 @@ Tests listed as `xfailed` are known bugs: each describes what should happen, and
 
 ### Adding functions
 
-Things the assistant can do are functions the model picks from. Each feature keeps its own in its own file, as a list of `Tool`s, and is added with one line in `Assistant.__init__`: `self.toolbox.register(feature)`. From then on the model is told about them. The top of `toolbox.py` describes what a feature needs; `Reminders` in `assistant.py` and `Tasks` in `tasks.py` are examples.
+Things the assistant can do are functions the model picks from. Each feature keeps its own in its own file, as a list of `Tool`s, and is added with one line in `Assistant.__init__`: `self.toolbox.register(feature)`. From then on the model is told about them. The top of `toolbox.py` describes what a feature needs; `Reminders` in `assistant.py`, `Tasks` in `tasks.py` and `Checkins` in `checkins.py` are examples.
 
 To see how reliably a model picks the right one, with Ollama running:
 ```bash
 python tests/eval_tools.py gemma4:e2b functiongemma     # reminders
 python tests/eval_tasks.py gemma4:e2b functiongemma     # tasks
+python tests/eval_checkins.py gemma4:e2b                # check-ins
 ```

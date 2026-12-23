@@ -103,6 +103,7 @@ import sounddevice as sd
 from piper import PiperVoice
 from pynput import keyboard
 
+from checkins import Checkins
 from tasks import Tasks
 from toolbox import Tool, Toolbox
 
@@ -878,6 +879,7 @@ class Home:
         self.conversation_path = self.root / "conversation.json"
         self.reminders_path = self.root / "reminders.json"
         self.tasks_path = self.root / "tasks.json"
+        self.checkins_path = self.root / "checkins.json"
         self.face_settings_path = self.root / "face.json"
         self.care_path = self.root / "care.json"
         self.forgotten_path = self.root / "forgotten.json"
@@ -2820,9 +2822,14 @@ class Assistant:
         self.convo = Conversation(self.home, args.model, self.presence, self.name)
         self.reminders = Reminders(self.home, args.model)
         self.toolbox = Toolbox(lambda messages, tools: ollama_tools(args.tool_model or args.model, messages, tools))
-        self.toolbox.register(self.reminders)
         self.tasks = Tasks(self.home.tasks_path)
-        self.toolbox.register(self.tasks)
+        self.checkins = Checkins(self.home.checkins_path, self.tasks, self.reminders, self.memory.care,
+                                 notes=self._notes_for_checkins,
+                                 personalize=lambda text: personalize(text, self.home.user_name()),
+                                 spoken_today=lambda: self.routines.spoken_today() if self.routines else [])
+        for module in (self.checkins, self.reminders, self.tasks):  # an answer to a check-in comes first
+            self.toolbox.register(module)
+        self.next_scan = 0.0                   # when to see if the notes need looking through (check-ins)
 
         self.ask_history = []                  # the quick bar's little conversation
         self.ask_cancel = threading.Event()    # set = stop writing the quick-bar answer
@@ -3559,6 +3566,8 @@ class Assistant:
         what = f": {fact_text(removed[0]).rstrip('.')}" if len(removed) == 1 else ""
         return f"Okay, I've forgotten {self._count_notes(removed)}{what}. Say undo that to bring it back."
 
+    checkins = None  # what it asks you about on its own (checkins.py)
+    routines = None  # the scheduled jobs, if there are any
     offered = None  # what you said, the reply that offered to do something, and when
 
     def _set_reminder(self, text, when, what):
@@ -3629,6 +3638,9 @@ class Assistant:
                 msg += " I also keep notes about " + ", ".join(t[:-3].replace("-", " ") for t in topics) + "."
             self.say_fixed(msg, copy=True)
             return True
+        # The answer to a check-in: with the question in front, 'yes' or 'remind me about it at 4' is clear.
+        if (question := self.checkins and self.checkins.question()) and self._use_tools(text, question):
+            return True
         if LIST_REMINDERS.search(heard) and not REMIND.search(heard):
             self.say_fixed(self.reminders.read_out(), copy=True)
             return True
@@ -3641,7 +3653,7 @@ class Assistant:
                 self.say_fixed("Sorry, I didn't catch when. Try something like, remind me at three PM to call the vendor.")
             return True
 
-        if self.toolbox.about(text) and self._use_tools(text):
+        if not question and self.toolbox.about(text) and self._use_tools(text):
             return True
 
         # A normal conversational turn.
@@ -3728,11 +3740,31 @@ class Assistant:
                 f"example: \"{ask}\" Then, in one short sentence, offer one way you can help, for "
                 f"example: \"{offer}\" ")
 
+    def _notes_for_checkins(self):
+        """Every memory note and the last days' journal, as (when it was noted, text), oldest first."""
+        core, topics = self.home.read_index()
+        notes = [split_fact(n) for n in core + [f for t in topics for f in self.home.topic_facts(t)]]
+        for i in range(1, 4):
+            day = datetime.now().date() - timedelta(days=i)
+            notes += [(f"{day} {line[:5]}", line[6:]) for line in self.home.read_journal(day)]
+        return sorted(notes, key=lambda n: n[0])
+
     def proactive(self, kind, detail):
         """The assistant speaks up on its own."""
         name = self.home.user_name()
         part = part_of_day()
-        opening = care = None
+        opening = care = topic = None
+        if kind == "checkin":
+            self.offered = None  # a "yes" is now about the check-in
+            topic = self.checkins.pick()
+            if topic and not topic.care:  # worded in checkins.py, so it only names what's real
+                self.presence.note(f"[check-in] {topic.kind}")
+                self.say_fixed(topic.text)
+                self.checkins.raised(topic, topic.text)
+                self.convo.add(f"({self.name} spoke up on its own: {kind})", topic.text)
+                self.last_proactive = self.last_interaction = time.time()
+                self.next_checkin = time.time() + self._checkin_gap()
+                return not self.speaker.cancelled.is_set()
         talk = (f"Speak to {name} directly, as 'you' and 'your' (never '{name}' or '{name}'s' in the "
                 "third person), like a close friend who is genuinely glad to see them. At most three "
                 "short sentences. Don't state the time or date, don't list notes or reminders, and "
@@ -3765,7 +3797,7 @@ class Assistant:
                      f"{PART_PHRASE[part]}. Welcome them back in one short, warm sentence; you may "
                      "pick up something you were discussing. " + talk)
         else:
-            care = self.memory.care.pick()  # something not yet asked about today, if any
+            care = topic.care if topic else None
             event = (f"You and {name} haven't talked for about {detail} minutes and they're working at "
                      "the computer. ")
             if care:
@@ -3784,6 +3816,8 @@ class Assistant:
         reply = self.speak_reply(messages, opening=opening)
         if care and reply:
             self.memory.care.mark_asked(care["about"])
+            if topic:
+                self.checkins.raised(topic, reply)
         if not reply and kind == "reminder":
             reply = f"Hey {name}, here's your reminder: {detail}."
             self.say_fixed(reply)
@@ -3914,13 +3948,19 @@ class Assistant:
             except queue.Empty:
                 pass
             house = self.running and time.time() >= self.housekeeping_at  # the weekly tidy is due
-            if not pending and not compact_due and not journals and not house:
+            scan = False  # the daily look through the notes, for the check-ins
+            if self.running and self.checkins and not self.args.no_proactive and time.time() >= self.next_scan:
+                self.next_scan = time.time() + 60
+                scan = self.checkins.scan_due()
+            if not pending and not compact_due and not journals and not house and not scan:
                 self.bg_idle.set()
                 continue
             # Cleared before the quiet check: if you start talking a moment later, the event
             # is set again and the model call below stops instead of making you wait.
             self.bg_cancel.clear()
             if self.running and not self._quiet_for_background():
+                if scan:
+                    self.next_scan = 0.0  # try again at the next quiet moment
                 continue
             cancel = self.bg_cancel if self.running else None  # when quitting, always finish
             self.bg_idle.clear()
@@ -3941,12 +3981,19 @@ class Assistant:
                 while journals and (not self.running or self._quiet_for_background()):
                     self.write_conversation_journal(journals[0], cancel)
                     journals.pop(0)  # only once it's written (an interruption keeps it for later)
+                if scan and not pending and self._quiet_for_background():
+                    self.next_scan = time.time() + 600  # if it fails, not again every minute
+                    found = self.checkins.scan(lambda prompt, schema: ollama_json(self.args.model, prompt, schema, cancel),
+                                               self.home.user_name())
+                    self.presence.note("[check-in] from memory, for today: " +
+                                       (" | ".join(i["note"] for i in found) or "nothing"))
                 if house and not pending and self._quiet_for_background():
                     self._housekeeping(cancel)  # interrupted: it runs again at the next quiet moment
             except Interrupted:
                 # You started talking: put the work back and finish it at the next quiet moment.
                 pending = batch + pending
                 compact_due = self.convo.needs_compaction()
+                self.next_scan = 0.0
             except Exception as e:
                 self.presence.note(f"[memory] {e}")
             if not pending and not compact_due and not journals:
@@ -3954,7 +4001,9 @@ class Assistant:
 
     # ---------------------------------------------------------- proactive scheduler
     def _checkin_gap(self):
-        return self.args.checkin * 60 * random.uniform(0.8, 1.3)
+        gap = self.args.checkin * 60 * random.uniform(0.8, 1.3)
+        # the first one of the day says what matters today, so it comes soon after the greeting
+        return min(gap, 11 * 60) if self.checkins and self.checkins.brief_due() else gap
 
     def _quiet_now(self):
         if not self.args.quiet:
