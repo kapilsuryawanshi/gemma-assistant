@@ -546,6 +546,9 @@ _NEEDS = [(re.compile(_LOOK + words, re.I), what) for words, what in (
 _ASKS = re.compile(r"\b(?:ask|remind)(?:s|ing)? (?:me|them|the user|him|her|you|if|whether|about|to)\b", re.I)
 _ONLY_IF = re.compile(r"\b(?:warn|alert|notify|tell) me (?:only )?(?:if|when)\b|\blet me know (?:only )?(?:if|when)\b|"
                       r"\bonly (?:if|when) there(?:'s| is| are)\b", re.I)
+# 'I go running every morning' tells something about you, and asks for nothing.
+_JUST_TELLING = re.compile(r"^\s*(?:(?:well|so|and|oh|yeah)[\s,]+)*(?:i|we|he|she|they|my \w+)\b(?!.*\b(?:you|your|me|us|remind\w*|routine|"
+                           r"want|need|like|should|please)\b)[^,.;:!?]*[.!]?\s*$", re.I)
 _YES = re.compile(r"^(?:(?:yes|yeah|yep|yup|sure|ok|okay|correct|right|exactly|please|go ahead|do|it|that|remove|delete|stop|"
                   r"cancel|the|routine|thanks|thank you)\b[\s,.!]*)+$", re.I)
 _NO = re.compile(r"^(?:no|nope|nah|never ?mind|don't|do not|leave it|keep it|forget it)\b[\s,.!]*(?:thanks|thank you|leave it|"
@@ -673,6 +676,8 @@ class Routines:
     def create_routine(self, name="", activity="", when="", looks_at=None, needs=None, only_if_something=False):
         said, now, listed = self.asked
         activity = re.sub(r"\s+", " ", str(activity)).strip()
+        if _JUST_TELLING.match(said):
+            return None
         if not activity:
             return "What should I do in that routine?"
         uses = self._uses(activity, said, looks_at)

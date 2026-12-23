@@ -108,6 +108,12 @@ def test_warn_me_if_means_only_then(routines):
     assert routines.store.load()[0]["only_if"] is True
 
 
+def test_telling_something_about_yourself_sets_up_nothing(routines):
+    assert create(routines, "I go running every morning before work", when="every morning") is None
+    assert routines.store.load() == []
+    assert create(routines, "I want a daily check on my tasks", when="daily").startswith("Okay")
+
+
 def test_starting_later(routines):
     create(routines, "From now on, every day at 9 am starting Monday, go through my tasks", when="every day at 9 am starting Monday")
     r, = routines.store.load()
