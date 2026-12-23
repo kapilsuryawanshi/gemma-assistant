@@ -161,6 +161,12 @@ def test_that_one_is_the_last_one_touched(t):
     assert "couldn't find" in t.remove_task("it")  # what was removed can't be meant any more
 
 
+def test_that_one_wears_off(t):
+    t.add_task("buy milk")
+    t._latest_at -= tasks.LATEST_FOR
+    assert "couldn't find" in t.remove_task("that one")
+
+
 def test_an_empty_list(t):
     assert t.remove_task("milk") == "Your task list is empty."
     assert t.remove_task() == "Which task should I remove?"
@@ -322,7 +328,7 @@ def test_add_several(t):
 def two(t):
     t.add_task("call the plumber")
     t.add_task("call the bank", project="Money")
-    t.drop_question()
+    t.latest, t.fresh = None, False
     return t
 
 
@@ -376,7 +382,7 @@ def test_undo_that_only_right_after_a_task_change(two):
 @pytest.mark.parametrize("text, about", [
     ("Put milk on my list", True), ("I have a new to-do", True), ("What's overdue?", True), ("I called the plumber", True),
     ("The plumbing is a mess", False), ("Call mom", False), ("What's the capital of France?", False),
-    ("I spoke to the bank", True)])
+    ("I spoke to the bank", True), ("What's happening with money?", True), ("What do I have to do?", True)])
 def test_which_sentences_go_to_the_model(two, text, about):
     assert two.about(text) is about
 
@@ -402,13 +408,35 @@ def test_a_guess_is_checked(two):
 
 @pytest.mark.parametrize("call", [
     ("complete_task", {}), ("complete_task", {"task": 7}), ("remove_task", {"task": None}), ("remove_task", {"task": "all"}),
-    ("update_task", {"task": "bank"}), ("update_task", {"task": "bank", "priority": "x"}), ("remove_task", "bank"),
-    ("update_task", {"task": "bank", "clear": 3}), ("add_task", {}), ("add_task", {"titles": [None, ""]}),
+    ("update_task", {"task": "bank", "priority": "x"}), ("remove_task", "bank"),
+    ("add_task", {}), ("add_task", {"titles": [None, ""]}),
     ("add_task", {"titles": 5})])
 def test_wrong_arguments_change_nothing(two, call):
     before = two.store.load()
-    assert run(two, "Do something with the bank task", call)
+    assert run(two, "Change something about the bank task", call)
     assert two.store.load() == before
+
+
+@pytest.mark.parametrize("tool, field", [("complete_task", "done"), ("remove_task", None)])
+def test_the_model_cannot_choose_for_you(two, tool, field):
+    """'The call task' fits two tasks. The model picked one anyway."""
+    before = two.store.load()
+    said = run(two, "Get the call task off my list", (tool, {"task": "call the bank"}))
+    assert "call the bank" in said and "call the plumber" in said and "Which one" in said
+    assert two.store.load() == before
+    two.command("The plumber")
+    assert titles(two, status="todo") == ["call the bank"]
+
+
+def test_the_one_just_talked_about_wins(two):
+    two.latest = ("call the bank", "Money")
+    assert run(two, "Yes, the call task is done", ("complete_task", {"task": "call the bank"})).startswith("Nice")
+
+
+@pytest.mark.parametrize("arguments", [{"task": "bank"}, {"task": "bank", "clear": 3}])
+def test_an_update_without_a_change(two, arguments):
+    assert run(two, "The bank is so slow, honestly", ("update_task", arguments)) is None  # just talk
+    assert run(two, "Change the bank task", ("update_task", arguments)).startswith("What should I change")
 
 
 def test_every_tool_offers_only_what_its_handler_takes(t):

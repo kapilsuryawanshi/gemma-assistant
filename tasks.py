@@ -25,6 +25,7 @@ _OPEN = set(STATUSES) - {"done"}
 SPOKEN_TASKS = 10   # most tasks read out in one answer
 UNDO_STEPS = 10     # how many changes can be undone, one at a time
 CONTEXT_TASKS = 30  # most open tasks the model is told about
+LATEST_FOR = timedelta(minutes=10)    # how long 'that one' means the task talked about last
 ANSWER_WITHIN = timedelta(minutes=3)  # how long a question about a task stays open
 
 # Other words the model may use for a status or a priority.
@@ -50,7 +51,7 @@ _LATEST = frozenset("it this that one last latest recent same just added".split(
 
 # Could this be about tasks? Broad on purpose: the model decides (see 'about').
 _TASK_TALK = re.compile(r"\b(?:tasks?|to-?dos?|to do list|(?:my|the|that|this) list|backlog|overdue|priorit\w+|"
-                        r"projects?|what should i (?:do|work on)|what(?:'s| is) (?:next|due|pending|left))\b", re.I)
+                        r"projects?|(?:have|need|got|left) to do|what should i (?:do|work on)|what(?:'s| is) (?:next|due|pending|left))\b", re.I)
 # Verbs that start many tasks: one of these alone doesn't make a sentence about a task.
 _COMMON = frozenset("""call make write send check work find look tell show open read talk take give create update help
     review change prepare finish start plan think know want like good time today tomorrow week month about some
@@ -61,6 +62,7 @@ _LIST_ALL = re.compile(_POLITE + r"(?:(?:what are|what's on|what is on|list|show
                        r"my (?:open |pending )?(?:tasks|to-?dos|(?:to-?do|to do|task) list))(?: please)?[\s.?!]*$", re.I)
 # Otherwise 'forget ...' is about the assistant's memory.
 _FORGET_TASK = re.compile(_POLITE + r"forget (?:about )?(?:the |my )(?P<task>.+?) (?:task|to-?do)[\s.!]*$", re.I)
+_CHANGE = re.compile(r"\b(?:change|update|edit|modify|adjust|rename|move)\b", re.I)
 _UNDO = re.compile(_POLITE + r"(?:undo(?: (?:that|it))?|(?:bring|put) (?:that|it) back)(?:,? please)?[\s.!]*$", re.I)
 _YES = re.compile(r"^(?:(?:yes|yeah|yep|yup|sure|ok|okay|correct|right|exactly|please|go ahead|do|it|that|one|and|the|"
                   r"complete|finish|remove|delete|change|thanks|thank you)\b[\s,.!]*)+$", re.I)
@@ -285,10 +287,18 @@ class Tasks:
     def __init__(self, path, today=None):
         self.store = TaskStore(path)
         self.today = today or date.today
-        self.latest = None   # title and project of the task added or changed last, for 'that one'
+        self.latest = None   # (title, project) of the task talked about last, for 'that one'
         self.waiting = None  # (tasks, what to do with the chosen one, until when) after 'which one?'
         self.asked = None    # what was said, while the model's choice is carried out
         self.fresh = False   # did the last turn change a task? Then a bare 'undo that' is about it
+
+    @property
+    def latest(self):
+        return self._latest if datetime.now() - self._latest_at < LATEST_FOR else None
+
+    @latest.setter
+    def latest(self, task):
+        self._latest, self._latest_at = task, datetime.now()
 
     # ---- which task is meant
     def _find(self, target, items, among):
@@ -327,7 +337,7 @@ class Tasks:
             found, exact = self._find(target, items, [t for t in items if t["status"] in among])
             hits = hits or found
             if exact:
-                hits = found
+                hits = self._rivals(found, among, items)
                 break
         if not hits:
             return f"I couldn't find a task like {target}, so I haven't changed anything."
@@ -340,9 +350,25 @@ class Tasks:
         more = f", and {len(hits) - 4} more" if len(hits) > 4 else ""
         return f"That could be {'; '.join(named)}{more}. Which one should I {verb}?"
 
+    def _rivals(self, found, among, items):
+        """The model gives one task even when what was said ('finish the call task') fits several.
+        Adds the tasks that it fits just as well, so that you're asked."""
+        def fits(task):
+            words = _content(task["title"]) + _content(task["project"] or "")
+            return {w for w in self._said() if any(_same_word(w, v) for v in words)}
+        if len(found) != 1 or self.latest == (found[0]["title"], found[0]["project"]):
+            return found
+        reasons = fits(found[0])
+        return found + [t for t in items if reasons and t is not found[0] and t["status"] in among
+                        and reasons <= fits(t)]
+
+    def _said(self):
+        """The words of what was said that could tell which task is meant."""
+        return _content(re.sub(r"\b(?:yes|yeah|yep|sure|okay|ok|please|go ahead|do)\b", " ", self.asked or "", flags=re.I))
+
     def _mentioned(self, task):
         """Does what was said fit the task the model picked? If not, it may have guessed."""
-        words = _content(re.sub(r"\b(?:yes|yeah|yep|sure|okay|ok|please|go ahead|do)\b", " ", self.asked or "", flags=re.I))
+        words = self._said()
         if not words or self.latest == (task["title"], task["project"]):
             return True
         return any(_same_word(w, v) for w in words for v in _content(task["title"]))
@@ -459,6 +485,8 @@ class Tasks:
         project = _given(project)
         clear = [clear] if isinstance(clear, str) else clear if isinstance(clear, list) else []
         clear = {str(c).lower() for c in clear} & {"project", "due"}
+        if self.asked and not (values or project or clear) and not _CHANGE.search(self.asked):
+            return None  # 'my garage is such a mess': just talk
 
         def act(items, found):
             old, new = dict(found), dict(values)
@@ -645,6 +673,8 @@ class Tasks:
         words = [w for w in _content(text) if len(w) > 2]
         for t in self.store.load():
             if t["status"] != "done":
+                if any(v not in _COMMON and len(v) > 2 and v in words for v in _content(t["project"] or "")):
+                    return True
                 hits = {v for v in _content(t["title"]) if len(v) > 2 and any(_same_word(w, v) for w in words)}
                 if hits - _COMMON or len(hits) > 1:
                     return True

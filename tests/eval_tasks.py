@@ -29,19 +29,27 @@ def fill(t):
     t.add_task("write the tests", project="Website")
     t.add_task("call the bank", due="2026-12-21")
     t.add_task("buy milk", project="Errands")
+    t.add_task("email the invoice to Priya", project="Finance", due="Friday")
+    t.add_task("book flights to Delhi", project="Travel")
+    t.add_task("renew passport", project="Travel", priority="high")
+    t.add_task("prepare the architecture review slides", project="Work", due="next week")
+    t.add_task("review the pull request", project="Work")
+    t.add_task("call the electrician")
+    t.add_task("pay the electricity bill", due="today")
+    t.add_task("clean the garage", priority="low")
     t.latest, t.fresh = None, False
 
 
 # What's said, and what must be different afterwards: {title: {field: value}} for a task that's added
 # or changed, {title: None} for one that's gone, {} for no change. A string is a function that must be
-# called without changing anything, and None means that no task function may be called.
+# called without changing anything, and None means that it stays a conversation.
 CASES = [
     ("Add renew the domain to my tasks", {"renew the domain": {}}),
     ("Put eggs and bread on my list", {"eggs": {}, "bread": {}}),
     ("I need to call the plumber by Friday, add it to my to-dos", {"plumber": {"due": "2026-12-25"}}),
     ("New task for the Website project, update the privacy page, high priority",
      {"privacy": {"project": "Website", "priority": "high"}}),
-    ("Create a low priority task to clean the garage next week", {"garage": {"priority": "low", "due": "2026-12-28"}}),
+    ("Create a low priority task to paint the fence next week", {"fence": {"priority": "low", "due": "2026-12-28"}}),
     ("I've started working on the login page", {"fix the login page": {"status": "in_progress"}}),
     ("The tests are blocked, I'm waiting for Priya", {"write the tests": {"status": "blocked"}}),
     ("Make the bank task urgent", {"call the bank": {"priority": "high"}}),
@@ -64,13 +72,42 @@ CASES = [
     ("What makes a good login page?", None),
     ("Is milk good for you?", None),
     ("Multitasking is a hard task for most people", None),
+    # rambling, indirect, or fitting two tasks (it must ask)
+    ("So um, I was thinking, maybe you could put, uh, buying a birthday gift for my sister on the to-do list, she'd like that",
+     {"gift": {}}),
+    ("I paid the electricity bill this morning", {"pay the electricity bill": {"status": "done"}}),
+    ("The passport thing is sorted, I got it renewed", {"renew passport": {"status": "done"}}),
+    ("I sent the invoice to Priya", {"email the invoice to Priya": {"status": "done"}}),
+    ("We're not going to Delhi anymore, so drop the flights task", {"book flights to Delhi": None}),
+    ("Could you bump up the priority of the slides, they're important",
+     {"prepare the architecture review slides": {"priority": "high"}}),
+    ("I can't do the pull request review until the build is fixed, put it on hold",
+     {"review the pull request": {"status": "blocked"}}),
+    ("The garage can be done by the end of the month", {"clean the garage": {"due": "2026-12-31"}}),
+    ("Put the electrician one under the Home project and make it high priority",
+     {"call the electrician": {"project": "Home", "priority": "high"}}),
+    ("Actually the invoice is due on Monday, not Friday", {"email the invoice to Priya": {"due": "2026-12-28"}}),
+    ("I haven't really finished the login page, so set it back to in progress",
+     {"fix the login page": {"status": "in_progress"}}),
+    ("Finish the call task", "complete_task"),
+    ("Delete the call one from my tasks", "remove_task"),
+    ("What do I have to do for work?", "list_tasks"),
+    ("List everything in travel please", "list_tasks"),
+    ("Anything due this week on my to-do list?", "list_tasks"),
+    ("Which tasks have I completed?", "list_tasks"),
+    ("Group my tasks by project and tell me", "list_tasks"),
+    ("Tell me about the best architecture review practices", None),
+    ("How long does a passport renewal take?", None),
+    ("My garage is such a mess, honestly", None),
+    ("How do I fly to Delhi cheaply?", None),
 ]
 
 
-def right(expected, called, before, after):
+def right(expected, called, answer, before, after):
+    if expected is None:
+        return before == after and answer is None
     if not isinstance(expected, dict):
-        names = [n for n, _ in called[:1]]
-        return before == after and (names == [expected] if expected else not names)
+        return before == after and [n for n, _ in called[:1]] == [expected]
     left = dict(after)
     for title, want in expected.items():
         found = [k for k in after if k == title] or [k for k in after if title in k.lower() and k not in before]
@@ -112,7 +149,7 @@ def run(model, think):
             except Exception as e:
                 answer = f"ERROR {e}"
             times.append(time.time() - started)
-            ok = right(expected, called, before, {x["title"]: x for x in t.store.load()})
+            ok = right(expected, called, answer, before, {x["title"]: x for x in t.store.load()})
             good += ok
             print(f"{'ok  ' if ok else 'MISS'} {times[-1]:5.1f}s  {said}\n             {called or 'no function'}"
                   f"{'' if ok else f'  -> {answer}'}")
