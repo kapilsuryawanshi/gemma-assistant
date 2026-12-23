@@ -44,8 +44,8 @@ Python on Windows. Drag the face to move it; right-click it for options. Click i
 dragging) to open the quick bar, the chat panel for typed requests and conversations
 (quickbar.py).
 
-Screenshots: with Face(hide_from_capture=True) (the assistant's default; --no-screen turns it
-off), Windows is asked to leave the face out of every screen capture (Windows 10 2004 or newer),
+Screenshots: with Face(hide_from_capture=True) (while the assistant's "Send my screen when I
+talk" is on), Windows is asked to leave the face out of every screen capture (Windows 10 2004 or newer),
 so the screenshots sent with voice questions show what's behind it. This also keeps it out of
 screen sharing, recordings and the Snipping Tool; you still see it on your screen. Where Windows
 can't do that, the assistant blacks out the face's spot in the picture instead.

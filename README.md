@@ -229,7 +229,7 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 | `--no-grab` | off | Don't copy the selected text into the quick bar when the hotkey opens it |
 | `--ask-tokens N` | `3500` | Show a warning in the quick bar when a request is longer than about this many tokens |
 | `--camera N` | `0` | Which camera the quick bar uses, if you have more than one |
-| `--no-screen` | off | Don't send a screenshot of the screen under the mouse with what you say (see [It sees your screen](#it-sees-your-screen-when-you-talk)) |
+| `--screen` | off | Send a screenshot of the screen under the mouse with what you say (see [It can see your screen](#it-can-see-your-screen-when-you-talk)) |
 | `--screen-debug` | off | Save each screenshot sent with a voice question as `last_screen.jpg` in the assistant's folder |
 
 To find your microphone number:
@@ -262,7 +262,7 @@ The assistant was written for Windows. On other systems it runs, but with some l
 - **Wayland (Linux):** global key capture through `pynput` may not work. Use an X11 session. (The wake word doesn't need key capture.)
 - **Quick bar:** it opens and works, but the hotkey doesn't copy your selection (paste the text in instead), and Capture area may not work.
 - **Speech bubble and clipboard:** the bubble works but may take the focus for a moment when it appears, and replies are copied through the face window (so with `--no-face` they aren't copied).
-- **Screenshots with voice questions:** the whole main screen is taken rather than the one under the mouse, and the face is blacked out of it. On Wayland, screen capture may not work at all; start with `--no-screen` if you see `[screen] couldn't take a screenshot`.
+- **Screenshots with voice questions:** the whole main screen is taken rather than the one under the mouse, and the face is blacked out of it. On Wayland, screen capture may not work at all; leave it off if you see `[screen] couldn't take a screenshot`.
 - **macOS:** grant your terminal **Accessibility** and **Microphone** permission so it can see the Right Ctrl key and use the mic.
 
 ---
@@ -293,17 +293,19 @@ Other details:
 - **Copied to the clipboard:** each spoken answer to a question you asked is put on the clipboard as soon as it's finished, ready to paste. The console shows `[clipboard] reply copied`. Its own greetings, check-ins and reminders are *not* copied, so they never overwrite something you copied yourself. Neither are short confirmations like "Got it, I'll remember that."
 - **Turning them off:** untick **Show what it says (speech bubble)** or **Copy replies to the clipboard** in the tray menu. Both are on by default, and your choice is remembered in `settings.json`.
 
-### It sees your screen when you talk
+### It can see your screen when you talk
 
-Whenever you talk to the face (wake word, Right Ctrl, or answering it hands-free), a screenshot goes along with what you said. That way *"what does this error mean?"*, *"summarize this page"* or *"which of these should I pick?"* just work.
+This is **off by default**. Tick **Send my screen when I talk** in the tray menu to turn it on until you quit, or start with `--screen` to have it on from the start.
+
+While it's on, whenever you talk to the face (wake word, Right Ctrl, or answering it hands-free), a screenshot goes along with what you said. That way *"what does this error mean?"*, *"summarize this page"* or *"which of these should I pick?"* just work.
 
 - **Which screen:** the monitor your **mouse pointer** is on, so with several monitors it's the one you're working on. Mixed scaling (e.g. a 150% laptop screen next to a 100% monitor) is handled.
-- **No face in it:** Windows is asked to leave the face window out of screen captures, so the picture shows whatever is behind it. This needs Windows 10 version 2004 or newer. On older systems the face's spot is blacked out instead, and the console says so at startup.
+- **No face in it:** Windows is asked to leave the face window out of screen captures, so the picture shows whatever is behind it. This needs Windows 10 version 2004 or newer. On older systems the face's spot is blacked out instead, and the console says so.
 - **When:** it's taken while your speech is being transcribed, so it adds no waiting. It's used only for normal questions, not for commands like reminders or "remember that…". Only the current question carries a picture; the saved conversation keeps just the words.
 - **Not with the quick bar open:** while the bar is open, nothing is captured automatically. Use its **Capture screen area** button when you want to show it something. The assistant's own greetings and check-ins never send the screen either.
 - **The model has to read pictures.** If Ollama doesn't list "vision" for your model, voice questions go without a screenshot, and the console says so once.
 - **The console shows** `[screen] attached the screen under the mouse (2560x1440)` each time. To see exactly what it saw, start with `--screen-debug`. The latest screenshot is then saved as `last_screen.jpg` in the assistant's folder.
-- **Turning it off:** untick **Send my screen when I talk** in the tray menu (this also lets the face show up in screenshots again), or start with `--no-screen`.
+- **Turning it off:** untick **Send my screen when I talk** in the tray menu (this also lets the face show up in screenshots again).
 
 > **Side effect:** while this is on, the face is also left out of screen sharing (Teams, Zoom), recordings and the Snipping Tool. You still see it on your screen. To show the face in a screen share, untick **Send my screen when I talk** first.
 

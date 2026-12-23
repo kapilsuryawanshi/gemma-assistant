@@ -26,11 +26,11 @@ What it says, on screen (for when you have no headphones on)
   Its spoken answers to you are also copied to the clipboard (not its own greetings and
   check-ins). Both can be turned off in the tray menu; the choice is kept in settings.json.
 
-It sees your screen when you talk
-  Each time you talk to it (wake word, Right Ctrl, or answering it), a screenshot of the monitor
+It can see your screen when you talk (off unless you turn it on)
+  Tick "Send my screen when I talk" in the tray menu, or start with --screen. Then each time you talk to it (wake word, Right Ctrl, or answering it), a screenshot of the monitor
   your mouse pointer is on goes along with what you said, so "what does this error mean?" just
   works. The face itself is left out of the picture. Nothing is sent while the quick bar is open,
-  or with the assistant's own check-ins. Turn it off in the tray menu, or start with --no-screen.
+  or with the assistant's own check-ins.
 
 Typing instead of talking: the quick bar (quickbar.py)
   Ctrl+Alt+Space (any app)  opens a text box next to the face, with your selected text in it
@@ -779,7 +779,7 @@ class Presence:
                          camera_index=app.args.camera,
                          settings_path=face_settings, name=name,
                          ask_key_label=key,
-                         hide_from_capture=not app.args.no_screen) if (face and Face is not None) else None
+                         hide_from_capture=app.args.screen) if (face and Face is not None) else None
         threading.Thread(target=self._spin, daemon=True).start()
         if pystray is not None:
             menu = pystray.Menu(
@@ -2849,7 +2849,7 @@ class Assistant:
         self.running = True
         self.wake = None                       # the wake word listener (see WakeWord), if on
         self.wake_listening = threading.Event()  # set while recording after the wake word
-        self.screen_on = not args.no_screen    # voice questions come with a screenshot (tray menu toggles it)
+        self.screen_on = args.screen           # voice questions come with a screenshot (tray menu toggles it)
         self.screen_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="screen")
         self._screen_warned = False
         saved = self.home.load_settings()      # the tray menu's choices from last time
@@ -4335,8 +4335,9 @@ def main():
                     help="Warn in the quick bar when a request is longer than about this many tokens")
     ap.add_argument("--camera", type=int, default=0,
                     help="Camera number for the quick bar (default 0; needs opencv-python)")
-    ap.add_argument("--no-screen", action="store_true",
-                    help="Don't send a screenshot of the screen under the mouse with what you say")
+    ap.add_argument("--screen", action=argparse.BooleanOptionalAction, default=False,
+                    help="Send a screenshot of the screen under the mouse with what you say "
+                         "(off by default; the tray menu can turn it on too)")
     ap.add_argument("--screen-debug", action="store_true",
                     help="Save each screenshot sent with a voice question as last_screen.jpg in the "
                          "assistant's folder (to check what it sees)")
