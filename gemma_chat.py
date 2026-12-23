@@ -13,20 +13,20 @@ gemma_chat.py - the chat window: a focused working session with Gemma.
                       and she answers out loud as well as in writing. Typed messages get written
                       answers, unless "Read replies aloud" is ticked.
     Pictures ........ paste one, Attach..., Capture area, or the camera (needs opencv-python).
+                      While the camera is on, every message you send, typed or spoken, takes a
+                      fresh picture of what it sees. No snapshot button to press.
 
 Everything here runs in the face window's tkinter thread: gemma_face.Face passes calls in.
 """
 
 import os
 import re
-import threading
-import time
 import tkinter as tk
 from datetime import datetime
 from tkinter import filedialog
 
 from gemma_quickbar import (ACCENT, BG, BORDER, CARD, ERROR, IMAGE_FILES, MAX_FILE_CHARS, MAX_IMAGES,
-                            MUTED, ON_ACCENT, PANEL, SOFT, TEXT, TEXT_FILES, WARN, _short,
+                            MUTED, ON_ACCENT, PANEL, SOFT, TEXT, TEXT_FILES, WARN, Camera, _short,
                             bring_to_front, image_to_b64, pick_screen_area)
 
 try:
@@ -42,60 +42,17 @@ except ImportError:
 SIDE = "#0F1217"
 USER_BG = "#1F3A44"
 INLINE = re.compile(r"(\*\*[^*\n]+\*\*|`[^`\n]+`)")
-
-
-class Camera:
-    """Reads frames from a webcam in a background thread; latest() gives the newest as a picture."""
-
-    def __init__(self, index=0):
-        self.index = index
-        self.lock = threading.Lock()
-        self.frame = None
-        self.on = False
-        self.generation = 0
-
-    def start(self):
-        if cv2 is None:
-            raise RuntimeError("the camera needs opencv-python (pip install opencv-python)")
-        backend = cv2.CAP_DSHOW if os.name == "nt" else cv2.CAP_ANY  # DirectShow opens fast on Windows
-        cap = cv2.VideoCapture(self.index, backend)
-        if not cap.isOpened():
-            cap.release()
-            raise RuntimeError(f"couldn't open camera {self.index} (try --camera 1)")
-        self.generation += 1
-        self.on = True
-        threading.Thread(target=self._loop, args=(cap, self.generation), daemon=True).start()
-
-    def _loop(self, cap, generation):
-        try:
-            while self.on and generation == self.generation:
-                ok, frame = cap.read()
-                if ok:
-                    with self.lock:
-                        self.frame = frame
-                else:
-                    time.sleep(0.05)
-        finally:
-            cap.release()  # turns the camera light off
-
-    def latest(self):
-        with self.lock:
-            frame = self.frame
-        if frame is None or Image is None:
-            return None
-        return Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
-
-    def stop(self):
-        self.on = False
-        with self.lock:
-            self.frame = None
+CAM_OFF_NOTE = "Turn it on and every message you send includes what it sees. Frames stay on this computer."
+CAM_ON_NOTE = ("On: each message you send, typed or spoken, takes a fresh picture from it. "
+               "Frames stay on this computer.")
+# the Camera class lives in gemma_quickbar.py, so the bar and this window share one webcam
 
 
 class ChatWindow:
     """The window. Create it and call its methods only from the tkinter thread."""
 
     def __init__(self, root, dpi, on_send, on_cancel, on_end, on_speak, open_flag=None,
-                 camera_index=0, keep_exchanges=10):
+                 camera_index=0, keep_exchanges=10, camera=None):
         self.root, self.s = root, dpi
         self.on_send, self.on_cancel, self.on_end, self.on_speak = on_send, on_cancel, on_end, on_speak
         self.open_flag = open_flag
@@ -105,8 +62,9 @@ class ChatWindow:
         self.images = []        # pending attachments: (label, picture, base64)
         self.photos = []        # keeps the conversation's thumbnails alive
         self.answer = ""
-        self.camera = Camera(camera_index)
+        self.camera = camera if camera is not None else Camera(camera_index)
         self.cam_photo = None
+        self.cam_ticking = False
         family = "Segoe UI" if os.name == "nt" else "DejaVu Sans"
         self.font = lambda size, weight="normal": (family, size, weight)
         self._build()
@@ -189,7 +147,8 @@ class ChatWindow:
         tools.pack(fill="x", pady=(6, 0))
         self._button(tools, "Attach\u2026", self._attach, bg=CARD).pack(side="left")
         self._button(tools, "Capture area", self._capture, bg=CARD).pack(side="left", padx=(6, 0))
-        self._button(tools, "Camera", self._camera_toggle, bg=CARD).pack(side="left", padx=(6, 0))
+        self.cam_tool = self._button(tools, "Camera", self._camera_toggle, bg=CARD)
+        self.cam_tool.pack(side="left", padx=(6, 0))
         self.send_btn = self._button(tools, "Send", self._send_or_stop, primary=True)
         self.send_btn.pack(side="right")
         self.read_aloud = tk.BooleanVar(value=False)
@@ -212,12 +171,12 @@ class ChatWindow:
         self.cam_view.pack(fill="both", expand=True)
         cam_buttons = tk.Frame(side, bg=SIDE)
         cam_buttons.pack(fill="x")
-        self.snap_btn = self._button(cam_buttons, "Snapshot", self._snapshot, primary=True)
         self.cam_btn = self._button(cam_buttons, "Turn on", self._camera_toggle, bg=CARD)
         if cv2 is not None:
             self.cam_btn.pack(side="left")
-        self._label(side, "A snapshot is attached to your next message. Frames stay on this computer.",
-                    fg=MUTED, size=8, justify="left", wraplength=self.px(260)).pack(anchor="w", pady=(8, 0))
+        self.cam_note = self._label(side, CAM_OFF_NOTE, fg=MUTED, size=8, justify="left",
+                                    wraplength=self.px(260))
+        self.cam_note.pack(anchor="w", pady=(8, 0))
 
         tk.Frame(side, bg=SIDE).pack(fill="both", expand=True)
         tk.Frame(side, bg=BORDER, height=1).pack(fill="x", pady=(0, 12))
@@ -464,6 +423,7 @@ class ChatWindow:
         text = spoken_text if spoken_text is not None else self.input.get("1.0", "end").strip()
         if not text and not self.images:
             return
+        problem = self._camera_frame()  # camera on: what it sees right now goes with the message
         images, self.images = self.images, []
         self._refresh_attachments()
         if spoken_text is None:
@@ -473,6 +433,8 @@ class ChatWindow:
         self.on_send({"text": text or "What do you see in this picture?",
                       "images": [b for _l, _i, b in images], "spoken": spoken_text is not None,
                       "read_aloud": bool(self.read_aloud.get())})
+        if problem:
+            self.warn(problem)
 
     def spoken(self, text):
         """What you said while holding Right Ctrl: it joins the session (with any attached pictures)."""
@@ -562,30 +524,36 @@ class ChatWindow:
 
     # ------------------------------------------------------------ the camera
     def _camera_toggle(self):
-        if self.camera.on:
+        if self.camera.used_by(self):
             self._camera_off()
             return
         try:
-            self.camera.start()
+            self.camera.acquire(self)
         except Exception as e:
             self.warn(f"Camera: {e}")
             return
         self.cam_btn.configure(text="Turn off")
-        self.snap_btn.pack(side="left", padx=(0, 8), before=self.cam_btn)
+        self.cam_tool.configure(text="\u25cf Camera on", fg=ACCENT)
         self.cam_view.configure(text="Starting\u2026")
-        self._camera_tick()
+        self.cam_note.configure(text=CAM_ON_NOTE)
+        if not self.cam_ticking:
+            self.cam_ticking = True
+            self._camera_tick()
+        self.input.focus_set()
 
     def _camera_off(self):
-        if not self.camera.on:
+        if not self.camera.used_by(self):
             return
-        self.camera.stop()
+        self.camera.release(self)
         self.cam_photo = None
         self.cam_view.configure(image="", text="Camera is off")
         self.cam_btn.configure(text="Turn on")
-        self.snap_btn.pack_forget()
+        self.cam_tool.configure(text="Camera", fg=SOFT)
+        self.cam_note.configure(text=CAM_OFF_NOTE)
 
     def _camera_tick(self):
-        if not self.camera.on:
+        if not self.camera.used_by(self):
+            self.cam_ticking = False
             return
         frame = self.camera.latest()
         if frame is not None and ImageTk is not None:
@@ -595,10 +563,15 @@ class ChatWindow:
             self.cam_view.configure(image=self.cam_photo, text="")
         self.win.after(100, self._camera_tick)
 
-    def _snapshot(self):
+    def _camera_frame(self):
+        """Camera on: add what it sees right now to the message being sent. Returns a problem
+        to show, or None."""
+        if not self.camera.used_by(self):
+            return None
+        if len(self.images) >= MAX_IMAGES:
+            return f"Up to {MAX_IMAGES} pictures per message, so the camera's view was left out."
         frame = self.camera.latest()
         if frame is None:
-            self.warn("No picture from the camera yet.")
-            return
-        self._add_image(frame, f"camera {datetime.now():%H:%M}")
-        self.input.focus_set()
+            return "The camera was still starting, so this message went without its picture."
+        self._add_image(frame, f"camera {datetime.now():%H:%M:%S}")
+        return None

@@ -630,6 +630,14 @@ class Face:
             state["pos"] = (x, y)
             root.geometry(f"+{x}+{y}")
 
+        camera = None  # one webcam, shared by the quick bar and the chat window
+        if self.on_ask is not None or self.chat is not None:
+            try:
+                from gemma_quickbar import Camera
+                camera = Camera((self.chat or {}).get("camera", 0))
+            except Exception as e:
+                self.on_error(f"[face] camera unavailable: {e}")
+
         chat_win = None
         if self.chat is not None:
             try:
@@ -637,7 +645,8 @@ class Face:
                 cb = self.chat
                 chat_win = ChatWindow(root, max(1.0, dpi), on_send=cb["send"], on_cancel=cb["cancel"],
                                       on_end=cb["end"], on_speak=cb["speak"], open_flag=self.chat_open,
-                                      camera_index=cb.get("camera", 0), keep_exchanges=cb.get("keep", 10))
+                                      camera_index=cb.get("camera", 0), keep_exchanges=cb.get("keep", 10),
+                                      camera=camera)
             except Exception as e:
                 self.on_error(f"[face] chat window unavailable: {e}")
 
@@ -651,7 +660,7 @@ class Face:
                 from gemma_quickbar import QuickBar
                 bar = QuickBar(root, root, on_submit=self.on_ask, on_cancel=self.on_bar_cancel,
                                on_speak=self.on_bar_speak, open_flag=self.bar_open,
-                               on_mic=self.on_bar_mic,
+                               on_mic=self.on_bar_mic, camera=camera,
                                on_expand=(lambda: open_chat_request(True)) if chat_win is not None else None)
             except Exception as e:
                 self.on_error(f"[face] quick bar unavailable: {e}")

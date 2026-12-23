@@ -15,6 +15,9 @@ gemma_quickbar.py - the quick bar: a small text box next to Gemma's face for typ
     Paste ........... a long text becomes the text to work on; a copied picture is attached
     Attach... ....... a text file or an image
     Capture area .... drag over part of the screen to attach it as a picture
+    Camera .......... turn the webcam on (needs opencv-python): a small preview appears, and while
+                      it's on, every request you send takes a fresh picture of what it sees.
+                      Closing the bar turns it off.
     Expand .......... continue in the chat window (gemma_chat.py), taking this conversation along
 
 The answer is written into the bar, not spoken. "Speak it" reads it out; while she reads, the
@@ -32,14 +35,26 @@ import base64
 import ctypes
 import io
 import os
+import threading
 import time
 import tkinter as tk
+from datetime import datetime
 from tkinter import filedialog
 
 try:
     from PIL import Image, ImageGrab
 except ImportError:
     Image = ImageGrab = None
+
+try:
+    from PIL import ImageTk
+except ImportError:
+    ImageTk = None
+
+try:
+    import cv2  # optional: the camera
+except ImportError:
+    cv2 = None
 
 BG, PANEL, CARD, BORDER = "#10131A", "#1A1F28", "#242A35", "#343B49"
 TEXT, SOFT, MUTED = "#E6EAF0", "#C9D1DC", "#9AA4B2"
@@ -299,14 +314,91 @@ def pick_screen_area(root, font, done):
     root.after(200, start)
 
 
+# ================================================================ the camera
+
+class Camera:
+    """One webcam shared by the quick bar and the chat window.
+
+    Each window turns it on for itself with acquire(window) and off with release(window); the
+    device opens for the first and closes (camera light off) when the last one lets go.
+    Frames are read in a background thread; latest() gives the newest as a picture.
+    Call acquire/release from the tkinter thread.
+    """
+
+    def __init__(self, index=0):
+        self.index = index
+        self.lock = threading.Lock()
+        self.frame = None
+        self.on = False
+        self.generation = 0
+        self.users = set()
+
+    @property
+    def available(self):
+        return cv2 is not None and Image is not None
+
+    def used_by(self, who):
+        return who in self.users
+
+    def acquire(self, who):
+        if who in self.users:
+            return
+        if not self.on:
+            self._start()  # raises if the camera can't be opened; nobody is added then
+        self.users.add(who)
+
+    def release(self, who):
+        self.users.discard(who)
+        if not self.users and self.on:
+            self._stop()
+
+    def _start(self):
+        if cv2 is None:
+            raise RuntimeError("the camera needs opencv-python (pip install opencv-python)")
+        backend = cv2.CAP_DSHOW if os.name == "nt" else cv2.CAP_ANY  # DirectShow opens fast on Windows
+        cap = cv2.VideoCapture(self.index, backend)
+        if not cap.isOpened():
+            cap.release()
+            raise RuntimeError(f"couldn't open camera {self.index} (try --camera 1)")
+        self.generation += 1
+        self.on = True
+        threading.Thread(target=self._loop, args=(cap, self.generation), daemon=True).start()
+
+    def _loop(self, cap, generation):
+        try:
+            while self.on and generation == self.generation:
+                ok, frame = cap.read()
+                if ok:
+                    with self.lock:
+                        self.frame = frame
+                else:
+                    time.sleep(0.05)
+        finally:
+            cap.release()  # turns the camera light off
+
+    def latest(self):
+        with self.lock:
+            frame = self.frame
+        if frame is None or Image is None or cv2 is None:
+            return None
+        return Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+
+    def _stop(self):
+        self.on = False
+        with self.lock:
+            self.frame = None
+
+
 # ================================================================ the bar
 
 class QuickBar:
     """The window. Create it and call its methods only from the tkinter thread."""
 
     def __init__(self, root, anchor, on_submit, on_cancel=None, on_speak=None, open_flag=None,
-                 on_expand=None, on_mic=None):
+                 on_expand=None, on_mic=None, camera=None):
         self.root, self.anchor = root, anchor          # anchor: the face window it sits next to
+        self.camera = camera                           # a shared Camera, or None for no camera
+        self.cam_photo, self.cam_ticking = None, False
         self.on_mic = on_mic                           # on_mic(True) starts recording, (False) stops
         self.mic_button, self.mic_on, self.mic_t = None, False, 0.0
         self._mic_click_stop = False
@@ -375,6 +467,23 @@ class QuickBar:
         self.attach_box = tk.Frame(body, bg=BG)
         self.attach_box.pack(fill="x")
 
+        # the camera preview (shown only while the camera is on)
+        self.cam_box = tk.Frame(body, bg=BG)
+        view_ring = tk.Frame(self.cam_box, bg=BORDER)
+        view_ring.pack(side="left")
+        view = tk.Frame(view_ring, bg="#000000", width=176, height=99)
+        view.pack(padx=1, pady=1)
+        view.pack_propagate(False)
+        self.cam_view = tk.Label(view, bg="#000000", fg=MUTED, font=self.font(8), text="Starting\u2026")
+        self.cam_view.pack(fill="both", expand=True)
+        cam_text = tk.Frame(self.cam_box, bg=BG)
+        cam_text.pack(side="left", fill="y", padx=(10, 0))
+        tk.Label(cam_text, text="\u25cf Camera on", bg=BG, fg=ACCENT, font=self.font(9, "bold"),
+                 anchor="w").pack(anchor="w")
+        tk.Label(cam_text, text="A fresh picture goes with\neach request you send.", bg=BG, fg=MUTED,
+                 font=self.font(8), justify="left", anchor="w").pack(anchor="w", pady=(2, 6))
+        self._button(cam_text, "Turn off", self._camera_off, small=True).pack(anchor="w")
+
         tk.Label(body, text="What should Gemma do?", bg=BG, fg=MUTED, font=self.font(9)).pack(anchor="w", pady=(6, 3))
         box = tk.Frame(body, bg=BORDER)
         box.pack(fill="x")
@@ -394,6 +503,10 @@ class QuickBar:
         tools.pack(fill="x", pady=(8, 0))
         self._button(tools, "Attach\u2026", self._attach).pack(side="left")
         self._button(tools, "Capture area", self._capture).pack(side="left", padx=(6, 0))
+        self.cam_button = None
+        if self.camera is not None:
+            self.cam_button = self._button(tools, "Camera", self._camera_toggle)
+            self.cam_button.pack(side="left", padx=(6, 0))
         self._button(tools, "Send", self.submit, primary=True).pack(side="right")
         if self.on_mic is not None:
             self.mic_button = self._button(tools, "Mic", None)
@@ -466,6 +579,7 @@ class QuickBar:
         if self.busy:
             self.stop()
         self._mic_stop()
+        self._camera_off()  # the camera light never stays on behind a closed bar
         self.shown = False
         if self.open_flag is not None:
             self.open_flag.clear()
@@ -630,6 +744,64 @@ class QuickBar:
 
         pick_screen_area(self.root, self.font, done)
 
+    # ------------------------------------------------------------ the camera
+    def _camera_live(self):
+        return self.camera is not None and self.camera.used_by(self)
+
+    def _camera_toggle(self):
+        if self._camera_live():
+            self._camera_off()
+            return
+        try:
+            self.camera.acquire(self)
+        except Exception as e:
+            self.warn(f"Camera: {e}")
+            return
+        self.clear_note()
+        self.cam_photo = None
+        self.cam_view.configure(image="", text="Starting\u2026")
+        self.cam_box.pack(fill="x", pady=(8, 0), after=self.attach_box)
+        self.cam_button.configure(text="\u25cf Camera", fg=ACCENT)
+        if not self.cam_ticking:
+            self.cam_ticking = True
+            self._camera_tick()
+        self.place()
+        self.input.focus_set()
+
+    def _camera_off(self):
+        if not self._camera_live():
+            return
+        self.camera.release(self)
+        self.cam_photo = None
+        self.cam_view.configure(image="", text="")
+        self.cam_box.pack_forget()
+        self.cam_button.configure(text="Camera", fg=SOFT)
+        if self.shown:
+            self.place()
+
+    def _camera_tick(self):
+        if not self._camera_live():
+            self.cam_ticking = False
+            return
+        frame = self.camera.latest()
+        if frame is not None and ImageTk is not None and self.shown:
+            view = frame.copy()
+            view.thumbnail((176, 99))
+            self.cam_photo = ImageTk.PhotoImage(view)
+            self.cam_view.configure(image=self.cam_photo, text="")
+        self.win.after(120, self._camera_tick)
+
+    def _camera_picture(self):
+        """What the camera sees right now, for the request being sent: (base64 or None, problem)."""
+        if not self._camera_live():
+            return None, None
+        if len(self.images) >= MAX_IMAGES:
+            return None, f"Up to {MAX_IMAGES} pictures at a time, so the camera's view was left out."
+        frame = self.camera.latest()
+        if frame is None:
+            return None, "The camera was still starting, so this request went without its picture."
+        return image_to_b64(frame), None
+
     # ------------------------------------------------------------ sending
     def submit(self):
         if self.busy:
@@ -641,7 +813,7 @@ class QuickBar:
         if chip and instruction.startswith(chip):
             # the chip's own words: Gemma gets its full instructions instead, plus anything added
             instruction = instruction[len(chip):].strip()
-        attached = bool(self.context or self.images)
+        attached = bool(self.context or self.images or self._camera_live())
         # Every request stands on its own: Gemma gets this instruction and everything attached
         # right now, and none of the bar's earlier requests or answers.
         if not (instruction or attached):
@@ -650,9 +822,16 @@ class QuickBar:
         if not (instruction or self.action):
             self.warn("Your attachments are still here. Type or say what Gemma should do with them.")
             return
+        images = [im[1] for im in self.images]
+        frame, problem = self._camera_picture()   # camera on: a fresh picture with every request
+        if frame is not None:
+            images.append(frame)
+            shown = (shown + " " if shown else "") + f"[camera {datetime.now():%H:%M:%S}]"
         self._send({"action": self.action, "instruction": instruction, "context": self.context,
                     "source": self.source if self.context else None,
-                    "images": [im[1] for im in self.images], "new": True}, shown)
+                    "images": images, "new": True}, shown)
+        if problem:
+            self.warn(problem)
 
     def _send(self, request, shown=""):
         self.question = shown or ASK_LABELS_SHORT.get(request.get("action"), "")  # also copied by Copy
