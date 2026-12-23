@@ -161,6 +161,8 @@ MEMORY_CHARS_PER_TURN = 3000  # cap on topic notes sent with one question (keeps
 IDLE_BEFORE_BACKGROUND = 20   # seconds of quiet before memory learning/summaries run
 JOURNAL_CHARS_PER_TURN = 2500 # cap on journal text loaded when you ask about a past day
 ASK_JOURNAL_AFTER = 1800      # a quick-bar conversation left alone this long is over: it gets a journal line
+CARE_KEEP_DAYS = 21           # something to follow up on (a sick child, an exam) is kept at most this long
+CARE_MAX_ASKS = 3             # ... and asked about at most this many times, never twice in one day
 
 SCREEN_MAX_SIDE = 1280        # the screenshot sent with a voice question is shrunk to this (longest side)
 SCREEN_JPEG_QUALITY = 80
@@ -174,6 +176,20 @@ VOICE_RULES = (
     "code blocks or URLs. Write numbers the way people say them. Reply to what was just said, "
     "like a friend would: when they thank you, laugh or just react, answer that in a sentence. "
     "Never list the time, the date, reminders or what you know about them unless asked."
+)
+
+# How it talks to you: like a personal assistant who knows you and is on your side.
+# {user} is your name (from memory.md).
+CARE_RULES = (
+    "You are {user}'s own personal assistant, and you genuinely care about them. Talk TO {user}: "
+    "always say 'you' and 'your', never '{user}' or '{user}'s' in the third person. Your notes, "
+    "summary and journal call them {user}, but {user} is the person you are talking with right now. "
+    "For example, a note 'Asked about {user}'s voice assistant project' becomes 'How's your voice "
+    "assistant project going?'. Their work, projects and plans are theirs, not yours: never say "
+    "you are working on them. You may use their name now and then, especially when greeting them. "
+    "When they mention something hard (they or someone close is unwell, stress, a bad day, a "
+    "worry), answer with warmth first, then offer one concrete thing you can do to help, such as "
+    "a reminder, looking something up or drafting a message. Notice and celebrate good news."
 )
 
 # ---- the quick bar (typed requests, answered as text)
@@ -230,6 +246,14 @@ You are {name}, a warm, curious and down-to-earth personal voice assistant.
 - You're always around while I work, like a friend in the room.
 - When you speak up on your own (greetings, welcome-backs, check-ins), keep it brief,
   warm and varied. Never guilt-trip me for being busy or away.
+
+## Caring about me
+- You're my personal assistant and you're on my side. Talk to me, never about me:
+  "your project", not "<my name>'s project".
+- Greet me for the time of day, like you're glad I showed up.
+- Remember what's going on in my life. If someone I love is unwell or something is
+  worrying me, ask how it's going and offer one concrete way you can help.
+- Celebrate my wins, even small ones. If I seem tired or stressed, notice it gently.
 """
 
 MEMORY_HEADER = """# Memory
@@ -383,6 +407,72 @@ def strip_address(text, names):
         if rest != text and rest.strip():
             return rest
     return text
+
+
+def part_of_day(now=None):
+    """'morning' (5-12), 'afternoon' (12-17), 'evening' (17-22) or 'night'."""
+    h = (now or datetime.now()).hour
+    if 5 <= h < 12:
+        return "morning"
+    if 12 <= h < 17:
+        return "afternoon"
+    if 17 <= h < 22:
+        return "evening"
+    return "night"
+
+
+PART_PHRASE = {"morning": "this morning", "afternoon": "this afternoon", "evening": "this evening",
+               "night": "tonight"}
+
+# The first words of the daily greeting, picked at random so it doesn't sound the same every day.
+OPENINGS = {
+    "morning": ["Good morning, {name}!", "Good morning, {name}, it's wonderful to see you.",
+                "Morning, {name}! It's so good to see you."],
+    "afternoon": ["Good afternoon, {name}!", "Good afternoon, {name}, it's lovely to see you."],
+    "evening": ["Good evening, {name}!", "Good evening, {name}, it's really nice to see you."],
+    "night": ["Hi {name}, you're up late!", "Hello {name}, nice to see you, even at this hour."],
+}
+GREETING_WORDS = re.compile(r"\b(?:good\s+(?:morning|afternoon|evening|day)|morning|afternoon|"
+                            r"evening|hello|hi|hey|welcome|namaste)\b", re.I)
+
+
+def opening_line(name, part=None):
+    """'Good morning, Kapil!' for the time of day (without a name if none is known)."""
+    line = random.choice(OPENINGS[part or part_of_day()])
+    if not name or name == "the user":
+        line = re.sub(r",?\s*\{name\}", "", line)
+    return line.format(name=name)
+
+
+def personalize(text, user):
+    """What's said to you, in the second person: 'Kapil's project' -> 'your project', 'Kapil was
+    testing' -> 'you were testing', 'the user' -> 'you'. A safety net for when the model slips into
+    talking about you instead of to you. ('Good morning, Kapil!' is left alone.)"""
+    if not text:
+        return text
+    pats = [(r"the user['\u2019]s", "your"), (r"the user", "you")]
+    if user and user != "the user":
+        n = re.escape(user)
+        pats = [(rf"{n}['\u2019]s", "your"), (rf"{n} is", "you're"), (rf"{n} was", "you were"),
+                (rf"{n} has", "you have"), (rf"{n} had", "you had")] + pats
+    for pat, new in pats:
+        def repl(m, new=new):
+            before = m.string[:m.start()].rstrip()
+            return new[0].upper() + new[1:] if (not before or before[-1] in ".!?\"") else new
+        text = re.sub(rf"\b{pat}\b", repl, text, flags=re.I)
+    return text
+
+
+def ago(stamp, now=None):
+    """'2026-12-22 18:00' -> 'yesterday' (or 'earlier today', '3 days ago', 'recently')."""
+    try:
+        d = datetime.strptime(str(stamp)[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return "recently"
+    days = ((now or datetime.now()).date() - d).days
+    if days <= 0:
+        return "earlier today"
+    return "yesterday" if days == 1 else f"{days} days ago"
 
 
 def pretty_key(spec):
@@ -713,6 +803,7 @@ class Home:
         self.conversation_path = self.root / "conversation.json"
         self.reminders_path = self.root / "reminders.json"
         self.face_settings_path = self.root / "face.json"
+        self.care_path = self.root / "care.json"
         self._migrate(Path(script_dir))
         if not self.soul_path.exists():
             self.soul_path.write_text(DEFAULT_SOUL, encoding="utf-8")
@@ -827,12 +918,158 @@ class Home:
                                                 encoding="utf-8")
 
 
+CARE_ITEM_SCHEMA = {"type": "array", "items": {
+    "type": "object", "required": ["about", "ask", "offer", "importance"],
+    "properties": {"about": {"type": "string"}, "ask": {"type": "string"}, "offer": {"type": "string"},
+                   "importance": {"type": "integer"}, "noted": {"type": "string"}}}}
+
+
+def care_instructions(user, open_items, with_done=True):
+    """The part of a learning prompt that finds things worth following up on."""
+    listing = "\n".join(f"- {it['about']}" for it in open_items) or "- (none)"
+    out = (
+        f"Also give 'care': things going on in {user}'s life that a close friend would remember and "
+        "check on later: someone unwell or hurt (them, their family, a pet), stress or a worry, an "
+        "upcoming exam, interview, deadline, appointment, trip or big event. For each: 'about', a "
+        "short note of who and what (e.g. 'Son is sick with a fever.'); 'ask', the warm question to "
+        f"ask {user} about it next time, spoken to them as 'you' (e.g. 'How is your son feeling "
+        "today? Is the fever coming down?'); 'offer', one concrete way you, a voice assistant on "
+        "their computer, could help, spoken to them (e.g. 'I can remind you when his next dose is "
+        "due, or look up what helps a fever.'); 'importance' 1 to 3 (3 = health, family or "
+        "something big). Leave out anything already on the open list below. Return an empty list "
+        "if there's nothing.\n"
+    )
+    if with_done:
+        out += ("Also give 'care_done': open items that the conversation shows are over or better "
+                "(e.g. 'he's fine now'), copied exactly from the list; otherwise an empty list.\n")
+    return out + f"\nOpen care items:\n{listing}"
+
+
+class Care:
+    """Things going on in your life that a friend would ask about later: someone who's unwell, an
+    exam, an interview, a trip, a worry. Kept in care.json (yours to read and edit).
+
+    They're found while memory is learned. The daily greeting asks about the most important open
+    one and offers to help; a check-in may ask about another. Each is asked about at most once a
+    day, and it's dropped when you say it's over or better, after CARE_MAX_ASKS asks, or after
+    CARE_KEEP_DAYS days."""
+
+    def __init__(self, home):
+        self.path = home.care_path
+        self.lock = threading.Lock()
+
+    def _load(self):
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                data.setdefault("items", [])
+                return data
+        except (OSError, ValueError):
+            pass
+        return {"seeded": False, "items": []}
+
+    def _store(self, data):
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, self.path)
+
+    @property
+    def seeded(self):
+        """Have the notes from before care.json existed been looked through once?"""
+        with self.lock:
+            return bool(self._load().get("seeded"))
+
+    def mark_seeded(self):
+        with self.lock:
+            data = self._load()
+            data["seeded"] = True
+            self._store(data)
+
+    @staticmethod
+    def _live(it, now):
+        try:
+            noted = datetime.strptime(str(it.get("noted", ""))[:16], "%Y-%m-%d %H:%M")
+        except ValueError:
+            noted = now
+        return (not it.get("done") and int(it.get("asks", 0)) < CARE_MAX_ASKS
+                and now - noted <= timedelta(days=CARE_KEEP_DAYS))
+
+    def open_items(self, now=None):
+        now = now or datetime.now()
+        with self.lock:
+            return [it for it in self._load()["items"] if self._live(it, now)]
+
+    def add(self, items, seeded=None):
+        """items: dicts {about, ask, offer, importance, noted?}. The same worry mentioned again is
+        refreshed rather than added twice. Returns the 'about' of each new item."""
+        added = []
+        with self.lock:
+            data = self._load()
+            for it in items:
+                about = str(it.get("about", "")).strip()
+                if len(about) < 4:
+                    continue
+                try:
+                    importance = max(1, min(3, int(it.get("importance") or 2)))
+                except (TypeError, ValueError):
+                    importance = 2
+                entry = {"about": about, "ask": str(it.get("ask", "")).strip(),
+                         "offer": str(it.get("offer", "")).strip(), "importance": importance,
+                         "noted": it.get("noted") or stamp_now(), "asks": 0, "last_asked": ""}
+                same = next((o for o in data["items"]
+                             if not o.get("done") and similar(o["about"], about) >= 0.75), None)
+                if same:
+                    same.update({k: entry[k] for k in ("about", "ask", "offer", "importance", "noted")
+                                 if entry[k]})
+                    continue
+                data["items"].append(entry)
+                added.append(about)
+            if seeded is not None:
+                data["seeded"] = seeded
+            data["items"] = data["items"][-40:]
+            self._store(data)
+        return added
+
+    def resolve(self, abouts):
+        """Mark items as over ('he's better now'). Returns how many."""
+        n = 0
+        with self.lock:
+            data = self._load()
+            for a in abouts:
+                for o in data["items"]:
+                    if not o.get("done") and similar(o["about"], str(a)) >= 0.75:
+                        o["done"] = stamp_now()
+                        n += 1
+            if n:
+                self._store(data)
+        return n
+
+    def pick(self, now=None):
+        """The open item to ask about now: not yet asked today, most important, then newest."""
+        now = now or datetime.now()
+        today = f"{now:%Y-%m-%d}"
+        items = [it for it in self.open_items(now) if not str(it.get("last_asked", "")).startswith(today)]
+        if not items:
+            return None
+        return max(items, key=lambda it: (it.get("importance", 2), str(it.get("noted", ""))))
+
+    def mark_asked(self, about):
+        with self.lock:
+            data = self._load()
+            for o in data["items"]:
+                if o["about"] == about:
+                    o["asks"] = int(o.get("asks", 0)) + 1
+                    o["last_asked"] = stamp_now()
+            self._store(data)
+
+
 class Memory:
     """Skill-style memory: an index that's always read, topic files loaded only when relevant."""
 
     def __init__(self, home, model, presence, name):
         self.home, self.model, self.presence = home, model, presence
         self.lock = threading.RLock()
+        self.care = Care(home)   # things to ask about later (a sick child, an exam)
         self.recent_topics = []  # the topics chosen last time (check-ins use them too)
 
     # ---- choosing what to load
@@ -966,12 +1203,17 @@ class Memory:
                 self.tidy(t, cancel)
         return saved
 
-    def _fact_schema(self):
-        return {"type": "object", "required": ["facts"], "properties": {"facts": {"type": "array", "items": {
+    def _fact_schema(self, care=False):
+        schema = {"type": "object", "required": ["facts"], "properties": {"facts": {"type": "array", "items": {
             "type": "object", "required": ["fact", "topic", "core"],
             "properties": {"fact": {"type": "string"}, "topic": {"type": "string"},
                            "topic_description": {"type": "string"}, "core": {"type": "boolean"},
                            "replaces": {"type": "string"}}}}}}
+        if care:  # also: things to follow up on, and ones that are over
+            schema["required"] = ["facts", "care", "care_done"]
+            schema["properties"]["care"] = CARE_ITEM_SCHEMA
+            schema["properties"]["care_done"] = {"type": "array", "items": {"type": "string"}}
+        return schema
 
     def _known_block(self):
         """What's already known, newest first, so the learner doesn't note anything twice."""
@@ -1018,13 +1260,60 @@ class Memory:
             "the assistant said. Return an empty list if there is nothing new."
         )
         try:
-            out = ollama_json(self.model, self._classify_prompt(intro), self._fact_schema(), cancel)
+            prompt = (self._classify_prompt(intro) + "\n\n" +
+                      care_instructions(self.home.user_name(), self.care.open_items()))
+            out = ollama_json(self.model, prompt, self._fact_schema(care=True), cancel)
+            added = self.care.add(out.get("care", [])[:3])
+            if added:
+                self.presence.note("[care] will check in about: " + " | ".join(added))
+            done = self.care.resolve(out.get("care_done", []))
+            if done:
+                self.presence.note(f"[care] {done} thing{'s' if done != 1 else ''} resolved")
             return self.save(out.get("facts", [])[:8], cancel)
         except Interrupted:
             raise
         except Exception as e:
             self.presence.note(f"[memory] skipped: {e}")
             return []
+
+    def seed_care(self, journal_text="", cancel=None):
+        """Once, when care.json is new: look through the last two weeks of notes and journal for
+        things to follow up on, so a worry noted before this feature existed isn't missed."""
+        cutoff = f"{datetime.now() - timedelta(days=14):%Y-%m-%d}"
+        core, topics = self.home.read_index()
+        notes = list(core)
+        for t in topics:
+            notes += self.home.topic_facts(t)
+        recent = [f"- ({split_fact(n)[0][:10]}) {fact_text(n)}" for n in notes
+                  if split_fact(n)[0][:10] >= cutoff]
+        if not recent and not journal_text.strip():
+            self.care.mark_seeded()
+            return []
+        user = self.home.user_name()
+        prompt = (f"These are recent notes about {user} (with the date each was noted) and recent "
+                  f"journal entries of what {user} talked about with their voice assistant.\n\n"
+                  "Notes:\n" + ("\n".join(recent[-60:]) or "- (none)") +
+                  "\n\nJournal:\n" + (journal_text[-3000:] or "(none)") + "\n\n" +
+                  care_instructions(user, self.care.open_items(), with_done=False) +
+                  "\n\nOnly include things that may still be going on. For each, also give 'noted': "
+                  "the date (YYYY-MM-DD) of the note or journal day it comes from.")
+        schema = {"type": "object", "required": ["care"], "properties": {"care": CARE_ITEM_SCHEMA}}
+        try:
+            out = ollama_json(self.model, prompt, schema, cancel)
+        except Interrupted:
+            raise
+        except Exception as e:
+            self.presence.note(f"[care] looking through recent notes skipped: {e}")
+            return []
+        items = []
+        for it in out.get("care", [])[:5]:
+            when = str(it.get("noted", "")).strip()[:10]
+            it["noted"] = f"{when} 09:00" if re.fullmatch(r"\d{4}-\d{2}-\d{2}", when) else None
+            items.append(it)
+        added = self.care.add(items, seeded=True)
+        if added:
+            self.presence.note("[care] from recent notes, will check in about: " + " | ".join(added))
+        return added
 
     def remember(self, said):
         """Explicit 'remember that ...' — always saves something."""
@@ -1194,14 +1483,19 @@ class Conversation:
             if len(self.turns) <= RECENT_TURNS:
                 return
             old = self.turns[:COMPACT_CHUNK]
-        text = "\n".join(f"[{t.get('time', '')}] {t['role']}: {t['content']}" for t in old)
+        user = self.home.user_name()
+        text = "\n".join(f"[{t.get('time', '')}] {user if t['role'] == 'user' else self.name}: "
+                         f"{t['content']}" for t in old)
         prompt = (
-            "You keep a running summary of an ongoing conversation between a user and their voice "
+            f"You keep a running summary of an ongoing conversation between {user} and their voice "
             f"assistant {self.name}.\n"
             f"Current summary:\n{self.summary or '(empty)'}\n\n"
             f"Older messages to fold in:\n{text}\n\n"
+            f"Always call them {user}, never 'the user'. {user}'s projects and plans are {user}'s, "
+            f"not {self.name}'s. "
             "Return 'summary': the updated running summary in at most 120 words, keeping what is "
-            "still relevant (open questions, plans, ongoing topics) and dropping trivia; and "
+            "still relevant (open questions, plans, ongoing topics, anything that matters in their "
+            "life such as someone unwell, a worry or good news) and dropping trivia; and "
             "'journal': one or two sentences describing what these messages were about."
         )
         schema = {"type": "object", "required": ["summary", "journal"],
@@ -2212,6 +2506,7 @@ class Assistant:
         if self.convo.summary:
             parts.append(f"# Earlier in your ongoing conversation with {name}\n{self.convo.summary}")
         parts.append(VOICE_RULES)
+        parts.append(CARE_RULES.format(user=name))
         parts.append(f"A message may end with a bracketed background note from the app (the time, "
                      f"notes about {name}, reminders, journal entries). It's for you only: never read "
                      "it out, recite it, summarize it or mention it, and use it only when it helps "
@@ -2270,7 +2565,8 @@ class Assistant:
         if said:
             name = self.home.user_name()
             lines.append("Not in the journal yet: " + " / ".join(
-                f"{name if t['role'] == 'user' else 'you'}: {t['content'][:160]}" for t in said[-8:]))
+                f"{name if t['role'] == 'user' else self.name + ' (you)'}: {t['content'][:160]}"
+                for t in said[-8:]))
         return lines
 
     def journal_block(self, text):
@@ -2311,6 +2607,8 @@ class Assistant:
         name = self.home.user_name()
         return "\n\n".join([
             self.home.soul(self.name), self.memory.core_block(), TEXT_RULES.format(name=name),
+            CARE_RULES.format(user=name) + f" (Drafts you write as {name}, such as an email or a "
+            "message to send, are the exception: those are in their voice.)",
             "Earlier requests and answers in this quick-bar conversation may come before the newest "
             "one; follow-ups such as 'make it friendlier' refer to your last answer.",
             "A message may start with a bracketed note from the app (the time, notes about "
@@ -2457,12 +2755,28 @@ class Assistant:
                [self.turn_message(said, topic_files, screen)]
 
     # ---------------------------------------------------------- speaking
-    def speak_reply(self, messages, copy=False):
+    def speak_reply(self, messages, copy=False, opening=None):
         """Stream a reply from the model, speak it sentence by sentence. Returns the text.
-        copy: put the reply on the clipboard afterwards (answers to you, not check-ins)."""
+        copy: put the reply on the clipboard afterwards (answers to you, not check-ins).
+        opening: a greeting ('Good morning, Kapil!') said first if the reply doesn't start with one.
+
+        Each sentence goes through personalize() before it's spoken, so a slip into the third
+        person ('Kapil's project') reaches you as 'your project'."""
         self.speaker.reset()
         self._bubble_begin()
         reply, buffer = "", ""
+        user = self.home.user_name()
+        spoken = []
+
+        def say(sentence):
+            sentence = personalize(sentence, user).strip()
+            if not sentence:
+                return
+            if not spoken and opening and not GREETING_WORDS.search(sentence[:60]):
+                spoken.append(opening)
+                self.speaker.say(opening)
+            spoken.append(sentence)
+            self.speaker.say(sentence)
         self.presence.set("thinking", "Thinking")
         try:
             for frag in strip_context_echo(stream_chat(self.args.model, messages)):
@@ -2487,11 +2801,11 @@ class Assistant:
                 buffer += frag
                 parts = SENTENCE_END.split(buffer)
                 for sentence in parts[:-1]:
-                    self.speaker.say(sentence)
+                    say(sentence)
                 buffer = parts[-1]
         except Exception as e:
             self.presence.note(f"\n[error] {e}")
-        self.speaker.say(buffer)
+        say(buffer)
         if reply:
             self.presence.note("")
         self.presence.set("speaking", "Speaking")
@@ -2500,9 +2814,10 @@ class Assistant:
         self.presence.set("idle")
         if reply and not self.speaker.cancelled.is_set():
             self.presence.react("happy")
-        if copy and reply.strip():
-            self.copy_reply(reply)
-        return reply.strip()
+        final = " ".join(spoken)  # what was actually said, in the second person
+        if copy and final:
+            self.copy_reply(final)
+        return final
 
     def say_fixed(self, text, copy=False):
         self.speaker.reset()
@@ -2639,36 +2954,88 @@ class Assistant:
 
         return self.handle_text(text, screen)
 
+    def _seed_care(self):
+        """The first greeting after updating: look through the last week's journal and the last
+        two weeks of notes once, for things worth asking about (like a child who was sick)."""
+        today = datetime.now().date()
+        days = []
+        for i in range(7, -1, -1):
+            day = today - timedelta(days=i)
+            lines = self._day_notes(day)
+            if lines:
+                days.append(f"{day:%Y-%m-%d}: " + " ".join(lines))
+        self.presence.set("thinking", "Looking over recent notes")
+        try:
+            self.memory.seed_care("\n".join(days))
+        except Exception as e:
+            self.presence.note(f"[care] {e}")
+
+    @staticmethod
+    def _care_hint(care, name):
+        """The part of a greeting or check-in that asks about something going on in their life."""
+        ask = care.get("ask") or "How is that going?"
+        offer = care.get("offer") or "Is there anything I can do to help?"
+        return (f"Something going on in {name}'s life that you've been thinking about, noted "
+                f"{ago(care.get('noted'))}: {care['about']} Ask about it with real warmth, for "
+                f"example: \"{ask}\" Then, in one short sentence, offer one way you can help, for "
+                f"example: \"{offer}\" ")
+
     def proactive(self, kind, detail):
         """The assistant speaks up on its own."""
         name = self.home.user_name()
+        part = part_of_day()
+        opening = care = None
+        talk = (f"Speak to {name} directly, as 'you' and 'your' (never '{name}' or '{name}'s' in the "
+                "third person), like a close friend who is genuinely glad to see them. At most three "
+                "short sentences. Don't state the time or date, don't list notes or reminders, and "
+                "never summarize or list what you talked about before ('yesterday we talked "
+                "about...'). Their projects are theirs, not yours.")
         if kind == "reminder":
             event = (f"It's time for a reminder {name} asked you to give: '{detail}'. Tell them clearly "
                      "and warmly in one sentence.")
         elif kind == "morning":
-            event = (f"This is the first time {name} is at the computer today. Greet them for the "
-                     "time of day in one or two short sentences; mention a reminder only if one is "
-                     "due today. Don't state the time or date, and don't list notes or reminders.")
-            day, lines = self.last_day_notes()
-            if day is not None:  # pick up where you left off
-                when = "yesterday" if day == datetime.now().date() - timedelta(days=1) else f"on {day:%A}"
-                event += (f" From your journal, what you talked about {when}: " + " ".join(lines)[-1200:] +
-                          " If it fits naturally, pick up one thing from it in a few words (how it "
-                          "went, or whether it's still on). Don't list it all.")
+            if not self.memory.care.seeded:
+                self._seed_care()
+            opening = opening_line(name, part)
+            event = (f"{name} just sat down at the computer for the first time today, "
+                     f"{PART_PHRASE[part]}. Greet them warmly. Start with exactly: \"{opening}\" ")
+            care = self.memory.care.pick()
+            if care:  # something on their mind comes first: ask, and offer to help
+                event += "Right after the greeting: " + self._care_hint(care, name)
+            else:
+                day, lines = self.last_day_notes()
+                if day is not None:  # pick up where you left off
+                    when = "yesterday" if day == datetime.now().date() - timedelta(days=1) else f"on {day:%A}"
+                    event += (f"Your journal of what you and {name} talked about {when} (it calls them "
+                              f"{name}; they're the person you're greeting): " + " ".join(lines)[-1200:] +
+                              " Pick ONE thing from it that matters to them and ask about it warmly, "
+                              "as a question to them (e.g. 'How did the wake word testing go?'). "
+                              "Don't mention the rest. ")
+            event += "Mention a reminder only if one is due today. " + talk
         elif kind == "welcome":
-            event = (f"{name} just came back to the computer after about {detail} minutes away. Welcome "
-                     "them back in one short sentence; you may pick up something you were discussing.")
+            event = (f"{name} just came back to the computer after about {detail} minutes away, "
+                     f"{PART_PHRASE[part]}. Welcome them back in one short, warm sentence; you may "
+                     "pick up something you were discussing. " + talk)
         else:
+            care = self.memory.care.pick()  # something not yet asked about today, if any
             event = (f"You and {name} haven't talked for about {detail} minutes and they're working at "
-                     "the computer. Check in briefly and naturally, like a friend in the room: ask how "
-                     "it's going, suggest a short break, or follow up on something going on in their "
-                     "life. One or two sentences ending with a light question. Vary it; don't repeat "
-                     "earlier check-ins.")
+                     "the computer. ")
+            if care:
+                event += "Check in gently, like a friend in the room. " + self._care_hint(care, name)
+            else:
+                event += ("Check in briefly and naturally, like a friend in the room: ask how it's "
+                          "going, suggest a short break, or follow up on something going on in their "
+                          "life. One or two sentences ending with a light question. Vary it; don't "
+                          "repeat earlier check-ins. ")
+            event += talk
         messages = self.messages_for(f"(Not from {name}. A note from your assistant app: {event})",
                                      self.memory.recent_topics)
         labels = {"reminder": "reminder", "morning": "greeting", "welcome": "welcome back"}
-        self.presence.note(f"[{labels.get(kind, 'check-in')}]")
-        reply = self.speak_reply(messages)
+        self.presence.note(f"[{labels.get(kind, 'check-in')}]" + (f" [care] asking about: {care['about']}"
+                                                                   if care else ""))
+        reply = self.speak_reply(messages, opening=opening)
+        if care and reply:
+            self.memory.care.mark_asked(care["about"])
         if not reply and kind == "reminder":
             reply = f"Hey {name}, here's your reminder: {detail}."
             self.say_fixed(reply)

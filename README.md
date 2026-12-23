@@ -406,10 +406,25 @@ A larger context uses more GPU memory, so on a 4 GB card go up a step at a time.
 
 ### Speaking up on its own
 
-- **Daily greeting:** the first time you're at the computer each day (after 5 am), it says hello and mentions any reminders for today. It also reads the journal of the last day you talked (up to two weeks back) and may pick up one thing from it, like how the presentation went.
+- **Daily greeting:** the first time you're at the computer each day (after 5 am), it opens with a warm greeting for the time of day (*"Good morning, Kapil, it's wonderful to see you."*, *"Good evening, Kapil!"*), varied from day to day. If something is going on in your life that it's keeping an eye on (see [Caring follow-ups](#caring-follow-ups)), it asks about that first and offers one way to help. Otherwise it reads the journal of the last day you talked (up to two weeks back) and asks about one thing from it, like how the presentation went. It never reads back a list of what you talked about.
 - **Welcome back:** after you've been away (default 10 minutes idle).
 - **Check-ins:** about every 45 minutes while you're working. It asks how it's going, suggests a break, or follows up on something you talked about.
 - You can limit all of this with `--quiet`, `--no-proactive`, `--checkin`, or do-not-disturb.
+
+### It talks to you, not about you
+
+Memory notes and the journal name you ("Kapil asked about sleep tips"), because that's clearest for the model. When it speaks to you, it's told to turn that into "you" and "your": *"How's your voice assistant project going?"*, not *"updates on Kapil's project"*. Your projects are yours, so it won't say it's working on them. As a safety net, every spoken sentence goes through a small fixer that turns *"Kapil's …"* into *"your …"* and *"Kapil was/is/has …"* into *"you were/you're/you have …"* (greeting you by name is left alone). The quick bar gets the same rule, except for drafts it writes as you.
+
+### Caring follow-ups
+
+It remembers what's going on in your life the way a friend would, and checks in about it.
+
+- **What counts:** someone unwell or hurt (you, your family, a pet), a worry or stress, and things coming up such as an exam, interview, deadline, appointment, trip or big event.
+- **How it learns them:** while it learns memories in the background, it also notes these, each with a warm question to ask you later (*"How is your son feeling today? Is the fever coming down?"*) and one way it could help (*"I can remind you when his next dose is due, or look up what helps a fever."*). The console shows `[care] will check in about: …`.
+- **When it asks:** in the daily greeting (the most important one first, health and family before the rest), and sometimes in a check-in for a different one. It asks about each at most once a day, and the console shows `[care] asking about: …`.
+- **When it stops:** when you tell it things are better or over (*"he's fine now"*; the console shows `[care] … resolved`), after it has asked three times, or after three weeks.
+- **Things from before this update:** the first greeting after you update looks through the last two weeks of notes and the last week of journal once, so something like a sick child that's already in memory is picked up.
+- **Editing:** everything is in `care.json` in the assistant's folder. Delete an item to stop it being asked about, or set `"seeded": false` to have recent notes looked through again.
 
 ### Reminders
 
@@ -475,6 +490,7 @@ Assistant/
   journal/YYYY-MM-DD.md short summaries of each day's spoken and quick-bar conversations
   conversation.json     recent turns + rolling summary
   reminders.json        pending reminders
+  care.json             things going on in your life it will ask about (a sick child, an exam)
   face.json             the face window's size, frame shape, keep-on-top and position
   quickbar.json         the quick bar's size, if you've resized it
 ```
