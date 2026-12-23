@@ -4,7 +4,7 @@
     python tests/eval_routines.py gemma4:e2b functiongemma     compare models
     python tests/eval_routines.py gemma4:e2b --only setup      only setting them up (or: runs)
 
-Reminders and tasks are registered too, as in the assistant, so mixing them up counts as a miss. It
+Reminders, tasks and check-ins are registered too, as in the assistant, so mixing them up counts as a miss. It
 uses made-up lists in a temporary folder, never your own.
 """
 
@@ -94,8 +94,9 @@ def make(folder, model, called):
         called.extend(assistant.ollama_tools(model, messages, schemas))
         return called
 
+    checkins = assistant.Checkins(Path(folder) / "checkins.json", tasks, reminders)
     box = assistant.Toolbox(call)
-    for m in (reminders, tasks, routines):
+    for m in (checkins, reminders, tasks, routines):
         box.register(m)
     return box, routines
 
@@ -118,7 +119,8 @@ def setup(model, match=""):
             name, args = called[0] if called else (LIST if tool == LIST and answer else None, {})
             new = [r for r in routines.store.load() if r["id"] not in {x["id"] for x in before}]
             if tool is None:
-                ok = not str(name).endswith(("_routine", "_routines", "_now")) and not new
+                # answering None is fine too: the routines turned it down, and it becomes conversation
+                ok = not new and (answer is None or not str(name).endswith(("_routine", "_routines", "_now")))
             else:
                 ok = name in (tool if isinstance(tool, tuple) else (tool,))
             if ok and isinstance(expected, int):
