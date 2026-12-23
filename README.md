@@ -590,7 +590,7 @@ Tests listed as `xfailed` are known bugs: each describes what should happen, and
 
 ### Adding functions
 
-Things the assistant can do are functions the model picks from. Each feature keeps its own in its own file, as a list of `Tool`s, and is added with one line in `Assistant.__init__`: `self.toolbox.register(feature)`. From then on the model is told about them. The top of `toolbox.py` describes what a feature needs; `Reminders` in `assistant.py`, `Tasks` in `tasks.py` `Checkins` in `checkins.py` and `Routines` in `routines.py` are examples.
+Things the assistant can do are functions the model picks from. Each feature keeps its own in its own file, as a list of `Tool`s, and is added with one line in `Assistant.__init__`: `self.toolbox.register(feature)`. From then on the model is told about them. The top of `toolbox.py` describes what a feature needs; `Reminders` in `assistant.py`, `Tasks` in `tasks.py`, `Checkins` in `checkins.py` and `Routines` in `routines.py` are examples.
 
 To see how reliably a model picks the right one, with Ollama running:
 ```bash
