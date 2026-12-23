@@ -55,6 +55,7 @@ It speaks up on its own
   - Checks in now and then while you're working.
   - Reminders: "remind me in 20 minutes to stretch", "remind me at 3 pm to call the vendor",
     "cancel my reminder to stretch", "move the vendor reminder to 4 pm".
+  - Routines: "every weekday at 9, go through my tasks and tell me what matters most".
   - Tasks: "add fix the login page to my tasks", "I finished the login page", "what's due today?".
 
 Everything it knows lives in one folder (default: "Assistant" next to this script):
@@ -68,6 +69,7 @@ Everything it knows lives in one folder (default: "Assistant" next to this scrip
     conversation.json    the ongoing conversation (recent turns + rolling summary)
     reminders.json       pending reminders
     tasks.json           your task list
+    routines.json        what it does regularly on a schedule
     face.json            the face window's size, frame, keep-on-top and position
 
 Usage
@@ -104,6 +106,7 @@ from piper import PiperVoice
 from pynput import keyboard
 
 from checkins import Checkins
+from routines import REPEATS, REPORT_SCHEMA, Routines, report_messages, task_facts, tidy_report, watched
 from tasks import Tasks
 from toolbox import Tool, Toolbox
 
@@ -186,10 +189,12 @@ VOICE_RULES = (
     "code blocks or URLs. Write numbers the way people say them. Reply to what was just said, "
     "like a friend would: when they thank you, laugh or just react, answer that in a sentence. "
     "Never list the time, the date, reminders or what you know about them unless asked. "
-    "Reminders and to-do tasks are set, changed and removed by the app, not by your reply. So never "
+    "Reminders, to-do tasks and routines (things you do regularly on a schedule) are set, changed "
+    "and removed by the app, not by your reply. So never "
     "say that you did it, and never say that it can't be done. If they want that and it hasn't "
     "happened, ask them to say it in one sentence, like 'move the reminder to eat fruit to 10 PM', "
-    "'cancel the reminder to eat fruit' or 'add buy milk to my tasks'."
+    "'cancel the reminder to eat fruit', 'add buy milk to my tasks' or 'every weekday at 9, go "
+    "through my tasks'."
 )
 
 # How it talks to you: like a personal assistant who knows you and is on your side.
@@ -338,7 +343,7 @@ def ollama_tools(model, messages, tools, think=False):
     (the real answer comes from the conversation), so the call is stopped at its first words."""
     body = {"model": model, "messages": messages, "tools": tools, "stream": True, "think": think,
             # a call is short; without a limit, a confused model can go on for minutes
-            "keep_alive": -1, "options": {"temperature": 0, "num_predict": 1000 if think else 150}}
+            "keep_alive": -1, "options": {"temperature": 0, "num_predict": 1000 if think else 300}}
     calls = []
     with requests.post(f"{OLLAMA}/api/chat", json=body, stream=True, timeout=180) as r:
         if r.status_code >= 400:
@@ -894,6 +899,7 @@ class Home:
         self.reminders_path = self.root / "reminders.json"
         self.tasks_path = self.root / "tasks.json"
         self.checkins_path = self.root / "checkins.json"
+        self.routines_path = self.root / "routines.json"
         self.face_settings_path = self.root / "face.json"
         self.care_path = self.root / "care.json"
         self.forgotten_path = self.root / "forgotten.json"
@@ -2849,11 +2855,12 @@ class Assistant:
         self.reminders = Reminders(self.home, args.model)
         self.toolbox = Toolbox(lambda messages, tools: ollama_tools(args.tool_model or args.model, messages, tools))
         self.tasks = Tasks(self.home.tasks_path)
+        self.routines = Routines(self.home.routines_path, run=lambda i: self.jobs.put(("proactive", "routine", (i, True))))
         self.checkins = Checkins(self.home.checkins_path, self.tasks, self.reminders, self.memory.care,
                                  notes=self._notes_for_checkins,
                                  personalize=lambda text: personalize(text, self.home.user_name()),
                                  spoken_today=lambda: self.routines.spoken_today() if self.routines else [])
-        for module in (self.checkins, self.reminders, self.tasks):  # an answer to a check-in comes first
+        for module in (self.checkins, self.reminders, self.tasks, self.routines):  # an answer to a check-in comes first
             self.toolbox.register(module)
         self.next_scan = 0.0                   # when to see if the notes need looking through (check-ins)
 
@@ -3670,6 +3677,11 @@ class Assistant:
         if LIST_REMINDERS.search(heard) and not REMIND.search(heard):
             self.say_fixed(self.reminders.read_out(), copy=True)
             return True
+        if REMIND.search(heard) and REPEATS.search(heard):  # 'remind me every day at 9 to ...' is a routine
+            if not self._use_tools(heard):
+                self.say_fixed("Sorry, I couldn't set that up. Try something like, every weekday at nine, "
+                               "remind me to take my vitamins.")
+            return True
         if REMIND.search(heard):
             self.presence.set("thinking", "Setting a reminder")
             parsed = self.reminders.parse(heard)
@@ -3777,6 +3789,8 @@ class Assistant:
 
     def proactive(self, kind, detail):
         """The assistant speaks up on its own."""
+        if kind == "routine":
+            return self._run_routine(*detail)
         name = self.home.user_name()
         part = part_of_day()
         opening = care = topic = None
@@ -3852,6 +3866,88 @@ class Assistant:
         self.last_proactive = self.last_interaction = time.time()
         self.next_checkin = time.time() + self._checkin_gap()
         return bool(reply) and not self.speaker.cancelled.is_set()
+
+    # ---------------------------------------------------------- routines (see routines.py)
+    def _queue_routine(self, returned):
+        """Starts the routine that's due, if this is a good moment. Reminders, the daily greeting and
+        a welcome back go first, and nobody has spoken for a minute. Not in do not disturb."""
+        if self.dnd or returned or time.time() - self.last_activity < 60:
+            return False
+        now = datetime.now()
+        greets = not (self._quiet_now() or self.args.no_proactive)
+        if greets and self.greeted_on != now.date() and now.hour >= 5:
+            return False
+        routine = self.routines.due(now, quiet=self._quiet_now())
+        if routine:
+            self.jobs.put(("proactive", "routine", (routine["id"], False)))
+        return bool(routine)
+
+    def _routine_facts(self, routine, now):
+        """What the routine looks at, as text, collected here so that the model only has to word it."""
+        facts, today = {}, now.date()
+        last = datetime.strptime(routine["last"], "%Y-%m-%d %H:%M").date() if routine["last"] else today
+        since = max(min(last, today - timedelta(days=1)), today - timedelta(days=7))
+        if "tasks" in routine["uses"]:
+            facts["tasks"] = task_facts(self.tasks.store.load(), today, since)
+        if "reminders" in routine["uses"]:
+            facts["reminders"] = "\n".join(f"- {r['what']}, {spoken_when(reminder_time(r), now)}"
+                                           for r in self.reminders.pending()[:10])
+        if "journal" in routine["uses"]:
+            days = [(d, self._day_notes(d)) for d in (since + timedelta(days=n) for n in range((today - since).days + 1))]
+            facts["journal"] = "\n".join(f"{d:%A, %B %d}: " + " ".join(lines) for d, lines in days if lines)[-3000:]
+        if "memory" in routine["uses"]:
+            topics = self.memory.select_topics(routine["activity"])
+            facts["memory"] = "\n".join(filter(None, [
+                *(for_prompt(c) for c in self.home.read_index()[0]), self.memory.notes_block(topics)]))
+        return facts
+
+    def _run_routine(self, id, by_hand=False):
+        """Does a routine: collects the facts, lets the model word them, and says it."""
+        routine = self.routines.store.get(id)
+        if not routine or not (routine["active"] or by_hand):
+            return False  # removed or paused meanwhile
+        name, now = routine["name"], datetime.now()
+        self.presence.note(f"[routine] {name}")
+        self.presence.set("thinking", "Doing a routine")
+        try:
+            there = watched(routine, self.tasks.store.load(), now.date())  # None: the model decides
+            said, found = None, "nothing"
+            if there != []:
+                facts = {"tasks": task_facts(there, now.date())} if there else self._routine_facts(routine, now)
+                report = ollama_chat(self.args.model, report_messages(routine, facts, self.name, self.home.user_name(), now),
+                                     schema=REPORT_SCHEMA, cancel=self.talking)
+                found = report.get("found")
+                if there or not routine["only_if"] or report.get("worth_saying"):
+                    said = tidy_report(clean_for_speech(str(report.get("say") or "")))
+                    if not said:
+                        raise RuntimeError("the model wrote nothing")
+        except Interrupted:
+            self.presence.set("idle")
+            return False  # you started talking: it stays due, and runs once it's quiet again
+        except Exception as e:
+            self.presence.note(f"[routine] {name} failed: {e}")
+            if by_hand or self.routines.failed(routine):
+                self.say_fixed(f"I tried to do {name}, but it didn't work. " + (
+                    "Please try again in a moment." if by_hand else "I'll try again next time."))
+            self.presence.set("idle")
+            return False
+        if self.talking.is_set() or not (by_hand or self.jobs.empty()):
+            self.presence.set("idle")
+            return False  # something you said, or a reminder, goes first
+        self.routines.finished(routine, said, now, by_hand)
+        if not said:
+            self.presence.note(f"[routine] {name}: nothing to say ({found})")
+            if by_hand:
+                self.say_fixed(f"I did {name}. There's nothing to report.")
+            self.presence.set("idle")
+            return False
+        self.say_fixed(said)
+        prompt = f"({self.name} spoke up on its own: {name})"
+        self.convo.add(prompt, said)
+        self.offered = (prompt, said, time.time())  # a "yes" next may mean: do what you asked about
+        self.last_proactive = self.last_interaction = time.time()
+        self.next_checkin = time.time() + self._checkin_gap()
+        return not self.speaker.cancelled.is_set()
 
     # ---------------------------------------------------------- main loop
     def run(self):
@@ -4060,6 +4156,8 @@ class Assistant:
                 if (self.busy.is_set() or self.talking.is_set() or not self.jobs.empty()
                         or self.wake_listening.is_set() or self.bar_is_open()):
                     continue  # (no check-ins while you're talking or the quick bar is open)
+                if self._queue_routine(returned):
+                    continue
                 if self.dnd or self._quiet_now() or self.args.no_proactive:
                     continue
                 today = datetime.now().date()
@@ -4068,7 +4166,8 @@ class Assistant:
                     self.jobs.put(("proactive", "morning", ""))
                 elif returned and now - self.last_proactive > 120:
                     self.jobs.put(("proactive", "welcome", self.away_minutes))
-                elif idle < 60 and now > self.next_checkin and now - self.last_proactive > 600:
+                elif (idle < 60 and now > self.next_checkin and now - self.last_proactive > 600
+                      and not self.routines.due_soon()):
                     self.jobs.put(("proactive", "checkin", int((now - self.last_interaction) / 60)))
             except Exception as e:
                 self.presence.note(f"[proactive] {e}")
