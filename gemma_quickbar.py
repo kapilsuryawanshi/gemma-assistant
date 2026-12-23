@@ -4,21 +4,20 @@ gemma_quickbar.py - the quick bar: a small text box next to Gemma's face for typ
     Click the face, or press Ctrl+Alt+Space in any app, and the bar opens beside her.
     Text you had selected comes along ("From Outlook: ..."), so you only say what to do with it.
 
-    Chips ........... Reply to this, Summarize, Fix grammar, Rewrite, Transcribe, Translate:
-                      a click writes the instruction into the box (edit it or add to it, then
-                      send); click the chip again, or empty the box, to drop it
+    Type or say what you want done ("reply saying Thursday works", "summarize this").
     Enter ........... send            Shift+Enter ... new line            Esc ... close
     Right Ctrl ...... while the bar is open, hold it and speak: your words appear in the box while
                       you talk, ready to edit and send (see SEND_WHEN_SPOKEN below)
-    Mic ............. the same with the mouse: hold the button while you talk, or click it once
+    Mic icon ........ the same with the mouse: hold the button while you talk, or click it once
                       to start and click again to stop
     Paste ........... a long text becomes the text to work on; a copied picture is attached
-    Attach... ....... a text file or an image
-    Capture area .... drag over part of the screen to attach it as a picture
-    Camera .......... turn the webcam on (needs opencv-python): a small preview appears, and while
+    Clip icon ....... attach a text file or an image
+    Capture icon .... drag over part of the screen to attach it as a picture
+    Camera icon ..... turn the webcam on (needs opencv-python): a small preview appears, and while
                       it's on, every request you send takes a fresh picture of what it sees.
                       Closing the bar turns it off.
     Expand .......... continue in the chat window (gemma_chat.py), taking this conversation along
+Hover over an icon to see what it does.
 
 The answer is written into the bar, not spoken. "Speak it" reads it out; while she reads, the
 button says "Stop speaking", and that button, Esc or a tap of Right Ctrl stops her.
@@ -34,6 +33,7 @@ Everything here runs in the face window's tkinter thread: gemma_face.Face passes
 import base64
 import ctypes
 import io
+import math
 import os
 import threading
 import time
@@ -61,20 +61,6 @@ TEXT, SOFT, MUTED = "#E6EAF0", "#C9D1DC", "#9AA4B2"
 ACCENT, ACCENT_SOFT, ON_ACCENT = "#6EE1FF", "#173842", "#0E1116"
 WARN, ERROR = "#FFC864", "#FF8A7A"
 
-ACTIONS = [("reply", "Reply to this"), ("summarize", "Summarize"), ("fix", "Fix grammar"),
-           ("rewrite", "Rewrite"), ("transcribe", "Transcribe"), ("translate", "Translate")]
-
-# What a chip writes into the box. Sent unchanged, Gemma gets the chip's full instructions
-# (ASK_ACTIONS in gemma_assistant.py); anything you add after it is sent as well.
-CHIP_TEXT = {
-    "reply": "Write a reply to this.",
-    "summarize": "Summarize this.",
-    "fix": "Fix the grammar and spelling.",
-    "rewrite": "Rewrite this so it reads clearly.",
-    "transcribe": "Write out the text in this picture.",
-    "translate": "Translate this into English.",
-}
-
 CONTINUE_SECONDS = 180     # reopen the bar within this long and the last answer is still there
 LONG_PASTE = 280            # pasted text longer than this becomes "the text to work on"
 MAX_IMAGES = 4
@@ -82,7 +68,6 @@ MAX_FILE_CHARS = 200_000
 TEXT_FILES = (".txt", ".md", ".csv", ".log", ".json", ".py", ".xml", ".html", ".htm", ".ini",
               ".yaml", ".yml", ".eml")
 IMAGE_FILES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")
-ASK_LABELS_SHORT = dict(ACTIONS)   # a chip's name, shown as the question if the box was empty
 SEND_WHEN_SPOKEN = False    # True: what you say is sent as soon as you stop talking
 MIC_HOLD = 0.35             # a Mic press longer than this is hold-to-talk; a shorter one is a click
 
@@ -314,6 +299,146 @@ def pick_screen_area(root, font, done):
     root.after(200, start)
 
 
+# ================================================================ icon buttons
+# The icons are drawn as lines on a 24x24 grid, so they look the same on every computer
+# (no icon font or emoji support needed) and stay sharp at any screen scaling.
+
+def _arc(cx, cy, r, a0, a1, steps=10):
+    return [(cx + r * math.cos(math.radians(a0 + (a1 - a0) * i / steps)),
+             cy + r * math.sin(math.radians(a0 + (a1 - a0) * i / steps))) for i in range(steps + 1)]
+
+
+def _rounded_rect(x0, y0, x1, y1, r):
+    pts = (_arc(x1 - r, y0 + r, r, -90, 0, 5) + _arc(x1 - r, y1 - r, r, 0, 90, 5) +
+           _arc(x0 + r, y1 - r, r, 90, 180, 5) + _arc(x0 + r, y0 + r, r, 180, 270, 5))
+    return pts + pts[:1]
+
+
+def _rotate(pts, deg, cx=12, cy=12):
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    return [(cx + (x - cx) * c - (y - cy) * s, cy + (x - cx) * s + (y - cy) * c) for x, y in pts]
+
+
+def icon_attach():
+    """A paper clip."""
+    p = [(16, 7), (16, 17.5)] + _arc(12, 17.5, 4, 0, 180) + [(8, 6.5)]
+    p += _arc(10.5, 6.5, 2.5, 180, 360) + [(13, 16)] + _arc(11.5, 16, 1.5, 0, 180) + [(10, 9)]
+    return [_rotate([(x, y + 0.2) for x, y in p], 40)]
+
+
+def icon_capture():
+    """Four screen-grab corners around a crosshair."""
+    lines, n = [], 5
+    for x, y, dx, dy in ((4, 4, 1, 1), (20, 4, -1, 1), (20, 20, -1, -1), (4, 20, 1, -1)):
+        lines.append([(x + dx * n, y), (x, y), (x, y + dy * n)])
+    return lines + [[(12, 9), (12, 15)], [(9, 12), (15, 12)]]
+
+
+def icon_camera():
+    return [_rounded_rect(3, 8, 21, 19.5, 2.5),
+            [(8.5, 8), (10, 5.5), (14, 5.5), (15.5, 8)],
+            _arc(12, 13.6, 3.4, 0, 360, 24)]
+
+
+def icon_mic():
+    return [_rounded_rect(9, 3, 15, 14.5, 3), _arc(12, 11.5, 6, 0, 180, 14),
+            [(12, 17.5), (12, 20.5)], [(8.5, 20.5), (15.5, 20.5)]]
+
+
+class Tooltip:
+    """A small label that appears under a widget while the mouse rests on it."""
+
+    def __init__(self, widget, text, font, delay=450):
+        self.widget, self.text, self.font, self.delay = widget, text, font, delay
+        self.tip, self.job = None, None
+        widget.bind("<Enter>", self._schedule, add="+")
+        widget.bind("<Leave>", self.hide, add="+")
+        widget.bind("<ButtonPress>", self.hide, add="+")
+
+    def set_text(self, text):
+        self.text = text
+        if self.tip is not None:
+            self.label.configure(text=text)
+
+    def _schedule(self, _event=None):
+        self._cancel()
+        self.job = self.widget.after(self.delay, self.show)
+
+    def _cancel(self):
+        if self.job is not None:
+            self.widget.after_cancel(self.job)
+            self.job = None
+
+    def show(self):
+        self.job = None
+        if self.tip is not None or not self.widget.winfo_viewable():
+            return
+        tip = self.tip = tk.Toplevel(self.widget)
+        tip.overrideredirect(True)
+        tip.attributes("-topmost", True)  # the bar is always on top, so the tip must be too
+        tip.configure(bg=BORDER)
+        self.label = tk.Label(tip, text=self.text, bg=CARD, fg=TEXT, font=self.font, padx=7, pady=3)
+        self.label.pack(padx=1, pady=1)
+        tip.update_idletasks()
+        w = self.widget
+        tw, th = tip.winfo_reqwidth(), tip.winfo_reqheight()
+        x = w.winfo_rootx() + (w.winfo_width() - tw) // 2
+        y = w.winfo_rooty() + w.winfo_height() + 6
+        if y + th > w.winfo_screenheight() - 4:  # no room below: show it above
+            y = w.winfo_rooty() - th - 6
+        x = min(max(4, x), w.winfo_screenwidth() - tw - 4)
+        tip.geometry(f"+{x}+{y}")
+
+    def hide(self, _event=None):
+        self._cancel()
+        if self.tip is not None:
+            self.tip.destroy()
+            self.tip = None
+
+
+class IconButton(tk.Canvas):
+    """A flat square button showing a line icon, with a tooltip."""
+
+    def __init__(self, parent, icon, tip, command, font, scale=1.0, size=32):
+        k = scale
+        super().__init__(parent, width=round(size * k), height=round((size - 2) * k), bg=PANEL,
+                         highlightthickness=0, bd=0, cursor="hand2")
+        self.icon, self.command, self.k, self.size = icon, command, k, size
+        self.fg, self.bg, self.hover_bg = SOFT, PANEL, CARD
+        self.hover = False
+        self.tip = Tooltip(self, tip, font)
+        self.bind("<Enter>", lambda _e: self._set_hover(True), add="+")
+        self.bind("<Leave>", lambda _e: self._set_hover(False), add="+")
+        self.bind("<ButtonRelease-1>", self._click)
+        self._draw()
+
+    def set_look(self, fg=SOFT, bg=PANEL, hover_bg=CARD, tip=None):
+        self.fg, self.bg, self.hover_bg = fg, bg, hover_bg
+        if tip is not None:
+            self.tip.set_text(tip)
+        self._draw()
+
+    def _set_hover(self, on):
+        self.hover = on
+        self.configure(bg=self.hover_bg if on else self.bg)
+
+    def _click(self, event):
+        inside = 0 <= event.x < self.winfo_width() and 0 <= event.y < self.winfo_height()
+        if inside and self.command is not None:
+            self.command()
+
+    def _draw(self):
+        self.delete("all")
+        self.configure(bg=self.hover_bg if self.hover else self.bg)
+        k = self.k * 20 / 24                                  # the 24-grid drawn 20 px wide
+        ox = (round(self.size * self.k) - 24 * k) / 2
+        oy = (round((self.size - 2) * self.k) - 24 * k) / 2
+        width = max(1.5, 1.8 * k)
+        for pts in self.icon():
+            flat = [v for x, y in pts for v in (ox + x * k, oy + y * k)]
+            self.create_line(*flat, fill=self.fg, width=width, capstyle="round", joinstyle="round")
+
+
 # ================================================================ the camera
 
 class Camera:
@@ -420,6 +545,10 @@ class QuickBar:
         self.last_used = 0.0
         family = "Segoe UI" if os.name == "nt" else "DejaVu Sans"
         self.font = lambda size, weight="normal": (family, size, weight)
+        try:
+            self.k = max(1.0, root.winfo_fpixels("1i") / 96.0)   # screen scaling, for the icons
+        except tk.TclError:
+            self.k = 1.0
         self._build()
 
     # ------------------------------------------------------------ building
@@ -431,6 +560,9 @@ class QuickBar:
             activeforeground=ON_ACCENT if primary else TEXT,
             font=self.font(9 if small else 10, "bold" if primary else "normal"),
             padx=8 if small else 12, pady=1 if small else 4, highlightthickness=0)
+
+    def _icon_button(self, parent, icon, tip, command):
+        return IconButton(parent, icon, tip, command, self.font(9), scale=self.k)
 
     def _build(self):
         w = self.win = tk.Toplevel(self.root)
@@ -452,20 +584,8 @@ class QuickBar:
             self._button(head, "Expand", self.expand, small=True).pack(side="right", padx=(0, 6))
         tk.Label(head, text="Esc to close", bg=BG, fg=MUTED, font=self.font(8)).pack(side="right", padx=(0, 10))
 
-        chips = tk.Frame(body, bg=BG)
-        chips.pack(fill="x", pady=(10, 0))
-        self.chips = {}
-        for i, (key, label) in enumerate(ACTIONS):
-            ring = tk.Frame(chips, bg=BORDER)
-            ring.grid(row=i // 3, column=i % 3, padx=(0, 6), pady=(0, 6), sticky="w")
-            b = tk.Button(ring, text=label, command=lambda k=key: self._pick(k), relief="flat", bd=0,
-                          cursor="hand2", font=self.font(9), padx=10, pady=2, highlightthickness=0)
-            b.pack(padx=1, pady=1)
-            self.chips[key] = (ring, b)
-        self._paint_chips()
-
         self.attach_box = tk.Frame(body, bg=BG)
-        self.attach_box.pack(fill="x")
+        self.attach_box.pack(fill="x", pady=(6, 0))
 
         # the camera preview (shown only while the camera is on)
         self.cam_box = tk.Frame(body, bg=BG)
@@ -495,23 +615,22 @@ class QuickBar:
         self.input.bind("<Return>", self._enter)
         self.input.bind("<KP_Enter>", self._enter)
         self.input.bind("<<Paste>>", self._paste)
-        self.input.bind("<KeyRelease>", self._box_emptied, add="+")
-        tk.Label(body, text="Enter sends \u00b7 Shift+Enter for a new line \u00b7 hold Right Ctrl or use Mic to say it",
+        tk.Label(body, text="Enter sends \u00b7 Shift+Enter for a new line \u00b7 hold Right Ctrl or the mic to say it",
                  bg=BG, fg=MUTED, font=self.font(8)).pack(anchor="w", pady=(4, 0))
 
         tools = tk.Frame(body, bg=BG)
         tools.pack(fill="x", pady=(8, 0))
-        self._button(tools, "Attach\u2026", self._attach).pack(side="left")
-        self._button(tools, "Capture area", self._capture).pack(side="left", padx=(6, 0))
+        self._icon_button(tools, icon_attach, "Attach", self._attach).pack(side="left")
+        self._icon_button(tools, icon_capture, "Capture screen area", self._capture).pack(side="left", padx=(4, 0))
         self.cam_button = None
         if self.camera is not None:
-            self.cam_button = self._button(tools, "Camera", self._camera_toggle)
-            self.cam_button.pack(side="left", padx=(6, 0))
+            self.cam_button = self._icon_button(tools, icon_camera, "Camera", self._camera_toggle)
+            self.cam_button.pack(side="left", padx=(4, 0))
         self._button(tools, "Send", self.submit, primary=True).pack(side="right")
         if self.on_mic is not None:
-            self.mic_button = self._button(tools, "Mic", None)
-            self.mic_button.bind("<ButtonPress-1>", self._mic_press)
-            self.mic_button.bind("<ButtonRelease-1>", self._mic_release)
+            self.mic_button = self._icon_button(tools, icon_mic, "Mic (hold to talk, or click to start/stop)", None)
+            self.mic_button.bind("<ButtonPress-1>", self._mic_press, add="+")
+            self.mic_button.bind("<ButtonRelease-1>", self._mic_release, add="+")
             self.mic_button.pack(side="right", padx=(0, 6))
 
         self.note_box = tk.Frame(body, bg=BG)
@@ -604,35 +723,6 @@ class QuickBar:
         w.geometry(f"+{x}+{max(8, y)}")
 
     # ------------------------------------------------------------ what to work on
-    def _pick(self, key):
-        """Select a chip (or unselect it): its instruction goes into the box, in place of the
-        previous chip's, keeping anything you typed after it."""
-        current = self.input.get("1.0", "end-1c").strip()
-        old = CHIP_TEXT.get(self.action)
-        rest = current[len(old):].strip() if old and current.startswith(old) else current
-        self.action = None if self.action == key else key
-        new = CHIP_TEXT.get(self.action)
-        if new:
-            text = f"{new} {rest}" if rest else new + " "  # a space, ready for you to add more
-        else:
-            text = rest
-        self._set_input(text)
-        self._paint_chips()
-        self.input.focus_set()
-
-    def _box_emptied(self, _event=None):
-        """Cleared the box? Then the chip goes too, so what's highlighted matches what's sent."""
-        if self.action and not self.input.get("1.0", "end-1c").strip():
-            self.action = None
-            self._paint_chips()
-
-    def _paint_chips(self):
-        for key, (ring, b) in self.chips.items():
-            on = key == self.action
-            ring.configure(bg=ACCENT if on else BORDER)
-            b.configure(bg=ACCENT_SOFT if on else BG, fg=ACCENT if on else SOFT,
-                        activebackground=ACCENT_SOFT if on else CARD, activeforeground=ACCENT if on else TEXT)
-
     def _set_context(self, text, source):
         self.context, self.source = text, source
         self.context_sent = False
@@ -761,7 +851,7 @@ class QuickBar:
         self.cam_photo = None
         self.cam_view.configure(image="", text="Starting\u2026")
         self.cam_box.pack(fill="x", pady=(8, 0), after=self.attach_box)
-        self.cam_button.configure(text="\u25cf Camera", fg=ACCENT)
+        self.cam_button.set_look(fg=ACCENT, bg=ACCENT_SOFT, hover_bg=ACCENT_SOFT, tip="Turn camera off")
         if not self.cam_ticking:
             self.cam_ticking = True
             self._camera_tick()
@@ -775,7 +865,7 @@ class QuickBar:
         self.cam_photo = None
         self.cam_view.configure(image="", text="")
         self.cam_box.pack_forget()
-        self.cam_button.configure(text="Camera", fg=SOFT)
+        self.cam_button.set_look(tip="Camera")
         if self.shown:
             self.place()
 
@@ -808,18 +898,14 @@ class QuickBar:
             self.warn("Gemma is still answering. Press Stop first, or wait a moment.")
             return
         instruction = self.input.get("1.0", "end").strip()
-        shown = instruction      # as you typed it (chip words included), for above the answer
-        chip = CHIP_TEXT.get(self.action)
-        if chip and instruction.startswith(chip):
-            # the chip's own words: Gemma gets its full instructions instead, plus anything added
-            instruction = instruction[len(chip):].strip()
+        shown = instruction      # as you typed it, for above the answer
         attached = bool(self.context or self.images or self._camera_live())
         # Every request stands on its own: Gemma gets this instruction and everything attached
         # right now, and none of the bar's earlier requests or answers.
         if not (instruction or attached):
             self.warn("Select or paste the text to work on first, or type it in the box.")
             return
-        if not (instruction or self.action):
+        if not instruction:
             self.warn("Your attachments are still here. Type or say what Gemma should do with them.")
             return
         images = [im[1] for im in self.images]
@@ -827,14 +913,14 @@ class QuickBar:
         if frame is not None:
             images.append(frame)
             shown = (shown + " " if shown else "") + f"[camera {datetime.now():%H:%M:%S}]"
-        self._send({"action": self.action, "instruction": instruction, "context": self.context,
+        self._send({"action": None, "instruction": instruction, "context": self.context,
                     "source": self.source if self.context else None,
                     "images": images, "new": True}, shown)
         if problem:
             self.warn(problem)
 
     def _send(self, request, shown=""):
-        self.question = shown or ASK_LABELS_SHORT.get(request.get("action"), "")  # also copied by Copy
+        self.question = shown  # also copied by Copy
         self.fresh = False
         self._just_sent = (False, [])
         self.context_sent = bool(self.context)   # only changes the label: it goes with every request
@@ -842,7 +928,6 @@ class QuickBar:
             im[2] = True
         self.action = None
         self.input.delete("1.0", "end")
-        self._paint_chips()
         self._refresh_attachments()
         self._begin()
         self.on_submit(request)
@@ -896,6 +981,7 @@ class QuickBar:
 
     # the Mic button: hold it while talking, or click to start and click again to stop
     def _mic_press(self, _event=None):
+        self.mic_button.tip.hide()
         if self.mic_on:                 # recording after a click: this click stops it
             self._mic_click_stop = True
             self._mic_stop()
@@ -929,11 +1015,9 @@ class QuickBar:
         if self.mic_button is None:
             return
         if self.mic_on:
-            self.mic_button.configure(text="\u25a0 Stop", bg=ERROR, fg=ON_ACCENT,
-                                      activebackground=ERROR, activeforeground=ON_ACCENT)
+            self.mic_button.set_look(fg=ON_ACCENT, bg=ERROR, hover_bg=ERROR, tip="Stop recording")
         else:
-            self.mic_button.configure(text="Mic", bg=PANEL, fg=SOFT, activebackground=CARD,
-                                      activeforeground=TEXT)
+            self.mic_button.set_look(tip="Mic (hold to talk, or click to start/stop)")
 
     def _set_input(self, text):
         self.input.delete("1.0", "end")
@@ -962,7 +1046,6 @@ class QuickBar:
         self._just_sent = (False, [])
         self.action, self.result, self.question = None, "", ""
         self.input.delete("1.0", "end")
-        self._paint_chips()
         self._refresh_attachments()
         self.clear_note()
         self.res.pack_forget()

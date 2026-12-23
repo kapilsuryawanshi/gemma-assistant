@@ -261,13 +261,15 @@ For anything you'd rather not say out loud, or text too long to read out: drafti
 
 **Using it**
 
-- **Chips:** *Reply to this*, *Summarize*, *Fix grammar*, *Rewrite*, *Transcribe*, *Translate*. Pick one and/or type what you want, for example *Reply to this* + "say Thursday 2 pm works, Friday doesn't". You can also just type a request with no chip.
+- **Just say what you want:** type (or say) the request, for example "reply saying Thursday 2 pm works, Friday doesn't", "summarize this" or "fix the grammar".
+- **Icons under the box** (hover over one to see its name): paper clip = **Attach**, corner brackets = **Capture screen area**, camera = **Camera**, microphone = **Mic**. **Send** is still a button.
 - **Enter** sends, **Shift+Enter** starts a new line, **Esc** closes the bar.
 - **Say it instead:** while the bar is open, hold **Right Ctrl** and speak. What you say becomes the instruction and is sent, and the answer is written, not spoken.
 - **Paste a long text** (more than a few lines) and it becomes the text to work on. **Paste a picture** and it's attached.
-- **Attach…** a text file (`.txt`, `.md`, `.csv`, `.eml`, …) or a picture. For a PDF or Word file, copy its text and paste it.
-- **Capture area:** the screen dims; drag over the part you want, and it's attached as a picture (main screen only).
-- **Camera:** press **Camera** and a small live preview opens in the bar. While it's on, every request you send takes a fresh picture of what the camera sees, so you just type (or say) your question and send it. The question above the answer is marked *[camera 21:30:05]*. Press **Turn off** or **Camera** again to stop; closing the bar turns it off too, so the camera light never stays on behind it.
+- **Attach** (paper clip): a text file (`.txt`, `.md`, `.csv`, `.eml`, …) or a picture. For a PDF or Word file, copy its text and paste it.
+- **Capture screen area** (corner brackets): the screen dims; drag over the part you want, and it's attached as a picture (main screen only).
+- **Camera** (camera icon): a small live preview opens in the bar and the icon lights up. While it's on, every request you send takes a fresh picture of what the camera sees, so you just type (or say) your question and send it. The question above the answer is marked *[camera 21:30:05]*. Press **Turn off** or the camera icon again to stop; closing the bar turns it off too, so the camera light never stays on behind it.
+- **Mic** (microphone icon): hold it while you talk, or click once to start and again to stop. It turns red while recording.
 
 **The answer**
 
@@ -279,7 +281,7 @@ For anything you'd rather not say out loud, or text too long to read out: drafti
 
 **What she knows here.** Her personality (`soul.md`) and core facts about you apply, so replies are written as you. The spoken conversation doesn't: each quick-bar task stands on its own, and nothing from it is added to the spoken conversation or to her memory.
 
-**Pictures** (Transcribe, a captured area, a pasted screenshot) only work if the model can read images. If it can't, the bar shows Ollama's error message.
+**Pictures** (a captured area, a pasted screenshot, the camera) only work if the model can read images. If it can't, the bar shows Ollama's error message.
 
 **Long texts.** Ollama only gives the model a limited amount of text at once (its *context length*). If you paste something long, the bar warns you, and the model may ignore part of it. To allow more, set `OLLAMA_CONTEXT_LENGTH` before Ollama starts, then restart Ollama:
 ```bat
