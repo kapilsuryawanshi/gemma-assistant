@@ -445,6 +445,83 @@ def test_a_yes_by_right_ctrl_a_moment_later(called):
     assert called.checkins.asked is None
 
 
-def test_other_ways_of_speaking_up_do_not_ask_first(called, monkeypatch):
+def test_a_greeting_does_not_ask_first(called, monkeypatch):
     monkeypatch.setattr(called, "has_a_moment", lambda: pytest.fail("asked first"))
-    called.proactive("reminder", "stretch")
+    called.proactive("welcome", 20)
+
+
+# ---------------------------------------------------------------- reminders ask first too
+
+@pytest.fixture
+def due(called, monkeypatch):
+    """remind(answer): queues what's due and handles it, with what's heard after the call."""
+    import queue
+    called.jobs, called.reminders_queued, called.reminders_called = queue.Queue(), set(), set()
+    called.reminders.add(datetime.now() - timedelta(minutes=1), "stretch")
+    called.events = []
+    called.messages_for = lambda text, *_, **__: called.events.append(text)
+    called.speak_reply = lambda *_, **__: "Time to stretch!"
+
+    def remind(answer, away=False):
+        monkeypatch.setattr(assistant, "listen_for_followup", lambda *_, **__: answer)
+        called.spoken.clear()
+        called._queue_reminders(away)
+        return [called.proactive(*called.jobs.get()[1:]) for _ in range(called.jobs.qsize())]
+    called.remind = remind
+    return called
+
+
+def test_a_reminder_comes_after_a_yes(due):
+    assert due.remind("Yes") == [True]
+    assert due.spoken == ["Hey Kapil?"] and due.said == ["Time to stretch!"]
+    assert due.reminders.pending() == [] and "meant for" not in due.events[0]
+
+
+def test_without_a_yes_a_reminder_tries_again_in_two_minutes(due):
+    assert due.remind(None) == [False]
+    assert due.said == [] and len(due.reminders.pending()) == 1
+    assert 110 < due.reminder_hold - assistant.time.time() <= 120
+    assert due.remind("Yes") == []  # not yet
+    due.reminder_hold = 0
+    assert due.remind("Yes") == [True] and due.reminders.pending() == []
+
+
+def test_a_late_reminder_says_when_it_was_for(due):
+    [r] = due.reminders.pending()
+    due.reminders.update(r, when=datetime.now() - timedelta(minutes=20))
+    due.remind("Yes")
+    assert "It was meant for" in due.events[0]
+
+
+def test_one_call_for_several_reminders(due):
+    due.reminders.add(datetime.now() - timedelta(minutes=1), "call the vendor")
+    assert due.remind(None) == [False, False] and due.spoken == ["Hey Kapil?"]
+    due.reminder_hold = 0
+    assert due.remind("Yes") == [True, True] and due.spoken == ["Hey Kapil?"]
+
+
+def test_while_away_it_calls_once_and_again_when_you_are_back(due):
+    assert due.remind(None, away=True) == [False]
+    due.reminder_hold = 0
+    assert due.remind(None, away=True) == []
+    assert due.remind("Yes", away=False) == [True]
+
+
+def test_a_reminder_does_not_wait_for_the_check_ins(due):
+    due.call(None)
+    assert due.hold_until > assistant.time.time() + 500
+    assert due.remind("Yes") == [True]
+
+
+def test_a_reminder_is_queued_once_and_not_given_after_it_was_cancelled(due):
+    due._queue_reminders(False)
+    due._queue_reminders(False)
+    assert due.jobs.qsize() == 1
+    due.reminders.remove(due.reminders.pending())
+    assert due.remind("Yes") == [False] and due.spoken == []
+
+
+def test_a_late_yes_gives_the_reminder(due):
+    due.remind(None)
+    assert due.handle_text("Yes") is True
+    assert due.said == ["Time to stretch!"] and due.reminders.pending() == []

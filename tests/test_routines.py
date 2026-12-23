@@ -424,7 +424,7 @@ def test_what_you_say_goes_first(app):
 
 
 def test_it_says_so_when_it_keeps_failing(app):
-    app.routine(reminder=True)
+    app.yes_until = time.time() + 60
     app.report = RuntimeError("no model")
     for _ in range(3):
         app._run_routine(1)
@@ -471,12 +471,28 @@ def test_nobody_is_called_when_there_is_nothing_to_say(app):
     assert app.calls == []
 
 
-def test_a_repeating_reminder_and_one_started_by_hand_speak_right_away(app):
+def test_one_started_by_hand_speaks_right_away(app):
     app.yes = False
     app._run_routine(1, by_hand=True)
+    assert app.calls == [] and len(app.said) == 1
+
+
+def test_a_repeating_reminder_asks_and_tries_again_in_two_minutes(app):
+    app.yes = False
     app.routine(activity="Remind the user to take their vitamins")
-    app._run_routine(1)
-    assert app.calls == [] and len(app.said) == 2
+    assert app._run_routine(1) is False and app.said == [] and len(app.calls) == 1
+    assert 110 < app.reminder_hold - time.time() <= 120
+    assert app._queue_routine(returned=False) is False
+    app.reminder_hold = 0  # two minutes later, while the others still wait
+    assert app.hold_until > time.time() and app._queue_routine(returned=False) is True
+
+
+def test_a_repeating_reminder_is_never_skipped(app):
+    yesterday = (datetime.now() - timedelta(days=1, hours=1)).strftime("%Y-%m-%d %H:%M")
+    app.routine(next=yesterday)
+    assert app.routines.due() is None
+    app.routine(next=yesterday, reminder=True)
+    assert app.routines.due()["next"] == yesterday
 
 
 def test_a_repeating_reminder_does_not_wait_for_the_others(app):
@@ -528,6 +544,7 @@ def test_a_waiting_check_in_follows_after_a_yes(app, monkeypatch, waiting, yes, 
     app.next_checkin, app.ask_history, app.away, app.greeted_on = now + 2000, [], False, date.today()
     app.busy, app.wake_listening, app.bar_is_open = threading.Event(), threading.Event(), lambda: False
     app.args.away, app.running = 10, True
+    app.reminders_queued, app.reminders_called = set(), set()
     monkeypatch.setattr(assistant, "idle_seconds", lambda: 1)
     monkeypatch.setattr(assistant.time, "sleep", lambda _: setattr(app, "running", False))  # one round
     app._proactive_loop()
