@@ -234,7 +234,8 @@ def heard(home):
     def check_in():
         assert a.proactive("checkin", 45) is True
         return said[-1]
-    a.hear, a.check_in = hear, check_in
+    a.hear, a.check_in, a.said = hear, check_in, said
+    a.has_a_moment, a.presence.react = lambda: True, lambda *_: None
     a.checkins._change(lambda data: data.update(briefed=f"{date.today()}"))
     return a
 
@@ -380,3 +381,70 @@ def test_every_tool_offers_only_what_its_handler_takes(c):
         for tool in c.tools:
             assert set(tool.parameters) <= set(inspect.signature(tool.handler).parameters)
             json.dumps(tool.schema())
+
+
+# ---------------------------------------------------------------- calling your name first
+
+@pytest.mark.parametrize("text, yes", [
+    ("Yes.", True), ("Yes?", True), ("Yeah, go ahead.", True), ("What's up?", True), ("I'm here, tell me", True),
+    ("Yes, Jarvis", True), ("Okay", True), ("Mm-hmm.", True), ("Yes, I'm free now", True), ("Yes please", True),
+    ("No", False), ("Not now", False), ("Yes, but not now", False), ("Right, exactly", False), ("Hello", False),
+    ("Yes, I think we should move the deadline", False), ("Okay, next slide please", False), ("", False),
+    ("So are we okay to go ahead with the vendor?", False), ("I'm in a meeting", False),
+])
+def test_what_counts_as_a_yes(text, yes):
+    assert assistant.answers_call(text, ["Jarvis"]) is yes
+
+
+@pytest.fixture
+def called(heard, monkeypatch):
+    """call(answer): a check-in that calls the name first, and what's heard then (None: silence)."""
+    del heard.has_a_moment
+    heard.spoken, heard.wake, heard.offered = [], None, None
+    heard.say_fixed = lambda text, copy=False: heard.spoken.append(text)
+    heard.home.user_name = lambda: "Kapil"
+    heard.abort_followup, heard.talking = threading.Event(), threading.Event()
+    heard.stt_lock, heard.args.mic = threading.Lock(), None
+    heard.presence.mic_level = None
+    heard.transcribe = lambda audio, model: audio
+    heard.last_interaction = 0
+
+    def call(answer):
+        monkeypatch.setattr(assistant, "listen_for_followup", lambda *_, **__: answer)
+        heard.spoken.clear()
+        heard.yes_until = 0
+        return heard.proactive("checkin", 45)
+    heard.call = call
+    return heard
+
+
+def test_a_yes_starts_the_check_in(called):
+    called.tasks.add_task("call the bank", due="yesterday")
+    assert called.call("Yes?") is True
+    assert called.spoken[0] == "Hey Kapil?" and "call the bank" in called.spoken[1].lower()
+
+
+@pytest.mark.parametrize("answer", [None, "No, not now", "Let's look at the next slide"])
+def test_without_a_yes_it_waits_ten_to_fifteen_minutes(called, answer):
+    called.tasks.add_task("call the bank", due="yesterday")
+    assert called.call(answer) is False
+    assert called.spoken == ["Hey Kapil?"] and called.said == []  # nothing said, nothing kept
+    assert 9.9 * 60 < called.next_checkin - assistant.time.time() <= 15 * 60
+    assert called.checkins._load()["asked"] == {}  # it's still to be asked
+    assert called.call("Yes") is True and "call the bank" in called.spoken[1].lower()
+
+
+def test_a_yes_by_right_ctrl_a_moment_later(called):
+    called.call(None)
+    assert called.handle_text("Yes") is True
+    assert called.spoken[-1].endswith("?") and called.checkins.asked
+    called.checkins.drop_question()
+    called.call(None)
+    called.called = (called.called[0] - 200, *called.called[1:])  # too late: it's an ordinary yes
+    called.handle_text("Yes")
+    assert called.checkins.asked is None
+
+
+def test_other_ways_of_speaking_up_do_not_ask_first(called, monkeypatch):
+    monkeypatch.setattr(called, "has_a_moment", lambda: pytest.fail("asked first"))
+    called.proactive("reminder", "stretch")
