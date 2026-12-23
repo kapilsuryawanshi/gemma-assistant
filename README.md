@@ -9,7 +9,7 @@ A voice assistant that runs on your own computer. Say **"Hey Jarvis"** (or hold 
 
 The assistant's **name is a setting** (default **Jarvis**). It's used in every window title, menu and label ("Ask Jarvis", "Quit Jarvis"), and in its personality file. See [Choosing a name](#choosing-a-name).
 
-The project is five Python files plus whatever you download:
+The project is six Python files plus whatever you download:
 
 | File | What it is |
 |---|---|
@@ -20,6 +20,7 @@ The project is five Python files plus whatever you download:
 | `start_assistant.sh` | Linux/macOS launcher |
 | `tasks.py` | The task list (keep it next to the others) |
 | `toolbox.py` | Function calling: how reminders and other features offer the model things it can do |
+| `routines.py` | Scheduled jobs: what it does regularly on its own (keep it next to the others) |
 | `requirements.txt` | Python dependencies |
 | `requirements-dev.txt`, `pytest.ini`, `tests/` | The automated tests (only needed if you change the code) |
 | `en_US-lessac-medium.onnx` (+ `.onnx.json`) | Piper voice, downloaded during setup |
@@ -214,8 +215,8 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 | `--list-mics` | – | List audio devices with their numbers, then exit |
 | `--checkin MIN` | `45` | Roughly how many minutes between unprompted check-ins |
 | `--away MIN` | `10` | Minutes with no keyboard/mouse input before you count as "away" |
-| `--quiet H-H` | off | Quiet hours for check-ins, e.g. `22-7`. Reminders still fire. |
-| `--no-proactive` | off | Never speak up on its own (reminders still fire) |
+| `--quiet H-H` | off | Quiet hours for check-ins, e.g. `22-7`. Reminders still fire, and so do routines with a set time. |
+| `--no-proactive` | off | Never speak up on its own (reminders and the routines you set up still do) |
 | `--no-learn` | off | Don't learn memories from conversations automatically |
 
 | `--timings` | off (launchers turn it on) | Print how long transcription and the first words took |
@@ -274,7 +275,7 @@ The assistant was written for Windows. On other systems it runs, but with some l
 | **Say "Hey Jarvis"**, then your request | The face perks up, you hear the high beep, and it records what you say until you pause (about 1.5 seconds). You can say it in one breath ("Hey Jarvis, what's on my reminders?") or wait for the beep. If you say nothing within about 5 seconds, it goes back to listening for the wake word. |
 | **Hold Right Ctrl**, speak, release | It transcribes what you said, thinks, and replies out loud. There's no waiting for silence. Releasing the key sends it. |
 | **Tap Right Ctrl** | Stops it mid-sentence |
-| **Double-tap Right Ctrl** | Turns do-not-disturb on or off (no check-ins or welcome-backs; reminders still fire) |
+| **Double-tap Right Ctrl** | Turns do-not-disturb on or off (no check-ins, routines or welcome-backs; reminders still fire) |
 | **Right Ctrl + another key** (e.g. Ctrl+C) | Ignored, so normal shortcuts don't trigger it |
 | **Just answer after it speaks** | The mic stays open for about 6 seconds after it finishes, so you can reply hands-free. A one-second pause ends your reply. |
 
@@ -453,6 +454,26 @@ A light to-do list, by voice. Say it any way you like: the model picks what to d
 - A due date doesn't make it speak up. For that, set a reminder.
 - Like reminders, this works when you speak to it, not in the quick bar. Finished tasks stay in `tasks.json`: ask *"what have I finished?"*.
 
+### Routines (scheduled jobs)
+
+Give the assistant a role, or something to keep an eye on, and it does that regularly on its own. Say what to do and how often:
+
+- *"Every weekday at 9, go through my tasks and tell me what matters most"*
+- *"Keep an eye on my overdue tasks. Check every two hours between 9 and 5, and only tell me if there's something"*
+- *"Be my fitness coach. Every morning at 7, ask me whether I worked out"*
+- *"Every Friday at 5 pm, review what I finished and what we talked about"*
+- *"Remind me every day at 10 pm to take my vitamins"* (a repeating reminder is a routine)
+
+It tells you what it set up and when it runs first. If you gave no time, it picks 9 AM and says so.
+
+- **Manage them:** *"What are my routines?"*, *"move the evening journal to 9 pm"*, *"pause the morning review"*, *"resume it"*, *"do the morning review now"*, *"remove the water break"* (it asks first).
+- **Schedules it knows:** every day, weekday, weekend or named days; every other Friday, every 3 days; the 1st, the last day or the first Monday of every month; every so many minutes or hours (15 minutes at least), all day or between two times. You can say *"starting Monday"*. It can't end one by itself on a given day.
+- **What it can look at:** your tasks, your reminders, the journal of what you talked about, and its memory notes. It has no access to the internet, email, your calendar, files or other apps, so for *"tell me the weather every morning"* it says it can't, and sets nothing up.
+- **It never changes anything by itself.** If something should change, it asks (*"Shall I mark the invoice as done?"*), and your *"yes"* does it.
+- **When it speaks:** one thing at a time. Reminders come first, then the daily greeting or welcome back, then routines, then check-ins. A routine waits until nobody has spoken for a minute, and a check-in waits its full time after a routine that spoke. Do-not-disturb and being away hold routines back. Quiet hours hold back only those without a set time, such as *"every hour"*.
+- **If the computer was off:** a daily routine still runs later the same day, and a weekly or monthly one up to three days late. Older ones are skipped.
+- The console shows `[routine] …`, also when there was nothing to say. Everything is in `routines.json`. Like reminders, this works when you speak to it, not in the quick bar.
+
 ### Memory
 
 The assistant remembers you across sessions:
@@ -513,6 +534,7 @@ Assistant/
   conversation.json     recent turns + rolling summary
   reminders.json        pending reminders
   tasks.json            your task list
+  routines.json         what it does regularly on a schedule
   care.json             things going on in your life it will ask about (a sick child, an exam)
   face.json             the face window's size, frame shape, keep-on-top and position
   quickbar.json         the quick bar's size, if you've resized it
@@ -554,10 +576,11 @@ Tests listed as `xfailed` are known bugs: each describes what should happen, and
 
 ### Adding functions
 
-Things the assistant can do are functions the model picks from. Each feature keeps its own in its own file, as a list of `Tool`s, and is added with one line in `Assistant.__init__`: `self.toolbox.register(feature)`. From then on the model is told about them. The top of `toolbox.py` describes what a feature needs; `Reminders` in `assistant.py` and `Tasks` in `tasks.py` are examples.
+Things the assistant can do are functions the model picks from. Each feature keeps its own in its own file, as a list of `Tool`s, and is added with one line in `Assistant.__init__`: `self.toolbox.register(feature)`. From then on the model is told about them. The top of `toolbox.py` describes what a feature needs; `Reminders` in `assistant.py`, `Tasks` in `tasks.py` and `Routines` in `routines.py` are examples.
 
 To see how reliably a model picks the right one, with Ollama running:
 ```bash
 python tests/eval_tools.py gemma4:e2b functiongemma     # reminders
 python tests/eval_tasks.py gemma4:e2b functiongemma     # tasks
+python tests/eval_routines.py gemma4:e2b                # routines: setting them up, and doing them
 ```
