@@ -55,6 +55,7 @@ It speaks up on its own
   - Checks in now and then while you're working.
   - Reminders: "remind me in 20 minutes to stretch", "remind me at 3 pm to call the vendor",
     "cancel my reminder to stretch", "move the vendor reminder to 4 pm".
+  - Tasks: "add fix the login page to my tasks", "I finished the login page", "what's due today?".
 
 Everything it knows lives in one folder (default: "Assistant" next to this script):
   Assistant/
@@ -66,6 +67,7 @@ Everything it knows lives in one folder (default: "Assistant" next to this scrip
     journal/YYYY-MM-DD.md  short summaries of what you talked about each day
     conversation.json    the ongoing conversation (recent turns + rolling summary)
     reminders.json       pending reminders
+    tasks.json           your task list
     face.json            the face window's size, frame, keep-on-top and position
 
 Usage
@@ -101,6 +103,7 @@ import sounddevice as sd
 from piper import PiperVoice
 from pynput import keyboard
 
+from tasks import Tasks
 from toolbox import Tool, Toolbox
 
 try:
@@ -182,10 +185,10 @@ VOICE_RULES = (
     "code blocks or URLs. Write numbers the way people say them. Reply to what was just said, "
     "like a friend would: when they thank you, laugh or just react, answer that in a sentence. "
     "Never list the time, the date, reminders or what you know about them unless asked. "
-    "Reminders are set, changed and cancelled by the app, not by your reply. So never say that you "
-    "did it, and never say that it can't be done. If they want that and it hasn't happened, ask them "
-    "to say it in one sentence, like 'move the reminder to eat fruit to 10 PM' or 'cancel the "
-    "reminder to eat fruit'."
+    "Reminders and to-do tasks are set, changed and removed by the app, not by your reply. So never "
+    "say that you did it, and never say that it can't be done. If they want that and it hasn't "
+    "happened, ask them to say it in one sentence, like 'move the reminder to eat fruit to 10 PM', "
+    "'cancel the reminder to eat fruit' or 'add buy milk to my tasks'."
 )
 
 # How it talks to you: like a personal assistant who knows you and is on your side.
@@ -874,6 +877,7 @@ class Home:
         self.index_path = self.root / "memory.md"
         self.conversation_path = self.root / "conversation.json"
         self.reminders_path = self.root / "reminders.json"
+        self.tasks_path = self.root / "tasks.json"
         self.face_settings_path = self.root / "face.json"
         self.care_path = self.root / "care.json"
         self.forgotten_path = self.root / "forgotten.json"
@@ -2817,6 +2821,8 @@ class Assistant:
         self.reminders = Reminders(self.home, args.model)
         self.toolbox = Toolbox(lambda messages, tools: ollama_tools(args.tool_model or args.model, messages, tools))
         self.toolbox.register(self.reminders)
+        self.tasks = Tasks(self.home.tasks_path)
+        self.toolbox.register(self.tasks)
 
         self.ask_history = []                  # the quick bar's little conversation
         self.ask_cancel = threading.Event()    # set = stop writing the quick-bar answer

@@ -9,7 +9,7 @@ A voice assistant that runs on your own computer. Say **"Hey Jarvis"** (or hold 
 
 The assistant's **name is a setting** (default **Jarvis**). It's used in every window title, menu and label ("Ask Jarvis", "Quit Jarvis"), and in its personality file. See [Choosing a name](#choosing-a-name).
 
-The project is four Python files plus whatever you download:
+The project is five Python files plus whatever you download:
 
 | File | What it is |
 |---|---|
@@ -18,6 +18,7 @@ The project is four Python files plus whatever you download:
 | `quickbar.py` | The quick bar, the chat panel for typed requests (keep it next to the others) |
 | `Start Assistant.bat` | Windows launcher (starts the assistant in a minimized window) |
 | `start_assistant.sh` | Linux/macOS launcher |
+| `tasks.py` | The task list (keep it next to the others) |
 | `toolbox.py` | Function calling: how reminders and other features offer the model things it can do |
 | `requirements.txt` | Python dependencies |
 | `requirements-dev.txt`, `pytest.ini`, `tests/` | The automated tests (only needed if you change the code) |
@@ -439,6 +440,19 @@ It remembers what's going on in your life the way a friend would, and checks in 
 - Reminders are saved to disk, so they survive a restart.
 - They always fire, even in do-not-disturb or quiet hours.
 
+### Tasks
+
+A light to-do list, by voice. Say it any way you like: the model picks what to do, and the app works out which task you mean, makes the change and tells you exactly what it did. Each task has a status (to do, in progress, blocked or done), a priority (high, normal or low), and can have a project and a due date.
+
+- **Add:** *"Add fix the login page to the Website project, high priority, due Friday"*, *"put milk and eggs on my list"*.
+- **Change:** *"I've started on the login page"*, *"the tests are blocked"*, *"make the bank task urgent"*, *"move it to Friday"*, *"put that one in Errands"*. A new project starts the first time you name it.
+- **Finish or remove:** *"I'm done with the login page"*, *"take milk off my list"*.
+- **Read out:** *"What are my tasks?"*, *"what's due today?"*, *"what's overdue?"*, *"show my tasks by priority"* (or by project, status or due date), *"what's left in the Website project?"*. It reads at most ten, the most urgent first.
+- **Undo:** *"Undo that"* right after a change, or *"undo the last task change"* later. This works for the last ten changes, until you restart it.
+- If more than one task fits, or none fits well, it asks and changes nothing. Answer with *"yes"*, *"no"*, *"the second one"* or *"the bank one"*.
+- A due date doesn't make it speak up. For that, set a reminder.
+- Like reminders, this works when you speak to it, not in the quick bar. Finished tasks stay in `tasks.json`: ask *"what have I finished?"*.
+
 ### Memory
 
 The assistant remembers you across sessions:
@@ -498,6 +512,7 @@ Assistant/
   journal/YYYY-MM-DD.md short summaries of each day's spoken and quick-bar conversations
   conversation.json     recent turns + rolling summary
   reminders.json        pending reminders
+  tasks.json            your task list
   care.json             things going on in your life it will ask about (a sick child, an exam)
   face.json             the face window's size, frame shape, keep-on-top and position
   quickbar.json         the quick bar's size, if you've resized it
@@ -539,9 +554,10 @@ Tests listed as `xfailed` are known bugs: each describes what should happen, and
 
 ### Adding functions
 
-Things the assistant can do are functions the model picks from. Each feature keeps its own in its own file, as a list of `Tool`s, and is added with one line in `Assistant.__init__`: `self.toolbox.register(feature)`. From then on the model is told about them. The top of `toolbox.py` describes what a feature needs; `Reminders` in `assistant.py` is an example.
+Things the assistant can do are functions the model picks from. Each feature keeps its own in its own file, as a list of `Tool`s, and is added with one line in `Assistant.__init__`: `self.toolbox.register(feature)`. From then on the model is told about them. The top of `toolbox.py` describes what a feature needs; `Reminders` in `assistant.py` and `Tasks` in `tasks.py` are examples.
 
 To see how reliably a model picks the right one, with Ollama running:
 ```bash
-python tests/eval_tools.py gemma4:e2b functiongemma
+python tests/eval_tools.py gemma4:e2b functiongemma     # reminders
+python tests/eval_tasks.py gemma4:e2b functiongemma     # tasks
 ```
