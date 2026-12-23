@@ -53,7 +53,7 @@ _DAY_TALK = re.compile(
     r"\b(?:i'm|i am|i've been|i have been|i was) (?:now |currently |still |just |about to )*"
     r"(?:work|do|start|writ|read|prepar|review|fix|clean|cook|study|focus|debug|test)\w*|"
     r"\bwhat (?:did|have|had|was) i (?:\w+ )?(?:do|done|doing|work\w*|get|gotten|accomplish\w*|achieve\w*)\b|"
-    r"\b(?:focus|priorit\w+|agenda|matters|my day|the day)\b|\bimportant\b.*\btoday\b|\btoday\b.*\bimportant\b", re.I)
+    r"\b(?:focus|priorities|agenda|matters|my day|the day)\b|\bimportant\b.*\btoday\b|\btoday\b.*\bimportant\b", re.I)
 _STOP_ASKING = re.compile(r"\b(?:stop|never|quit|don'?t (?:ever )?(?:ask|bring|mention|remind)|any ?more|again)\b", re.I)
 _LEAVE_IT = re.compile(r"^(?:please |no,? |ok(?:ay)?,? )*(?:stop|don't|do not|never) (?:ever )?(?:ask|remind|bother|nag)(?:ing)? me"
                        r"(?: about (?:it|this|that))?(?: (?:again|any ?more|ever))*(?:,? please)?[\s.!]*$", re.I)
