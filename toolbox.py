@@ -17,6 +17,8 @@ and has these four things:
 
 and may have:
 
+    instead_of(text)      names of other modules' functions to leave out for this sentence, because this
+                          module has a better one ('remind me every day' isn't a reminder for once)
     drop_question()       forget a question that's still open, because another module took over
 
 A tool's handler gets the arguments as keywords, and returns the sentence to speak. The model can be
@@ -93,7 +95,8 @@ class Toolbox:
             f"conversation, call no function.\nNow: {now:%A, %B %d, %Y, %I:%M %p}",
             *filter(None, (m.context(text, now) for m in modules))])
         messages = [{"role": "system", "content": system}, *history, {"role": "user", "content": text}]
-        tools = {t.name: (m, t) for m in modules for t in m.tools}
+        left_out = {name for m in modules if hasattr(m, "instead_of") for name in m.instead_of(text)}
+        tools = {t.name: (m, t) for m in modules for t in m.tools if t.name not in left_out}
         for name, arguments in self.call_model(messages, [t.schema() for _, t in tools.values()]):
             if name in tools:  # only the first: small models like to add calls nobody asked for
                 module, tool = tools[name]
