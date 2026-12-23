@@ -20,6 +20,12 @@ Controls
   Tray icon (bottom-right of the taskbar) shows what it's doing; right-click for options.
   A little animated face (face.py) shows its mood: drag it to move it, right-click it.
 
+What it says, on screen (for when you have no headphones on)
+  A speech bubble next to the face types out each reply in step with the voice, then goes away
+  by itself a few seconds after the voice stops (hover over it to keep it, click to close it).
+  Its spoken answers to you are also copied to the clipboard (not its own greetings and
+  check-ins). Both can be turned off in the tray menu; the choice is kept in settings.json.
+
 It sees your screen when you talk
   Each time you talk to it (wake word, Right Ctrl, or answering it), a screenshot of the monitor
   your mouse pointer is on goes along with what you said, so "what does this error mean?" just
@@ -51,7 +57,7 @@ It speaks up on its own
 
 Everything it knows lives in one folder (default: "Assistant" next to this script):
   Assistant/
-    settings.json        the assistant's name
+    settings.json        the assistant's name and the tray menu's speech bubble / clipboard choices
     soul.md              who it is and how it talks (yours to edit; {name} = its name)
     memory.md            the index: core facts + one line per topic file
     memories/*.md        one file per topic (family.md, work.md, ...), created as it learns
@@ -114,6 +120,11 @@ try:
 except ImportError:
     grab_selection = None
 
+try:
+    from quickbar import set_clipboard_text  # puts the latest reply on the clipboard (Windows)
+except ImportError:
+    set_clipboard_text = None
+
 # ================================================================ settings
 
 OLLAMA = "http://localhost:11434"
@@ -140,6 +151,7 @@ WAKE_MODEL_URL = "https://github.com/dscripka/openWakeWord/releases/download/v0.
 WAKE_FEATURE_FILES = ("melspectrogram.onnx", "embedding_model.onnx")  # shared by every wake word
 
 RECENT_TURNS = 12             # messages kept word-for-word; older ones get summarized
+MAX_HISTORY = 24              # most messages sent at once, if summarizing falls behind
 COMPACT_CHUNK = 6             # how many old messages are folded into the summary at a time
 MAX_TOPICS_PER_TURN = 3       # memory files loaded for one question
 TOPIC_TIDY_AT = 40            # facts in one topic file before it gets merged/tidied (besides the weekly tidy)
@@ -159,7 +171,9 @@ SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 VOICE_RULES = (
     "Your replies are read aloud by a text-to-speech voice, so answer in one to three "
     "short, natural sentences unless asked for more. Never use markdown, lists, emojis, "
-    "code blocks or URLs. Write numbers the way people say them."
+    "code blocks or URLs. Write numbers the way people say them. Reply to what was just said, "
+    "like a friend would: when they thank you, laugh or just react, answer that in a sentence. "
+    "Never list the time, the date, reminders or what you know about them unless asked."
 )
 
 # ---- the quick bar (typed requests, answered as text)
@@ -301,11 +315,30 @@ def stream_chat(model, messages, cancel=None):
                 break
 
 
-CONTEXT_ECHO = re.compile(r"^\s*\[time:[^\]]*\]\s*", re.I)
+CONTEXT_ECHO = re.compile(r"^\s*\[(?:time:|background)[^\]]*\]\s*", re.I)
+NOTE_STARTS = ("[time:", "[background")
+
+# A reply that reads out the app's background note instead of answering: "It is 12:20 PM on
+# Wednesday... Kapil is interested in... The reminder for... is set for...". These are kept out of
+# the history sent to the model, because a small model copies its own earlier replies and would
+# start every answer that way.
+RECITAL = re.compile(r"^\s*(?:it(?:'s| is)|the (?:time|date) is|today is)\s+(?:now\s+)?"
+                     r"\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?\s+on\b", re.I)
+RECITAL_HINTS = ("the conversation covered", "the screenshot you mentioned", "the reminder for",
+                 "is set for", "you mentioned", "is working on")
+
+
+def is_recital(text):
+    t = (text or "").strip()
+    if RECITAL.match(t):
+        return True
+    low = t.lower()
+    return sum(h in low for h in RECITAL_HINTS) >= 2
 
 
 def strip_context_echo(fragments):
-    """Pass a streamed reply through, minus a copied '[Time: ...]' note at its very start.
+    """Pass a streamed reply through, minus a copied '[Time: ...]' or '[Background ...]' note at
+    its very start.
 
     Small models sometimes repeat the bracketed context note the app puts in front of each
     message. The start of the reply is held back only while it could still be that note."""
@@ -316,7 +349,7 @@ def strip_context_echo(fragments):
             continue
         head += frag
         s = head.lstrip().lower()
-        if s and not (s.startswith("[time:") or "[time:".startswith(s)):
+        if s and not any(s.startswith(p) or p.startswith(s) for p in NOTE_STARTS):
             checking = False          # an ordinary answer: let it through as it came
             yield head
         elif "]" in s:
@@ -571,6 +604,10 @@ class Presence:
                 pystray.MenuItem("Do not disturb", lambda: app.toggle_dnd(), checked=lambda _: app.dnd),
                 pystray.MenuItem("Send my screen when I talk", lambda: app.toggle_screen(),
                                  checked=lambda _: app.screen_on),
+                pystray.MenuItem("Show what it says (speech bubble)", lambda: app.toggle_bubble(),
+                                 checked=lambda _: app.bubble_on, visible=self.face is not None),
+                pystray.MenuItem("Copy replies to the clipboard", lambda: app.toggle_copy(),
+                                 checked=lambda _: app.copy_on),
                 pystray.MenuItem("Show / hide face", lambda: self.face.toggle(), visible=self.face is not None),
                 pystray.MenuItem(f"Open {name}'s folder", lambda: os.startfile(app.home.root)),
                 pystray.MenuItem(f"Quit {name}", lambda: app.quit()),
@@ -799,14 +836,19 @@ class Memory:
         self.recent_topics = []  # the topics chosen last time (check-ins use them too)
 
     # ---- choosing what to load
-    def select_topics(self, user_text, context_text=""):
+    def select_topics(self, user_text, context_text="", prefix=None):
         """The model picks which topic files to open, like picking skills: it reads the index
         (each topic's name, description and two of its newest notes), the recent conversation
         and what was just said, and chooses up to MAX_TOPICS_PER_TURN files, or none.
 
         One small, structured model call per turn. The recent conversation is part of what it
         reads, so follow-ups like "and what about her birthday?" still get the right notes.
-        If the call fails, the topics from last time are used."""
+        If the call fails, the topics from last time are used.
+
+        prefix: the messages the answer will be sent with (system prompt + conversation). The
+        question is then asked right after them, so Ollama reuses what it has already read for
+        both this call and the answer, instead of re-reading the whole conversation for the
+        answer (on one GPU, any different prompt in between throws that work away)."""
         core, topics = self.home.read_index()
         if not topics:
             return []
@@ -818,7 +860,8 @@ class Memory:
             "You are choosing which memory files to open before answering the user. Each file holds "
             "notes about the user on one topic.\n\n"
             "Memory files:\n" + "\n".join(listing) + "\n\n"
-            f"Recent conversation:\n{context_text[-600:] or '(none)'}\n\n"
+            + ("The recent conversation is above.\n\n" if prefix else
+               f"Recent conversation:\n{context_text[-600:] or '(none)'}\n\n") +
             f"The user just said: {user_text[:1500]}\n\n"
             f"Pick at most {MAX_TOPICS_PER_TURN} files whose notes could help answer or personalize "
             "the reply, most useful first. Include a file when the message or the recent "
@@ -828,7 +871,11 @@ class Memory:
         schema = {"type": "object", "required": ["files"], "properties": {"files": {
             "type": "array", "items": {"type": "string", "enum": list(topics)}}}}
         try:
-            chosen = ollama_json(self.model, prompt, schema).get("files", [])
+            if prefix:
+                chosen = ollama_chat(self.model, list(prefix) + [{"role": "user", "content": prompt}],
+                                     schema=schema).get("files", [])
+            else:
+                chosen = ollama_json(self.model, prompt, schema).get("files", [])
         except Exception as e:
             self.presence.note(f"[memory] topic choice skipped ({e}); using last time's topics")
             chosen = list(self.recent_topics)
@@ -1122,7 +1169,21 @@ class Conversation:
         return "\n".join(f"{t['role']}: {t['content']}" for t in self.turns[-n:])
 
     def messages(self):
-        return [{"role": t["role"], "content": t["content"]} for t in self.turns[-RECENT_TURNS:]]
+        """The conversation for the model: every turn not yet folded into the summary (normally
+        12 to 18 messages), minus replies that recited the background note (and the message each
+        answered), so that pattern never gets copied. Words only: screenshots are never kept.
+
+        It starts from a fixed point on purpose. A window that slid forward by one exchange each
+        turn would change the start of the prompt, and Ollama would re-read the whole
+        conversation before every answer instead of reusing it."""
+        out = []
+        for t in self.turns[-MAX_HISTORY:]:
+            if t["role"] == "assistant" and is_recital(t["content"]):
+                if out and out[-1]["role"] == "user":
+                    out.pop()
+                continue
+            out.append({"role": t["role"], "content": t["content"]})
+        return out
 
     def needs_compaction(self):
         return len(self.turns) > RECENT_TURNS
@@ -1288,24 +1349,37 @@ class Speaker:
         self.q = queue.Queue()
         self.cancelled = threading.Event()
         self.on_audio = None  # called with each chunk as it starts playing (moves the face's mouth)
+        self.on_speech = None  # called with (sentence, seconds) as each one starts playing (the bubble)
         threading.Thread(target=self._play_loop, daemon=True).start()
 
-    def say(self, sentence):
-        sentence = clean_for_speech(sentence)
-        if not sentence or self.cancelled.is_set():
+    def say(self, text):
+        """Queue text to be spoken, one sentence at a time (each with its words, for the bubble)."""
+        text = clean_for_speech(text)
+        if not text or self.cancelled.is_set():
             return
-        for chunk in self.voice.synthesize(sentence):
-            if self.cancelled.is_set():
-                return
-            self.q.put(chunk.audio_int16_array)
+        for sentence in SENTENCE_END.split(text):
+            if not sentence.strip():
+                continue
+            pieces = []
+            for chunk in self.voice.synthesize(sentence):
+                if self.cancelled.is_set():
+                    return
+                pieces.append(chunk.audio_int16_array)
+            if pieces:
+                self.q.put((np.concatenate(pieces), sentence.strip()))
 
     def _play_loop(self):
         while True:
-            audio = self.q.get()
+            audio, words = self.q.get()
             try:
                 if not self.cancelled.is_set():
                     if self.on_audio:
                         self.on_audio(audio, self.rate)
+                    if self.on_speech:
+                        try:
+                            self.on_speech(words, len(audio) / self.rate)
+                        except Exception:
+                            pass
                     sd.play(audio, self.rate)
                     sd.wait()
             finally:
@@ -1719,6 +1793,22 @@ REMEMBER = re.compile(r"^\s*(?:please\s+)?remember(?:\s+that)?\s+(.+)", re.I)
 FORGET = re.compile(r"^\s*(?:please\s+)?forget(?:\s+that|\s+about)?\s+(.+)", re.I)
 RECALL = re.compile(r"what do you (?:remember|know) about me", re.I)
 LIST_REMINDERS = re.compile(r"\b(?:what|which|any|list|read)\b.*\breminders?\b|\bmy reminders\b", re.I)
+# Short reactions that don't need memory notes ("thank you", "haha, that's funny"): the model call
+# that picks memory topics is skipped for them, so the answer starts sooner.
+SMALL_TALK = re.compile(r"\b(?:thanks?|thank you|ha(?:ha)+|ho(?:ho)+|lol|funny|hilarious|cool|nice|"
+                        r"great|awesome|okay|ok|bye|good night|see you)\b", re.I)
+
+
+def needs_memory(text):
+    if "?" in text:
+        return True
+    words = re.findall(r"[\w']+", text)
+    return not (len(words) <= 3 or (len(words) <= 8 and SMALL_TALK.search(text)))
+
+
+# The pending reminders go along only with messages that are about plans or reminders.
+REMINDER_CUE = re.compile(r"\b(?:remind\w*|today|tonight|tomorrow|schedule|plans?|later|"
+                          r"this (?:morning|afternoon|evening|week))\b", re.I)
 
 
 class Assistant:
@@ -1734,12 +1824,17 @@ class Assistant:
         self.screen_on = not args.no_screen    # voice questions come with a screenshot (tray menu toggles it)
         self.screen_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="screen")
         self._screen_warned = False
+        saved = self.home.load_settings()      # the tray menu's choices from last time
+        self.bubble_on = bool(saved.get("speech_bubble", True))  # show what it says in a bubble
+        self.copy_on = bool(saved.get("copy_reply", True))       # copy its answers to the clipboard
+        self.bubble_now = False                # the reply being spoken goes into the bubble
         self.presence = Presence(self, face=not args.no_face, face_scale=args.face_size,
                                  face_settings=self.home.face_settings_path)
         self.presence.note("Loading voice...")
         self.speaker = Speaker(args.voice, use_cuda=args.piper_cuda)
         if self.presence.face:
             self.speaker.on_audio = self.presence.face.feed_audio
+            self.speaker.on_speech = self._bubble_text
         self.transcribe = WhisperSTT() if args.stt == "whisper" else transcribe_with_ollama
         self.memory = Memory(self.home, args.model, self.presence, self.name)
         self.convo = Conversation(self.home, args.model, self.presence, self.name)
@@ -1820,6 +1915,7 @@ class Assistant:
         self.bg_cancel.set()  # free the model now, while you're still talking
         self.last_activity = time.time()
         self.presence.react("wake")
+        self._bubble_clear()  # the last reply's bubble goes before the screenshot is taken
         beep(880, 60)
         self.presence.set("listening", "Listening (just talk; a pause ends it)")
 
@@ -1852,6 +1948,7 @@ class Assistant:
         self.talking.set()
         self.abort_followup.set()
         self.speaker.interrupt()
+        self._bubble_clear()  # the last reply's bubble goes before the screenshot is taken
         beep(880, 60)
         self.presence.set("listening", "Listening (release Right Ctrl when done)")
         if self.bar_is_open():
@@ -1937,6 +2034,70 @@ class Assistant:
             return future.result(timeout=SCREEN_WAIT)
         except Exception:
             return None
+
+    # ---------------------------------------------------------- the speech bubble and the clipboard
+    def _save_setting(self, key, value):
+        settings = self.home.load_settings()
+        settings[key] = value
+        try:
+            self.home.save_settings(settings)
+        except OSError as e:
+            self.presence.note(f"[settings] couldn't save {key}: {e}")
+
+    def toggle_bubble(self):
+        self.bubble_on = not self.bubble_on
+        if not self.bubble_on and self.presence.face:
+            self.presence.face.bubble_hide()
+        self._save_setting("speech_bubble", self.bubble_on)
+        self.presence.note(f"[speech bubble] {'ON' if self.bubble_on else 'OFF'}")
+        self.presence.refresh_menu()
+
+    def toggle_copy(self):
+        self.copy_on = not self.copy_on
+        self._save_setting("copy_reply", self.copy_on)
+        self.presence.note(f"[copy replies to the clipboard] {'ON' if self.copy_on else 'OFF'}")
+        self.presence.refresh_menu()
+
+    def _bubble_begin(self):
+        """A spoken reply is starting. It goes into the bubble unless that's off or the quick bar
+        is open (the bar shows the words itself)."""
+        face = self.presence.face
+        self.bubble_now = bool(face and self.bubble_on and not self.bar_is_open())
+        if face:
+            face.bubble_begin()
+
+    def _bubble_clear(self):
+        """You've started talking: the previous reply's bubble goes away at once, so it's never in
+        the screenshot sent with your question (the model would read its old words off it)."""
+        if self.presence.face:
+            self.presence.face.bubble_hide()
+
+    def _bubble_text(self, words, seconds):
+        """A sentence starts playing (called from the voice's playback thread)."""
+        if self.bubble_now and self.presence.face:
+            self.presence.face.bubble_say(words, seconds)
+
+    def _bubble_end(self):
+        if self.bubble_now and self.presence.face:
+            self.presence.face.bubble_done(stopped=self.speaker.cancelled.is_set())
+        self.bubble_now = False
+
+    def copy_reply(self, text):
+        """Put the latest answer on the clipboard, ready to paste (if that's on)."""
+        text = (text or "").strip()
+        if not self.copy_on or not text:
+            return
+        try:
+            if os.name == "nt" and set_clipboard_text is not None:
+                set_clipboard_text(text)
+            elif self.presence.face:
+                self.presence.face.copy_text(text)
+            else:
+                return
+        except Exception as e:
+            self.presence.note(f"[clipboard] couldn't copy the reply: {e}")
+            return
+        self.presence.note("[clipboard] reply copied")
 
     def quit(self):
         self.running = False
@@ -2051,34 +2212,49 @@ class Assistant:
         if self.convo.summary:
             parts.append(f"# Earlier in your ongoing conversation with {name}\n{self.convo.summary}")
         parts.append(VOICE_RULES)
-        parts.append("Messages may start with a bracketed context note from the app (time, notes, "
-                     "reminders, and journal entries when a past day is asked about). Use it silently; "
-                     "never read it out or mention it. Answer questions about past days from the "
-                     "journal entries given; if there are none, say you don't have notes from then.")
+        parts.append(f"A message may end with a bracketed background note from the app (the time, "
+                     f"notes about {name}, reminders, journal entries). It's for you only: never read "
+                     "it out, recite it, summarize it or mention it, and use it only when it helps "
+                     "answer what was said. Answer questions about past days from the journal "
+                     "entries given; if there are none, say you don't have notes from then.")
         parts.append(f"A message may come with a screenshot of the screen {name} is looking at right "
                      "now (the monitor under the mouse pointer; your own face isn't in it). Use it when "
                      "what they say is about something on screen, like 'what does this error mean?', "
                      "'summarize this page' or 'which one should I pick?'. Otherwise ignore it, and "
-                     "never describe the screen unless asked.")
+                     "never describe the screen unless asked. The screen may show your own earlier "
+                     "words (a console window or a speech bubble): never repeat them. Always answer "
+                     "what was just said.")
         return "\n\n".join(parts)
 
     def turn_message(self, said, topic_files, screen=None):
-        """The new user message, with this turn's context (time, notes, reminders) in front, and
-        the screenshot (base64 JPEG) attached if there is one."""
-        ctx = [f"Time: {datetime.now():%A %B %d, %I:%M %p}"]
+        """The new user message: what was said first, then this turn's background, labelled as
+        not to be read out, and the screenshot (base64 JPEG) if there is one.
+
+        The current date and time always go along, so it always knows when "now" is. They're
+        here rather than in the system prompt, which must stay the same from turn to turn for
+        Ollama to reuse it. Otherwise only what the message needs goes along: the reminders only
+        when it's about plans, the memory notes it touches, and the journal when a past day is
+        asked about. (With all of it in front of every message, small models tend to recite it:
+        "It is 12:20 PM on Wednesday...")"""
+        own = said.startswith("(Not from")  # the assistant's own greetings and check-ins
+        ctx = [f"Current date and time: {datetime.now():%A, %B %d, %Y, %I:%M %p}"]
         notes = self.memory.notes_block(topic_files)
         if notes:
             ctx.append(notes)
         pending = self.reminders.pending()
-        if pending:
+        if pending and (own or REMINDER_CUE.search(said)):
             ctx.append("Reminders set: " + "; ".join(f"{r['when']} {r['what']}" for r in pending[:5]))
-        if not said.startswith("(Not from"):  # the assistant's own check-ins never ask about the past
+        if not own:  # the assistant's own check-ins never ask about the past
             journal = self.journal_block(said)
             if journal:
                 ctx.append(journal)
         if screen:
-            ctx.append("Screenshot attached: the screen they're looking at as they speak")
-        msg = {"role": "user", "content": "[" + " | ".join(ctx) + "]\n" + said}
+            ctx.append("A screenshot of the screen they're looking at is attached; use it only if "
+                       "they ask about something on screen")
+        content = said + ("\n\n[Background from the app, for you only. Don't read it out, recite it "
+                          "or mention it; use it only if it helps answer the message above: "
+                          + " | ".join(ctx) + "]")
+        msg = {"role": "user", "content": content}
         if screen:
             msg["images"] = [screen]  # this turn only: the saved conversation keeps just the words
         return msg
@@ -2275,15 +2451,17 @@ class Assistant:
             self.home.add_journal(f"(quick bar) {entry}")
             self.presence.note(f"[journal] + {entry}")
 
-    def messages_for(self, said, topic_files, history=None, screen=None):
+    def messages_for(self, said, topic_files, history=None, screen=None, system=None):
         history = self.convo.messages() if history is None else history
-        return [{"role": "system", "content": self.system_prompt()}] + history + \
+        return [{"role": "system", "content": system or self.system_prompt()}] + history + \
                [self.turn_message(said, topic_files, screen)]
 
     # ---------------------------------------------------------- speaking
-    def speak_reply(self, messages):
-        """Stream a reply from the model, speak it sentence by sentence. Returns the text."""
+    def speak_reply(self, messages, copy=False):
+        """Stream a reply from the model, speak it sentence by sentence. Returns the text.
+        copy: put the reply on the clipboard afterwards (answers to you, not check-ins)."""
         self.speaker.reset()
+        self._bubble_begin()
         reply, buffer = "", ""
         self.presence.set("thinking", "Thinking")
         try:
@@ -2295,8 +2473,11 @@ class Assistant:
                 if not reply:
                     if self.args.timings and getattr(self, "t_heard", None):
                         t1 = time.time()
+                        t_mem = max(getattr(self, "t_topics", 0.0), self.t_transcribed)
                         self.presence.note(f"[timing] transcribe {self.t_transcribed - self.t_heard:.1f}s, "
-                                           f"first words {t1 - self.t_transcribed:.1f}s")
+                                           f"memory choice {t_mem - self.t_transcribed:.1f}s, "
+                                           f"answer {t1 - t_mem:.1f}s "
+                                           f"(first words {t1 - self.t_transcribed:.1f}s)")
                         self.t_heard = None
                     self.presence.set("speaking")
                     self.presence.note(f"{self.name}: ", end="")
@@ -2315,20 +2496,27 @@ class Assistant:
             self.presence.note("")
         self.presence.set("speaking", "Speaking")
         self.speaker.wait()
+        self._bubble_end()
         self.presence.set("idle")
         if reply and not self.speaker.cancelled.is_set():
             self.presence.react("happy")
+        if copy and reply.strip():
+            self.copy_reply(reply)
         return reply.strip()
 
-    def say_fixed(self, text):
+    def say_fixed(self, text, copy=False):
         self.speaker.reset()
+        self._bubble_begin()
         self.presence.note(f"{self.name}: {text}")
         self.presence.set("speaking", "Speaking")
         self.speaker.say(text)
         self.speaker.wait()
+        self._bubble_end()
         self.presence.set("idle")
         if not self.speaker.cancelled.is_set():
             self.presence.react("happy")
+        if copy:
+            self.copy_reply(text)
 
     # ---------------------------------------------------------- handling a turn
     def address_names(self):
@@ -2370,7 +2558,7 @@ class Assistant:
                    else "I don't know much about you yet.")
             if topics:
                 msg += " I also keep notes about " + ", ".join(t[:-3].replace("-", " ") for t in topics) + "."
-            self.say_fixed(msg)
+            self.say_fixed(msg, copy=True)
             return True
         if LIST_REMINDERS.search(text) and not REMIND.search(text):
             pending = self.reminders.pending()
@@ -2379,7 +2567,7 @@ class Assistant:
             else:
                 items = [f"{datetime.strptime(r['when'], '%Y-%m-%d %H:%M'):%A at %I:%M %p}, {r['what']}"
                          for r in pending[:5]]
-                self.say_fixed("Here's what's coming up. " + ". ".join(items) + ".")
+                self.say_fixed("Here's what's coming up. " + ". ".join(items) + ".", copy=True)
             return True
         if REMIND.search(text):
             self.presence.set("thinking", "Setting a reminder")
@@ -2397,11 +2585,19 @@ class Assistant:
 
         # A normal conversational turn.
         self.presence.set("thinking", "Thinking")
-        topics = self.memory.select_topics(text, self.convo.recent_text())
+        system, history = self.system_prompt(), self.convo.messages()
+        if needs_memory(text):
+            # asked right after the same system prompt and conversation the answer is sent with,
+            # so Ollama reads them once for both calls
+            topics = self.memory.select_topics(text, prefix=[{"role": "system", "content": system}] + history)
+        else:
+            topics = []  # "thank you", "haha": no memory needed, and one model call saved
+        self.t_topics = time.time()
         if topics:
             self.presence.note(f"[memory] using {', '.join(t[:-3] for t in topics)}")
         shot = self._screen_result(screen)
-        reply = self.speak_reply(self.messages_for(text, topics, screen=shot))
+        reply = self.speak_reply(self.messages_for(text, topics, history=history, screen=shot,
+                                                   system=system), copy=True)
         if not reply:
             return False
         self.convo.add(text, reply)
@@ -2451,7 +2647,8 @@ class Assistant:
                      "and warmly in one sentence.")
         elif kind == "morning":
             event = (f"This is the first time {name} is at the computer today. Greet them for the "
-                     "time of day in one or two sentences; mention today's reminders if there are any.")
+                     "time of day in one or two short sentences; mention a reminder only if one is "
+                     "due today. Don't state the time or date, and don't list notes or reminders.")
             day, lines = self.last_day_notes()
             if day is not None:  # pick up where you left off
                 when = "yesterday" if day == datetime.now().date() - timedelta(days=1) else f"on {day:%A}"

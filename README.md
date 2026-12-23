@@ -257,6 +257,7 @@ The assistant was written for Windows. On other systems it runs, but with some l
 - **Tray menu:** the "Open … folder" item won't work.
 - **Wayland (Linux):** global key capture through `pynput` may not work. Use an X11 session. (The wake word doesn't need key capture.)
 - **Quick bar:** it opens and works, but the hotkey doesn't copy your selection (paste the text in instead), and Capture area may not work.
+- **Speech bubble and clipboard:** the bubble works but may take the focus for a moment when it appears, and replies are copied through the face window (so with `--no-face` they aren't copied).
 - **Screenshots with voice questions:** the whole main screen is taken rather than the one under the mouse, and the face is blacked out of it. On Wayland, screen capture may not work at all; start with `--no-screen` if you see `[screen] couldn't take a screenshot`.
 - **macOS:** grant your terminal **Accessibility** and **Microphone** permission so it can see the Right Ctrl key and use the mic.
 
@@ -280,6 +281,13 @@ Other details:
 - It starts speaking as soon as the first sentence is generated.
 - Replies are kept short and spoken naturally, without markdown, lists or links.
 - A leading "Hey Jarvis," or "Jarvis," is removed from what you said before it's answered, so commands like "Jarvis, remember that…" work.
+
+### Seeing what it says (no headphones needed)
+
+- **Speech bubble:** while it speaks, a bubble pops up above the face (or below it, when the face is near the top of the screen) and types out the words in step with the voice, sentence by sentence. It goes away by itself 3 seconds after the voice stops, whatever the length of the reply (`BUBBLE_HOLD` at the top of `face.py` sets this). Hover over it to keep it up; click it to close it. A long answer shows its newest part. It never takes the keyboard focus from what you're typing in, and like the face it's left out of screenshots.
+- It shows every spoken reply: answers, greetings, check-ins and reminders. Tap Right Ctrl to stop the voice, and the bubble keeps what was said so far, then closes after the same 3 seconds. It also closes as soon as you start talking. It isn't shown while the quick bar is open, because the bar already shows the conversation.
+- **Copied to the clipboard:** each spoken answer to a question you asked is put on the clipboard as soon as it's finished, ready to paste. The console shows `[clipboard] reply copied`. Its own greetings, check-ins and reminders are *not* copied, so they never overwrite something you copied yourself. Neither are short confirmations like "Got it, I'll remember that."
+- **Turning them off:** untick **Show what it says (speech bubble)** or **Copy replies to the clipboard** in the tray menu. Both are on by default, and your choice is remembered in `settings.json`.
 
 ### It sees your screen when you talk
 
@@ -379,7 +387,7 @@ A larger context uses more GPU memory, so on a 4 GB card go up a step at a time.
   | Green | Speaking |
   | Purple | Do not disturb |
 
-  Right-click the icon for **Ask Jarvis** (the quick bar), **Listen for "Hey Jarvis"**, **Do not disturb**, **Send my screen when I talk**, **Show / hide face**, **Open Jarvis's folder** and **Quit Jarvis**.
+  Right-click the icon for **Ask Jarvis** (the quick bar), **Listen for "Hey Jarvis"**, **Do not disturb**, **Send my screen when I talk**, **Show what it says (speech bubble)**, **Copy replies to the clipboard**, **Show / hide face**, **Open Jarvis's folder** and **Quit Jarvis**.
 - **Beeps** (Windows): when recording starts (Right Ctrl or the wake word) and stops, and when do-not-disturb or the wake word is toggled.
 - **Animated face:** a small always-on-top round window (bottom-right) with two eyes and a dot of a mouth, like the screen on a desk robot. A faint ring around it takes on the mood color. Drag it to move it; click it to open or close the quick bar; right-click it for Ask Jarvis, Do something silly, Sounds, Random antics, Bigger, Smaller, Round frame (untick for a rectangle), Keep on top and Hide. Its size, frame shape, keep-on-top setting and position are remembered across restarts, in `face.json` in the assistant's folder (delete it to go back to the defaults). The tray menu has **Show / hide face**. The quick bar needs the face window: with `--no-face` it isn't available.
 
@@ -424,7 +432,7 @@ The assistant remembers you across sessions:
   - Core facts (name, where you live, job, close family) are always in its context.
   - Topic files (`family.md`, `work.md`, …) are loaded only when the conversation touches them.
   - **The model decides which ones.** Before each answer, it reads the memory index (each topic's name, its one-line description and two of its newest notes), the recent conversation and what you just said, and picks the topics that would help, or none. It understands indirect references: *"what should I get her for her birthday?"* opens `family.md` even though no topic is named. Because it sees the recent conversation, follow-ups like *"and what about her sister?"* keep the right notes. The console shows `[memory] using …` with its choice.
-  - This is one small extra model call per turn (roughly half a second to a second on a 4 GB GPU). If it fails, the topics from last time are used.
+  - This is one small extra model call per turn. It's asked right after the same system prompt and conversation the answer is sent with, so Ollama reads them once and reuses that work for the answer. It's skipped for short reactions like *"thank you"* or *"haha, that's funny"*, which need no notes. If it fails, the topics from last time are used. With `--timings`, the console splits the wait: `[timing] transcribe 0.8s, memory choice 1.2s, answer 2.0s (first words 3.2s)`.
   - Good topic descriptions help it choose. They're the lines under **## Topics** in `memory.md`; edit them if a topic keeps being missed.
   - At most 3 topic files (about 3,000 characters of notes) go with one message, so the prompt stays small however much it learns.
   - This works the same in the quick bar: each request brings only the topics it touches.
@@ -436,8 +444,9 @@ The assistant remembers you across sessions:
 
 ### One ongoing conversation
 
-- The last 12 messages are kept word for word.
-- Older messages are folded into a short rolling summary, so the conversation can go on forever without the prompt growing.
+- **What goes to the model with each spoken question:** the system prompt (personality, core facts, the rolling summary), the recent messages word for word (normally the last 12 to 18, never more than 24), and your new message. Only that new message can carry a screenshot; earlier screenshots are never sent again, because the saved conversation keeps just the words. The quick bar works the same way with its own conversation: the last 10 exchanges, and only the newest picture.
+- Older messages are folded into a short rolling summary while you're quiet, so the conversation can go on forever without the prompt growing.
+- The recent messages are sent from a fixed starting point until the next summary, rather than as a window that slides forward each turn. That lets Ollama reuse the part of the conversation it has already read, so answers start sooner.
 - Each summary step also adds a line to a **daily journal** (below).
 
 ### The journal
@@ -458,7 +467,8 @@ A short, dated record of what you talked about, one file per day in `journal/`. 
 
 ```
 Assistant/
-  settings.json         the assistant's name ({"name": "Jarvis"}) and when memory was last tidied
+  settings.json         the assistant's name ({"name": "Jarvis"}), the speech bubble and clipboard
+                        choices ("speech_bubble", "copy_reply") and when memory was last tidied
   soul.md               who it is and how it talks ({name} = its name; edit to change its personality)
   memory.md             index: core facts + one line per topic file
   memories/*.md         one file per topic, created as it learns

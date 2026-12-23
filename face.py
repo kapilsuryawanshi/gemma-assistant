@@ -26,6 +26,11 @@ And some silliness:
   sneezes ..... "ah... ah... CHOO!" with >_< eyes, every now and then when idle
   hiccups ..... a little fit of hiccups now and then when idle
 
+The speech bubble: while the assistant speaks, a bubble next to the face types out what it's
+saying in step with the voice (for when you have no headphones on), and goes away by itself a
+fixed few seconds (BUBBLE_HOLD) after the voice stops. Hover over it to keep it; click it to close it. It never
+takes the keyboard focus. The assistant's tray menu turns it on and off.
+
 Right-click > "Do something silly" plays any of these on demand. Right-click > "Sounds" mutes
 it, and "Random antics" stops the surprise sneezes, hiccups and snorts. Sounds only ever play
 while it's idle (never while you're talking, while it speaks, or in do not disturb).
@@ -100,6 +105,12 @@ MOUTH_Y = 156
 
 SOUND_RATE = 22050
 SOUND_VOLUME = 0.6       # 0..1; face.json can override it with "volume"
+
+# the speech bubble (what the assistant says, typed out as it speaks)
+BUBBLE_TEXT_W = 340      # widest the bubble's text gets, in logical pixels
+BUBBLE_MAX_CHARS = 360   # a longer reply shows its newest part, with "..." in front
+BUBBLE_HOLD = 3.0        # seconds it stays after the voice stops, however long the reply was
+BUBBLE_FILL, BUBBLE_EDGE, BUBBLE_TEXT = "#101820", "#6ee1ff", "#e6f7ff"
 
 
 def _smooth(x):
@@ -975,6 +986,240 @@ def _reversals(trail, axis, min_swing=40):
     return count
 
 
+class SpeechBubble:
+    """What the assistant is saying, typed out in a speech bubble next to the face in step with
+    its voice: for when you can't hear it. Each new reply replaces the last one. It goes away by
+    itself BUBBLE_HOLD seconds after the voice stops, whatever the reply's length; hover over it
+    to keep it, click it to close it. A long reply shows its newest part.
+
+    It never takes the keyboard focus from the app you're typing in. It lives entirely in the
+    face's tkinter thread; Face.bubble_*() are the thread-safe way in."""
+
+    def __init__(self, root, face_box, screen_area, dpi=1.0, name="Assistant", on_error=print):
+        import tkinter as tk
+        import tkinter.font as tkfont
+        self.root, self.face_box, self.screen_area = root, face_box, screen_area
+        self.on_error = on_error
+        self.k = max(1.0, dpi)
+        self.visible = self.hover = self.below = False
+        self.finished = self.stopped = self.dismissed = False
+        self.done_text, self.cur, self.last = "", None, ""   # cur: (sentence, start, seconds)
+        self.tick_job = self.hide_job = None
+        self.hwnd = None
+        self.win = win = tk.Toplevel(root)
+        win.title(f"{name} speech bubble")  # starts with the name: the quick bar's grab skips it
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        key_hex = "#%02x%02x%02x" % KEY
+        try:  # Windows: the key color is see-through, so only the bubble's shape shows
+            win.attributes("-transparentcolor", key_hex)
+            self.bg = key_hex
+        except tk.TclError:
+            self.bg = "#%02x%02x%02x" % BG
+        win.configure(bg=self.bg)
+        self.font = tkfont.Font(root=root, family="Segoe UI", size=11)
+        self.canvas = tk.Canvas(win, bg=self.bg, bd=0, highlightthickness=0, cursor="hand2")
+        self.canvas.pack()
+        self.canvas.bind("<Button-1>", lambda _e: self.close())
+        self.canvas.bind("<Enter>", lambda _e: setattr(self, "hover", True))
+        self.canvas.bind("<Leave>", lambda _e: setattr(self, "hover", False))
+        if os.name == "nt":
+            # Shown and hidden by hand with "show, don't activate", so it never takes the focus
+            # from what you're typing in. It's mapped once, off-screen, to get its window handle.
+            win.geometry("1x1+-32000+-32000")
+            win.update_idletasks()
+            try:
+                import ctypes
+                u32 = ctypes.windll.user32
+                self.hwnd = int(win.wm_frame(), 16)
+                h = ctypes.c_void_p(self.hwnd)
+                style = u32.GetWindowLongW(h, -20)                    # GWL_EXSTYLE
+                u32.SetWindowLongW(h, -20, style | 0x08000000 | 0x80)  # NOACTIVATE | TOOLWINDOW
+                u32.ShowWindow(h, 0)                                    # SW_HIDE
+            except Exception:
+                self.hwnd = None
+        if self.hwnd is None:
+            win.withdraw()
+
+    # ------------------------------------------------------------ called from the face's tick
+    def begin(self):
+        """A new reply is starting: the old bubble goes away."""
+        self._cancel_jobs()
+        self.done_text, self.cur, self.last = "", None, ""
+        self.finished = self.stopped = self.dismissed = False
+        self.hide(force=True)
+
+    def say(self, text, seconds):
+        """A sentence starts playing now and lasts `seconds`: type it out over that time."""
+        text = " ".join(str(text).split())
+        if not text:
+            return
+        if self.cur is not None:  # the previous sentence has finished playing: show all of it
+            self.done_text = f"{self.done_text} {self.cur[0]}".strip()
+        self.cur = (text, time.monotonic(), max(0.3, float(seconds) * 0.95))
+        if self.hide_job is not None:
+            self.root.after_cancel(self.hide_job)
+            self.hide_job = None
+        if self.tick_job is None:
+            self._tick()
+
+    def done(self, stopped=False):
+        """The voice is finished (stopped: it was cut off, so the rest is never shown)."""
+        self.finished, self.stopped = True, stopped
+        if stopped and self.cur is not None:
+            text, t0, dur = self.cur
+            self.cur = None
+            said = f"{self.done_text} {text[:self._chars(text, t0, dur)].rstrip()}".strip()
+            self.done_text = said + "\u2026" if said else ""
+        if self.tick_job is None:
+            self._tick()
+
+    def close(self):
+        """Clicked (or the quick bar opened): gone for the rest of this reply."""
+        self.dismissed = True
+        self.hide(force=True)
+
+    def refresh(self):
+        """The face moved: move the bubble with it."""
+        if self.visible and self.last:
+            self._show(self.last)
+
+    def exclude_from_capture(self, on):
+        """Leave the bubble out of screenshots too (see Face's hide_from_capture)."""
+        if self.hwnd:
+            try:
+                import ctypes
+                ok = ctypes.windll.user32.SetWindowDisplayAffinity(ctypes.c_void_p(self.hwnd), 0x11 if on else 0)
+            except Exception:
+                ok = False
+            if on and not ok:
+                self.on_error("[face] Windows can't leave the speech bubble out of screenshots; it's "
+                              "closed whenever you start talking instead")
+
+    def hide(self, force=False):
+        if self.hide_job is not None:
+            self.root.after_cancel(self.hide_job)
+            self.hide_job = None
+        if not self.visible:
+            return
+        if self.hover and not force:  # you're reading it: wait until the pointer leaves
+            self.hide_job = self.root.after(800, self.hide)
+            return
+        self.visible = self.hover = False
+        if self.hwnd:
+            import ctypes
+            ctypes.windll.user32.ShowWindow(ctypes.c_void_p(self.hwnd), 0)  # SW_HIDE
+        else:
+            self.win.withdraw()
+
+    # ------------------------------------------------------------ inside
+    @staticmethod
+    def _chars(text, t0, dur):
+        return int(len(text) * min(1.0, (time.monotonic() - t0) / dur))
+
+    def _cancel_jobs(self):
+        for job in (self.tick_job, self.hide_job):
+            if job is not None:
+                self.root.after_cancel(job)
+        self.tick_job = self.hide_job = None
+
+    def _tick(self):
+        self.tick_job = None
+        shown = self.done_text
+        if self.cur is not None:
+            text, t0, dur = self.cur
+            n = self._chars(text, t0, dur)
+            if n >= len(text):
+                self.done_text = f"{self.done_text} {text}".strip()
+                self.cur = None
+                shown = self.done_text
+            else:
+                shown = f"{self.done_text} {text[:n]}".strip()
+        if shown and shown != self.last:
+            self.last = shown
+            self._show(shown)
+        elif not shown and self.finished:
+            self.last = ""
+        if self.cur is not None:
+            self.tick_job = self.root.after(40, self._tick)
+        elif self.finished:
+            self._hide_later()
+
+    def _hide_later(self):
+        if self.hide_job is not None or not self.visible:
+            return
+        if not self.last:
+            self.hide(force=True)
+            return
+        self.hide_job = self.root.after(int(BUBBLE_HOLD * 1000), self.hide)
+
+    def _measure(self, text):
+        tid = self.canvas.create_text(0, 0, text=text, anchor="nw", font=self.font,
+                                      width=int(BUBBLE_TEXT_W * self.k))
+        x0, y0, x1, y1 = self.canvas.bbox(tid)
+        self.canvas.delete(tid)
+        return x1 - x0, y1 - y0
+
+    def _show(self, text):
+        if self.dismissed or not text:
+            return
+        if len(text) > BUBBLE_MAX_CHARS:  # a long reply: its newest part, from a word boundary
+            tail = text[-BUBBLE_MAX_CHARS:]
+            cut = tail.find(" ")
+            text = "\u2026" + (tail[cut + 1:] if 0 <= cut < 30 else tail)
+        k = self.k
+        pad, t, r = round(12 * k), round(12 * k), round(14 * k)
+        tw, th = self._measure(text)
+        bw, bh = max(tw + 2 * pad, 2 * r + 3 * t), th + 2 * pad
+        W, H = bw + 4, bh + t + 4
+        fx, fy, fw, fh = self.face_box()
+        sx, sy, sw, sh = self.screen_area()
+        mid = fx + fw / 2
+        # up and to the left of the face, with its tail pointing down at it
+        x = int(max(sx, min(mid + 40 * k - W, sx + sw - W)))
+        gap = round(2 * k)
+        below = fy - H - gap < sy  # no room above the face: underneath it instead
+        y = int(fy + fh + gap if below else fy - H - gap)
+        tail_x = max(r + t, min(mid - x, bw - r - t))
+        self._draw(text, W, H, bw, bh, pad, t, r, tail_x, below)
+        self.win.geometry(f"{W}x{H}+{x}+{y}")
+        if not self.visible:
+            self.visible = True
+            if self.hwnd:
+                import ctypes
+                ctypes.windll.user32.ShowWindow(ctypes.c_void_p(self.hwnd), 4)  # SW_SHOWNOACTIVATE
+            else:
+                self.win.deiconify()
+                self.win.lift()
+
+    def _draw(self, text, W, H, bw, bh, pad, t, r, tail_x, below):
+        c = self.canvas
+        c.delete("all")
+        c.config(width=W, height=H)
+        lw = max(1, round(1.5 * self.k))
+        x0, y0 = 2, 2 + (t if below else 0)
+        x1, y1 = x0 + bw, y0 + bh
+        tx = x0 + tail_x
+        if below:
+            base = y0
+            tail = [tx - t * 0.6, base + lw, tx - t * 0.1, base - t + lw, tx + t * 0.6, base + lw]
+        else:
+            base = y1
+            tail = [tx - t * 0.6, base - lw, tx + t * 0.1, base + t - lw, tx + t * 0.6, base - lw]
+        # the tail, the bubble over it, then a patch hiding the bubble's edge where they join
+        c.create_polygon(tail, fill=BUBBLE_FILL, outline=BUBBLE_EDGE, width=lw)
+        c.create_polygon(self._rounded(x0, y0, x1, y1, r), smooth=True, fill=BUBBLE_FILL,
+                         outline=BUBBLE_EDGE, width=lw)
+        c.create_line(tail[0] + lw, base, tail[4] - lw, base, fill=BUBBLE_FILL, width=lw + 2)
+        c.create_text(x0 + pad, y0 + pad, text=text, anchor="nw", font=self.font, fill=BUBBLE_TEXT,
+                      width=int(BUBBLE_TEXT_W * self.k))
+
+    @staticmethod
+    def _rounded(x0, y0, x1, y1, r):
+        return [x0 + r, y0, x1 - r, y0, x1, y0, x1, y0 + r, x1, y1 - r, x1, y1, x1 - r, y1,
+                x0 + r, y1, x0, y1, x0, y1 - r, x0, y0 + r, x0, y0]
+
+
 class Face:
     """The window. Every method is safe to call from any thread."""
 
@@ -1111,6 +1356,26 @@ class Face:
     def set_capture_hidden(self, on):
         """Leave the face out of screenshots (on), or let it be captured again (off)."""
         self.cmds.put(("capture", on))
+
+    # the speech bubble (what the assistant says, typed out as it speaks): safe from any thread
+    def bubble_begin(self):
+        """A new spoken reply is starting: the old bubble goes away."""
+        self.cmds.put(("bubble", "begin", ()))
+
+    def bubble_say(self, text, seconds):
+        """A sentence starts playing now and lasts `seconds`: it's typed out over that time."""
+        self.cmds.put(("bubble", "say", (text, seconds)))
+
+    def bubble_done(self, stopped=False):
+        """The reply is over (stopped: cut off). The bubble goes away a few seconds later."""
+        self.cmds.put(("bubble", "done", (stopped,)))
+
+    def bubble_hide(self):
+        self.cmds.put(("bubble", "close", ()))
+
+    def copy_text(self, text):
+        """Put text on the clipboard (for systems where the assistant can't do it itself)."""
+        self.cmds.put(("clip", text))
 
     # tkinter lives entirely in this thread
     def _run(self):
@@ -1263,6 +1528,8 @@ class Face:
                 remember()          # the face moved: keep the new spot for next time
                 if bar is not None and bar.shown:
                     bar.place()     # and the bar follows
+                if bubble is not None:
+                    bubble.refresh()  # and the speech bubble
 
         menu = tk.Menu(root, tearoff=0)
         if bar is not None:
@@ -1290,6 +1557,20 @@ class Face:
         label.bind("<Button-3>", lambda e: menu.tk_popup(e.x_root, e.y_root))
         place(first=True)
 
+        def face_box():
+            """(x, y, width, height) of the face on screen, for placing the speech bubble."""
+            w, h = FaceModel.frame_size(state["scale"], round_var.get())
+            if self.visible:
+                return root.winfo_rootx(), root.winfo_rooty(), w, h
+            x, y = state["pos"]
+            return x, y, w, h
+
+        bubble = None
+        try:
+            bubble = SpeechBubble(root, face_box, screen_area, dpi, name=self.name, on_error=self.on_error)
+        except Exception as e:
+            self.on_error(f"[face] speech bubble unavailable: {e}")
+
         def hide_from_capture(on):
             """Ask Windows to leave the face out of screen captures (WDA_EXCLUDEFROMCAPTURE,
             Windows 10 2004+), or to capture it again. Sets capture_hidden to what really happened."""
@@ -1306,6 +1587,8 @@ class Face:
                     self.on_error("[face] Windows can't leave the face out of screenshots here, so it's "
                                   "blacked out of them instead")
             self.capture_hidden = on and ok
+            if bubble is not None:
+                bubble.exclude_from_capture(on)
 
         root.update_idletasks()
         try:
@@ -1339,8 +1622,15 @@ class Face:
                 if isinstance(cmd, tuple) and cmd[0] == "capture":
                     hide_from_capture(cmd[1])
                     continue
-                if isinstance(cmd, tuple):  # ("bar", method, args)
-                    target = bar if cmd[0] == "bar" else None
+                if isinstance(cmd, tuple) and cmd[0] == "clip":
+                    try:
+                        root.clipboard_clear()
+                        root.clipboard_append(cmd[1])
+                    except tk.TclError as e:
+                        self.on_error(f"[face] couldn't copy to the clipboard: {e}")
+                    continue
+                if isinstance(cmd, tuple):  # ("bar" or "bubble", method, args)
+                    target = {"bar": bar, "bubble": bubble}.get(cmd[0])
                     if target is not None:
                         try:
                             getattr(target, cmd[1])(*cmd[2])
@@ -1364,6 +1654,8 @@ class Face:
                     root.attributes("-topmost", on_top.get())
                 if bar is not None and bar.shown:
                     bar.place()  # the face appeared or disappeared: move the bar to match
+            if bubble is not None and bubble.visible and bar is not None and bar.shown:
+                bubble.close()  # the quick bar shows the conversation itself
             # where the face is, for blacking it out of screenshots when Windows can't leave it out
             self.box = (root.winfo_rootx(), root.winfo_rooty(), root.winfo_width(), root.winfo_height(),
                         root.winfo_screenwidth(), root.winfo_screenheight()) if self.visible else None
