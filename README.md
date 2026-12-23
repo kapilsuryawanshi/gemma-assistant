@@ -19,12 +19,11 @@ The project is three Python files plus whatever you download:
 | `Start Assistant.bat` | Windows launcher (starts the assistant in a minimized window) |
 | `start_assistant.sh` | Linux/macOS launcher |
 | `requirements.txt` | Python dependencies |
+| `requirements-dev.txt`, `pytest.ini`, `tests/` | The automated tests (only needed if you change the code) |
 | `en_US-lessac-medium.onnx` (+ `.onnx.json`) | Piper voice, downloaded during setup |
 | `Assistant/` | The assistant's memory and settings folder, created on first run |
 
 > **Coming from the earlier version** (`gemma_assistant.py`, `Start Gemma.bat`)? Delete the old `gemma_*.py` files and the old launchers. On first start, the old `Gemma` memory folder is renamed to `Assistant` automatically, so memories, journal and reminders carry over. Your `soul.md` is updated so its name follows the setting (a backup is kept as `soul.md.bak`). To keep the old name, start once with `--name Gemma`.
-
-> **Have a `chat.py` from an earlier version?** Delete it. The separate chat window is gone: the quick bar now does what it did (a conversation, formatted answers, memory notes, and you can make it as big as you like).
 
 ---
 
@@ -518,3 +517,19 @@ If an older `Gemma` folder sits next to the script from an earlier version, it i
   - The model stays loaded in memory.
   - The system prompt changes rarely, so Ollama can reuse it from cache.
   - Whisper and the wake word run on the CPU, so the GPU (e.g. a 4 GB card) is left entirely to the language model.
+
+---
+
+## 3. Running the tests
+
+The tests need no microphone, voice, model or running Ollama, and they never touch your `Assistant` folder. Install what they need once:
+```bash
+pip install -r requirements-dev.txt
+```
+
+Then, in the project folder:
+```bash
+python -m pytest
+```
+
+Tests listed as `xfailed` are known bugs: each describes what should happen, and starts failing the run once the bug is fixed, so that its marker gets removed.
