@@ -53,7 +53,8 @@ It speaks up on its own
   - Greets you the first time you're at the computer each day.
   - Welcomes you back after you've been away.
   - Checks in now and then while you're working.
-  - Reminders: "remind me in 20 minutes to stretch", "remind me at 3 pm to call the vendor".
+  - Reminders: "remind me in 20 minutes to stretch", "remind me at 3 pm to call the vendor",
+    "cancel my reminder to stretch", "move the vendor reminder to 4 pm".
 
 Everything it knows lives in one folder (default: "Assistant" next to this script):
   Assistant/
@@ -1628,17 +1629,144 @@ class Conversation:
 
 # ================================================================ reminders
 
-NUMBER_WORDS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "ten": 10,
-                "fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40, "forty-five": 45, "half an": 0.5}
+_ONES = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
+_TEENS = ["ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
+          "eighteen", "nineteen"]
+_TENS = ["twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+NUMBER_WORDS = {"a": 1, "an": 1, "a couple of": 2, "couple of": 2,
+                **{w: n for n, w in enumerate(_ONES + _TEENS, 1)},
+                **{w: n * 10 for n, w in enumerate(_TENS, 2)},
+                **{f"{t} {o}": n * 10 + k for n, t in enumerate(_TENS, 2) for k, o in enumerate(_ONES, 1)}}
 REMIND = re.compile(r"\bremind me\b|\bset (?:a |an )?reminder\b", re.I)
-RELATIVE = re.compile(r"\bin (\d+|half an|an?|one|two|three|four|five|ten|fifteen|twenty|thirty|forty|forty-five)"
-                      r" (minute|min|hour|hr)s?\b", re.I)
+
+# Lengths of time: '20 minutes', 'an hour and a half', '1 hour and 30 minutes', '2 hours, 5 minutes'.
+_UNIT = r"(?:weeks?|days?|hours?|hrs?|minutes?|mins?|seconds?|secs?)\b"
+_NUMBER = (r"(?:\d{1,4}(?:\.\d+)?|(?:" + "|".join(_TENS) + r")(?:[- ](?:" + "|".join(_ONES) + r"))?|"
+           + "|".join(sorted(_ONES + _TEENS, key=len, reverse=True)) + r"|(?:a )?couple of|an?)")
+_FRACTION = r"(?:\s+and\s+(?:a\s+)?(?:half|quarter))"
+_LENGTH = (r"(?:(?:a )?half[- ](?:an? )?" + _UNIT + r"|(?:a |three )?quarters? of an hour\b|"
+           + _NUMBER + _FRACTION + r"?[\s-]*" + _UNIT + r"(?:" + _FRACTION + r"\b)?)")
+DURATION = _LENGTH + r"(?:,?\s+(?:and\s+)?" + _LENGTH + r")*"
+RELATIVE = re.compile(rf"\bin\s+({DURATION})(?:\s+from now\b)?|\b({DURATION})\s+from now\b", re.I)
+UNIT_SECONDS = {"w": 604800, "d": 86400, "h": 3600, "m": 60, "s": 1}
+
+
+def parse_duration(text):
+    """'1 hour and 30 minutes' or 'an hour and a half' as a timedelta."""
+    total = 0
+    for m in re.finditer(_LENGTH, text.lower()):
+        part = m.group(0)
+        if "of an hour" in part:
+            total += 2700 if part.startswith("three") else 900
+            continue
+        unit = UNIT_SECONDS[re.search(_UNIT, part).group(0)[0]]
+        if re.match(r"(?:a )?half", part):
+            total += unit / 2
+            continue
+        n = re.match(_NUMBER, part).group(0).replace("-", " ")
+        amount = float(n) if n[0].isdigit() else NUMBER_WORDS[n]
+        if fraction := re.search(r"\b(half|quarter)\b", part):
+            amount += 0.5 if fraction.group(1) == "half" else 0.25
+        total += amount * unit
+    return timedelta(minutes=-(-total // 60))  # reminders are kept to the minute, so round up
+
+
+# Cancelling and changing: 'cancel my reminder to stretch', 'move the 3 pm reminder to 4 pm'.
+# Both must start the sentence, so 'remind me to cancel my gym membership' still sets a reminder.
+_LEAD = r"^\s*(?:(?:please|hey|ok|okay|actually|no|now|can you|could you|would you|will you|i want to|i'd like to)[\s,]+)*"
+_THE_REMINDER = r"(?=\s+(?:\S+\s+){0,6}?\S*reminders?\b)\s+(?P<rest>.+)$"
+CANCEL_REMINDER = re.compile(
+    _LEAD + r"(?:(?P<verb>cancel|delete|remove|clear|erase|drop|scrap|dismiss|get rid of|turn off|stop|forget)"
+    + _THE_REMINDER + r"|(?:don['\u2019]?t|do not|stop|no need to)\s+remind(?:ing)? me\b\s*(?P<dont>.+)$)", re.I | re.S)
+CHANGE_REMINDER = re.compile(
+    _LEAD + r"(?P<verb>change|move|reschedule|update|edit|shift|bring|postpone|delay|push|extend)"
+    + _THE_REMINDER, re.I | re.S)
+PUT_OFF = {"postpone", "delay", "push", "extend"}  # these mean 'later' without saying so
+SHIFT = re.compile(rf"\b((?:(?:by|for|back|up|forward)\s+)*)({DURATION})(\s+(?:later|earlier|sooner|back|up|forward))?"
+                   r"[\s,.!?]*(?:please)?[\s.!?]*$", re.I)
+
+# A time of day: '3 pm', '4:30', 'at 4', "5 o'clock", 'noon'.
+_HOUR = r"\d{1,2}|" + "|".join(_ONES + _TEENS[:3])
+CLOCK = re.compile(rf"\b(?:(?:at|for|around)\s+)?(?:(?P<word>noon|midday|midnight)|(?P<h>{_HOUR})(?::(?P<m>\d\d))?"
+                   r"\s*(?P<half>am|pm|o'clock))\b"
+                   r"|\b(?:(?:at|for|around)\s+)?(?P<h2>\d{1,2}):(?P<m2>\d\d)\b"
+                   rf"|\b(?:at|for|around)\s+(?P<h3>{_HOUR})\b(?!\s*{_UNIT})")
+DAY = re.compile(r"\b(?:(?:on|for)\s+)?(today|tonight|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b")
+PART_OF_DAY = {"morning": (0, 12), "afternoon": (12, 17), "evening": (17, 24), "night": (17, 24)}
+# Words that can make up a new time. If anything else is in it, it's new text for the reminder.
+TIME_FILLER = {"at", "on", "in", "the", "of", "this", "around", "about", "instead", "please", "now", "from", "and", "a"}
+TIME_WORDS = re.compile(r"\d+(?::\d\d)?(?:st|nd|rd|th|am|pm)?|today|tonight|tomorrow|noon|midday|midnight|am|pm|"
+                        r"o'clock|morning|afternoon|evening|night|next|half|quarter|past|after|week|weekend|month|"
+                        r"(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:jan|febr)uary|march|april|may|june|july|"
+                        r"august|(?:septem|octo|novem|decem)ber|" + "|".join(_ONES + _TEENS + _TENS))
+# Words that don't say which reminder is meant. Any other word that matches nothing stops the
+# command ('all my reminders except the vendor one'), rather than being ignored.
+REMINDER_FILLER = set("""a about an and at back called for from have i in is it just me my now of off on one please
+    reminder reminders said saying set thank thanks that the these this those time to was which with
+    you your""".split())
+
+
+def plain(text):
+    """Lowercase, without punctuation, and with 'p.m.' as 'pm'."""
+    text = re.sub(r"\b([ap])\.\s?m\b\.?", r"\1m", text.lower().replace("\u2019", "'"))
+    return re.sub(r"\s+", " ", re.sub(r"'s\b|[^\w\s':]|:(?!\d)", " ", text)).strip()
+
+
+def reminder_words(text):
+    return [w for w in re.findall(r"[\w':]+", plain(text)) if w not in REMINDER_FILLER]
+
+
+def same_word(a, b):
+    """'stretch' also matches 'stretching'."""
+    short, long = sorted((a, b), key=len)
+    return short == long or (len(short) >= 4 and long.startswith(short) and len(long) - len(short) <= 3)
+
+
+def read_clock(m):
+    """(hour, minute, sure) from a CLOCK match; not sure = it could be am or pm. None if it's no time."""
+    if m["word"]:
+        return (0 if m["word"] == "midnight" else 12), 0, True
+    h = m["h"] or m["h2"] or m["h3"]
+    hour, minute = int(h) if h.isdigit() else NUMBER_WORDS[h], int(m["m"] or m["m2"] or 0)
+    if hour > 23 or minute > 59:
+        return None
+    if m["half"] in ("am", "pm") and 1 <= hour <= 12:
+        return hour % 12 + (12 if m["half"] == "pm" else 0), minute, True
+    return hour, minute, not 1 <= hour <= 12
+
+
+def is_time(text):
+    """Is this nothing but a time ('tomorrow at 9'), rather than new words for a reminder?"""
+    words = re.sub(DURATION, " 1 ", plain(text)).split()
+    rest = [w for w in words if w not in TIME_FILLER]
+    return bool(rest) and all(TIME_WORDS.fullmatch(w) for w in rest)
+
+
+def day_of(word, today):
+    if word in ("today", "tonight"):
+        return today
+    if word == "tomorrow":
+        return today + timedelta(days=1)
+    return today + timedelta(days=(WEEKDAYS.index(word) - today.weekday()) % 7 or 7)
+
+
+def reminder_time(r):
+    return datetime.strptime(r["when"], "%Y-%m-%d %H:%M")
+
+
+def spoken_when(when, now=None):
+    """'today at 3:00 PM', 'Friday at 9:00 AM', and with the date when it's a week or more away."""
+    now = now or datetime.now()
+    days = (when.date() - now.date()).days
+    day = "today" if days == 0 else f"{when:%A}" if 0 < days < 7 else f"{when:%A, %B} {when.day}"
+    return f"{day} at {when:%I:%M %p}".replace(" 0", " ")
 
 
 class Reminders:
     def __init__(self, home, model):
         self.path, self.model = home.reminders_path, model
         self.lock = threading.Lock()
+        self.latest = None  # the one set or changed last, for 'cancel that reminder'
 
     def _load(self):
         try:
@@ -1658,13 +1786,13 @@ class Reminders:
         now = now or datetime.now()
         what = None
         m = RELATIVE.search(text)
-        if m:  # 'in 20 minutes' is done exactly, without the model
-            n = m.group(1).lower()
-            amount = float(n) if n.isdigit() else NUMBER_WORDS.get(n, 1)
-            delta = timedelta(hours=amount) if m.group(2).lower().startswith("h") else timedelta(minutes=amount)
+        if m and re.search(r"hour|hr|min|sec", m.group(0), re.I):
+            # 'in 20 minutes' is done exactly, without the model ('in 2 days at 9' is not)
+            delta = parse_duration(m.group(1) or m.group(2))
             rest = (text[:m.start()] + " " + text[m.end():])
-            rest = re.sub(r".*?\bremind me\b\s*(?:to\s+)?", "", rest, flags=re.I).strip(" ,.")
-            what = re.sub(r"^(to|that|about)\s+", "", rest, flags=re.I).strip(" ,.") or None
+            rest = re.sub(r".*?(?:\bremind me\b|\bset (?:an? )?reminder\b)\s*(?:to\s+)?", "", rest, count=1,
+                          flags=re.I).strip(" ,.")
+            what = re.sub(r"^(to|that|about|for)\s+", "", rest, flags=re.I).strip(" ,.") or None
             if what:
                 return now + delta, what
         prompt = (
@@ -1690,9 +1818,223 @@ class Reminders:
     def add(self, when, what):
         with self.lock:
             items = self._load()
-            items.append({"when": when.strftime("%Y-%m-%d %H:%M"), "what": what})
+            self.latest = {"when": when.strftime("%Y-%m-%d %H:%M"), "what": what}
+            items.append(self.latest)
             items.sort(key=lambda r: r["when"])
             self._store(items)
+
+    def remove(self, gone):
+        """Drops these reminders. Returns the ones that were still pending."""
+        with self.lock:
+            items, removed = self._load(), []
+            for r in gone:
+                if r in items:
+                    items.remove(r)
+                    removed.append(r)
+            if removed:
+                self._store(items)
+            return removed
+
+    def update(self, old, when=None, what=None):
+        """Changes a reminder's time or text. Returns the new one, or None if it's no longer pending."""
+        with self.lock:
+            items = self._load()
+            if old not in items:
+                return None
+            new = dict(old, what=what or old["what"])
+            if when:
+                new["when"] = when.strftime("%Y-%m-%d %H:%M")
+            items[items.index(old)] = self.latest = new
+            items.sort(key=lambda r: r["when"])
+            self._store(items)
+            return new
+
+    # ------------------------------------------------------ cancelling and changing by voice
+    def find(self, target, now=None):
+        """The pending reminders that 'the 3 pm reminder', 'my reminder to stretch' or 'my next
+        reminder' could mean, as (reminders, True). If none fits, those that come close, and False."""
+        now = now or datetime.now()
+        pending = self.pending()
+
+        def matching(words, among, how=all):
+            return [r for r in among
+                    if how(any(same_word(w, v) for v in reminder_words(r["what"])) for w in words)]
+
+        words = reminder_words(target)
+        if words and (hits := matching(words, pending)):  # first the reminder's own words, which can
+            return hits, True                             # include a time ('join the 3 pm call')
+        text, hits = plain(target), pending
+        if (m := CLOCK.search(text)) and (clock := read_clock(m)):
+            hour, minute, sure = clock
+            hours = (hour,) if sure else (hour % 12, hour % 12 + 12)
+            hits = [r for r in hits if (t := reminder_time(r)).hour in hours and t.minute == minute]
+            text = text[:m.start()] + " " + text[m.end():]
+        if m := DAY.search(text):
+            day = day_of(m.group(1), now.date())
+            days = {day, now.date()} if m.group(1) == f"{now:%A}".lower() else {day}
+            hits = [r for r in hits if reminder_time(r).date() in days
+                    and (m.group(1) != "tonight" or reminder_time(r).hour >= 17)]
+            text = text[:m.start()] + " " + text[m.end():]
+        if m := re.search(r"\b(?:in the )?(" + "|".join(PART_OF_DAY) + r")\b", text):
+            start, end = PART_OF_DAY[m.group(1)]
+            hits = [r for r in hits if start <= reminder_time(r).hour < end]
+            text = text[:m.start()] + " " + text[m.end():]
+        words = reminder_words(text)
+        order = [w for w in words if w in ("next", "first", "upcoming", "last", "latest")]
+        words = [w for w in words if w not in order]
+        found = matching(words, hits)
+        if order and order[0] in ("next", "first", "upcoming"):
+            found = found[:1]
+        elif not words and self.latest in found and (order or re.search(r"\b(?:that|just)\b", text)):
+            found = [self.latest]
+        if found or not words:
+            return found, True
+        return matching(words, pending, any), False
+
+    def _pick(self, target, now, verb):
+        """The one reminder that's meant, or what to say when that isn't clear."""
+        hits, exact = self.find(target, now)
+        if exact and hits and all(r == hits[0] for r in hits):
+            return hits[0]
+        return self._which(hits, exact, now, verb)
+
+    def _which(self, hits, exact, now, verb):
+        if not self.pending():
+            return "You don't have any reminders right now."
+        if not hits:
+            return "I couldn't find that reminder. You can ask me, what are my reminders?"
+        times = [spoken_when(reminder_time(r), now) for r in hits[:5]]
+        listed = ". ".join(f"{t[0].upper()}{t[1:]}, {r['what']}" for t, r in zip(times, hits))
+        if not exact:
+            return f"I couldn't find exactly that one, so I left everything as it is. The closest I have: {listed}."
+        return (f"You have {len(hits)} reminders like that. {listed}. Which one should I "
+                f"{verb}? Tell me again with its time or what it's about.")
+
+    def cancel(self, text, now=None):
+        """Carries out 'cancel my reminder to ...' and returns what to say, or None if the sentence
+        isn't about a reminder after all."""
+        m = CANCEL_REMINDER.match(text)
+        if not m:
+            return None
+        now = now or datetime.now()
+        target = m["rest"] or m["dont"]
+        if m["dont"] and not reminder_words(target):
+            return None  # 'ugh, don't remind me!'
+        if (m["verb"] or "").lower() == "forget" and not (self.pending() and self.find(target, now)[0]):
+            return None  # 'forget that I like reminders' is about memory
+        head = plain(target)
+        both = re.match(r"both\b", head)
+        every = re.match(r"(?:all|every)\b", head)
+        if both or every or re.match(r"(?:my|the|these|those)\b.*?\breminders\b", head):
+            hits, exact = self.find(re.sub(r"^\s*(?:all|every|both)\b", "", target, flags=re.I), now)
+            if not exact or not hits or (both and len(hits) != 2):
+                return self._which(hits, exact, now, "cancel")
+            gone = self.remove(hits)
+            if len(gone) > 1:
+                return f"Okay, I've cancelled {len(gone)} reminders."
+        else:
+            r = self._pick(target, now, "cancel")
+            if isinstance(r, str):
+                return r
+            gone = self.remove([r])
+        if not gone:
+            return "That reminder has just gone off."
+        return f"Okay, I've cancelled your reminder for {spoken_when(reminder_time(gone[0]), now)}, {gone[0]['what']}."
+
+    def change(self, text, now=None):
+        """Carries out 'move my 3 pm reminder to 4 pm', 'postpone ... by an hour' or 'change ... to
+        call the client', and returns what to say, or None if the sentence isn't about a reminder."""
+        m = CHANGE_REMINDER.match(text)
+        if not m:
+            return None
+        now, verb, rest = now or datetime.now(), m["verb"].lower(), m["rest"].strip()
+        # 'by half an hour', 'an hour later'
+        s = SHIFT.search(rest)
+        if s and (verb in PUT_OFF or s[3] or re.search(r"\b(?:by|back|up|forward)\b", s[1], re.I)):
+            r = self._pick(re.sub(r"\b(?:forward|up)\b", "", rest[:s.start()], flags=re.I), now, verb)
+            if isinstance(r, str):
+                return r
+            shift = rest[s.start():]
+            if verb != "bring" and re.search(r"\bforward\b", shift + " " + rest.split()[0], re.I):
+                return (f"Do you want it earlier or later? Say, for example, move the reminder to {r['what']} "
+                        "an hour later.")
+            earlier = verb == "bring" or re.search(r"\b(?:earlier|sooner|up)\b", shift + " " + rest.split()[0], re.I)
+            return self._move(r, reminder_time(r) + parse_duration(s[2]) * (-1 if earlier else 1), now)
+        # 'to 4 pm', 'to tomorrow at 9', 'for Friday': the first place from which it's all a time
+        for sep in re.finditer(r"\b(?:to|for|until|till|at|on)\s+", rest, re.I):
+            if is_time(rest[sep.end():]):
+                r = self._pick(rest[:sep.start()], now, verb)
+                if isinstance(r, str):
+                    return r
+                when = self._new_time(rest[sep.end():], reminder_time(r), now)
+                return self._move(r, when, now) if when else (
+                    f"Sorry, I didn't catch the new time. Say, for example, move the reminder to {r['what']} to 4 PM.")
+        # otherwise new words: 'change the reminder to stretch to take a walk'
+        splits = [(rest[:p.start()], rest[p.end():].strip(" ,.!?"))
+                  for p in re.finditer(r"\bto\s+(?:say\s+)?", rest, re.I)]
+        named = []
+        for target, what in splits:
+            hits, exact = self.find(target, now)
+            if what and exact and len(hits) == 1 and reminder_words(target):
+                mine = set(reminder_words(target)) == set(reminder_words(hits[0]["what"]))
+                named.append((not mine, len(named), hits[0], what))
+        if named:  # best where the words before 'to' are exactly the reminder's
+            _, _, r, what = min(named, key=lambda n: n[:2])
+        elif splits and splits[0][1] and not reminder_words(splits[0][0]) and not all(self.find(rest, now)):
+            r, what = self._pick(splits[0][0], now, verb), splits[0][1]  # 'change my reminder to call Bob'
+            if isinstance(r, str):
+                return r
+        else:
+            r = self._pick(rest, now, verb)
+            if isinstance(r, str):
+                return r
+            return f"What should I change it to? Say, for example, move the reminder to {r['what']} to 4 PM."
+        new = self.update(r, what=what)
+        if not new:
+            return "That reminder has just gone off."
+        return f"Okay, I'll remind you {spoken_when(reminder_time(new), now)} to {new['what']} instead."
+
+    def _move(self, r, when, now):
+        if when <= now:
+            return f"That would be {spoken_when(when, now)}, which has already passed, so I left it as it is."
+        new = self.update(r, when=when)
+        if not new:
+            return "That reminder has just gone off."
+        return f"Okay, I moved it. I'll remind you {spoken_when(when, now)} to {new['what']}."
+
+    def _new_time(self, text, old, now):
+        """The new time for a reminder that was set for `old`. What isn't said stays as it was:
+        'to 4' keeps the day, 'to Friday' keeps the time. The model is asked only for the rest."""
+        said = plain(text)
+        if m := re.fullmatch(rf"(?:in )?({DURATION})(?: from now)?(?: instead| please)*", said):
+            when = now + parse_duration(m[1])
+            return when if re.search(r"hour|hr|min|sec", m[1]) else datetime.combine(when.date(), old.time())
+        said, clock, day = "at " + said, None, None
+        if m := CLOCK.search(said):
+            clock, said = read_clock(m), said[:m.start()] + " " + said[m.end():]
+            if not clock:
+                return None
+        if m := DAY.search(said):
+            day, said = m.group(1), said[:m.start()] + " " + said[m.end():]
+        if (clock or (day and day != "tonight")) and not set(said.split()) - TIME_FILLER:
+            as_was = datetime.combine(day_of(day, now.date()) if day else old.date(), old.time())
+            hour, minute, sure = clock or (old.hour, old.minute, True)
+            hours = [hour] if sure else [hour % 12 + 12] if day == "tonight" else [hour % 12 + 12, hour % 12]
+            times = [as_was.replace(hour=h, minute=minute) for h in hours]
+            # am or pm wasn't said: the one still ahead that's closest to the old time
+            return min([t for t in times if t > now] or times, key=lambda t: abs(t - as_was))
+        prompt = (
+            f"Current local date and time: {now:%A %Y-%m-%d %H:%M}.\n"
+            f"A reminder is set for {old:%A %Y-%m-%d %H:%M}. The user wants to move it to: \"{text}\"\n\n"
+            "'when' is its new absolute local date and time as YYYY-MM-DD HH:MM, in the future. If "
+            "they gave only a day, keep the time of day. If they gave only a time, keep the day."
+        )
+        schema = {"type": "object", "required": ["when"], "properties": {"when": {"type": "string"}}}
+        try:
+            out = ollama_json(self.model, prompt, schema)
+            return datetime.strptime(out["when"].strip()[:16], "%Y-%m-%d %H:%M")
+        except Exception:
+            return None
 
     def pop_due(self, now=None):
         now = now or datetime.now()
@@ -2993,6 +3335,13 @@ class Assistant:
         self.last_interaction = time.time()
         self.next_checkin = time.time() + self._checkin_gap()
 
+        if CANCEL_REMINDER.match(text) or CHANGE_REMINDER.match(text):
+            self.presence.set("thinking", "Updating your reminders")
+            answer = self.reminders.cancel(text) or self.reminders.change(text)
+            if answer:
+                self.say_fixed(answer)
+                self.convo.add(text, answer)
+                return True
         if m := REMEMBER.match(text):
             self.presence.set("thinking", "Saving to memory")
             saved = self.memory.remember(m.group(1))
@@ -3037,8 +3386,7 @@ class Assistant:
             if parsed:
                 when, what = parsed
                 self.reminders.add(when, what)
-                day = "today" if when.date() == datetime.now().date() else f"{when:%A}"
-                answer = f"Okay, I'll remind you {day} at {when:%I:%M %p}".replace(" 0", " ") + f" to {what}."
+                answer = f"Okay, I'll remind you {spoken_when(when)} to {what}."
                 self.say_fixed(answer)
                 self.convo.add(text, answer)
             else:
