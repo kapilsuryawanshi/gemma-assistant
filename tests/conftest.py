@@ -1,0 +1,34 @@
+"""Shared setup: lets the tests import assistant.py without a microphone, a voice, a desktop
+session or Ollama, and keeps them away from your real Assistant folder."""
+
+import sys
+from unittest.mock import MagicMock
+
+import pytest
+
+# Replaced even when installed, so a test run never opens a device or listens to the keyboard.
+for _name in ("sounddevice", "piper", "pynput"):
+    sys.modules[_name] = MagicMock(name=_name)
+# None makes the import fail, which assistant.py treats as "not available" (no tray icon, no beeps).
+for _name in ("pystray", "winsound"):
+    sys.modules[_name] = None
+
+import assistant  # noqa: E402  (must come after the replacements above)
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    """A test that forgets to fake the model fails, instead of calling Ollama."""
+    def blocked(method, url, **_kwargs):
+        # pytest.fail isn't an Exception, so the assistant's "except Exception" can't swallow it
+        pytest.fail(f"a test tried to call {url}: replace the model call with monkeypatch")
+
+    monkeypatch.setattr(assistant.requests.api, "request", blocked)
+
+
+@pytest.fixture
+def home(tmp_path):
+    """An empty Assistant folder, thrown away after the test."""
+    script_dir = tmp_path / "script"
+    script_dir.mkdir()
+    return assistant.Home(tmp_path / "Assistant", script_dir)

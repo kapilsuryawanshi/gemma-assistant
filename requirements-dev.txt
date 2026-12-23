@@ -1,0 +1,6 @@
+# What the automated tests need. Nothing for audio, the hotkey or Ollama: the tests replace those.
+# Install with:  pip install -r requirements-dev.txt
+# Run with:      python -m pytest
+pytest>=8.0
+numpy>=1.24
+requests>=2.31

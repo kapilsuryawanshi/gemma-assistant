@@ -428,9 +428,12 @@ It remembers what's going on in your life the way a friend would, and checks in 
 
 ### Reminders
 
-- *"Remind me in 20 minutes to stretch"*: relative times are worked out exactly, without asking the model.
+- *"Remind me in 20 minutes to stretch"*, *"in 1 hour and 30 minutes"*, *"in an hour and a half"*: relative times are worked out exactly, without asking the model.
 - *"Remind me at 3 pm to call the vendor"* or *"remind me tomorrow at 9 to…"*: the model works out the date and time.
 - *"What are my reminders?"*: it reads out the next five.
+- *"Cancel my reminder to stretch"*, *"cancel the 3 pm reminder"*, *"cancel that reminder"* or *"cancel all my reminders"*: say what it's about, its time, or both.
+- *"Move the vendor reminder to 4 pm"*, *"postpone my next reminder by half an hour"*, or *"change the reminder to stretch to take a walk"*. What you don't mention stays as it was: *"to 4 pm"* keeps the day, *"to Friday"* keeps the time.
+- If more than one reminder fits, or none fits exactly, it says so and changes nothing.
 - Reminders are saved to disk, so they survive a restart.
 - They always fire, even in do-not-disturb or quiet hours.
 
