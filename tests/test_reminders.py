@@ -249,7 +249,7 @@ def test_model_failure_changes_nothing(three, monkeypatch):
 
 def test_a_reminder_that_just_fired_stays_gone(three):
     old = three.pending()[0]
-    three.pop_due(at(13))
+    three.remove(three.due(at(13)))
     assert three.update(old, when=at(18)) is None
     assert three.remove([old]) == []
     assert pending(three) == [VENDOR, DENTIST]
@@ -257,8 +257,8 @@ def test_a_reminder_that_just_fired_stays_gone(three):
 
 def test_a_moved_reminder_fires_at_its_new_time(three):
     three.change("Move the stretch reminder to 2 pm", NOW)
-    assert three.pop_due(at(13)) == []
-    assert [r["what"] for r in three.pop_due(at(14))] == ["stretch"]
+    assert three.due(at(13)) == []
+    assert [r["what"] for r in three.due(at(14))] == ["stretch"]
 
 
 # ---------------------------------------------------------------- what you say reaches the right command

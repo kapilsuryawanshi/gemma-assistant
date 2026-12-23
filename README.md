@@ -419,7 +419,7 @@ A larger context uses more GPU memory, so on a 4 GB card go up a step at a time.
 
 It helps you run your day: it looks at your tasks, reminders and memory, asks about what matters, and keeps track of what you answer.
 
-- **It asks first.** It only says *"Hey Kapil?"* and listens for about six seconds. It goes on when you say yes (*"yes"*, *"yeah, go ahead"*, *"what's up?"*). If you don't answer, say no, or it hears other talk, such as a meeting, it stays quiet and tries again 10 to 15 minutes later. You can also answer within three minutes with Right Ctrl or the wake word. [Routines](#routines-scheduled-jobs) ask first too, and one yes is enough for everything that's waiting.
+- **It asks first.** It only says *"Hey Kapil?"* and listens for about six seconds. It goes on when you say yes (*"yes"*, *"yeah, go ahead"*, *"what's up?"*). If you don't answer, say no, or it hears other talk, such as a meeting, it stays quiet and tries again 10 to 15 minutes later. You can also answer within three minutes with Right Ctrl or the wake word. [Reminders](#reminders) and [routines](#routines-scheduled-jobs) ask first too, and one yes is enough for everything that's waiting.
 - **The first one of the day** comes about ten minutes after the greeting. It says what matters today (tasks that are overdue or due, the next two reminders, something for today from memory) and asks what you'll start with.
 - **After that**, each one is about a single thing, the most pressing first: a task that's due or overdue, what you said you were doing (*"Earlier you were working on the budget slides. How did that go?"*), something from memory, someone who's unwell, a task that's in progress or blocked, or what you're working on. It doesn't raise the same thing twice in a day, except a high-priority task that's due (every three hours). When there's nothing to ask, it's a short friendly check-in as before.
 - **Answer in your own words**, right away or within three minutes: *"yes, done"*, *"not yet, move it to Friday"*, *"I'm stuck on it"*, *"remind me about it at 4"*. It updates the task and tells you exactly what it changed. What you say you're doing is noted, and it asks later how it went.
@@ -453,7 +453,8 @@ It remembers what's going on in your life the way a friend would, and checks in 
 - If more than one reminder fits, or none fits exactly, it asks. Answer with *"yes"*, *"no"*, *"the second one"*, *"the 3 pm one"* or a new time.
 - If you say it another way (*"I don't need the fruit reminder any more"*), the model picks the function to call. The app checks what it picked, and asks before cancelling, or when it isn't clear which reminder was meant.
 - Reminders are saved to disk, so they survive a restart.
-- They always fire, even in do-not-disturb or quiet hours.
+- **They ask first:** *"Hey Kapil?"*, and the reminder comes after your yes (see [Check-ins](#check-ins) for what counts as one). Without a yes, it tries again every 2 minutes. If you're away from the computer, it calls once and then again when you're back. A reminder stays in the list until it's been said, and says its time if it comes late.
+- They call you even in do-not-disturb or quiet hours.
 
 ### Tasks
 
@@ -484,7 +485,7 @@ It tells you what it set up and when it runs first. If you gave no time, it pick
 - **Schedules it knows:** every day, weekday, weekend or named days; every other Friday, every 3 days; the 1st, the last day or the first Monday of every month; every so many minutes or hours (15 minutes at least), all day or between two times. You can say *"starting Monday"*. It can't end one by itself on a given day.
 - **What it can look at:** your tasks, your reminders, the journal of what you talked about, and its memory notes. It has no access to the internet, email, your calendar, files or other apps, so for *"tell me the weather every morning"* it says it can't, and sets nothing up.
 - **It never changes anything by itself.** If something should change, it asks (*"Shall I mark the invoice as done?"*), and your *"yes"* does it.
-- **It asks first**, like a [check-in](#check-ins): *"Hey Kapil?"*, and it goes on only after a yes. Otherwise it tries again 10 to 15 minutes later. It doesn't call you when there's nothing to say. A repeating reminder (*"remind me every day…"*) speaks right away, like any other reminder, and so does a routine you start by hand.
+- **It asks first**, like a [check-in](#check-ins): *"Hey Kapil?"*, and it goes on only after a yes. Otherwise it tries again 10 to 15 minutes later. It doesn't call you when there's nothing to say. A repeating reminder (*"remind me every day…"*) tries again after 2 minutes, like any other [reminder](#reminders), and is never skipped. A routine you start by hand doesn't ask.
 - **When it speaks:** one thing at a time. Reminders come first, then the daily greeting or welcome back, then routines, then check-ins. A routine waits until nobody has spoken for a minute, and a check-in waits its full time after a routine that spoke. Do-not-disturb and being away hold routines back. Quiet hours hold back only those without a set time, such as *"every hour"*.
 - **If the computer was off:** a daily routine still runs later the same day, and a weekly or monthly one up to three days late. Older ones are skipped.
 - The console shows `[routine] …`, also when there was nothing to say. Everything is in `routines.json`. Like reminders, this works when you speak to it, not in the quick bar.

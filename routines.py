@@ -382,7 +382,7 @@ def _too_late(schedule, due, now):
 
 def is_reminder(routine):
     """'Remind me every day at 10 PM to take my vitamins': like other reminders, it's tied to its time,
-    so it speaks without asking whether you have a moment."""
+    so it asks again sooner when you have no moment, and is never skipped."""
     return bool(routine.get("reminder") or re.match(r"\s*remind\b", routine["activity"], re.I))
 
 
@@ -603,14 +603,14 @@ class Routines:
     def due(self, now=None, quiet=False, only_reminders=False):
         """The routine to run now, or None. One that was missed for too long moves on to its next time.
         quiet: it's quiet hours. A routine with a set time runs anyway, because you chose that time.
-        only_reminders: you were just called and had no moment, so only those may speak."""
+        only_reminders: you were just called and had no moment, so only those may call you again."""
         now = now or datetime.now()
         ready = []
         for r in self.store.load():
             at = datetime.strptime(r["next"], STAMP)
             if not r["active"] or at > now:
                 continue
-            if _too_late(r["schedule"], at, now):
+            if not is_reminder(r) and _too_late(r["schedule"], at, now):
                 self._move_on(r, now)
             elif only_reminders and not is_reminder(r):
                 continue

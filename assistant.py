@@ -145,6 +145,7 @@ MAX_SECONDS = 28              # Ollama's audio input takes at most 30 s per clip
 MIN_HOLD = 0.3                # shorter Right Ctrl presses count as taps
 DOUBLE_TAP = 0.6              # two taps within this many seconds = do not disturb
 CALL_AGAIN_MINUTES = (10, 15)  # no yes to "Hey Kapil?": it waits this long (at random) and tries again
+REMIND_AGAIN_MINUTES = 2      # ... but a reminder is tied to its time, so it tries again sooner
 ONE_YES_MINUTES = 5           # after a yes, what else was waiting may follow this long without another call
 CALL_ANSWER_SECONDS = 180     # a yes by Right Ctrl or the wake word still counts this long after the call
 FOLLOWUP_SECONDS = 6          # how long the mic stays open for a reply after the assistant speaks
@@ -2312,14 +2313,10 @@ class Reminders:
         except Exception:
             return None
 
-    def pop_due(self, now=None):
+    def due(self, now=None):
+        """The reminders whose time has come. They stay in the list until they've been said."""
         now = now or datetime.now()
-        with self.lock:
-            items = self._load()
-            due = [r for r in items if datetime.strptime(r["when"], "%Y-%m-%d %H:%M") <= now]
-            if due:
-                self._store([r for r in items if r not in due])
-            return due
+        return [r for r in self.pending() if reminder_time(r) <= now]
 
 
 # ================================================================ audio in & out
@@ -2879,6 +2876,8 @@ class Assistant:
                                  spoken_today=lambda: self.routines.spoken_today() if self.routines else [])
         for module in (self.checkins, self.reminders, self.tasks, self.routines):  # an answer to a check-in comes first
             self.toolbox.register(module)
+        self.reminders_queued = set()          # due reminders on their way (when, what)
+        self.reminders_called = set()          # the ones it already called your name for
         self.next_scan = 0.0                   # when to see if the notes need looking through (check-ins)
 
         self.ask_history = []                  # the quick bar's little conversation
@@ -3618,6 +3617,7 @@ class Assistant:
 
     called = None    # (when, kind, detail): it called your name for this and got no yes
     hold_until = 0.0  # no calling your name again before this
+    reminder_hold = 0.0  # the same for reminders, which try again sooner
     yes_until = 0.0  # you said yes: no need to call again before this
     checkin_waiting = False  # a check-in got no yes and is still to come
     checkins = None  # what it asks you about on its own (checkins.py)
@@ -3837,28 +3837,61 @@ class Assistant:
         return yes
 
     def _said_yes_to_call(self):
-        self.yes_until, self.hold_until = time.time() + ONE_YES_MINUTES * 60, 0.0
+        self.yes_until = time.time() + ONE_YES_MINUTES * 60
+        self.hold_until = self.reminder_hold = 0.0
 
     def may_start(self, kind, detail):
-        """Asks before a check-in or a routine speaks: calls your name and waits for a yes. Without one,
-        everything that asks first waits 10 to 15 minutes. One yes is enough for all that's waiting."""
+        """Asks before a reminder, a routine or a check-in speaks: calls your name and waits for a yes.
+        Without one, reminders wait 2 minutes and the rest 10 to 15. One yes is enough for all that's
+        waiting. kind 'repeating reminder': a routine that waits like a reminder."""
         if time.time() < self.yes_until:
             return True
         if self.has_a_moment():
             self._said_yes_to_call()
             return True
         now, wait = time.time(), random.uniform(*CALL_AGAIN_MINUTES)
-        self.called = (now, kind, detail)
+        reminder = "reminder" in kind
+        if reminder:
+            self.reminder_hold = now + REMIND_AGAIN_MINUTES * 60
+        self.called = (now, "routine" if kind == "repeating reminder" else kind, detail)
         self.last_proactive, self.hold_until = now, now + wait * 60
         self.checkin_waiting = self.checkin_waiting or kind == "checkin"
         self.next_checkin = self.hold_until if self.checkin_waiting else max(self.next_checkin, self.hold_until)
-        self.presence.note(f"[{'check-in' if kind == 'checkin' else kind}] not now; trying again in {wait:.0f} minutes")
+        self.presence.note(f"[{'check-in' if kind == 'checkin' else kind}] not now; trying again in "
+                           f"{REMIND_AGAIN_MINUTES if reminder else wait:.0f} minutes")
         return False
 
+    def _queue_reminders(self, away):
+        """Starts the reminders whose time has come, also in do not disturb. Each stays in the list until
+        it's been said. away: you were called once, so calling again waits until you're back."""
+        if time.time() < self.reminder_hold:
+            return
+        for r in self.reminders.due():
+            key = (r["when"], r["what"])
+            if key not in self.reminders_queued and not (away and key in self.reminders_called):
+                self.reminders_queued.add(key)
+                self.jobs.put(("proactive", "reminder", r))
+
+    def _remind(self, r):
+        """Gives a reminder, once you've said yes. False if it's still to be given, or was cancelled."""
+        key = (r["when"], r["what"])
+        self.reminders_queued.discard(key)
+        if r not in self.reminders.pending():
+            return False
+        if time.time() < self.reminder_hold:
+            return False  # you were just called for another one
+        self.reminders_called.add(key)
+        return self.may_start("reminder", r)
+
     def proactive(self, kind, detail):
-        """The assistant speaks up on its own. Check-ins and routines ask first (see may_start)."""
+        """The assistant speaks up on its own. All but the greetings ask first (see may_start).
+        detail: for a reminder, the reminder; for a routine, (its id, started by hand?)."""
         if kind == "routine":
             return self._run_routine(*detail)
+        if kind == "reminder":
+            if not self._remind(detail):
+                return False
+            reminder, detail = detail, detail["what"]
         name = self.home.user_name()
         part = part_of_day()
         opening = care = topic = None
@@ -3884,6 +3917,8 @@ class Assistant:
         if kind == "reminder":
             event = (f"It's time for a reminder {name} asked you to give: '{detail}'. Tell them clearly "
                      "and warmly in one sentence.")
+            if datetime.now() - reminder_time(reminder) > timedelta(minutes=5):  # you had no moment then
+                event += f" It was meant for {spoken_when(reminder_time(reminder))}, so say that too."
         elif kind == "morning":
             if not self.memory.care.seeded:
                 self._seed_care()
@@ -3932,6 +3967,9 @@ class Assistant:
         if not reply and kind == "reminder":
             reply = f"Hey {name}, here's your reminder: {detail}."
             self.say_fixed(reply)
+        if kind == "reminder":
+            self.reminders.remove([reminder])
+            self.reminders_called.discard((reminder["when"], reminder["what"]))
         if reply:
             self.convo.add(f"({self.name} spoke up on its own: {kind})", reply)
         self.last_proactive = self.last_interaction = time.time()
@@ -3947,6 +3985,8 @@ class Assistant:
         now = datetime.now()
         greets = not (self._quiet_now() or self.args.no_proactive)
         if greets and self.greeted_on != now.date() and now.hour >= 5:
+            return False
+        if time.time() < self.reminder_hold:
             return False
         routine = self.routines.due(now, quiet=self._quiet_now(), only_reminders=time.time() < self.hold_until)
         if routine:
@@ -3978,7 +4018,7 @@ class Assistant:
         if not routine or not (routine["active"] or by_hand):
             return False  # removed or paused meanwhile
         name, now = routine["name"], datetime.now()
-        asks = not by_hand and not is_reminder(routine)  # call your name first?
+        asks = "repeating reminder" if is_reminder(routine) else "routine"  # see may_start
         self.presence.note(f"[routine] {name}")
         self.presence.set("thinking", "Doing a routine")
         try:
@@ -3998,7 +4038,7 @@ class Assistant:
             return False  # you started talking: it stays due, and runs once it's quiet again
         except Exception as e:
             self.presence.note(f"[routine] {name} failed: {e}")
-            if by_hand or self.routines.failed(routine) and (not asks or time.time() < self.yes_until):
+            if by_hand or self.routines.failed(routine) and time.time() < self.yes_until:
                 self.say_fixed(f"I tried to do {name}, but it didn't work. " + (
                     "Please try again in a moment." if by_hand else "I'll try again next time."))
             self.presence.set("idle")
@@ -4006,7 +4046,7 @@ class Assistant:
         if self.talking.is_set() or not (by_hand or self.jobs.empty()):
             self.presence.set("idle")
             return False  # something you said, or a reminder, goes first
-        if said and asks and not self.may_start("routine", (id, False)):
+        if said and not by_hand and not self.may_start(asks, (id, False)):
             return False  # it stays due, and looks at everything again next time
         self.routines.finished(routine, said, now, by_hand)
         if not said:
@@ -4212,13 +4252,12 @@ class Assistant:
         while self.running:
             time.sleep(5)
             try:
-                for r in self.reminders.pop_due():  # reminders always fire, even in do not disturb
-                    self.jobs.put(("proactive", "reminder", r["what"]))
+                idle = idle_seconds()
+                self._queue_reminders(away=idle > self.args.away * 60)
                 if (self.ask_history and not self.ask_end_queued and not self.bar_is_open()
                         and time.time() - self.ask_last > ASK_JOURNAL_AFTER):
                     self.ask_end_queued = True  # a quick-bar conversation left alone: it's over
                     self.jobs.put(("ask_end",))
-                idle = idle_seconds()
                 now = time.time()
                 if idle > self.args.away * 60:
                     self.away = True
