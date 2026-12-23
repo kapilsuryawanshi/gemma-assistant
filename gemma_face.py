@@ -3,25 +3,43 @@ gemma_face.py - a little animated face for Gemma: two eyes and a dot of a mouth.
 
 A small always-on-top window that shows what Gemma is doing, like the screen on a desk robot:
 
-  idle ........ blinks and glances around; after a while she gets bored and yawns,
-                and if nobody talks to her for a few minutes she dozes off (floating z's)
+  idle ........ blinks and glances around (and follows your mouse pointer when it moves);
+                after a while she gets bored and yawns (with a yawning sound), and if nobody
+                talks to her for a few minutes she dozes off (floating z's, soft snoring, and
+                now and then a snort that half wakes her up)
   listening ... wide, attentive eyes that pulse with your voice
   thinking .... eyes roll up and wander, amber tint, three little "thinking" dots
   speaking .... the mouth moves with her actual voice (it follows the audio being played)
-  dnd ......... asleep, purple
+  dnd ......... asleep, purple, and completely silent
 
 Plus short reactions:
   happy ....... squinty smiling eyes when she's done answering
   confused .... one eye squints and she looks around when she didn't catch you
-  wake ........ startled wide eyes when you talk to her while she's dozing
+  wake ........ startled wide eyes ("huh?") when you talk to her while she's dozing
+
+And some silliness:
+  pet her ..... rub the mouse pointer back and forth over the face: she blushes, smiles,
+                hums and floats little hearts (and it perks her up when she's bored).
+                Pet her while she's asleep and she smiles in her sleep.
+  shake her ... drag the face back and forth quickly: spiral eyes, wobbly mouth, "woooah"
+  sneezes ..... "ah... ah... CHOO!" with >_< eyes, every now and then when idle
+  hiccups ..... a little fit of hiccups now and then when idle
+
+Right-click > "Do something silly" plays any of these on demand. Right-click > "Sounds" mutes
+her, and "Random antics" stops the surprise sneezes, hiccups and snorts. Sounds only ever play
+while she's idle (never while you're talking, while she speaks, or in do not disturb).
+
+The sounds are made in code, so there's nothing to download. To use your own instead, put WAV
+files in a "sounds" folder next to face.json (in Gemma's folder), named after the sound:
+yawn.wav, sneeze.wav, hiccup.wav, snore.wav, snort.wav, huh.wav, woah.wav, hum.wav.
 
 Frames are drawn with Pillow (smooth, anti-aliased) and shown with tkinter, which comes with
 Python on Windows. Drag the face to move it; right-click it for options. Click it (without
 dragging) to open the quick bar for typed requests (gemma_quickbar.py); double-click it to open
 the chat window for a working session (gemma_chat.py).
 
-The face remembers its size, round/rectangle frame, keep-on-top and position across restarts,
-in face.json in Gemma's folder (delete that file to go back to the defaults).
+The face remembers its size, round/rectangle frame, keep-on-top, position, sounds and antics
+across restarts, in face.json in Gemma's folder (delete that file to go back to the defaults).
 
 Run this file on its own for a demo that cycles through every mood:
     python gemma_face.py
@@ -32,8 +50,10 @@ import math
 import os
 import queue
 import random
+import tempfile
 import threading
 import time
+import wave
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -51,7 +71,11 @@ PALETTE = {
     "dnd": (165, 125, 245),        # purple
 }
 
-REACTION_SECONDS = {"happy": 1.6, "confused": 2.2, "wake": 0.8}
+REACTION_SECONDS = {"happy": 1.6, "confused": 2.2, "wake": 0.8, "sneeze": 2.4, "hiccup": 0.45,
+                    "snort": 1.9, "dizzy": 2.8, "pet": 1.2, "dreamy": 1.5}
+# reactions that only make sense while she's idle: they stop when she starts listening etc.
+IDLE_REACTIONS = {"sneeze", "hiccup", "snort", "pet", "dreamy"}
+YAWN_SECONDS = 3.0
 
 ROUND_D = 300            # diameter of the round frame (logical size)
 ROUND_FIT = 0.9          # how much the face shrinks to sit nicely inside the circle
@@ -66,19 +90,314 @@ EYE_Y = 86
 EYE_GAP = 64             # distance from the center line to each eye's center
 MOUTH_Y = 156
 
+SOUND_RATE = 22050
+SOUND_VOLUME = 0.6       # 0..1; face.json can override it with "volume"
+
 
 def _smooth(x):
     x = min(1.0, max(0.0, x))
     return x * x * (3 - 2 * x)
 
 
+# ================================================================ sounds
+# Every sound is built from a little "voice": the harmonics of a pitch curve, shaped by the
+# resonances of the mouth (formants), plus filtered breath noise. Pure numpy, no files.
+
+def _env(t, *points):
+    xs, ys = zip(*points)
+    return np.interp(t, xs, ys)
+
+
+def _bandnoise(n, lo, hi, rng, rate=SOUND_RATE):
+    spec = np.fft.rfft(rng.standard_normal(n))
+    f = np.fft.rfftfreq(n, 1 / rate)
+    mid, half = (lo + hi) / 2, (hi - lo) / 2
+    out = np.fft.irfft(spec / (1 + ((f - mid) / half) ** 4), n)
+    return out / (np.abs(out).max() + 1e-9)
+
+
+def _voice(t, f0, formants, rate=SOUND_RATE):
+    """Harmonics of the pitch curve f0 (Hz per sample), shaped by [(freq, width, gain), ...]."""
+    phase = np.cumsum(2 * np.pi * f0 / rate)
+    out = np.zeros_like(t)
+    for k in range(1, int(4500 / max(60.0, float(f0.min()))) + 1):
+        fk = k * f0
+        a = sum(g / (1 + ((fk - F) / bw) ** 2) for F, bw, g in formants) / k
+        out += a * (fk < 5000) * np.sin(k * phase)
+    return out / (np.abs(out).max() + 1e-9)
+
+
+def _timeline(seconds):
+    return np.arange(int(seconds * SOUND_RATE)) / SOUND_RATE
+
+
+def _vibrato(t, depth=0.012, rate=5.3):
+    return 1 + depth * np.sin(2 * np.pi * rate * t)
+
+
+def _glottal(f0, rng, rate=SOUND_RATE, open_q=0.6, jitter=0.015):
+    """A real voice source: puffs of air from the vocal folds (a Rosenberg pulse train), with the
+    tiny wobbles in pitch and loudness that make a voice sound human rather than synthetic."""
+    n = len(f0)
+    wobble = np.interp(np.arange(n), np.linspace(0, n, n // 400 + 2), rng.standard_normal(n // 400 + 2))
+    phase = np.cumsum(f0 * (1 + jitter * wobble) / rate) % 1.0
+    rise, fall = open_q * 0.66, open_q * 0.34
+    flow = np.where(phase < rise, 0.5 * (1 - np.cos(np.pi * phase / rise)),
+                    np.where(phase < open_q, np.cos(0.5 * np.pi * (phase - rise) / fall), 0.0))
+    shimmer = 1 + 0.08 * np.interp(np.arange(n), np.linspace(0, n, n // 300 + 2),
+                                   rng.standard_normal(n // 300 + 2))
+    return np.diff(flow, prepend=0.0) * shimmer, phase
+
+
+def _vocal_tract(x, formants, rate=SOUND_RATE):
+    """Run a sound through the mouth: a chain of resonators [(freq, bandwidth), ...] whose
+    values can change sample by sample (arrays), like a mouth opening and closing."""
+    n = len(x)
+    coefs = []
+    for F, bw in formants:
+        F, bw = np.broadcast_to(F, (n,)), np.broadcast_to(bw, (n,))
+        r = np.exp(-np.pi * bw / rate)
+        coefs.append(((1 - r) * np.sqrt(1 + r * r - 2 * r * np.cos(4 * np.pi * F / rate)),
+                      2 * r * np.cos(2 * np.pi * F / rate), -r * r))
+    y = np.asarray(x, dtype=np.float64)
+    for g, a1, a2 in coefs:
+        g, a1, a2 = g.tolist(), a1.tolist(), a2.tolist()
+        src, out, y1, y2 = y.tolist(), [0.0] * n, 0.0, 0.0
+        for i in range(n):
+            v = g[i] * src[i] + a1[i] * y1 + a2[i] * y2
+            out[i], y2, y1 = v, y1, v
+        y = np.array(out)
+    return y
+
+
+def _snd_yawn(rng):
+    """A big, breathy yawn: a long gasping breath in through an open mouth, a voiced
+    "aaAAHH-ohh" that squeaks up high and slides down, then a closing "mm" and a sigh out."""
+    t = _timeline(3.0)
+    n = len(t)
+    f0 = _env(t, (0, 250), (0.8, 260), (0.95, 330), (1.15, 440), (1.35, 420), (1.7, 300),
+              (2.1, 205), (2.45, 165), (3.0, 140))
+    f0 = f0 * (1 + 0.02 * np.sin(2 * np.pi * 4.8 * t) * _env(t, (1.1, 0), (1.4, 1), (2.2, 0.3)))
+    src, phase = _glottal(f0, rng)
+    src /= np.abs(src).max() + 1e-9
+    # mouth shape over time: wide open "ah", rounding to "oh", lips closing to "mm"
+    f1 = _env(t, (0, 650), (0.6, 850), (1.3, 900), (1.8, 700), (2.15, 520), (2.4, 330), (2.6, 280))
+    f2 = _env(t, (0, 1300), (1.2, 1350), (1.8, 1050), (2.2, 880), (2.6, 1000))
+    f3 = _env(t, (0, 2600), (1.8, 2500), (2.6, 2400))
+    bw1 = _env(t, (0, 110), (2.2, 90), (2.5, 140))   # wider when the lips close: muffled
+    voiced = _env(t, (0, 0), (0.82, 0), (0.98, 0.6), (1.2, 0.8), (1.75, 0.8), (2.15, 0.55),
+                  (2.45, 0.28), (2.75, 0.08), (2.9, 0))
+    breathy = _env(t, (0, 0.6), (1.1, 0.35), (1.6, 0.3), (2.2, 0.45), (3.0, 0.7))
+    noise = rng.standard_normal(n)
+    # breath noise comes in puffs with each vocal-fold pulse while voicing, steady otherwise
+    puffed = noise * (0.55 + 0.45 * (phase < 0.6))
+    inhale = _env(t, (0, 0), (0.12, 0.25), (0.45, 0.55), (0.75, 0.7), (0.88, 0.25), (1.0, 0))
+    sigh = _env(t, (2.3, 0), (2.55, 0.12), (2.75, 0.3), (2.95, 0))
+    excite = src * voiced * (1 - 0.5 * breathy) + puffed * voiced * breathy * 0.3 \
+        + noise * (inhale * 0.45 + sigh * 0.3)
+    y = _vocal_tract(excite, [(f1, bw1), (f2, 130), (f3, 200), (3600, 300)])
+    return y
+
+def _snd_sneeze(rng):
+    t = _timeline(2.3)
+    n = len(t)
+    f0 = _env(t, (0, 240), (0.55, 300), (0.7, 280), (1.3, 390), (1.6, 380), (1.95, 220), (2.3, 200))
+    f1 = _env(t, (0, 760), (1.4, 780), (1.55, 360), (2.3, 340))
+    f2 = _env(t, (0, 1250), (1.4, 1300), (1.55, 800), (2.3, 800))
+    v = _voice(t, f0 * _vibrato(t, 0.01, 6), [(f1, 120, 1.0), (f2, 150, 0.45), (2700, 250, 0.1)])
+    voiced = _env(t, (0.12, 0), (0.25, 0.5), (0.5, 0.5), (0.6, 0), (0.72, 0), (0.85, 0.75),
+                  (1.25, 0.7), (1.38, 0), (1.6, 0), (1.64, 0.9), (1.8, 0.5), (1.98, 0))
+    inhale = _bandnoise(n, 400, 2500, rng) * _env(t, (0.1, 0), (0.2, 0.25), (0.55, 0.2), (0.62, 0),
+                                                   (0.7, 0), (0.8, 0.3), (1.3, 0.25), (1.4, 0))
+    choo = _bandnoise(n, 1800, 7000, rng) * _env(t, (1.53, 0), (1.555, 1.4), (1.65, 0.7),
+                                                  (1.85, 0.1), (1.95, 0))
+    return v * voiced + inhale + choo
+
+
+def _snd_hiccup(rng):
+    t = _timeline(0.3)
+    v = _voice(t, _env(t, (0, 430), (0.1, 540)), [(450, 100, 1.0), (1900, 180, 0.5)])
+    click = _bandnoise(len(t), 300, 6000, rng) * _env(t, (0, 0), (0.003, 1), (0.02, 0))
+    return v * _env(t, (0, 0), (0.012, 1), (0.06, 0.6), (0.12, 0)) + click * 0.5
+
+
+def _snd_snore(rng):
+    t = _timeline(1.9)
+    n = len(t)
+    shape = _env(t, (0, 0), (0.3, 0.6), (0.9, 0.8), (1.15, 0))
+    flutter = 0.55 + 0.45 * np.sin(2 * np.pi * 27 * t)
+    rumble = _bandnoise(n, 80, 600, rng) * flutter * shape
+    hum = _voice(t, np.full(n, 95.0), [(380, 90, 1.0)]) * flutter * shape * 0.3
+    exhale = _bandnoise(n, 400, 1800, rng) * _env(t, (1.2, 0), (1.4, 0.18), (1.85, 0))
+    return (rumble + hum + exhale) * 0.55
+
+
+def _snd_snort(rng):
+    t = _timeline(1.0)
+    n = len(t)
+    flutter = 0.5 + 0.5 * np.sin(2 * np.pi * 34 * t)
+    rumble = _bandnoise(n, 90, 900, rng) * flutter * _env(t, (0, 0), (0.15, 0.6), (0.42, 1.0),
+                                                          (0.46, 0), (0.55, 0), (0.57, 0.9),
+                                                          (0.62, 0), (0.68, 0), (0.7, 0.7), (0.75, 0))
+    hmm = _voice(t, _env(t, (0.75, 170), (1.0, 240)), [(300, 80, 1.0), (2200, 300, 0.04)])
+    return rumble + hmm * _env(t, (0.76, 0), (0.82, 0.45), (0.95, 0.4), (1.0, 0))
+
+
+def _snd_huh(rng):
+    t = _timeline(0.42)
+    v = _voice(t, _env(t, (0.05, 190), (0.38, 330)), [(650, 110, 1.0), (1500, 150, 0.45)])
+    h = _bandnoise(len(t), 600, 3000, rng) * _env(t, (0, 0), (0.03, 0.35), (0.08, 0))
+    return v * _env(t, (0.04, 0), (0.09, 0.9), (0.3, 0.8), (0.4, 0)) + h
+
+
+def _snd_woah(rng):
+    t = _timeline(1.3)
+    f0 = (330 + 70 * np.sin(2 * np.pi * 4.5 * t)) * _env(t, (0, 1.05), (1.3, 0.62))
+    v = _voice(t, f0, [(_env(t, (0, 360), (0.4, 420), (1.0, 700)), 110, 1.0),
+                       (_env(t, (0, 820), (1.0, 1150)), 150, 0.4)])
+    return v * _env(t, (0, 0), (0.08, 0.85), (0.9, 0.8), (1.25, 0))
+
+
+def _snd_hum(rng):
+    t = _timeline(1.1)
+    f0 = _env(t, (0, 250), (0.35, 300), (0.75, 330), (1.1, 270)) * _vibrato(t, 0.01, 5)
+    v = _voice(t, f0, [(260, 80, 1.0), (2200, 300, 0.05)])  # lips closed: "mm-hmm~"
+    return v * _env(t, (0, 0), (0.1, 0.7), (0.5, 0.8), (0.6, 0.45), (0.7, 0.85), (1.0, 0.5), (1.1, 0))
+
+
+SOUNDS = {"yawn": (_snd_yawn, 1.0), "sneeze": (_snd_sneeze, 1.0), "hiccup": (_snd_hiccup, 0.7),
+          "snore": (_snd_snore, 0.45), "snort": (_snd_snort, 0.6), "huh": (_snd_huh, 0.75),
+          "woah": (_snd_woah, 0.7), "hum": (_snd_hum, 0.6)}
+
+
+def make_sound(name, seed=7):
+    """One of the built-in sounds as float32 samples at SOUND_RATE, peak at its own loudness."""
+    build, gain = SOUNDS[name]
+    a = build(np.random.default_rng(seed))
+    fade = int(0.01 * SOUND_RATE)
+    a[:fade] *= np.linspace(0, 1, fade)
+    a[-fade:] *= np.linspace(1, 0, fade)
+    return (a / (np.abs(a).max() + 1e-9) * 0.9 * gain).astype(np.float32)
+
+
+class SoundBox:
+    """Plays the face's little sounds on their own audio stream, so they never cut off Gemma's
+    voice. Your own WAV files in `folder` (yawn.wav, ...) are used in place of the built-in ones."""
+
+    def __init__(self, folder=None, volume=SOUND_VOLUME, on_error=print):
+        self.folder, self.volume, self.on_error = folder, volume, on_error
+        self.cache = {}
+        self.q = queue.Queue(maxsize=2)
+        self.halt = threading.Event()
+        self.playing = False
+        threading.Thread(target=self._worker, daemon=True).start()
+
+    def play(self, name):
+        try:
+            self.q.put_nowait(name)
+        except queue.Full:
+            pass  # she's busy making noise already: skip this one
+
+    def stop(self):
+        while True:
+            try:
+                self.q.get_nowait()
+            except queue.Empty:
+                break
+        if self.playing:
+            self.halt.set()
+            if self._backend == "winsound":
+                try:
+                    import winsound
+                    winsound.PlaySound(None, 0)
+                except Exception:
+                    pass
+
+    def _get(self, name):
+        if name not in self.cache:
+            audio = self._load_wav(name) if self.folder else None
+            if audio is None and name in SOUNDS:
+                audio = make_sound(name)
+            self.cache[name] = audio
+        return self.cache[name]
+
+    def _load_wav(self, name):
+        path = os.path.join(self.folder, name + ".wav")
+        if not os.path.isfile(path):
+            return None
+        try:
+            with wave.open(path, "rb") as w:
+                ch, width, rate = w.getnchannels(), w.getsampwidth(), w.getframerate()
+                raw = w.readframes(w.getnframes())
+            if width != 2:
+                raise ValueError("only 16-bit WAV files are supported")
+            a = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+            a = a.reshape(-1, ch).mean(axis=1)
+            if rate != SOUND_RATE:
+                a = np.interp(np.arange(0, len(a), rate / SOUND_RATE), np.arange(len(a)), a)
+            return a.astype(np.float32)
+        except Exception as e:
+            self.on_error(f"[face] couldn't use {path} ({e}); using the built-in {name} sound")
+            return None
+
+    def _worker(self):
+        self._backend = None
+        try:
+            import sounddevice as sd
+            self._backend = "sounddevice"
+        except Exception:
+            try:
+                import winsound  # noqa: F401
+                self._backend = "winsound"
+            except ImportError:
+                return  # nothing to play sounds with: stay quiet
+        for name in SOUNDS:  # build them all up front so the first yawn isn't late
+            self._get(name)
+        while True:
+            name = self.q.get()
+            audio = self._get(name)
+            if audio is None:
+                continue
+            self.halt.clear()
+            self.playing = True
+            try:
+                audio = audio * self.volume
+                if self._backend == "sounddevice":
+                    # its own stream: Gemma's voice (sd.play) keeps going untouched
+                    with sd.OutputStream(samplerate=SOUND_RATE, channels=1, dtype="float32") as s:
+                        for i in range(0, len(audio), 1024):
+                            if self.halt.is_set():
+                                s.abort()
+                                break
+                            s.write(audio[i:i + 1024].reshape(-1, 1))
+                else:
+                    self._play_winsound(name, audio)
+            except Exception as e:
+                self.on_error(f"[face] sound: {e}")
+            finally:
+                self.playing = False
+
+    def _play_winsound(self, name, audio):
+        import winsound
+        folder = os.path.join(tempfile.gettempdir(), "gemma_face_sounds")
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, name + ".wav")
+        with wave.open(path, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(SOUND_RATE)
+            w.writeframes((np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes())
+        winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_NODEFAULT)
+
+
+# ================================================================ the face
 class FaceModel:
     """All the face's behavior and drawing, with no window. render() returns a Pillow image."""
 
     NEUTRAL = dict(look_x=0.0, look_y=0.0, eye_w=58.0, eye_h=74.0, lid_l=0.0, lid_r=0.0,
                    tilt=0.0, smile=0.0, scale_l=1.0, scale_r=1.0, mouth_w=12.0, mouth_h=12.0,
                    mouth_dx=0.0, mouth_dy=0.0, mouth_curve=0.0, bob=0.0, dots=0.0, glow=1.0,
-                   r=110.0, g=225.0, b=255.0)
+                   dizzy=0.0, squeeze=0.0, blush=0.0, r=110.0, g=225.0, b=255.0)
 
     def __init__(self, bored_after=BORED_AFTER, asleep_after=ASLEEP_AFTER, seed=None):
         self.bored_after, self.asleep_after = bored_after, asleep_after
@@ -95,6 +414,14 @@ class FaceModel:
         self.next_glance, self.look = now + 1.5, (0.0, 0.0)
         self.next_yawn, self.yawn_start = None, -10.0
         self.zs, self.next_z = [], 0.0
+        self.hearts, self.next_heart = [], 0.0
+        self.events = []                       # sounds to play, collected by the window
+        self.antics = True                     # surprise sneezes, hiccups and snorts
+        self.ptr, self.ptr_t, self.ptr_moved_at, self.stroke = None, None, -10.0, 0.0
+        self.last_hum = -10.0
+        self.next_quirk = None
+        self.hiccups_left, self.next_hiccup = 0, 0.0
+        self.next_snore, self.snore_start = None, -10.0
         self._fonts = {}
 
     # ------------------------------------------------------------ inputs (any thread)
@@ -104,11 +431,16 @@ class FaceModel:
             if state == self.state:
                 return
             dozing = self.state == "dnd" or self._idle_mood(now) == "asleep"
+            if self.reaction in IDLE_REACTIONS:
+                self.reaction = None
             if dozing and state in ("listening", "thinking", "speaking"):
                 self._react("wake", now)
                 self.zs = []
+                if state == "thinking":  # (not while listening: the mic would hear it)
+                    self.events.append("huh")
             self.state, self.state_since = state, now
-            self.next_yawn = None
+            self.next_yawn = self.next_quirk = self.next_snore = None
+            self.hiccups_left = 0
             if state != "speaking":
                 self.audio = None
 
@@ -119,6 +451,71 @@ class FaceModel:
     def _react(self, name, now):
         self.reaction, self.reaction_since = name, now
         self.reaction_until = now + REACTION_SECONDS.get(name, 1.5)
+
+    def trigger(self, name, now=None):
+        """Do something silly right now: yawn, sneeze, hiccups, dizzy or snort."""
+        now = time.monotonic() if now is None else now
+        with self.lock:
+            if name == "yawn":
+                self.yawn_start = now
+                self.events.append("yawn")
+            elif name == "hiccups":
+                self.hiccups_left, self.next_hiccup = self.rng.randint(3, 5), now
+            elif name == "dizzy":
+                self._dizzy(now)
+            elif name in ("sneeze", "snort"):
+                self._react(name, now)
+                self.events.append(name)
+
+    def shake(self, now=None):
+        """The face is being shaken around by the mouse."""
+        with self.lock:
+            self._dizzy(time.monotonic() if now is None else now)
+
+    def _dizzy(self, now):
+        if self.reaction != "dizzy":
+            self._react("dizzy", now)
+            self.events.append("woah")
+            self.zs = []
+        if self.state == "idle":
+            self.state_since = now  # well, she's awake now
+
+    def pointer(self, dx, dy, inside, now=None):
+        """Where the mouse pointer is, in face units from the spot between her eyes. inside:
+        it's over the face (and no button is held)."""
+        now = time.monotonic() if now is None else now
+        with self.lock:
+            dt = 0.0 if self.ptr_t is None else min(0.2, max(0.0, now - self.ptr_t))
+            self.ptr_t = now
+            if self.ptr is not None:
+                dist = math.hypot(dx - self.ptr[0], dy - self.ptr[1])
+                if dist > 2:
+                    self.ptr_moved_at = now
+                if inside and self.ptr[2]:
+                    self.stroke += min(dist, 60.0)
+            self.stroke *= math.exp(-1.6 * dt)
+            if not inside:
+                self.stroke *= 0.9
+            self.ptr = (dx, dy, inside)
+            if self.stroke > 350 and self.state == "idle":
+                self._pet(now)
+
+    def _pet(self, now):
+        name = "dreamy" if self._idle_mood(now) == "asleep" else "pet"
+        if self.reaction == name:
+            self.reaction_until = now + REACTION_SECONDS[name]
+        elif self.reaction in (None, "pet", "dreamy", "happy"):
+            self._react(name, now)
+            if name == "pet" and now - self.last_hum > 5:
+                self.events.append("hum")
+                self.last_hum = now
+        if name == "pet":
+            self.state_since = now  # petting cheers her up: back to bright-eyed
+
+    def pop_events(self):
+        with self.lock:
+            ev, self.events = self.events, []
+        return ev
 
     def feed_audio(self, audio, rate=22050, now=None):
         """Call right before a chunk of Gemma's voice starts playing (None = playback stopped)."""
@@ -159,37 +556,84 @@ class FaceModel:
             self.look = (r.uniform(-0.3, 0.3), r.uniform(-0.2, 0.15))
             self.next_glance = t + r.uniform(0.8, 2.2)
 
+    def _follow(self, t, lazy=False):
+        """Look at the mouse pointer while it's moving. False when there's nothing to follow."""
+        if self.ptr is None or t - self.ptr_moved_at > (1.5 if lazy else 3.0):
+            return False
+        dx, dy, _ = self.ptr
+        if math.hypot(dx, dy) > 1400:
+            return False  # far away on another screen: not interesting
+        self.look = (max(-1.0, min(1.0, dx / (abs(dx) + 260) * 1.25)),
+                     max(-0.7, min(0.6, dy / (abs(dy) + 200) * 1.1)))
+        self.next_glance = t + 0.8  # glance around again a moment after it stops
+        return True
+
+    def _quirks(self, t, mood, yawning):
+        """Random sneezes and hiccup fits while she's awake or bored, snores while asleep."""
+        r = self.rng
+        if mood in ("awake", "bored") and self.antics:
+            if self.next_quirk is None:
+                self.next_quirk = t + r.uniform(20, 60)
+            elif t >= self.next_quirk and not self.reaction and not yawning and not self.hiccups_left:
+                self.next_quirk = t + r.uniform(60, 150)
+                if r.random() < 0.55:
+                    self._react("sneeze", t)
+                    self.events.append("sneeze")
+                else:
+                    self.hiccups_left, self.next_hiccup = r.randint(3, 6), t
+        if self.hiccups_left and t >= self.next_hiccup and self.reaction in (None, "hiccup"):
+            self._react("hiccup", t)
+            self.events.append("hiccup")
+            self.hiccups_left -= 1
+            self.next_hiccup = t + r.uniform(1.3, 3.0)
+        if mood == "asleep":
+            if self.next_snore is None:
+                self.next_snore = t + r.uniform(3, 6)
+            elif t >= self.next_snore and not self.reaction:
+                if self.antics and r.random() < 0.15:
+                    self._react("snort", t)
+                    self.events.append("snort")
+                else:
+                    self.snore_start = t
+                    self.events.append("snore")
+                self.next_snore = t + r.uniform(7, 18)
+
     def _targets(self, t):
         T = dict(self.NEUTRAL)
         breathe = math.sin(t * 1.6)
         T["bob"] = 1.2 * breathe
-        flags = {"zs": False, "blink": True, "mouth_speed": 12.0}
+        flags = {"zs": False, "blink": True, "mouth_speed": 12.0, "hearts": False}
         mood = self._idle_mood(t)
         state = self.state
+        yawning = 0 <= t - self.yawn_start <= YAWN_SECONDS
+        if state == "idle":
+            self._quirks(t, mood, yawning)
 
         if mood == "awake":
-            self._glance(t, "awake")
+            if not self._follow(t):
+                self._glance(t, "awake")
             T["look_x"], T["look_y"] = self.look
 
         elif mood == "bored":
-            self._glance(t, "bored")
+            if not self._follow(t, lazy=True):
+                self._glance(t, "bored")
             T["look_x"], T["look_y"] = self.look
             T.update(lid_l=0.42, lid_r=0.42, tilt=0.15, mouth_w=14, mouth_h=6, glow=0.92)
             if self.next_yawn is None:
                 self.next_yawn = t + self.rng.uniform(3, 8)
-            if t >= self.next_yawn and self.yawn_start < self.next_yawn:
+            if t >= self.next_yawn and self.yawn_start < self.next_yawn and not self.reaction:
                 self.yawn_start = t
                 self.next_yawn = t + self.rng.uniform(14, 28)
-            p = (t - self.yawn_start) / 2.6
-            if 0 <= p <= 1:
-                amt = _smooth(min(1.0, math.sin(math.pi * p) * 1.6))
-                T.update(lid_l=0.42 + 0.48 * amt, lid_r=0.42 + 0.48 * amt, look_y=-0.35 * amt,
-                         mouth_w=16 + 18 * amt, mouth_h=6 + 36 * amt, bob=-5 * amt)
-                flags["blink"] = False
+                self.events.append("yawn")
+                yawning = True
 
         elif mood == "asleep" or state == "dnd":
             T.update(lid_l=0.86, lid_r=0.86, tilt=0.0, look_y=0.35, glow=0.72,
                      mouth_w=10, mouth_h=7 + 2.5 * breathe, bob=3.5 * math.sin(t * 1.1))
+            k = t - self.snore_start
+            if mood == "asleep" and 0 <= k < 1.9:  # the mouth puffs with each snore
+                s = _smooth(k / 0.9) * (1 - _smooth((k - 1.0) / 0.6))
+                T.update(mouth_w=10 + 5 * s, mouth_h=7 + 9 * s, bob=T["bob"] - 2 * s)
             flags.update(zs=True, blink=False)
 
         elif state == "listening":
@@ -215,26 +659,77 @@ class FaceModel:
             T.update(smile=0.18, mouth_w=16 + 14 * e, mouth_h=7 + 34 * e, bob=-2 * e + 0.8 * breathe)
             flags["mouth_speed"] = 30.0
 
+        # a yawn, on top of awake or bored (the bored mood starts them; the menu can too)
+        p = (t - self.yawn_start) / YAWN_SECONDS
+        if state == "idle" and mood != "asleep" and 0 <= p <= 1:
+            amt = _smooth(min(1.0, math.sin(math.pi * p) * 1.6))
+            base = T["lid_l"]
+            T.update(lid_l=base + (0.9 - base) * amt, lid_r=base + (0.9 - base) * amt,
+                     look_y=-0.35 * amt, mouth_w=16 + 18 * amt, mouth_h=6 + 36 * amt,
+                     mouth_dx=0, bob=-5 * amt)
+            flags["blink"] = False
+
         col = PALETTE.get(state, PALETTE["idle"])
         T["r"], T["g"], T["b"] = col
 
         # short reactions on top of the current mood
         if self.reaction and t < self.reaction_until:
             k = t - self.reaction_since
-            if self.reaction == "happy":
+            rx = self.reaction
+            if rx == "happy":
                 T.update(smile=0.62, lid_l=0, lid_r=0, look_x=0, look_y=-0.1, bob=-3, glow=1.0)
                 if state != "speaking":
                     T.update(mouth_curve=1.0, mouth_w=34, mouth_h=14, mouth_dx=0)
                 flags["blink"] = False
-            elif self.reaction == "confused":
+            elif rx == "confused":
                 T.update(scale_l=1.04, scale_r=0.74, lid_l=0.0, lid_r=0.38, tilt=-0.6,
                          look_x=0.55 * math.sin(k * 5.0) if k < 1.2 else 0.25, look_y=-0.25,
                          mouth_w=16, mouth_h=6, mouth_dx=-12, mouth_dy=2, glow=1.0)
                 flags.update(zs=False, blink=False)
-            elif self.reaction == "wake":
+            elif rx == "wake":
                 T.update(eye_w=66, eye_h=92, lid_l=0, lid_r=0, tilt=0, look_x=0, look_y=-0.1,
                          mouth_w=16, mouth_h=18, mouth_curve=0, bob=-6, glow=1.0)
                 flags.update(zs=False, blink=False)
+            elif rx == "sneeze":
+                if k < 1.5:  # "ah... ah..." head tipping back, eyes fluttering shut
+                    b = _smooth(k / 1.45)
+                    lid = min(0.75, 0.55 * b + 0.12 * b * math.sin(k * 13))
+                    T.update(lid_l=lid, lid_r=lid, tilt=0, look_x=0, look_y=-0.6 * b, bob=-7 * b,
+                             mouth_w=14 + 8 * b, mouth_h=8 + 20 * b * (0.75 + 0.25 * math.sin(k * 4.2)),
+                             mouth_dx=0, mouth_curve=0, smile=0, glow=1.0)
+                elif k < 1.85:  # "CHOO!" >_<
+                    T.update(squeeze=1.0, lid_l=0, lid_r=0, look_x=0, look_y=0.35, bob=10,
+                             mouth_w=12, mouth_h=7, mouth_dx=0, mouth_dy=3, smile=0, glow=1.0)
+                else:  # sniff, back to normal
+                    T.update(lid_l=0.3, lid_r=0.3, look_x=0, look_y=0.1, bob=2, mouth_w=14, mouth_h=8)
+                flags.update(blink=False, zs=False)
+            elif rx == "hiccup":
+                if k < 0.14:
+                    T.update(bob=-10, eye_w=62, eye_h=86, lid_l=0, lid_r=0, look_y=-0.2,
+                             mouth_w=11, mouth_h=13, mouth_dx=0, mouth_curve=0, smile=0)
+                flags["blink"] = False
+            elif rx == "snort":
+                if k < 0.3:  # huh? what? who's there?
+                    T.update(lid_l=0.15, lid_r=0.15, eye_h=82, look_x=0, look_y=-0.1, bob=-5,
+                             mouth_w=12, mouth_h=12, glow=0.95)
+                elif k < 1.3:
+                    T.update(lid_l=0.5, lid_r=0.5, look_x=0.7 * math.sin((k - 0.3) * 5.5),
+                             look_y=0.0, bob=0, mouth_w=12, mouth_h=6, glow=0.85)
+                flags.update(zs=k > 1.3, blink=False)
+            elif rx == "dizzy":
+                w = 1 - _smooth((k - 2.2) / 0.6)
+                T.update(dizzy=w, look_x=0.35 * math.sin(k * 5) * w, look_y=0.15 * math.cos(k * 5) * w,
+                         bob=3 * math.sin(k * 7) * w, lid_l=0, lid_r=0, tilt=0, smile=0,
+                         mouth_w=26, mouth_h=8, mouth_dx=0, mouth_curve=0, glow=1.0)
+                flags.update(blink=False, zs=False)
+            elif rx == "pet":
+                T.update(smile=0.62, lid_l=0, lid_r=0, tilt=0, look_x=0.15 * math.sin(k * 3),
+                         look_y=-0.1, bob=-2 + 1.5 * math.sin(k * 7), glow=1.0, blush=1.0,
+                         mouth_curve=1.0, mouth_w=30, mouth_h=12, mouth_dx=0)
+                flags.update(blink=False, hearts=True)
+            elif rx == "dreamy":  # petted in her sleep: a sleepy smile
+                T.update(blush=0.8, mouth_curve=1.0, mouth_w=22, mouth_h=9, mouth_dx=0)
+                flags["hearts"] = True
         else:
             self.reaction = None
         return T, flags
@@ -263,6 +758,13 @@ class FaceModel:
         self.zs = [z for z in self.zs if t - z[0] < 3.2]
         return list(self.zs)
 
+    def _update_hearts(self, t, on):
+        if on and t >= self.next_heart:
+            self.hearts.append((t, self.rng.uniform(-30, 30)))
+            self.next_heart = t + (1.2 if self.reaction == "dreamy" else 0.55)
+        self.hearts = [h for h in self.hearts if t - h[0] < 2.4]
+        return list(self.hearts)
+
     # ------------------------------------------------------------ drawing
     def _font(self, px):
         px = max(6, int(px))
@@ -287,6 +789,17 @@ class FaceModel:
         if round_frame:
             return round(ROUND_D * scale), round(ROUND_D * scale)
         return round(W * scale), round(H * scale)
+
+    @staticmethod
+    def eye_anchor(scale=1.0, round_frame=True):
+        """(x, y) in window pixels of the spot between her eyes, and window pixels per face unit."""
+        if round_frame:
+            k = scale * ROUND_FIT
+            D = round(ROUND_D * scale)
+            fw, fh = round(W * k), round(H * k)
+            left, top = (D - fw) // 2, round(D / 2 - fh * ROUND_CY / H)
+            return left + W / 2 * k, top + EYE_Y * k, k
+        return W / 2 * scale, EYE_Y * scale, scale
 
     def render(self, t=None, scale=1.0, round_frame=False, key=KEY):
         """One frame. With round_frame, a circle on a `key`-colored square (the key gets made
@@ -321,32 +834,51 @@ class FaceModel:
             self.last_t = t
             for k, v in target.items():
                 speed = (flags["mouth_speed"] if k.startswith("mouth") else
-                         4.0 if k in ("r", "g", "b", "glow") else
-                         7.0 if k.startswith("look") else 10.0)
+                         4.0 if k in ("r", "g", "b", "glow", "blush") else
+                         7.0 if k.startswith("look") else
+                         18.0 if k == "squeeze" else 10.0)
                 self.cur[k] += (v - self.cur[k]) * (1 - math.exp(-speed * dt))
             blink = self._blink(t, flags["blink"])
             p = dict(self.cur)
             zs = self._update_zs(t, flags["zs"])
+            hearts = self._update_hearts(t, flags["hearts"])
 
         S = scale * 2  # draw at twice the size, then shrink: smooth edges
         img = Image.new("RGB", (round(W * S), round(H * S)), BG)
         d = ImageDraw.Draw(img)
         g = p["glow"]
         col = tuple(int(max(0, min(255, c * g))) for c in (p["r"], p["g"], p["b"]))
+        line_w = max(2, int(5 * S))
 
         ox, oy = p["look_x"] * 22, p["look_y"] * 14 + p["bob"]
         for side, lid, sc in ((-1, p["lid_l"], p["scale_l"]), (1, p["lid_r"], p["scale_r"])):
             # eyes nearer the direction she looks get a touch bigger, like turning her head
             persp = 1 + 0.06 * side * p["look_x"]
-            self._eye(d, S, col, W / 2 + side * EYE_GAP + ox, EYE_Y + oy,
-                      p["eye_w"] * sc * persp, p["eye_h"] * sc * persp * (1 - 0.9 * blink),
-                      lid, p["tilt"], p["smile"], side)
+            cx, cy = W / 2 + side * EYE_GAP + ox, EYE_Y + oy
+            if p["dizzy"] > 0.5:      # @ @ spinning spirals, each eye the other way round
+                self._spiral(d, S, col, cx, cy, p["eye_w"] * 0.5, side * t * 7, line_w)
+            elif p["squeeze"] > 0.5:  # > <
+                self._chevron(d, S, col, cx, cy, p["eye_w"], 36, side, line_w)
+            else:
+                self._eye(d, S, col, cx, cy,
+                          p["eye_w"] * sc * persp, p["eye_h"] * sc * persp * (1 - 0.9 * blink),
+                          lid, p["tilt"], p["smile"], side)
+
+        if p["blush"] > 0.05:  # rosy cheeks
+            pink = tuple(int(v * p["blush"] * g * 0.75) for v in (255, 110, 150))
+            for side in (-1, 1):
+                bx, by = W / 2 + side * (EYE_GAP + 16) + ox, EYE_Y + 44 + oy
+                d.ellipse(((bx - 14) * S, (by - 6) * S, (bx + 14) * S, (by + 6) * S), fill=pink)
 
         mx, my = (W / 2 + p["mouth_dx"] + ox * 0.5) * S, (MOUTH_Y + p["mouth_dy"] + oy * 0.6) * S
         mw, mh = max(4, p["mouth_w"]) * S, max(4, p["mouth_h"]) * S
-        if p["mouth_curve"] > 0.5:
+        if p["dizzy"] > 0.5:  # wobbly squiggle
+            pts = [(mx + (i / 15 - 0.5) * mw * 1.3, my + math.sin(i / 15 * 3 * math.pi + t * 9) * 5 * S)
+                   for i in range(16)]
+            d.line(pts, fill=col, width=line_w, joint="curve")
+        elif p["mouth_curve"] > 0.5:
             d.arc((mx - mw / 2, my - mh, mx + mw / 2, my + mh * 0.6), start=25, end=155,
-                  fill=col, width=max(2, int(5 * S)))
+                  fill=col, width=line_w)
         else:
             d.rounded_rectangle((mx - mw / 2, my - mh / 2, mx + mw / 2, my + mh / 2),
                                 radius=min(mw, mh) / 2, fill=col)
@@ -364,6 +896,12 @@ class FaceModel:
             x = (222 + jitter + a * 12 + 4 * math.sin(a * 3)) * S
             y = (72 - a * 15) * S
             d.text((x, y), "z", fill=c, font=self._font((11 + a * 5) * S), anchor="mm")
+
+        for t0, jitter in hearts:  # little hearts rising when she's petted
+            a = t - t0
+            fade = min(1.0, a * 3) * max(0.0, 1 - a / 2.4)
+            c = tuple(int(v * fade * g) for v in (255, 105, 150))
+            self._heart(d, S, c, W / 2 + jitter + 6 * math.sin(a * 4), 120 - a * 45, 5 + a * 2.5)
 
         return img.resize((round(W * scale), round(H * scale)), Image.LANCZOS)
 
@@ -385,6 +923,49 @@ class FaceModel:
             top = y1 - smile * h * 0.8
             d.ellipse((x0 - w * 0.35, top, x1 + w * 0.35, top + h * 1.6), fill=BG)
 
+    @staticmethod
+    def _spiral(d, S, col, cx, cy, r, rot, width):
+        pts = []
+        for i in range(70):
+            a = i / 69 * 4.5 * math.pi
+            rr = r * (0.08 + 0.92 * i / 69)
+            pts.append(((cx + rr * math.cos(a + rot)) * S, (cy + rr * math.sin(a + rot)) * S))
+        d.line(pts, fill=col, width=width, joint="curve")
+
+    @staticmethod
+    def _chevron(d, S, col, cx, cy, w, h, side, width):
+        # left eye ">" and right eye "<": both point in toward the nose
+        x_open, x_tip = cx + side * w * 0.35, cx - side * w * 0.35
+        d.line([(x_open * S, (cy - h / 2) * S), (x_tip * S, cy * S), (x_open * S, (cy + h / 2) * S)],
+               fill=col, width=width, joint="curve")
+
+    @staticmethod
+    def _heart(d, S, col, cx, cy, r):
+        d.ellipse(((cx - 2 * r) * S, (cy - r) * S, cx * S, (cy + r) * S), fill=col)
+        d.ellipse((cx * S, (cy - r) * S, (cx + 2 * r) * S, (cy + r) * S), fill=col)
+        d.polygon([((cx - 1.95 * r) * S, (cy + 0.3 * r) * S), ((cx + 1.95 * r) * S, (cy + 0.3 * r) * S),
+                   (cx * S, (cy + 2.4 * r) * S)], fill=col)
+
+def _reversals(trail, axis, min_swing=40):
+    """How many times a dragged window changed direction along one axis (a shake)."""
+    count, direction, ext = 0, 0, trail[0][axis]
+    for p in trail[1:]:
+        v = p[axis]
+        if direction == 0:
+            if abs(v - ext) > min_swing:
+                direction, ext = (1 if v > ext else -1), v
+        elif direction == 1:
+            if v > ext:
+                ext = v
+            elif ext - v > min_swing:
+                direction, ext, count = -1, v, count + 1
+        else:
+            if v < ext:
+                ext = v
+            elif v - ext > min_swing:
+                direction, ext, count = 1, v, count + 1
+    return count
+
 
 class Face:
     """The window. Every method is safe to call from any thread."""
@@ -401,6 +982,12 @@ class Face:
         self.scale = self._number(self.saved.get("scale"), scale, 0.3, 3.0)
         self.round_frame = bool(self.saved.get("round_frame", round_frame))
         self.on_top = bool(self.saved.get("on_top", True))
+        self.sounds_on = bool(self.saved.get("sounds", True))
+        self.model.antics = bool(self.saved.get("antics", True))
+        sounds_dir = os.path.join(os.path.dirname(self.settings_path), "sounds") \
+            if self.settings_path else None
+        self.sounds = SoundBox(sounds_dir, self._number(self.saved.get("volume"), SOUND_VOLUME, 0, 1),
+                               on_error=on_error)
         self.cmds = queue.Queue()
         self.visible = True
         # the quick bar (only when the assistant passes on_ask): see gemma_quickbar.py
@@ -565,15 +1152,20 @@ class Face:
         state = {"scale": self.scale * dpi_k, "photo": None, "drag": (0, 0), "pos": (0, 0)}
         on_top = tk.BooleanVar(value=self.on_top)
         round_var = tk.BooleanVar(value=self.round_frame)
+        sounds_var = tk.BooleanVar(value=self.sounds_on)
+        antics_var = tk.BooleanVar(value=self.model.antics)
         label = tk.Label(root, bg=bg_hex, bd=0, highlightthickness=0, cursor="fleur")
         label.pack()
 
         def remember():
-            """Save size, frame, keep-on-top and position for next time."""
+            """Save size, frame, keep-on-top, position, sounds and antics for next time."""
             x, y = state["pos"]
-            self._save_settings({"scale": round(state["scale"] / dpi_k, 3),
-                                 "round_frame": round_var.get(), "on_top": on_top.get(),
-                                 "x": x, "y": y})
+            data = {"scale": round(state["scale"] / dpi_k, 3), "round_frame": round_var.get(),
+                    "on_top": on_top.get(), "x": x, "y": y, "sounds": sounds_var.get(),
+                    "antics": antics_var.get()}
+            if "volume" in self.saved:
+                data["volume"] = self.saved["volume"]
+            self._save_settings(data)
 
         def screen_area():
             """(left, top, width, height) of all monitors together."""
@@ -617,9 +1209,19 @@ class Face:
             root.attributes("-topmost", on_top.get())
             remember()
 
+        def toggle_sounds():
+            if not sounds_var.get():
+                self.sounds.stop()
+            remember()
+
+        def toggle_antics():
+            self.model.antics = antics_var.get()
+            remember()
+
         def start_drag(e):
             state["drag"] = (e.x, e.y)
             state["press"], state["moved"] = (e.x_root, e.y_root), False
+            state["held"], state["trail"] = True, []
 
         def drag(e):
             px, py = state["press"]
@@ -629,6 +1231,14 @@ class Face:
             x, y = root.winfo_x() + e.x - dx, root.winfo_y() + e.y - dy
             state["pos"] = (x, y)
             root.geometry(f"+{x}+{y}")
+            # shaking her back and forth makes her dizzy
+            now = time.monotonic()
+            trail = state["trail"]
+            trail.append((now, x, y))
+            trail[:] = [p for p in trail if now - p[0] < 0.9]
+            if len(trail) > 4 and max(_reversals(trail, 1), _reversals(trail, 2)) >= 3:
+                self.model.shake()
+                trail.clear()
 
         camera = None  # one webcam, shared by the quick bar and the chat window
         if self.on_ask is not None or self.chat is not None:
@@ -671,6 +1281,7 @@ class Face:
                 bar.toggle()        # a click, not a drag: open or close the quick bar
 
         def release(_e):
+            state["held"] = False
             if state.pop("double", False):
                 return              # the second click of a double-click
             if not state.get("moved"):
@@ -695,6 +1306,14 @@ class Face:
             menu.add_command(label="Open chat (double-click)", command=open_chat_request)
         if bar is not None or chat_win is not None:
             menu.add_separator()
+        silly = tk.Menu(menu, tearoff=0)
+        for text, name in (("Yawn", "yawn"), ("Sneeze", "sneeze"), ("Hiccups", "hiccups"),
+                           ("Get dizzy (or shake her)", "dizzy"), ("Snort", "snort")):
+            silly.add_command(label=text, command=lambda n=name: self.model.trigger(n))
+        menu.add_cascade(label="Do something silly", menu=silly)
+        menu.add_checkbutton(label="Sounds", variable=sounds_var, command=toggle_sounds)
+        menu.add_checkbutton(label="Random antics", variable=antics_var, command=toggle_antics)
+        menu.add_separator()
         menu.add_command(label="Bigger", command=lambda: resize(1.2))
         menu.add_command(label="Smaller", command=lambda: resize(1 / 1.2))
         menu.add_checkbutton(label="Round frame", variable=round_var, command=toggle_round)
@@ -708,6 +1327,21 @@ class Face:
         label.bind("<Double-Button-1>", double_click)
         label.bind("<Button-3>", lambda e: menu.tk_popup(e.x_root, e.y_root))
         place(first=True)
+
+        def track_pointer():
+            """Tell the face where the mouse is (she follows it, and you can pet her)."""
+            try:
+                px, py = root.winfo_pointerxy()
+                rnd = round_var.get()
+                ax, ay, k = FaceModel.eye_anchor(state["scale"], rnd)
+                w, h = FaceModel.frame_size(state["scale"], rnd)
+                rx, ry = px - root.winfo_rootx(), py - root.winfo_rooty()
+                inside = 0 <= rx < w and 0 <= ry < h and not state.get("held")
+                if inside and rnd:
+                    inside = (rx - w / 2) ** 2 + (ry - h / 2) ** 2 <= (w / 2) ** 2
+                self.model.pointer((rx - ax) / k, (ry - ay) / k, inside)
+            except Exception:
+                pass
 
         def tick():
             while True:
@@ -725,6 +1359,7 @@ class Face:
                     continue
                 if cmd == "close":
                     remember()
+                    self.sounds.stop()
                     root.destroy()
                     return
                 if cmd == "toggle":
@@ -732,6 +1367,7 @@ class Face:
                 if cmd == "hide":
                     self.visible = False
                     root.withdraw()
+                    self.sounds.stop()
                 elif cmd == "show":
                     self.visible = True
                     root.deiconify()
@@ -739,11 +1375,19 @@ class Face:
                 if bar is not None and bar.shown:
                     bar.place()  # the face appeared or disappeared: move the bar to match
             if self.visible:
+                track_pointer()
                 try:
                     state["photo"].paste(self.model.render(scale=state["scale"],
                                                           round_frame=round_var.get(), key=key))
                 except Exception as e:  # never let a drawing glitch kill the window
                     self.on_error(f"[face] {e}")
+            # sounds only while she's idle: never over your voice, hers, or do not disturb
+            quiet = self.model.state in ("listening", "speaking", "dnd")
+            for name in self.model.pop_events():
+                if sounds_var.get() and self.visible and not quiet:
+                    self.sounds.play(name)
+            if quiet:
+                self.sounds.stop()
             root.after(33, tick)
 
         tick()
@@ -763,7 +1407,10 @@ def _demo():
         return (syll * 9000 * np.sin(2 * np.pi * 180 * t)).astype(np.int16)
 
     steps = [
-        ("idle", None, 20, "idle: glancing, then bored and yawning, then dozing off"),
+        ("idle", None, 24, "idle: glancing, then bored and yawning, then dozing off and snoring"),
+        ("idle", "sneeze", 4, "achoo!"),
+        ("idle", "hiccups", 8, "hiccups"),
+        ("idle", "dizzy", 4, "dizzy (try shaking the face around too)"),
         ("listening", None, 4, "listening (eyes pulse with your voice)"),
         ("thinking", None, 4, "thinking"),
         ("speaking", None, 5, "speaking (mouth follows the audio)"),
@@ -772,11 +1419,14 @@ def _demo():
         ("dnd", None, 5, "do not disturb"),
     ]
     time.sleep(0.5)
+    print("tip: rub the mouse back and forth over her face to pet her")
     while True:
         for state, reaction, secs, text in steps:
             print(text)
             face.set_state(state)
-            if reaction:
+            if reaction in ("sneeze", "hiccups", "dizzy"):
+                face.model.trigger(reaction)
+            elif reaction:
                 face.react(reaction)
             end = time.time() + secs
             if state == "speaking":
