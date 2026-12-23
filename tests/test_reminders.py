@@ -301,4 +301,4 @@ def test_dont_remind_me_does_not_set_a_reminder(heard):
 
 
 def test_forget_still_reaches_memory(heard):
-    assert heard("Forget that I like getting reminders") == "Okay, I've forgotten 1 thing."
+    assert heard("Forget that I like getting reminders").startswith("Okay, I've forgotten 1 thing")

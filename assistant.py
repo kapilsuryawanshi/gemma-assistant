@@ -1716,7 +1716,7 @@ def reminder_words(text):
     return [w for w in re.findall(r"[\w':]+", plain(text)) if w not in REMINDER_FILLER]
 
 
-def same_word(a, b):
+def similar_word(a, b):
     """'stretch' also matches 'stretching'."""
     short, long = sorted((a, b), key=len)
     return short == long or (len(short) >= 4 and long.startswith(short) and len(long) - len(short) <= 3)
@@ -1858,7 +1858,7 @@ class Reminders:
 
         def matching(words, among, how=all):
             return [r for r in among
-                    if how(any(same_word(w, v) for v in reminder_words(r["what"])) for w in words)]
+                    if how(any(similar_word(w, v) for v in reminder_words(r["what"])) for w in words)]
 
         words = reminder_words(target)
         if words and (hits := matching(words, pending)):  # first the reminder's own words, which can
