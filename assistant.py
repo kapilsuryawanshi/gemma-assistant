@@ -106,7 +106,7 @@ from piper import PiperVoice
 from pynput import keyboard
 
 from checkins import Checkins
-from routines import REPEATS, REPORT_SCHEMA, Routines, report_messages, task_facts, tidy_report, watched
+from routines import REPEATS, REPORT_SCHEMA, Routines, is_reminder, report_messages, task_facts, tidy_report, watched
 from tasks import Tasks
 from toolbox import Tool, Toolbox
 
@@ -144,7 +144,8 @@ BLOCK_MS = 30
 MAX_SECONDS = 28              # Ollama's audio input takes at most 30 s per clip
 MIN_HOLD = 0.3                # shorter Right Ctrl presses count as taps
 DOUBLE_TAP = 0.6              # two taps within this many seconds = do not disturb
-CALL_AGAIN_MINUTES = (10, 15)  # no yes to "Hey Kapil?": the check-in waits this long (at random) and tries again
+CALL_AGAIN_MINUTES = (10, 15)  # no yes to "Hey Kapil?": it waits this long (at random) and tries again
+ONE_YES_MINUTES = 5           # after a yes, what else was waiting may follow this long without another call
 CALL_ANSWER_SECONDS = 180     # a yes by Right Ctrl or the wake word still counts this long after the call
 FOLLOWUP_SECONDS = 6          # how long the mic stays open for a reply after the assistant speaks
 SILENCE_TO_STOP = 1.5         # pause that ends a hands-free reply (follow-up or after the wake word)
@@ -3615,7 +3616,10 @@ class Assistant:
         what = f": {fact_text(removed[0]).rstrip('.')}" if len(removed) == 1 else ""
         return f"Okay, I've forgotten {self._count_notes(removed)}{what}. Say undo that to bring it back."
 
-    called = 0.0     # when it last called your name without getting a yes
+    called = None    # (when, kind, detail): it called your name for this and got no yes
+    hold_until = 0.0  # no calling your name again before this
+    yes_until = 0.0  # you said yes: no need to call again before this
+    checkin_waiting = False  # a check-in got no yes and is still to come
     checkins = None  # what it asks you about on its own (checkins.py)
     routines = None  # the scheduled jobs, if there are any
     offered = None  # what you said, the reply that offered to do something, and when
@@ -3645,9 +3649,10 @@ class Assistant:
         """Respond to something the user said. Returns True if the assistant spoke.
         screen: the screenshot being taken as they spoke (a future from _start_screen_grab), or None."""
         self.presence.note(f"You: {text}")
-        (called, self.called), quiet = (self.called, 0.0), time.time() - self.last_interaction if self.called else 0
-        if time.time() - called < CALL_ANSWER_SECONDS and answers_call(text, self.address_names()):
-            return self.proactive("checkin", int(quiet / 60), answered=True)
+        called, self.called = self.called, None
+        if called and time.time() - called[0] < CALL_ANSWER_SECONDS and answers_call(text, self.address_names()):
+            self._said_yes_to_call()
+            return self.proactive(called[1], called[2])
         self.last_interaction = time.time()
         self.next_checkin = time.time() + self._checkin_gap()
 
@@ -3826,26 +3831,41 @@ class Assistant:
                 with self.stt_lock:
                     yes = answers_call(self.transcribe(audio, self.args.model) or "", self.address_names())
             except Exception as e:
-                self.presence.note(f"[check-in] couldn't hear the answer: {e}")
+                self.presence.note(f"[call] couldn't hear the answer: {e}")
         if not self.talking.is_set():
             self.presence.set("idle")
         return yes
 
-    def proactive(self, kind, detail, answered=False):
-        """The assistant speaks up on its own. A check-in calls your name first and goes on only after
-        a yes (answered: you already gave it)."""
+    def _said_yes_to_call(self):
+        self.yes_until, self.hold_until = time.time() + ONE_YES_MINUTES * 60, 0.0
+
+    def may_start(self, kind, detail):
+        """Asks before a check-in or a routine speaks: calls your name and waits for a yes. Without one,
+        everything that asks first waits 10 to 15 minutes. One yes is enough for all that's waiting."""
+        if time.time() < self.yes_until:
+            return True
+        if self.has_a_moment():
+            self._said_yes_to_call()
+            return True
+        now, wait = time.time(), random.uniform(*CALL_AGAIN_MINUTES)
+        self.called = (now, kind, detail)
+        self.last_proactive, self.hold_until = now, now + wait * 60
+        self.checkin_waiting = self.checkin_waiting or kind == "checkin"
+        self.next_checkin = self.hold_until if self.checkin_waiting else max(self.next_checkin, self.hold_until)
+        self.presence.note(f"[{'check-in' if kind == 'checkin' else kind}] not now; trying again in {wait:.0f} minutes")
+        return False
+
+    def proactive(self, kind, detail):
+        """The assistant speaks up on its own. Check-ins and routines ask first (see may_start)."""
         if kind == "routine":
             return self._run_routine(*detail)
         name = self.home.user_name()
         part = part_of_day()
         opening = care = topic = None
-        if kind == "checkin" and not answered and not self.has_a_moment():
-            self.called = self.last_proactive = time.time()
-            wait = random.uniform(*CALL_AGAIN_MINUTES)
-            self.next_checkin = time.time() + wait * 60
-            self.presence.note(f"[check-in] not now; trying again in {wait:.0f} minutes")
-            return False
         if kind == "checkin":
+            if not self.may_start(kind, detail):
+                return False
+            self.checkin_waiting = False
             self.offered = None  # a "yes" is now about the check-in
             topic = self.checkins.pick()
             if topic and not topic.care:  # worded in checkins.py, so it only names what's real
@@ -3928,7 +3948,7 @@ class Assistant:
         greets = not (self._quiet_now() or self.args.no_proactive)
         if greets and self.greeted_on != now.date() and now.hour >= 5:
             return False
-        routine = self.routines.due(now, quiet=self._quiet_now())
+        routine = self.routines.due(now, quiet=self._quiet_now(), only_reminders=time.time() < self.hold_until)
         if routine:
             self.jobs.put(("proactive", "routine", (routine["id"], False)))
         return bool(routine)
@@ -3958,6 +3978,7 @@ class Assistant:
         if not routine or not (routine["active"] or by_hand):
             return False  # removed or paused meanwhile
         name, now = routine["name"], datetime.now()
+        asks = not by_hand and not is_reminder(routine)  # call your name first?
         self.presence.note(f"[routine] {name}")
         self.presence.set("thinking", "Doing a routine")
         try:
@@ -3977,7 +3998,7 @@ class Assistant:
             return False  # you started talking: it stays due, and runs once it's quiet again
         except Exception as e:
             self.presence.note(f"[routine] {name} failed: {e}")
-            if by_hand or self.routines.failed(routine):
+            if by_hand or self.routines.failed(routine) and (not asks or time.time() < self.yes_until):
                 self.say_fixed(f"I tried to do {name}, but it didn't work. " + (
                     "Please try again in a moment." if by_hand else "I'll try again next time."))
             self.presence.set("idle")
@@ -3985,6 +4006,8 @@ class Assistant:
         if self.talking.is_set() or not (by_hand or self.jobs.empty()):
             self.presence.set("idle")
             return False  # something you said, or a reminder, goes first
+        if said and asks and not self.may_start("routine", (id, False)):
+            return False  # it stays due, and looks at everything again next time
         self.routines.finished(routine, said, now, by_hand)
         if not said:
             self.presence.note(f"[routine] {name}: nothing to say ({found})")
@@ -4217,7 +4240,8 @@ class Assistant:
                     self.jobs.put(("proactive", "morning", ""))
                 elif returned and now - self.last_proactive > 120:
                     self.jobs.put(("proactive", "welcome", self.away_minutes))
-                elif (idle < 60 and now > self.next_checkin and now - self.last_proactive > 600
+                elif (self.checkin_waiting and now < self.yes_until and now - self.last_activity > 30
+                      or idle < 60 and now > self.next_checkin and now - self.last_proactive > 600
                       and not self.routines.due_soon()):
                     self.jobs.put(("proactive", "checkin", int((now - self.last_interaction) / 60)))
             except Exception as e:

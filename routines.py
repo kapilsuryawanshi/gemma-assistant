@@ -32,6 +32,8 @@ TRIES = 3
 ANSWER_WITHIN = timedelta(minutes=3)  # how long a question about a routine stays open
 STAMP = "%Y-%m-%d %H:%M"
 
+_REMIND_ME = re.compile(r"\bremind me\b", re.I)
+
 SOURCES = {  # what a routine can look at, and how that's said
     "tasks": "your tasks", "reminders": "your reminders", "journal": "our recent conversations",
     "memory": "what I remember about you"}
@@ -378,6 +380,12 @@ def _too_late(schedule, due, now):
     return not (rare and late < timedelta(days=3))  # Friday's weekly review can still be done on Monday
 
 
+def is_reminder(routine):
+    """'Remind me every day at 10 PM to take my vitamins': like other reminders, it's tied to its time,
+    so it speaks without asking whether you have a moment."""
+    return bool(routine.get("reminder") or re.match(r"\s*remind\b", routine["activity"], re.I))
+
+
 # ================================================================ the list on disk
 
 class RoutineStore:
@@ -592,9 +600,10 @@ class Routines:
         self._today = []                       # (when, name, what was said)
 
     # ---- running (used by assistant.py)
-    def due(self, now=None, quiet=False):
+    def due(self, now=None, quiet=False, only_reminders=False):
         """The routine to run now, or None. One that was missed for too long moves on to its next time.
-        quiet: it's quiet hours. A routine with a set time runs anyway, because you chose that time."""
+        quiet: it's quiet hours. A routine with a set time runs anyway, because you chose that time.
+        only_reminders: you were just called and had no moment, so only those may speak."""
         now = now or datetime.now()
         ready = []
         for r in self.store.load():
@@ -603,6 +612,8 @@ class Routines:
                 continue
             if _too_late(r["schedule"], at, now):
                 self._move_on(r, now)
+            elif only_reminders and not is_reminder(r):
+                continue
             elif now >= self.failures.get(r["id"], (0, now))[1] and not (
                     quiet and r["schedule"]["kind"] == "every" and not r["schedule"]["from"]):
                 ready.append((at, r["id"], r))
@@ -761,7 +772,7 @@ class Routines:
             at = next_run(schedule, start)
             r = {"id": max((int(x["id"]) for x in items if str(x["id"]).isdigit()), default=0) + 1, **draft,
                  "schedule": schedule, "active": True, "created": now.strftime(STAMP), "next": at.strftime(STAMP),
-                 "last": None, "said": []}
+                 "last": None, "said": [], "reminder": bool(_REMIND_ME.search(said)) or is_reminder(draft)}
             self.store.save(items + [r])
         looks = f" I'll look at {_join(SOURCES[s] for s in r['uses'])}" if r["uses"] else ""
         if r["only_if"]:

@@ -235,7 +235,7 @@ def heard(home):
         assert a.proactive("checkin", 45) is True
         return said[-1]
     a.hear, a.check_in, a.said = hear, check_in, said
-    a.has_a_moment = lambda: True
+    a.has_a_moment, a.presence.react = lambda: True, lambda *_: None
     a.checkins._change(lambda data: data.update(briefed=f"{date.today()}"))
     return a
 
@@ -412,6 +412,7 @@ def called(heard, monkeypatch):
     def call(answer):
         monkeypatch.setattr(assistant, "listen_for_followup", lambda *_, **__: answer)
         heard.spoken.clear()
+        heard.yes_until = 0
         return heard.proactive("checkin", 45)
     heard.call = call
     return heard
@@ -439,7 +440,7 @@ def test_a_yes_by_right_ctrl_a_moment_later(called):
     assert called.spoken[-1].endswith("?") and called.checkins.asked
     called.checkins.drop_question()
     called.call(None)
-    called.called -= 200  # too late: it's an ordinary yes
+    called.called = (called.called[0] - 200, *called.called[1:])  # too late: it's an ordinary yes
     called.handle_text("Yes")
     assert called.checkins.asked is None
 

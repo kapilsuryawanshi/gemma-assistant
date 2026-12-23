@@ -365,7 +365,9 @@ def app(home, monkeypatch):
         a.routines.store.save([{"id": 1, "name": "task check", "activity": "Go through the tasks", "uses": ["tasks"],
                                 "only_if": False, "schedule": {"kind": "days", "days": list(range(7)), "times": ["09:00"]},
                                 "next": a.due_now, **more}])
-    a.routine = routine
+    a.routine, a.calls = routine, []
+    a.has_a_moment = lambda: a.calls.append(1) or a.yes
+    a.yes = True
     routine()
     return a
 
@@ -422,6 +424,7 @@ def test_what_you_say_goes_first(app):
 
 
 def test_it_says_so_when_it_keeps_failing(app):
+    app.routine(reminder=True)
     app.report = RuntimeError("no model")
     for _ in range(3):
         app._run_routine(1)
@@ -445,3 +448,87 @@ def test_a_failed_repeating_reminder_is_not_set_for_once(app):
     app.toolbox.register(app.routines)
     app.handle_text("Remind me every day at 10 pm to take my vitamins")
     assert app.said[-1].startswith("Sorry, I couldn't set that up") and app.reminders.pending() == []
+
+
+# ---------------------------------------------------------------- asking first
+
+def test_without_a_yes_it_stays_due_and_waits(app):
+    app.yes = False
+    assert app._run_routine(1) is False
+    assert app.said == [] and app.turns == [] and app.routines.store.get(1)["next"] == app.due_now
+    assert app.routines.spoken_today() == []
+    assert app._queue_routine(returned=False) is False  # not again before the wait is over
+    assert app.next_checkin >= app.hold_until > time.time() + 9.9 * 60
+    app.hold_until, app.yes = 0, True
+    assert app._queue_routine(returned=False) is True
+    assert app.proactive(*app.jobs.get()[1:]) is True and app.said == ["Call the bank today."]
+
+
+def test_nobody_is_called_when_there_is_nothing_to_say(app):
+    app.routine(only_if=True)
+    app.report = {"found": "nothing", "worth_saying": False, "say": ""}
+    app._run_routine(1)
+    assert app.calls == []
+
+
+def test_a_repeating_reminder_and_one_started_by_hand_speak_right_away(app):
+    app.yes = False
+    app._run_routine(1, by_hand=True)
+    app.routine(activity="Remind the user to take their vitamins")
+    app._run_routine(1)
+    assert app.calls == [] and len(app.said) == 2
+
+
+def test_a_repeating_reminder_does_not_wait_for_the_others(app):
+    app.hold_until = time.time() + 600
+    assert app._queue_routine(returned=False) is False
+    app.routine(reminder=True, activity="Take the vitamins")
+    assert app._queue_routine(returned=False) is True
+
+
+def test_remind_me_makes_it_a_reminder(routines):
+    create(routines, "remind me every day at 10 pm to take my vitamins", activity="Take vitamins", when="every day at 10 pm")
+    create(routines, "every day at 8 pm ask how my day was", name="journal", activity="Ask how the day was", when="every day at 8 pm")
+    assert [r["reminder"] for r in routines.store.load()] == [True, False]
+
+
+def test_one_yes_is_enough_for_a_routine_and_a_check_in(app):
+    app.yes = False
+    assert app.may_start("checkin", 45) is False
+    assert app.checkin_waiting
+    app.hold_until, app.yes = 0, True
+    assert app._run_routine(1) is True
+    assert app.checkin_waiting and app.yes_until > time.time()  # the loop now lets the check-in follow
+    assert app.may_start("checkin", 45) is True
+    assert len(app.calls) == 2  # the one without an answer, and one for both
+
+
+def test_a_late_yes_runs_the_routine(app):
+    app.yes, app.last_interaction = False, 0
+    app.wake = None
+    app._run_routine(1)
+    assert app.handle_text("Yes, go ahead") is True
+    assert app.said == ["Call the bank today."] and len(app.calls) == 1
+
+
+def test_it_does_not_announce_a_failure_unasked(app):
+    app.report = RuntimeError("no model")
+    for _ in range(3):
+        app._run_routine(1)
+    assert app.said == []
+
+
+@pytest.mark.parametrize("waiting, yes, quiet_for, comes", [
+    (True, 200, 40, True), (True, 200, 10, False), (True, -1, 40, False), (False, 200, 40, False)])
+def test_a_waiting_check_in_follows_after_a_yes(app, monkeypatch, waiting, yes, quiet_for, comes):
+    now = time.time()
+    app.routines.store.save([])
+    app.checkin_waiting, app.yes_until, app.last_activity = waiting, now + yes, now - quiet_for
+    app.last_proactive = app.last_interaction = now - quiet_for  # the routine just spoke
+    app.next_checkin, app.ask_history, app.away, app.greeted_on = now + 2000, [], False, date.today()
+    app.busy, app.wake_listening, app.bar_is_open = threading.Event(), threading.Event(), lambda: False
+    app.args.away, app.running = 10, True
+    monkeypatch.setattr(assistant, "idle_seconds", lambda: 1)
+    monkeypatch.setattr(assistant.time, "sleep", lambda _: setattr(app, "running", False))  # one round
+    app._proactive_loop()
+    assert [app.jobs.get()[1] for _ in range(app.jobs.qsize())] == (["checkin"] if comes else [])
