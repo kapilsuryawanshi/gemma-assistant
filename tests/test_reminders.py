@@ -273,13 +273,15 @@ def heard(home):
     a.convo = types.SimpleNamespace(add=lambda *_: None)
     a.memory = types.SimpleNamespace(forget=lambda what: [what])
     a.reminders = Reminders(home, "test-model")
+    a.toolbox = assistant.Toolbox(lambda messages, tools: hear.calls(messages, tools))
+    a.toolbox.register(a.reminders)
     a.say_fixed = lambda text, copy=False: said.append(text)
 
     def hear(text):
         assert a.handle_text(text) is True
         return said[-1]
 
-    hear.reminders = a.reminders
+    hear.reminders, hear.assistant = a.reminders, a
     return hear
 
 
@@ -301,4 +303,236 @@ def test_dont_remind_me_does_not_set_a_reminder(heard):
 
 
 def test_forget_still_reaches_memory(heard):
-    assert heard("Forget that I like getting reminders") == "Okay, I've forgotten 1 thing."
+    assert heard("Forget that I like getting reminders").startswith("Okay, I've forgotten 1 thing")
+
+
+# ---------------------------------------------------------------- Kapil's own words, on December 23rd
+
+@pytest.fixture
+def fruits(reminders):
+    reminders.add(at(10, day=24), "eat fruits")
+    return reminders
+
+
+EVENING = at(21)
+
+
+def test_modify_related_reminder(fruits):
+    fruits.command("Can you modify the eat fruits related reminder to today at 10 p.m.?", EVENING)
+    assert pending(fruits) == [(at(22), "eat fruits")]
+
+
+@pytest.mark.parametrize("text", [
+    "Can you remove the reminder for eating fruits?", "Yeah, remove that remainder.", "Delete the fruit reminder",
+    "I'd like you to cancel the eat fruits remainder",
+])
+def test_remove_in_other_words(fruits, text):
+    assert "cancelled" in fruits.command(text, EVENING)
+    assert pending(fruits) == []
+
+
+@pytest.mark.parametrize("a, b", [("eat", "eating"), ("fruit", "fruits"), ("take", "taking"), ("run", "running"),
+                                  ("city", "cities"), ("call", "calls"), ("movie", "movies")])
+def test_word_endings(a, b):
+    assert assistant.similar_word(a, b) and assistant.similar_word(b, a)
+
+
+# ---------------------------------------------------------------- answering a question about a reminder
+
+CLOSEST = "Cancel the reminder to call mom"  # only 'call the vendor' comes close
+
+
+@pytest.mark.parametrize("reply", ["Yes", "Yeah, please go ahead and do that.", "Yes, I would like to do that.",
+                                   "Yeah, remove that remainder.", "Sure, thanks", "Yes, delete it"])
+def test_yes(three, reply):
+    assert three.command(CLOSEST, NOW).endswith("Should I cancel that one?")
+    assert "cancelled" in three.command(reply, NOW)
+    assert pending(three) == [STRETCH, DENTIST]
+
+
+@pytest.mark.parametrize("reply", ["No", "No, thanks.", "Never mind", "Okay, thanks", "What's the weather like?",
+                                   "Yes, but what's the weather like?"])
+def test_anything_else_is_not_a_yes(three, reply):
+    three.command(CLOSEST, NOW)
+    three.command(reply, NOW)
+    assert three.command("Yes", NOW) is None  # the question is closed
+    assert pending(three) == [STRETCH, VENDOR, DENTIST]
+
+
+def test_a_late_yes_does_nothing(three):
+    three.command(CLOSEST, NOW)
+    assert three.command("Yes", NOW + timedelta(minutes=4)) is None
+    assert len(three.pending()) == 3
+
+
+@pytest.mark.parametrize("reply, gone", [
+    ("The second one", VENDOR), ("The last one, please", DENTIST), ("The vendor one", VENDOR),
+    ("The 3 pm one", VENDOR), ("The one for tomorrow", DENTIST), ("No, stretching", STRETCH),
+])
+def test_which_one(three, reply, gone):
+    assert "Which one" in three.command("Cancel a reminder", NOW)
+    three.command(reply, NOW)
+    assert pending(three) == [r for r in (STRETCH, VENDOR, DENTIST) if r != gone]
+
+
+def test_yes_does_not_say_which(three):
+    three.command("Cancel a reminder", NOW)
+    assert "Which one" in three.command("Yes", NOW)
+    three.command("The first one", NOW)
+    assert pending(three) == [VENDOR, DENTIST]
+
+
+def test_all_but_one_never_turns_into_that_one(three):
+    three.command("Cancel all my reminders except the vendor one", NOW)
+    assert three.command("Yes", NOW) is None
+    assert len(three.pending()) == 3
+
+
+@pytest.mark.parametrize("first", ["Postpone the vendor reminder", "Move the vendor reminder to 10 am"])
+def test_a_new_time_as_the_answer(three, first):
+    assert three.command(first, NOW).endswith(("4 PM.", "What time do you want?"))
+    three.command("Make it 5 pm", NOW)
+    assert pending(three)[1] == (at(17), "call the vendor")
+
+
+# ---------------------------------------------------------------- function calling
+
+def tools(r, *calls):
+    """A toolbox whose model calls these functions."""
+    box = assistant.Toolbox(lambda messages, schemas: list(calls))
+    box.register(r)
+    return box
+
+
+def test_change_through_a_function(three):
+    box = tools(three, ("change_reminder", {"number": 2, "new_time": "today at 10 pm"}))
+    assert "I moved it" in box.use_tools("Calling the vendor, let's have that at ten tonight", NOW)
+    assert pending(three)[1] == (at(22), "call the vendor")
+
+
+def test_cancel_through_a_function_asks_first(three):
+    box = tools(three, ("cancel_reminder", {"number": 1}))
+    assert box.use_tools("I don't need the stretch reminder any more", NOW).startswith("Do you want me to cancel")
+    assert len(three.pending()) == 3
+    assert "cancelled" in box.command("Yes please", NOW)
+    assert pending(three) == [VENDOR, DENTIST]
+
+
+def test_a_guess_is_checked(three):
+    """The sentence doesn't name the reminder the model picked, so it asks."""
+    box = tools(three, ("change_reminder", {"number": 3, "new_time": "10 am"}))
+    assert box.use_tools("Push that reminder thing to ten", NOW).startswith("Do you want me to change")
+    assert pending(three) == [STRETCH, VENDOR, DENTIST]
+    box.command("Yes", NOW)
+    assert (at(10, day=24), "go to the dentist") in pending(three)
+
+
+@pytest.mark.parametrize("call", [
+    ("change_reminder", {"number": 9, "new_time": "4 pm"}), ("change_reminder", {"number": "two"}),
+    ("cancel_reminder", {}), ("cancel_reminder", {"number": 0, "reason": "made up"}),
+    ("change_reminder", {"number": 2, "new_time": "9 am"}), ("format_disk", {}), ("set_reminder", {"what": ""}),
+    ("set_reminder", {"what": "eat"}), ("cancel_reminder", "2"),
+])
+def test_wrong_arguments_change_nothing(three, call):
+    tools(three, call).use_tools("Do something with the vendor reminder", NOW)
+    assert pending(three) == [STRETCH, VENDOR, DENTIST]
+
+
+@pytest.mark.parametrize("when, expected", [
+    ("today at 10 pm", at(22)), ("in 2 hours", at(14)), ("at 5", at(17)), ("9 am", at(9, day=24)),
+    ("tomorrow at 9 am", at(9, day=24)),
+])
+def test_set_through_a_function(reminders, when, expected):
+    tools(reminders, ("set_reminder", {"what": "eat fruits", "when": when})).use_tools("Nudge me to eat fruits", NOW)
+    assert pending(reminders) == [(expected, "eat fruits")]
+
+
+def test_set_without_a_time_asks_for_it(reminders):
+    box = tools(reminders, ("set_reminder", {"what": "eat fruits", "when": ""}))
+    assert box.use_tools("Nudge me to eat fruits", NOW) == "When should I remind you to eat fruits?"
+    box.command("Tonight at 8", NOW)
+    assert pending(reminders) == [(at(20), "eat fruits")]
+
+
+@pytest.mark.parametrize("text, about", [
+    ("Eating fruits at ten instead", True), ("Give me a nudge at five", True), ("Delete that remainder", True),
+    ("What's the capital of France?", False), ("What's the remainder of 17 divided by 5?", False),
+])
+def test_which_sentences_go_to_function_calling(fruits, text, about):
+    assert fruits.about(text) is about
+
+
+def test_a_second_one_like_it_is_a_question(three):
+    box = tools(three, ("set_reminder", {"what": "stretching", "when": "in 2 hours"}))
+    assert box.use_tools("I'll do the stretching in two hours", NOW).endswith("Should I move it to today at 2:00 PM?")
+    assert pending(three) == [STRETCH, VENDOR, DENTIST]
+    box.command("Yes", NOW)
+    assert (at(14), "stretch") in pending(three) and len(three.pending()) == 3
+
+
+def test_tonight_is_never_the_morning(three):
+    tools(three, ("change_reminder", {"number": 2, "new_time": "tonight at 10:00 AM"})).use_tools(
+        "The vendor reminder, at 10 tonight", NOW)
+    assert pending(three)[1] == (at(22), "call the vendor")
+
+
+def reply_lines(monkeypatch, *messages):
+    """Makes Ollama stream these messages. Returns the lines that were read."""
+    read = []
+
+    class Reply:
+        status_code = 200
+        __enter__ = lambda self: self
+        __exit__ = lambda self, *_: False
+
+        def iter_lines(self):
+            for m in messages:
+                read.append(m)
+                yield json.dumps({"message": m, "done": m is messages[-1]}).encode()
+
+    monkeypatch.setattr(assistant.requests, "post", lambda *a, **k: Reply())
+    return read
+
+
+def test_function_calls_are_read_from_the_stream(monkeypatch):
+    call = {"function": {"name": "cancel_reminder", "arguments": {"number": 1}}}
+    reply_lines(monkeypatch, {"content": "", "tool_calls": [call]}, {"content": ""})
+    assert assistant.ollama_tools("m", [], []) == [("cancel_reminder", {"number": 1})]
+
+
+def test_an_answer_instead_of_a_call_is_stopped_at_once(monkeypatch):
+    read = reply_lines(monkeypatch, {"content": ""}, {"content": "A good"}, {"content": " page"}, {"content": ""})
+    assert assistant.ollama_tools("m", [], []) == []
+    assert len(read) == 2
+
+
+def test_yes_to_an_offer(heard):
+    a = heard.assistant
+    a.offered = ("I keep forgetting to eat fruit", "I can set a reminder for 10 PM if you'd like.", assistant.time.time())
+    seen = []
+
+    def calls(messages, schemas):
+        seen.extend(messages)
+        return [("set_reminder", {"what": "eat fruit", "when": "tomorrow at 10 pm"})]
+
+    heard.calls = calls
+    assert heard("Yeah, please go ahead and do that.").endswith("at 10:00 PM to eat fruit.")
+    assert [m["role"] for m in seen] == ["system", "user", "assistant", "user"]
+    assert len(heard.reminders.pending()) == 1
+
+
+@pytest.mark.parametrize("fact, kept", [
+    ("The reminder for eating fruit is set for today, but the time is past.", False),
+    ("Has a reminder to call the vendor at 3 PM.", False), ("Likes eating fruit in the evening.", True),
+])
+def test_the_state_of_a_reminder_is_not_a_memory(fact, kept):
+    assert bool(assistant.REMINDER_NOTE.search(fact)) is not kept
+
+
+@pytest.mark.parametrize("text, listed", [
+    ("What are my reminders?", True), ("Do I have any reminders today?", True), ("Read out my reminders.", True),
+    ("Can you list my reminders?", True), ("I don't want the fruits one any more, so take that reminder away", False),
+    ("Any idea why my reminder didn't go off?", False), ("I love my reminders", False),
+])
+def test_asking_for_the_list(text, listed):
+    assert bool(assistant.LIST_REMINDERS.search(text)) is listed
