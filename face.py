@@ -36,8 +36,8 @@ yawn.wav, sneeze.wav, hiccup.wav, snore.wav, snort.wav, huh.wav, woah.wav, hum.w
 
 Frames are drawn with Pillow (smooth, anti-aliased) and shown with tkinter, which comes with
 Python on Windows. Drag the face to move it; right-click it for options. Click it (without
-dragging) to open the quick bar for typed requests (quickbar.py); double-click it to open
-the chat window for a working session (chat.py).
+dragging) to open the quick bar, the chat panel for typed requests and conversations
+(quickbar.py).
 
 The window title and menu labels use the assistant's name (Face(name=...), from --name).
 The face remembers its size, round/rectangle frame, keep-on-top, position, sounds and antics
@@ -973,7 +973,7 @@ class Face:
     """The window. Every method is safe to call from any thread."""
 
     def __init__(self, scale=1.0, on_error=print, round_frame=True,
-                 on_ask=None, on_bar_speak=None, on_bar_cancel=None, chat=None,
+                 on_ask=None, on_bar_speak=None, on_bar_cancel=None, camera_index=0,
                  settings_path=SETTINGS_FILE, on_bar_mic=None, name="Assistant",
                  ask_key_label="Ctrl+Alt+Space"):
         self.model = FaceModel()
@@ -999,10 +999,7 @@ class Face:
         self.on_ask, self.on_bar_speak, self.on_bar_cancel = on_ask, on_bar_speak, on_bar_cancel
         self.on_bar_mic = on_bar_mic        # the bar's Mic button: on_bar_mic(True/False)
         self.bar_open = threading.Event()   # set while the quick bar is showing
-        # the chat window: a dict of callbacks (send, cancel, end, speak, open) plus settings
-        # (camera, keep), or None for no chat window. See chat.py
-        self.chat = chat
-        self.chat_open = threading.Event()  # set while the chat window is showing
+        self.camera_index = camera_index    # the webcam the quick bar uses (--camera)
         threading.Thread(target=self._run, daemon=True).start()
 
     # remembered settings
@@ -1099,31 +1096,6 @@ class Face:
     def bar_speaking(self, on):
         """Reading aloud started or stopped (the bar's Speak it / Stop speaking button)."""
         self.cmds.put(("bar", "speaking", (on,)))
-
-    # the chat window: all of these are safe from any thread
-    def open_chat(self, info):
-        """info: {'entries': the session so far, 'started': '10:14', 'continued': bool}"""
-        self.cmds.put(("chat", "open", (info,)))
-
-    def chat_stream(self, fragment):
-        self.cmds.put(("chat", "stream", (fragment,)))
-
-    def chat_done(self, stopped=False):
-        self.cmds.put(("chat", "done", (stopped,)))
-
-    def chat_error(self, message):
-        self.cmds.put(("chat", "error", (message,)))
-
-    def chat_status(self, text):
-        self.cmds.put(("chat", "status", (text,)))
-
-    def chat_warn(self, message):
-        """A short note under the chat window's message box (it goes away after a few seconds)."""
-        self.cmds.put(("chat", "warn", (message,)))
-
-    def chat_spoken(self, text):
-        """Something you said with the chat window open: it joins the session."""
-        self.cmds.put(("chat", "spoken", (text,)))
 
     # tkinter lives entirely in this thread
     def _run(self):
@@ -1245,72 +1217,42 @@ class Face:
                 self.model.shake()
                 trail.clear()
 
-        camera = None  # one webcam, shared by the quick bar and the chat window
-        if self.on_ask is not None or self.chat is not None:
+        camera = None  # the webcam the quick bar can use
+        if self.on_ask is not None:
             try:
                 from quickbar import Camera
-                camera = Camera((self.chat or {}).get("camera", 0))
+                camera = Camera(self.camera_index)
             except Exception as e:
                 self.on_error(f"[face] camera unavailable: {e}")
-
-        chat_win = None
-        if self.chat is not None:
-            try:
-                from chat import ChatWindow
-                cb = self.chat
-                chat_win = ChatWindow(root, max(1.0, dpi), on_send=cb["send"], on_cancel=cb["cancel"],
-                                      on_end=cb["end"], on_speak=cb["speak"], open_flag=self.chat_open,
-                                      camera_index=cb.get("camera", 0), keep_exchanges=cb.get("keep", 10),
-                                      camera=camera, name=self.name)
-            except Exception as e:
-                self.on_error(f"[face] chat window unavailable: {e}")
-
-        def open_chat_request(carry=False):
-            if chat_win is not None:
-                self.chat["open"](carry)  # the assistant decides: new session or continue
 
         bar = None
         if self.on_ask is not None:
             try:
                 from quickbar import QuickBar
+                # the bar's size (if you resize it) is kept next to face.json
+                size_file = os.path.join(os.path.dirname(self.settings_path), "quickbar.json") \
+                    if self.settings_path else None
                 bar = QuickBar(root, root, on_submit=self.on_ask, on_cancel=self.on_bar_cancel,
                                on_speak=self.on_bar_speak, open_flag=self.bar_open,
                                on_mic=self.on_bar_mic, camera=camera, name=self.name,
-                               on_expand=(lambda: open_chat_request(True)) if chat_win is not None else None)
+                               settings_path=size_file)
             except Exception as e:
                 self.on_error(f"[face] quick bar unavailable: {e}")
 
-        def single_click():
-            state["pending"] = None
-            if bar is not None:
-                bar.toggle()        # a click, not a drag: open or close the quick bar
-
         def release(_e):
             state["held"] = False
-            if state.pop("double", False):
-                return              # the second click of a double-click
             if not state.get("moved"):
-                # wait a moment: if a second click follows, it's a double-click (the chat window)
-                state["pending"] = root.after(280 if chat_win is not None else 1, single_click)
+                if bar is not None:
+                    bar.toggle()    # a click, not a drag: open or close the quick bar
             else:
                 remember()          # the face moved: keep the new spot for next time
                 if bar is not None and bar.shown:
                     bar.place()     # and the bar follows
 
-        def double_click(_e):
-            if state.get("pending"):
-                root.after_cancel(state["pending"])
-                state["pending"] = None
-            state["double"] = True
-            open_chat_request()
-
         menu = tk.Menu(root, tearoff=0)
         if bar is not None:
             hotkey = f" ({self.ask_key_label})" if self.ask_key_label else ""
             menu.add_command(label=f"Ask {self.name}\u2026{hotkey}", command=lambda: bar.open())
-        if chat_win is not None:
-            menu.add_command(label="Open chat (double-click)", command=open_chat_request)
-        if bar is not None or chat_win is not None:
             menu.add_separator()
         silly = tk.Menu(menu, tearoff=0)
         for text, name in (("Yawn", "yawn"), ("Sneeze", "sneeze"), ("Hiccups", "hiccups"),
@@ -1330,7 +1272,6 @@ class Face:
         label.bind("<ButtonPress-1>", start_drag)
         label.bind("<B1-Motion>", drag)
         label.bind("<ButtonRelease-1>", release)
-        label.bind("<Double-Button-1>", double_click)
         label.bind("<Button-3>", lambda e: menu.tk_popup(e.x_root, e.y_root))
         place(first=True)
 
@@ -1355,8 +1296,8 @@ class Face:
                     cmd = self.cmds.get_nowait()
                 except queue.Empty:
                     break
-                if isinstance(cmd, tuple):  # ("bar" or "chat", method, args)
-                    target = bar if cmd[0] == "bar" else chat_win
+                if isinstance(cmd, tuple):  # ("bar", method, args)
+                    target = bar if cmd[0] == "bar" else None
                     if target is not None:
                         try:
                             getattr(target, cmd[1])(*cmd[2])

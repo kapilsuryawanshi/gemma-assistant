@@ -19,7 +19,7 @@ faster-whisper>=1.0.0  # local Whisper "base.en" model, runs on the CPU
 pystray>=0.19.5        # system-tray icon showing idle / listening / thinking / speaking
 Pillow>=10.0           # draws the tray icon
 
-# --- Camera in the chat window (optional; everything else works without it) ---
+# --- Camera in the quick bar (optional; everything else works without it) ---
 opencv-python>=4.8     # reads frames from the webcam (--camera N picks which one)
 
 # --- Optional: run Piper on an NVIDIA GPU (only with --piper-cuda) ---

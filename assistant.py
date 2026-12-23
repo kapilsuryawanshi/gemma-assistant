@@ -26,12 +26,10 @@ Typing instead of talking: the quick bar (quickbar.py)
   Type what you want, Enter sends. Holding Right Ctrl while the bar is open (or holding/clicking
   its Mic button) types your instruction by voice. Answers are written into the bar, ready to
   copy; "Speak it" reads one out, and "Stop speaking", Esc or a tap of Right Ctrl stops it.
-
-A working session: the chat window (chat.py)
-  Double-click the face, press Expand in the quick bar, or say "open the chat".
-  Opening it starts a session: only what's said and typed in it is in the assistant's mind.
-  Talking while it's open joins the session. End session = close the window;
-  reopen within 5 minutes to continue, otherwise a one-line summary goes into the journal.
+  The bar keeps a small conversation (a scrolling log): the last 10 exchanges go to the model
+  with each request, so follow-ups work, along with the memory notes the request touches and
+  your reminders. New starts over. Drag its top-left corner to make it bigger; answers can use
+  simple formatting. Saying "open the chat" opens it too.
 
 Sounds (so you never need to look at the screen)
   High beep ............... it's recording you (Right Ctrl held long enough, or wake word heard)
@@ -66,6 +64,7 @@ Usage
 import argparse
 import collections
 import ctypes
+import difflib
 import io
 import json
 import os
@@ -135,9 +134,13 @@ WAKE_FEATURE_FILES = ("melspectrogram.onnx", "embedding_model.onnx")  # shared b
 RECENT_TURNS = 12             # messages kept word-for-word; older ones get summarized
 COMPACT_CHUNK = 6             # how many old messages are folded into the summary at a time
 MAX_TOPICS_PER_TURN = 3       # memory files loaded for one question
-TOPIC_TIDY_AT = 40            # facts in one topic file before it gets merged/tidied
+TOPIC_TIDY_AT = 40            # facts in one topic file before it gets merged/tidied (besides the weekly tidy)
+DUP_SIMILARITY = 0.9          # a new note this close to an old one is the same note (its date is refreshed)
+KNOWN_CHARS_FOR_LEARNING = 4000  # how much of what's already known the learner sees, newest first
 MEMORY_CHARS_PER_TURN = 3000  # cap on topic notes sent with one question (keeps prompts small)
 IDLE_BEFORE_BACKGROUND = 20   # seconds of quiet before memory learning/summaries run
+JOURNAL_CHARS_PER_TURN = 2500 # cap on journal text loaded when you ask about a past day
+ASK_JOURNAL_AFTER = 1800      # a quick-bar conversation left alone this long is over: it gets a journal line
 
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
@@ -149,12 +152,14 @@ VOICE_RULES = (
 
 # ---- the quick bar (typed requests, answered as text)
 TEXT_RULES = (
-    "This request comes from the quick bar, a small text window on {name}'s screen. Your "
-    "answer is shown as text, not read aloud, and {name} will usually copy it somewhere. Give "
-    "exactly the finished result that was asked for, ready to use: no preamble such as 'Sure, "
-    "here is', and no notes afterwards unless asked. Use plain text; short lists starting with "
-    "'- ' are fine, but no markdown headings, bold or tables. Anything meant to be sent (an "
-    "email, a message) is written in {name}'s voice, as {name}."
+    "This conversation happens in the quick bar, a chat panel on {name}'s screen. Your answers "
+    "are shown as text, not read aloud. Answer as briefly or as thoroughly as the request needs. "
+    "When {name} asks you to write, fix, rewrite, summarize or translate something, give exactly "
+    "the finished result, ready to use: no preamble such as 'Sure, here is', and no notes "
+    "afterwards unless asked. Simple formatting works here: **bold**, `code`, lists starting "
+    "with '- ', short headings starting with '#', and ``` code blocks; no tables. But anything "
+    "meant to be pasted and sent (an email, a message) is plain text without formatting, written "
+    "in {name}'s voice, as {name}."
 )
 
 ASK_ACTIONS = {
@@ -174,19 +179,10 @@ ASK_ACTIONS = {
 
 ASK_LABELS = {"reply": "Reply to this", "summarize": "Summarize", "fix": "Fix grammar",
               "rewrite": "Rewrite", "transcribe": "Transcribe", "translate": "Translate"}
+ASK_KEEP = 20                 # messages (10 exchanges) of the quick bar's conversation sent to the model
 
 
-# ---- the chat window (a working session)
-SESSION_KEEP = 20             # messages (10 exchanges) of a session sent to the model; older stay on screen
-SESSION_RESUME = 300          # reopen the window within this many seconds and the session continues
-CHAT_RULES = (
-    "You're in a chat window with {name}: a focused working session. Only this session's "
-    "messages are shown to you; what you talked about before it isn't, apart from what you know "
-    "about {name}. Answer in writing, as briefly or as thoroughly as the request needs. Simple "
-    "formatting works here: **bold**, `code`, lists starting with '- ', and ``` code blocks; no "
-    "tables. When a message says your answer will be read aloud, keep it short and natural, "
-    "without lists or code."
-)
+# saying "open the chat" (or "show the chat") opens the quick bar, the assistant's chat panel
 OPEN_CHAT = re.compile(r"\b(?:open|show|start)\b.{0,20}\bchat\b", re.I)
 
 # {name} is replaced with the assistant's name (--name) every time the soul is read.
@@ -214,7 +210,8 @@ MEMORY_HEADER = """# Memory
 
 This is the assistant's memory index. Core facts are always remembered. Each topic below has its
 own file in the memories folder, which the assistant opens only when the conversation needs it.
-You can edit anything here; keep one fact per line, starting with "- ".
+You can edit anything here; keep one fact per line, starting with "- ". Each fact starts with
+when it was noted, [YYYY-MM-DD HH:MM]; you can leave that out for facts you add by hand.
 """
 
 
@@ -359,6 +356,55 @@ def norm(fact):
     return re.sub(r"[^a-z0-9 ]", "", fact.lower()).strip()
 
 
+# Every memory note is stored with when it was noted: "- [2026-12-23 01:02] Has a sister named Priya."
+# (Notes without a date, from older versions or added by hand, still work.)
+STAMP = re.compile(r"^\[(\d{4}-\d{2}-\d{2})(?: (\d{2}:\d{2}))?\]\s*")
+
+
+def stamp_now():
+    return f"{datetime.now():%Y-%m-%d %H:%M}"
+
+
+def stamped(text, when=None):
+    return f"[{when or stamp_now()}] {text}"
+
+
+def split_fact(line):
+    """'[2026-12-23 01:02] Has a sister named Priya.' -> ('2026-12-23 01:02', 'Has a sister named
+    Priya.'). A note without a date gives ('', the note)."""
+    m = STAMP.match(line)
+    if not m:
+        return "", line.strip()
+    return m.group(1) + (f" {m.group(2)}" if m.group(2) else ""), line[m.end():].strip()
+
+
+def fact_text(line):
+    return split_fact(line)[1]
+
+
+def for_prompt(line):
+    """A note as the model sees it: '(noted 2026-12-23) Has a sister named Priya.'"""
+    when, text = split_fact(line)
+    return f"(noted {when[:10]}) {text}" if when else text
+
+
+def similar(a, b):
+    """How alike two notes are, 0..1, ignoring case and punctuation."""
+    return difflib.SequenceMatcher(None, norm(a), norm(b)).ratio()
+
+
+def _key_words(text):
+    """The words that carry the facts: numbers, and names (capitalized words after the first)."""
+    words = re.findall(r"[A-Za-z0-9][\w'-]*", text)
+    return {w.lower() for i, w in enumerate(words) if w[0].isdigit() or (i > 0 and w[0].isupper())}
+
+
+def same_note(a, b):
+    """True when two notes say the same thing in nearly the same words ('named' vs 'called').
+    Names and numbers must match exactly: 'March 3' and 'March 13' are different notes."""
+    return _key_words(a) == _key_words(b) and similar(a, b) >= DUP_SIMILARITY
+
+
 def beep(freq, ms):
     if winsound:
         threading.Thread(target=winsound.Beep, args=(freq, ms), daemon=True).start()
@@ -418,11 +464,9 @@ class Presence:
         self.icon = None
         name = app.name
         key = pretty_key(app.args.ask_key)
-        chat = {"send": app.on_chat_send, "cancel": app.on_chat_cancel, "end": app.on_chat_end,
-                "speak": app.on_bar_speak, "open": app.open_chat, "camera": app.args.camera,
-                "keep": SESSION_KEEP // 2}
         self.face = Face(face_scale, on_error=self.note, on_ask=app.on_ask, on_bar_speak=app.on_bar_speak,
-                         on_bar_cancel=app.on_bar_cancel, on_bar_mic=app.on_bar_mic, chat=chat,
+                         on_bar_cancel=app.on_bar_cancel, on_bar_mic=app.on_bar_mic,
+                         camera_index=app.args.camera,
                          settings_path=face_settings, name=name,
                          ask_key_label=key) if (face and Face is not None) else None
         threading.Thread(target=self._spin, daemon=True).start()
@@ -430,7 +474,7 @@ class Presence:
             menu = pystray.Menu(
                 pystray.MenuItem(f"Ask {name}" + (f" ({key})" if key else ""), lambda: app.open_quickbar(),
                                  visible=self.face is not None),
-                pystray.MenuItem("Open chat", lambda: app.open_chat(), visible=self.face is not None),
+
                 pystray.MenuItem(lambda _: f'Listen for "{app.wake.phrase}"' if app.wake else "Wake word",
                                  lambda: app.toggle_wake(),
                                  checked=lambda _: bool(app.wake and app.wake.enabled),
@@ -641,6 +685,14 @@ class Home:
         with day.open("a", encoding="utf-8") as fh:
             fh.write(f"- {datetime.now():%H:%M} {entry}\n")
 
+    def read_journal(self, day):
+        """The lines of one day's journal ('HH:MM what it was about'), oldest first."""
+        p = self.journal / f"{day:%Y-%m-%d}.md"
+        if not p.exists():
+            return []
+        return [ln[2:].strip() for ln in p.read_text(encoding="utf-8").splitlines()
+                if ln.startswith("- ") and ln[2:].strip()]
+
     def write_topic(self, topic_file, facts):
         title = topic_file[:-3].replace("-", " ").title()
         (self.memories / topic_file).write_text(f"# {title}\n\n" + "".join(f"- {f}\n" for f in facts),
@@ -653,58 +705,53 @@ class Memory:
     def __init__(self, home, model, presence, name):
         self.home, self.model, self.presence = home, model, presence
         self.lock = threading.RLock()
-        self.recent_topics = []  # topics used in the last couple of turns stay loaded
-        self.stopwords = self.STOPWORDS | {name.lower().rstrip("s")}
+        self.recent_topics = []  # the topics chosen last time (check-ins use them too)
 
     # ---- choosing what to load
-    STOPWORDS = set("""what that this have with about your there they them their just like know
-        would could should when where which will from been were does doing tell think going want
-        really today right okay yeah please thanks thank much some something anything more also
-        here then than into over very good well make need""".split())
+    def select_topics(self, user_text, context_text=""):
+        """The model picks which topic files to open, like picking skills: it reads the index
+        (each topic's name, description and two of its newest notes), the recent conversation
+        and what was just said, and chooses up to MAX_TOPICS_PER_TURN files, or none.
 
-    def _words(self, text):
-        return {w.rstrip("s") for w in re.findall(r"[a-z]{4,}", text.lower())} - self.stopwords
-
-    def select_topics(self, user_text, context_text="", smart=False):
-        """Pick topic files to load. Fast word matching by default (no extra model call)."""
+        One small, structured model call per turn. The recent conversation is part of what it
+        reads, so follow-ups like "and what about her birthday?" still get the right notes.
+        If the call fails, the topics from last time are used."""
         core, topics = self.home.read_index()
         if not topics:
             return []
-        words = self._words(user_text)
-        scores = {}
+        listing = []
         for t, desc in topics.items():
-            name_desc = self._words(t[:-3].replace("-", " ") + " " + desc)
-            content = self._words(" ".join(self.home.topic_facts(t)))
-            score = 3 * len(words & name_desc) + len(words & content)
-            if score:
-                scores[t] = score
-        chosen = sorted(scores, key=scores.get, reverse=True)
-        if smart:  # optional: let the model read the index, like picking skills (slower)
-            try:
-                listing = "\n".join(f"- {t}: {d}" for t, d in topics.items())
-                prompt = (
-                    "You are choosing which memory files to open before answering the user.\n"
-                    f"Memory files:\n{listing}\n\nRecent conversation:\n{context_text[-600:]}\n\n"
-                    f"User just said: {user_text}\n\nPick at most {MAX_TOPICS_PER_TURN} files whose "
-                    "contents could help answer or personalize the reply, or an empty list."
-                )
-                schema = {"type": "object", "required": ["files"], "properties": {"files": {
-                    "type": "array", "items": {"type": "string", "enum": list(topics)}}}}
-                chosen = ollama_json(self.model, prompt, schema).get("files", []) + chosen
-            except Exception as e:
-                self.presence.note(f"[memory] topic lookup skipped: {e}")
-        matched = [t for i, t in enumerate(chosen) if t in topics and t not in chosen[:i]]
-        # Topics from the previous turn stay loaded for one more turn, so follow-ups like
-        # "and what about her birthday?" still have the notes.
-        result = list(matched)
-        result += [t for t in self.recent_topics if t in topics and t not in result]
-        self.recent_topics = matched[:2]
-        return result[:MAX_TOPICS_PER_TURN]
+            examples = [fact_text(f)[:100] for f in self.home.topic_facts(t)[-2:]]
+            listing.append(f"- {t}: {desc}" + (f" (e.g. {'; '.join(examples)})" if examples else ""))
+        prompt = (
+            "You are choosing which memory files to open before answering the user. Each file holds "
+            "notes about the user on one topic.\n\n"
+            "Memory files:\n" + "\n".join(listing) + "\n\n"
+            f"Recent conversation:\n{context_text[-600:] or '(none)'}\n\n"
+            f"The user just said: {user_text[:1500]}\n\n"
+            f"Pick at most {MAX_TOPICS_PER_TURN} files whose notes could help answer or personalize "
+            "the reply, most useful first. Include a file when the message or the recent "
+            "conversation is about something it covers, even indirectly (a person, a plan, a "
+            "preference). Return an empty list if none would help."
+        )
+        schema = {"type": "object", "required": ["files"], "properties": {"files": {
+            "type": "array", "items": {"type": "string", "enum": list(topics)}}}}
+        try:
+            chosen = ollama_json(self.model, prompt, schema).get("files", [])
+        except Exception as e:
+            self.presence.note(f"[memory] topic choice skipped ({e}); using last time's topics")
+            chosen = list(self.recent_topics)
+        result = [t for i, t in enumerate(chosen) if t in topics and t not in chosen[:i]]
+        result = result[:MAX_TOPICS_PER_TURN]
+        self.recent_topics = result
+        return result
 
     def core_block(self):
         """Core facts + list of topics. Changes rarely, so Ollama can reuse its cached prompt."""
         core, topics = self.home.read_index()
-        out = "# What you know about the user\n" + ("\n".join(f"- {c}" for c in core) or "- Nothing yet.")
+        out = ("# What you know about the user\n(Each note shows when it was noted. When notes disagree, "
+               "the newer one is right; an old note may be out of date.)\n" +
+               ("\n".join(f"- {for_prompt(c)}" for c in core) or "- Nothing yet."))
         if topics:
             out += "\n\nYou also keep notes on these topics (shown to you when relevant): " + \
                    ", ".join(t[:-3].replace("-", " ") for t in topics) + "."
@@ -715,7 +762,7 @@ class Memory:
         out, budget = "", MEMORY_CHARS_PER_TURN
         for t in topic_files:
             facts = self.home.topic_facts(t)[-25:]  # newest notes first matter most
-            text = f"Notes on {t[:-3].replace('-', ' ')}: " + " ".join(facts) + "\n"
+            text = f"Notes on {t[:-3].replace('-', ' ')}: " + " ".join(for_prompt(f) for f in facts) + "\n"
             out += text[:budget]
             budget -= len(text)
             if budget <= 0:
@@ -723,35 +770,58 @@ class Memory:
         return out.strip()
 
     # ---- saving
+    @staticmethod
+    def _merge(lines, fact, replaces, stamp):
+        """Add a note (dated) to a list of notes. Returns (new list, what happened):
+        'new'; 'updated' (it replaced an outdated note, which is removed); 'confirmed' (an old note
+        says the same thing: that note gets today's date instead of a copy); or None (nothing to do)."""
+        out, dropped = list(lines), False
+        if replaces:  # the one note closest to what the model named is the outdated one
+            scores = [similar(fact_text(ln), replaces) for ln in out]
+            best = max(range(len(out)), key=scores.__getitem__, default=None)
+            if best is not None and scores[best] >= 0.85:
+                out.pop(best)
+                dropped = True
+        for i, ln in enumerate(out):
+            if same_note(fact, fact_text(ln)):
+                out.pop(i)
+                out.append(stamped(fact_text(ln), stamp))  # confirmed again: newer date, at the end
+                return out, ("updated" if dropped else "confirmed")
+        out.append(stamped(fact, stamp))
+        return out, ("updated" if dropped else "new")
+
     def save(self, items, cancel=None):
-        """items: list of dicts {fact, topic, topic_description, core}. Returns saved facts."""
-        saved = []
+        """items: list of dicts {fact, topic, topic_description, core, replaces}. Every note is
+        stored with the date and time it was noted. A note that's already there (even reworded a
+        little) isn't added twice; its date is refreshed. 'replaces' names an outdated note to
+        remove. Returns the notes that are new or updated."""
+        saved, stamp = [], stamp_now()
         with self.lock:
             core, topics = self.home.read_index()
-            core_norm = {norm(c) for c in core}
             touched = set()
             for it in items:
                 fact = str(it.get("fact", "")).strip().lstrip("-• ").strip()
                 if len(fact) < 4:
                     continue
+                replaces = str(it.get("replaces") or "").strip()
+                replaces = re.sub(r"^[-\s]*\([^)]*\)\s*", "", replaces)  # without a copied "(topic, date)"
                 if it.get("core"):
-                    if norm(fact) not in core_norm:
-                        core.append(fact)
-                        core_norm.add(norm(fact))
+                    core, what = self._merge(core, fact, replaces, stamp)
+                    if what in ("new", "updated"):
                         saved.append(fact)
                     continue
+                if any(same_note(fact, fact_text(c)) for c in core):
+                    continue  # already a core fact
                 topic_file = slugify(str(it.get("topic") or "general")) + ".md"
-                facts = self.home.topic_facts(topic_file)
-                if norm(fact) in {norm(f) for f in facts} or norm(fact) in core_norm:
-                    continue
-                facts.append(fact)
+                facts, what = self._merge(self.home.topic_facts(topic_file), fact, replaces, stamp)
                 self.home.write_topic(topic_file, facts)
                 if topic_file not in topics:
                     desc = str(it.get("topic_description") or "").strip() or \
                         f"Facts about {topic_file[:-3].replace('-', ' ')}."
                     topics[topic_file] = desc
                 touched.add(topic_file)
-                saved.append(fact)
+                if what in ("new", "updated"):
+                    saved.append(fact)
             self.home.write_index(core, topics)
         for t in touched:
             if len(self.home.topic_facts(t)) > TOPIC_TIDY_AT:
@@ -762,28 +832,47 @@ class Memory:
         return {"type": "object", "required": ["facts"], "properties": {"facts": {"type": "array", "items": {
             "type": "object", "required": ["fact", "topic", "core"],
             "properties": {"fact": {"type": "string"}, "topic": {"type": "string"},
-                           "topic_description": {"type": "string"}, "core": {"type": "boolean"}}}}}}
+                           "topic_description": {"type": "string"}, "core": {"type": "boolean"},
+                           "replaces": {"type": "string"}}}}}}
+
+    def _known_block(self):
+        """What's already known, newest first, so the learner doesn't note anything twice."""
+        core, topics = self.home.read_index()
+        notes = [(split_fact(c)[0], "core", fact_text(c)) for c in core]
+        for t in topics:
+            notes += [(split_fact(f)[0], t[:-3], fact_text(f)) for f in self.home.topic_facts(t)]
+        notes.sort(key=lambda n: n[0], reverse=True)  # undated (older) notes last
+        out, used = [], 0
+        for when, topic, text in notes:
+            line = f"- ({topic}{', ' + when[:10] if when else ''}) {text}"
+            if used + len(line) > KNOWN_CHARS_FOR_LEARNING:
+                break
+            out.append(line)
+            used += len(line)
+        return "\n".join(out) or "- (nothing yet)"
 
     def _classify_prompt(self, intro):
         core, topics = self.home.read_index()
         listing = "\n".join(f"- {t[:-3]}: {d}" for t, d in topics.items()) or "- (no topics yet)"
         return (
-            f"{intro}\n\nExisting topics:\n{listing}\n\n"
+            f"{intro}\n\nWhat you already know about the user (topic, date noted):\n"
+            f"{self._known_block()}\n\nExisting topics:\n{listing}\n\n"
             "For each fact give: 'fact' as a short third-person sentence without the word 'user' "
             "(e.g. 'Has a sister named Priya.'); 'topic' as one existing topic name when it fits, "
             "otherwise a new short lowercase topic name like 'health', 'travel', 'hobbies'; "
             "'topic_description' as one line describing a NEW topic's contents (empty for existing); "
             "'core' true only for a few fundamental identity facts (name, where they live, "
-            "occupation, closest family), otherwise false."
+            "occupation, closest family), otherwise false; 'replaces' as the text of an already-known "
+            "fact that this one updates or contradicts (a new job, a move, a changed plan), copied "
+            "exactly as listed above, otherwise an empty string. Never list a fact that's already "
+            "known, even in other words."
         )
 
     def learn_from(self, exchanges, cancel=None):
         """exchanges: list of (user_text, reply). One model call for the whole batch."""
-        core, _ = self.home.read_index()
         convo = "\n".join(f"User: {u}\nAssistant: {a}" for u, a in exchanges)
         intro = (
-            "You maintain long-term memory about the user of a voice assistant.\n"
-            f"Core facts already known: {'; '.join(core) or 'none'}\n\n"
+            "You maintain long-term memory about the user of a voice assistant.\n\n"
             f"Recent exchanges:\n{convo}\n\n"
             "List NEW, lasting facts about the user that the USER stated or clearly implied: "
             "people in their life, pets, work, projects, preferences, routines, goals, health, "
@@ -816,11 +905,11 @@ class Memory:
         removed = []
         with self.lock:
             core, topics = self.home.read_index()
-            keep_core = [c for c in core if phrase not in norm(c)]
+            keep_core = [c for c in core if phrase not in norm(fact_text(c))]
             removed += [c for c in core if c not in keep_core]
             for t in list(topics):
                 facts = self.home.topic_facts(t)
-                keep = [f for f in facts if phrase not in norm(f)]
+                keep = [f for f in facts if phrase not in norm(fact_text(f))]
                 if len(keep) != len(facts):
                     removed += [f for f in facts if f not in keep]
                     if keep:
@@ -832,34 +921,81 @@ class Memory:
         return removed
 
     def tidy(self, topic_file, cancel=None):
+        """Merge notes that say the same thing and drop ones a newer note has replaced. Each kept
+        note keeps the newest date of the notes it came from. Returns True if anything changed."""
         facts = self.home.topic_facts(topic_file)
+        if len(facts) < 2:
+            return False
+        listing = "\n".join(f"{i}. [{split_fact(f)[0] or 'date unknown'}] {fact_text(f)}"
+                            for i, f in enumerate(facts, 1))
         prompt = (
-            f"These are notes about the user on the topic '{topic_file[:-3]}'. Merge duplicates and "
-            "drop facts that were replaced by newer ones (later lines are newer). Keep everything else. "
-            "Also write a one-line description of what this topic file covers.\n\n"
-            + "\n".join(f"- {f}" for f in facts)
+            f"These are notes about the user on the topic '{topic_file[:-3]}', each with the date it "
+            "was noted. Merge notes that say the same thing (even in different words) into one, and "
+            "drop notes that a newer note has replaced or contradicted. Keep everything else, worded "
+            "as it is. For each note you keep, give its 'text' and 'from': the numbers of the "
+            "original notes it comes from. Also write a one-line 'description' of what this topic "
+            "file covers.\n\n" + listing
         )
-        schema = {"type": "object", "required": ["facts", "description"],
-                  "properties": {"facts": {"type": "array", "items": {"type": "string"}},
-                                 "description": {"type": "string"}}}
+        schema = {"type": "object", "required": ["notes", "description"], "properties": {
+            "notes": {"type": "array", "items": {"type": "object", "required": ["text", "from"], "properties": {
+                "text": {"type": "string"}, "from": {"type": "array", "items": {"type": "integer"}}}}},
+            "description": {"type": "string"}}}
         try:
             out = ollama_json(self.model, prompt, schema, cancel)
-            merged = [f.strip() for f in out.get("facts", []) if f.strip()]
-            if len(merged) < 5 or len(merged) >= len(facts):
-                return
-            with self.lock:
-                backup = self.home.memories / f"{topic_file[:-3]}.backup.txt"
-                backup.write_text("\n".join(facts), encoding="utf-8")
-                self.home.write_topic(topic_file, merged)
-                core, topics = self.home.read_index()
-                if out.get("description"):
-                    topics[topic_file] = out["description"].strip()
-                self.home.write_index(core, topics)
-            self.presence.note(f"[memory] tidied {topic_file}: {len(facts)} -> {len(merged)} notes")
         except Interrupted:
-            return  # still over the limit, so it gets tidied next time
+            return False  # it gets tidied next time
         except Exception as e:
-            self.presence.note(f"[memory] tidy skipped: {e}")
+            self.presence.note(f"[memory] tidy of {topic_file} skipped: {e}")
+            return False
+        merged = []
+        for n in out.get("notes", []):
+            text = str(n.get("text", "")).strip().lstrip("-• ").strip()
+            dates = [split_fact(facts[i - 1])[0] for i in n.get("from", []) if 1 <= i <= len(facts)]
+            if text:
+                merged.append((max(dates, default=""), text))  # '' = no date known (an older note)
+        # Safety: a model that returns nothing, or throws most notes away, is ignored.
+        if not merged or len(merged) > len(facts) or len(merged) < len(facts) // 3:
+            return False
+        merged.sort(key=lambda n: n[0])  # oldest first, as in the file
+        new = [stamped(text, when) if when else text for when, text in merged]
+        if [fact_text(f) for f in new] == [fact_text(f) for f in facts]:
+            return False  # nothing to merge
+        with self.lock:
+            backup = self.home.memories / f"{topic_file[:-3]}.backup.txt"
+            backup.write_text("\n".join(facts), encoding="utf-8")
+            self.home.write_topic(topic_file, new)
+            core, topics = self.home.read_index()
+            if out.get("description"):
+                topics[topic_file] = out["description"].strip()
+            self.home.write_index(core, topics)
+        self.presence.note(f"[memory] tidied {topic_file}: {len(facts)} -> {len(new)} notes")
+        return True
+
+    def housekeeping(self, cancel=None):
+        """The weekly tidy: near-duplicate core facts are merged (the newer one is kept), and every
+        topic file is tidied by the model. Raises Interrupted if you start talking meanwhile, so
+        the whole pass runs again at the next quiet moment. Returns how many files changed."""
+        changed = 0
+        with self.lock:
+            core, topics = self.home.read_index()
+            kept = []
+            for c in core:
+                twin = next((i for i, k in enumerate(kept) if same_note(fact_text(c), fact_text(k))), None)
+                if twin is None:
+                    kept.append(c)
+                elif split_fact(c)[0] >= split_fact(kept[twin])[0]:
+                    kept[twin] = c
+            if len(kept) != len(core):
+                self.home.write_index(kept, topics)
+                changed += 1
+        for t in list(topics):
+            if cancel is not None and cancel.is_set():
+                raise Interrupted()
+            if self.tidy(t, cancel):
+                changed += 1
+        if cancel is not None and cancel.is_set():
+            raise Interrupted()
+        return changed
 
 
 # ================================================================ the ongoing conversation
@@ -885,9 +1021,10 @@ class Conversation:
 
     def add(self, user, assistant):
         stamp = datetime.now().strftime("%a %H:%M")
+        day = f"{datetime.now():%Y-%m-%d}"  # lets recall find what was said on a day before it's journaled
         with self.lock:
-            self.turns.append({"role": "user", "content": user, "time": stamp})
-            self.turns.append({"role": "assistant", "content": assistant, "time": stamp})
+            self.turns.append({"role": "user", "content": user, "time": stamp, "date": day})
+            self.turns.append({"role": "assistant", "content": assistant, "time": stamp, "date": day})
         self.save()
 
     def recent_text(self, n=6):
@@ -1422,6 +1559,69 @@ class WakeWord:
         a.on_wake_end(audio)
 
 
+# ================================================================ the journal: recalling past days
+
+WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+# A question is about the past only if it has one of these: 'what did we talk about yesterday?',
+# 'what was I working on last week?', 'remind me what we decided on Monday'.
+PAST_CUE = re.compile(r"\b(?:did|was|were|had|talk(?:ed)?|discuss(?:ed)?|worked|said|told|mentioned|"
+                      r"happen(?:ed)?|decided|ago|last|yesterday|earlier|previous|lately|recently|"
+                      r"recap|remember|recall|journal)\b", re.I)
+COUNT_WORDS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+               "seven": 7, "a couple of": 2, "couple of": 2, "a few": 3, "few": 3}
+
+
+def journal_window(text, today=None):
+    """The days a question about the past asks about, as (first day, last day), or None.
+
+    Understands: yesterday, N days ago, last week, this week, lately / recently / the past week,
+    the other day / the last few days, a weekday ('on Monday' = the most recent one), a date
+    ('December 20', '20th of Dec'), and today / this morning / earlier."""
+    today = today or datetime.now().date()
+    t = text.lower()
+    if not PAST_CUE.search(t):
+        return None
+    if re.search(r"\byesterday\b", t):
+        d = today - timedelta(days=1)
+        return d, d
+    m = re.search(r"\b(\d+|an?|one|two|three|four|five|six|seven|a couple of|couple of|a few|few)\s+days?\s+ago\b", t)
+    if m:
+        n = int(m.group(1)) if m.group(1).isdigit() else COUNT_WORDS.get(m.group(1), 1)
+        d = today - timedelta(days=min(n, 60))
+        return d, d
+    if re.search(r"\blast\s+week\b", t):
+        start = today - timedelta(days=today.weekday() + 7)
+        return start, start + timedelta(days=6)
+    if re.search(r"\bthis\s+week\b", t):
+        return today - timedelta(days=today.weekday()), today
+    if re.search(r"\b(?:lately|recently|past\s+week|last\s+(?:7|seven)\s+days)\b", t):
+        return today - timedelta(days=7), today
+    if re.search(r"\b(?:the\s+other\s+day|(?:past|last)\s+(?:few|couple of)\s+days)\b", t):
+        return today - timedelta(days=4), today - timedelta(days=1)
+    m = re.search(r"\b(" + "|".join(WEEKDAYS) + r")\b", t)
+    if m:
+        back = (today.weekday() - WEEKDAYS.index(m.group(1))) % 7 or 7
+        d = today - timedelta(days=back)
+        return d, d
+    months = "|".join(MONTHS)
+    m = (re.search(rf"\b({months})[a-z]*\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?\b", t) or
+         re.search(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({months})[a-z]*\b", t))
+    if m:
+        a, b = m.groups()
+        mon, day = (a, b) if not a.isdigit() else (b, a)
+        try:
+            d = today.replace(month=MONTHS.index(mon[:3]) + 1, day=int(day))
+            if d > today:
+                d = d.replace(year=d.year - 1)
+            return d, d
+        except ValueError:
+            return None
+    if re.search(r"\b(?:today|this\s+morning|this\s+afternoon|earlier)\b", t):
+        return today, today
+    return None
+
+
 # ================================================================ the assistant
 
 REMEMBER = re.compile(r"^\s*(?:please\s+)?remember(?:\s+that)?\s+(.+)", re.I)
@@ -1453,9 +1653,9 @@ class Assistant:
 
         self.ask_history = []                  # the quick bar's little conversation
         self.ask_cancel = threading.Event()    # set = stop writing the quick-bar answer
-        self.session = None                    # the chat window's session (see open_chat)
-        self.session_lock = threading.RLock()
-        self.chat_cancel = threading.Event()   # set = stop the chat answer
+        self.ask_last = 0.0                    # when the quick bar's conversation was last used
+        self.ask_end_queued = False            # its journal line is about to be written
+        self.housekeeping_at = self._next_housekeeping()  # the weekly memory tidy (Sunday 00:00)
         self.jobs = queue.Queue()              # main work: speech, quick-bar requests, proactive events
         self.background = queue.Queue()        # memory learning and summarizing
         self.bg_idle = threading.Event()
@@ -1679,90 +1879,7 @@ class Assistant:
         if self.presence.face:
             self.presence.face.bar_listening(False)
 
-    # ---------------------------------------------------------- chat window (sessions)
-    def chat_is_open(self):
-        return bool(self.presence.face and self.presence.face.chat_open.is_set())
-
-    def open_chat(self, carry=False):
-        """Open the chat window: a new session, or the last one if it ended less than 5 minutes
-        ago. carry=True brings the quick bar's conversation along (its Expand button)."""
-        face = self.presence.face
-        if face is None:
-            return
-        now = time.time()
-        with self.session_lock:
-            s = self.session
-            continued = False
-            if s is not None and s.get("ended") is None:
-                continued = bool(s["display"])          # already open: just show it again
-            elif s is not None and now - s["ended"] < SESSION_RESUME:
-                s["ended"] = None                       # reopened soon enough: same session
-                continued = True
-            else:
-                if s is not None:
-                    self._finish_session(s)
-                s = self.session = {"history": [], "display": [], "started": now, "ended": None,
-                                    "save": True}
-            if carry and self.ask_history:
-                s["history"] += [dict(m) for m in self.ask_history]
-                last = next((m["content"] for m in reversed(self.ask_history) if m["role"] == "assistant"), "")
-                s["display"].append({"role": "note", "text": "Carried in from the quick bar: the text you "
-                                     "were working on and the answer so far."})
-                if last:
-                    s["display"].append({"role": "assistant", "text": last, "time": f"{datetime.now():%H:%M}"})
-            info = {"entries": list(s["display"]), "started": f"{datetime.fromtimestamp(s['started']):%H:%M}",
-                    "continued": continued}
-        self.presence.note("[chat] session " + ("continued" if continued else "started"))
-        face.open_chat(info)
-
-    def on_chat_send(self, request):
-        """The chat window sent a message (from the face window's thread)."""
-        self.chat_cancel.clear()
-        self.bg_cancel.set()
-        self.jobs.put(("chat", request))
-
-    def on_chat_cancel(self):
-        self.chat_cancel.set()
-        self.speaker.interrupt()
-
-    def on_chat_end(self, save_journal=True):
-        with self.session_lock:
-            if self.session is not None:
-                self.session["ended"] = time.time()
-                self.session["save"] = save_journal
-        self.presence.note("[chat] session ended")
-
-    def _finish_session(self, s):
-        """A session is over for good: queue its journal summary (if wanted)."""
-        if not s.get("save") or not any(e["role"] == "user" for e in s["display"]):
-            return
-        lines = []
-        for e in s["display"]:
-            if e["role"] in ("user", "assistant"):
-                who = "User" if e["role"] == "user" else self.name
-                lines.append(f"{who}: {e.get('text', '')[:600]}")
-        self.background.put(("journal", "\n".join(lines)[-6000:]))
-
-    def write_session_journal(self, transcript, cancel=None):
-        name = self.home.user_name()
-        prompt = (f"Here is a chat session between {name} and their assistant {self.name}.\n\n{transcript}\n\n"
-                  f"Write 'journal': one or two sentences for {name}'s daily journal saying what the "
-                  "session was about and anything decided or produced.")
-        schema = {"type": "object", "required": ["journal"], "properties": {"journal": {"type": "string"}}}
-        try:
-            entry = ollama_json(self.model_name(), prompt, schema, cancel).get("journal", "").strip()
-        except Interrupted:
-            raise
-        except Exception as e:
-            self.presence.note(f"[journal] session summary skipped: {e}")
-            return
-        if entry:
-            self.home.add_journal(f"(chat session) {entry}")
-            self.presence.note(f"[journal] + {entry}")
-
-    def model_name(self):
-        return self.args.model
-
+    # ---------------------------------------------------------- pictures
     def model_sees_pictures(self):
         """True or False from Ollama's model info (its capabilities list 'vision'), or None if
         that can't be told. Asked once; if Ollama can't be reached, asked again next time."""
@@ -1789,7 +1906,9 @@ class Assistant:
             parts.append(f"# Earlier in your ongoing conversation with {name}\n{self.convo.summary}")
         parts.append(VOICE_RULES)
         parts.append("Messages may start with a bracketed context note from the app (time, notes, "
-                     "reminders). Use it silently; never read it out or mention it.")
+                     "reminders, and journal entries when a past day is asked about). Use it silently; "
+                     "never read it out or mention it. Answer questions about past days from the "
+                     "journal entries given; if there are none, say you don't have notes from then.")
         return "\n\n".join(parts)
 
     def turn_message(self, said, topic_files):
@@ -1801,104 +1920,74 @@ class Assistant:
         pending = self.reminders.pending()
         if pending:
             ctx.append("Reminders set: " + "; ".join(f"{r['when']} {r['what']}" for r in pending[:5]))
+        if not said.startswith("(Not from"):  # the assistant's own check-ins never ask about the past
+            journal = self.journal_block(said)
+            if journal:
+                ctx.append(journal)
         return {"role": "user", "content": "[" + " | ".join(ctx) + "]\n" + said}
 
-    def chat_system_prompt(self):
-        name = self.home.user_name()
-        return "\n\n".join([
-            self.home.soul(self.name), self.memory.core_block(), CHAT_RULES.format(name=name),
-            "Messages may start with a bracketed context note from the app (time, notes, reminders). "
-            "Use it silently; never read it out or mention it."])
+    # ---------------------------------------------------------- the journal
+    def _day_notes(self, day):
+        """What happened on a day: its journal lines, plus what was said then that's still in the
+        recent conversation (so not in the journal yet)."""
+        lines = list(self.home.read_journal(day))
+        stamp = day.isoformat()
+        with self.convo.lock:
+            said = [t for t in self.convo.turns if t.get("date") == stamp]
+        if said:
+            name = self.home.user_name()
+            lines.append("Not in the journal yet: " + " / ".join(
+                f"{name if t['role'] == 'user' else 'you'}: {t['content'][:160]}" for t in said[-8:]))
+        return lines
 
-    def handle_chat(self, req):
-        """A message in the chat window: answered in writing, and out loud too when it was
-        spoken (or 'Read replies aloud' is ticked)."""
-        face, s = self.presence.face, self.session
-        if face is None or s is None:
-            return
-        text = (req.get("text") or "").strip()
-        images = req.get("images") or []
-        spoken = bool(req.get("spoken"))
-        aloud = spoken or bool(req.get("read_aloud"))
-        stamp = f"{datetime.now():%H:%M}"
-        self.presence.note(f"You (chat{', spoken' if spoken else ''}): {text[:200]}"
-                           + (f" [+{len(images)} picture(s)]" if images else ""))
-        self.last_interaction = time.time()
-        self.next_checkin = time.time() + self._checkin_gap()
+    def journal_block(self, text):
+        """When text asks about a past day ('what did we talk about yesterday?'), the journal
+        for those days, to put in front of the message. '' otherwise."""
+        window = journal_window(text)
+        if window is None:
+            return ""
+        start, end = window
+        label = f"{start:%A %B %d}" if start == end else f"{start:%A %B %d} to {end:%A %B %d}"
+        days, day = [], start
+        while day <= end:
+            lines = self._day_notes(day)
+            if lines:
+                days.append(f"{day:%A %B %d}:" + "".join(f"\n- {ln}" for ln in lines))
+            day += timedelta(days=1)
+        if not days:
+            return f"Journal for {label}: nothing written down."
+        out = f"Journal of what you and {self.home.user_name()} talked about, {label}:\n" + "\n".join(days)
+        if len(out) > JOURNAL_CHARS_PER_TURN:
+            out = "\u2026" + out[-JOURNAL_CHARS_PER_TURN:]  # the most recent part matters most
+        self.presence.note(f"[journal] using {label}")
+        return out
 
-        said = text
-        if aloud:
-            said += ("\n\n(Said out loud. " if spoken else "\n\n(") + \
-                    "Your answer will also be read aloud: keep it short and natural, no lists or code.)"
-        recent = "\n".join(m["content"][-300:] for m in s["history"][-4:])
-        topics = self.memory.select_topics(text, recent, smart=self.args.smart_memory)
-        msg = self.turn_message(said, topics)
-        if images:
-            msg["images"] = images
-        s["display"].append({"role": "user", "text": text, "spoken": spoken, "time": stamp,
-                             "images": len(images)})
-        messages = [{"role": "system", "content": self.chat_system_prompt()}] + \
-            s["history"][-SESSION_KEEP:] + [msg]
-
-        if images and self.model_sees_pictures() is False:
-            face.chat_warn(self.picture_warning())
-        face.chat_status("Thinking\u2026")
-        self.presence.set("thinking", "Thinking (chat)")
-        if aloud:
-            self.speaker.reset()
-        reply, buffer = "", ""
-        try:
-            for frag in strip_context_echo(stream_chat(self.args.model, messages, cancel=self.chat_cancel)):
-                if not reply and not frag.strip():
-                    continue
-                if not reply:
-                    face.chat_status("Writing\u2026")
-                    if aloud:
-                        self.presence.set("speaking")
-                reply += frag
-                face.chat_stream(frag)
-                if aloud:
-                    buffer += frag
-                    parts = SENTENCE_END.split(buffer)
-                    for sentence in parts[:-1]:
-                        self.speaker.say(sentence)
-                    buffer = parts[-1]
-        except Exception as e:
-            self.presence.note(f"[chat] {e}")
-            hint = " This model may not be able to read pictures." if images else ""
-            face.chat_error(f"{e}{hint}")
-            self.presence.set("idle")
-            self.presence.react("confused")
-            return
-        stopped = self.chat_cancel.is_set()
-        face.chat_done(stopped)
-        if aloud and not stopped:
-            self.speaker.say(buffer)
-            face.chat_status("Speaking\u2026")
-            self.presence.set("speaking", "Speaking")
-            self.speaker.wait()
-        face.chat_status("")
-        self.presence.set("idle")
-        if reply.strip():
-            s["history"] += [msg, {"role": "assistant", "content": reply.strip()}]
-            # Pictures stay only on the newest message: sending every picture each turn is slow.
-            for m in s["history"][:-2]:
-                if m.pop("images", None):
-                    m["content"] += "\n(A picture was attached here.)"
-            s["display"].append({"role": "assistant", "text": reply.strip(), "time": f"{datetime.now():%H:%M}"})
-            if not stopped and not self.speaker.cancelled.is_set():
-                self.presence.react("happy")
+    def last_day_notes(self, look_back=14):
+        """(day, lines) for the most recent day before today with anything in the journal."""
+        today = datetime.now().date()
+        for i in range(1, look_back + 1):
+            day = today - timedelta(days=i)
+            lines = self._day_notes(day)
+            if lines:
+                return day, lines
+        return None, []
 
     def text_system_prompt(self):
         """For the quick bar: who the assistant is and what it knows, but written answers and none
-        of the spoken conversation (each quick-bar task stands on its own)."""
+        of the spoken conversation (the bar has its own little conversation)."""
         name = self.home.user_name()
         return "\n\n".join([
             self.home.soul(self.name), self.memory.core_block(), TEXT_RULES.format(name=name),
-            "A message may start with a bracketed note from the app (the time). Use it silently."])
+            "Earlier requests and answers in this quick-bar conversation may come before the newest "
+            "one; follow-ups such as 'make it friendlier' refer to your last answer.",
+            "A message may start with a bracketed note from the app (the time, notes about "
+            f"{name}, reminders, and journal entries when a past day is asked about). Use it "
+            "silently; never mention it. Answer questions about past days from the journal entries "
+            "given; if there are none, say you don't have notes from then."])
 
-    def ask_message(self, req):
-        """Turn a quick-bar request into one user message (with pictures, if any)."""
+    def ask_message(self, req, topic_files=()):
+        """Turn a quick-bar request into one user message (with pictures, if any), with the time,
+        the memory notes it touches and the pending reminders in front."""
         action = req.get("action")
         instruction = (req.get("instruction") or "").strip()
         context, images = req.get("context"), req.get("images") or []
@@ -1906,7 +1995,17 @@ class Assistant:
         if action and not context and not images and instruction and req.get("new"):
             # e.g. 'Fix grammar' on text typed straight into the bar: what was typed is the text
             context, instruction, source = instruction, "", "me"
-        parts = [f"[Time: {datetime.now():%A %B %d, %I:%M %p}]"]
+        ctx = [f"Time: {datetime.now():%A %B %d, %I:%M %p}"]
+        notes = self.memory.notes_block(topic_files)
+        if notes:
+            ctx.append(notes)
+        pending = self.reminders.pending()
+        if pending:
+            ctx.append("Reminders set: " + "; ".join(f"{r['when']} {r['what']}" for r in pending[:5]))
+        journal = self.journal_block(instruction)
+        if journal:
+            ctx.append(journal)
+        parts = ["[" + " | ".join(ctx) + "]"]
         if action in ASK_ACTIONS:
             parts.append(ASK_ACTIONS[action])
         if instruction:
@@ -1927,7 +2026,16 @@ class Assistant:
         face = self.presence.face
         if face is None:
             return
-        msg = self.ask_message(req)
+        if req.get("new"):
+            self._end_ask_conversation()  # the previous conversation gets its journal line
+        self.ask_last = time.time()
+        # memory notes on the topics this request (and the conversation so far) touches
+        recent = "\n".join(m["content"][-300:] for m in self.ask_history[-4:])
+        about = " ".join(filter(None, [req.get("instruction"), (req.get("context") or "")[:2000]]))
+        topics = self.memory.select_topics(about, recent)
+        if topics:
+            self.presence.note(f"[memory] using {', '.join(t[:-3] for t in topics)}")
+        msg = self.ask_message(req, topics)
         shown = req.get("instruction") or ASK_LABELS.get(req.get("action"), "help with this")
         extra = (f", {len(req['context'].split())} words of text" if req.get("context") else "") + \
                 (f", {len(req['images'])} picture(s)" if req.get("images") else "")
@@ -1935,9 +2043,11 @@ class Assistant:
         self.last_interaction = time.time()
         self.next_checkin = time.time() + self._checkin_gap()
 
-        # Each quick-bar request stands alone: no earlier requests or answers are sent with it.
-        messages = [{"role": "system", "content": self.text_system_prompt()}, msg]
-        approx = sum(len(m["content"]) for m in messages) // 4 + 300 * len(req.get("images") or [])
+        # The bar's own little conversation: the last ASK_KEEP messages go along (New resets it).
+        messages = [{"role": "system", "content": self.text_system_prompt()}] + \
+            self.ask_history[-ASK_KEEP:] + [msg]
+        pictures = sum(len(m.get("images") or []) for m in messages)
+        approx = sum(len(m["content"]) for m in messages) // 4 + 300 * pictures
         if approx > self.args.ask_tokens:
             face.bar_warn(f"That's a lot of text (about {approx:,} tokens). If the answer ignores part of "
                           "it, raise Ollama's context length (see the README, 'Long texts').")
@@ -1962,12 +2072,51 @@ class Assistant:
         face.bar_done(stopped)
         self.presence.set("idle")
         if reply.strip():
-            # Kept only for Expand (carried into the chat window): the last request and its answer.
-            self.ask_history = [msg, {"role": "assistant", "content": reply.strip()}]
+            # The bar's conversation.
+            self.ask_history = (self.ask_history + [msg, {"role": "assistant", "content": reply.strip()}])[-ASK_KEEP:]
+            self.ask_last = time.time()
+            # Pictures stay only on the newest message that has any: sending every one each turn is slow.
+            newest = max((i for i, m in enumerate(self.ask_history) if m.get("images")), default=None)
+            for i, m in enumerate(self.ask_history):
+                if i != newest and m.pop("images", None):
+                    m["content"] += "\n(A picture was attached here.)"
             self.presence.note(f"{self.name} (quick bar): {len(reply.split())} words"
                                + (" (stopped)" if stopped else ""))
             if not stopped:
                 self.presence.react("happy")
+
+    def _end_ask_conversation(self):
+        """A quick-bar conversation is over (New, a long break, or quitting): queue a journal
+        line about it. Called only from the main job thread."""
+        history, self.ask_history = self.ask_history, []
+        lines = []
+        for m in history:
+            text = m["content"]
+            if m["role"] == "user" and text.startswith("[") and "\n\n" in text:
+                text = text.split("\n\n", 1)[1]  # without the app's bracketed note
+            who = "User" if m["role"] == "user" else self.name
+            lines.append(f"{who}: {text[:600]}")
+        if lines:
+            self.background.put(("journal", "\n".join(lines)[-6000:]))
+
+    def write_conversation_journal(self, transcript, cancel=None):
+        """One or two sentences about a finished quick-bar conversation, for today's journal."""
+        name = self.home.user_name()
+        prompt = (f"Here is a conversation between {name} and their assistant {self.name} in the quick "
+                  f"bar, a chat panel on {name}'s screen.\n\n{transcript}\n\n"
+                  f"Write 'journal': one or two sentences for {name}'s daily journal saying what the "
+                  "conversation was about and anything decided or produced.")
+        schema = {"type": "object", "required": ["journal"], "properties": {"journal": {"type": "string"}}}
+        try:
+            entry = ollama_json(self.args.model, prompt, schema, cancel).get("journal", "").strip()
+        except Interrupted:
+            raise
+        except Exception as e:
+            self.presence.note(f"[journal] quick-bar summary skipped: {e}")
+            return
+        if entry:
+            self.home.add_journal(f"(quick bar) {entry}")
+            self.presence.note(f"[journal] + {entry}")
 
     def messages_for(self, said, topic_files, history=None):
         history = self.convo.messages() if history is None else history
@@ -2054,12 +2203,13 @@ class Assistant:
                            if removed else "I couldn't find that in my memory. You can also edit my memory folder directly.")
             return True
         if self.presence.face and OPEN_CHAT.search(text) and len(text.split()) <= 8:
-            self.open_chat()
-            self.say_fixed("Okay, the chat is open.")
+            self.open_quickbar()
+            self.say_fixed("Okay, it's open.")
             return True
         if RECALL.search(text):
             core, topics = self.home.read_index()
-            msg = ("Here's the basics. " + " ".join(core) if core else "I don't know much about you yet.")
+            msg = ("Here's the basics. " + " ".join(fact_text(c) for c in core) if core
+                   else "I don't know much about you yet.")
             if topics:
                 msg += " I also keep notes about " + ", ".join(t[:-3].replace("-", " ") for t in topics) + "."
             self.say_fixed(msg)
@@ -2089,7 +2239,7 @@ class Assistant:
 
         # A normal conversational turn.
         self.presence.set("thinking", "Thinking")
-        topics = self.memory.select_topics(text, self.convo.recent_text(), smart=self.args.smart_memory)
+        topics = self.memory.select_topics(text, self.convo.recent_text())
         if topics:
             self.presence.note(f"[memory] using {', '.join(t[:-3] for t in topics)}")
         reply = self.speak_reply(self.messages_for(text, topics))
@@ -2130,11 +2280,7 @@ class Assistant:
             self.presence.set("idle")
             self.presence.face.bar_spoken(text)
             return False
-        if self.chat_is_open():
-            # A chat session is going on: what you said joins it (and the answer is spoken too).
-            self.presence.set("idle")
-            self.presence.face.chat_spoken(text)
-            return False
+
         return self.handle_text(text)
 
     def proactive(self, kind, detail):
@@ -2146,6 +2292,12 @@ class Assistant:
         elif kind == "morning":
             event = (f"This is the first time {name} is at the computer today. Greet them for the "
                      "time of day in one or two sentences; mention today's reminders if there are any.")
+            day, lines = self.last_day_notes()
+            if day is not None:  # pick up where you left off
+                when = "yesterday" if day == datetime.now().date() - timedelta(days=1) else f"on {day:%A}"
+                event += (f" From your journal, what you talked about {when}: " + " ".join(lines)[-1200:] +
+                          " If it fits naturally, pick up one thing from it in a few words (how it "
+                          "went, or whether it's still on). Don't list it all.")
         elif kind == "welcome":
             event = (f"{name} just came back to the computer after about {detail} minutes away. Welcome "
                      "them back in one short sentence; you may pick up something you were discussing.")
@@ -2195,9 +2347,12 @@ class Assistant:
                 if job[0] == "ask":
                     self.handle_ask(job[1])
                     spoke = False  # a written answer: no listening for a spoken reply
-                elif job[0] == "chat":
-                    self.handle_chat(job[1])
-                    spoke = False  # in a session, hold Right Ctrl (or say the wake word) to talk
+
+                elif job[0] == "ask_end":
+                    self.ask_end_queued = False
+                    if self.ask_history and time.time() - self.ask_last > ASK_JOURNAL_AFTER:
+                        self._end_ask_conversation()
+                    spoke = False
                 elif job[0] == "say":
                     if len(job) < 3 or job[2] == self.say_gen:  # skip it if you stopped it meanwhile
                         self._say_aloud(job[1])
@@ -2230,16 +2385,39 @@ class Assistant:
         self.presence.set("idle")
         self.presence.note("Saving and closing...")
         self.running = False
-        with self.session_lock:
-            if self.session is not None:
-                self._finish_session(self.session)
-                self.session = None
+        self._end_ask_conversation()  # an open quick-bar conversation gets its journal line too
         self.bg_idle.clear()
         self.background.put(("flush",))
         self.wait_for_background(timeout=60)
         self.presence.stop()
 
     # ---------------------------------------------------------- background memory work
+    def _next_housekeeping(self):
+        """When the weekly memory tidy is due (a time.time() value): the most recent Sunday 00:00
+        if it hasn't run since then (so a week is never skipped when the computer was off),
+        otherwise next Sunday 00:00. It runs at the first quiet moment after that."""
+        now = datetime.now()
+        sunday = datetime.combine(now.date() - timedelta(days=(now.weekday() + 1) % 7), datetime.min.time())
+        try:
+            last = datetime.strptime(self.home.load_settings().get("memory_housekeeping", ""), "%Y-%m-%d %H:%M")
+        except (TypeError, ValueError):
+            last = None
+        if last is None or last < sunday:
+            return sunday.timestamp()
+        return (sunday + timedelta(days=7)).timestamp()
+
+    def _housekeeping(self, cancel):
+        self.presence.note("[memory] weekly tidy: merging duplicates and dropping outdated notes...")
+        changed = self.memory.housekeeping(cancel)
+        settings = self.home.load_settings()
+        settings["memory_housekeeping"] = stamp_now()
+        try:
+            self.home.save_settings(settings)
+        except OSError as e:
+            self.presence.note(f"[memory] couldn't note when the tidy ran: {e}")
+        self.housekeeping_at = self._next_housekeeping()
+        self.presence.note(f"[memory] weekly tidy done: {changed} file{'s' if changed != 1 else ''} changed")
+
     def wait_for_background(self, timeout=20):
         self.bg_idle.wait(timeout)
 
@@ -2263,7 +2441,8 @@ class Assistant:
                     journals.append(job[1])
             except queue.Empty:
                 pass
-            if not pending and not compact_due and not journals:
+            house = self.running and time.time() >= self.housekeeping_at  # the weekly tidy is due
+            if not pending and not compact_due and not journals and not house:
                 self.bg_idle.set()
                 continue
             # Cleared before the quiet check: if you start talking a moment later, the event
@@ -2288,8 +2467,10 @@ class Assistant:
                     if self.convo.needs_compaction():
                         compact_due = True
                 while journals and (not self.running or self._quiet_for_background()):
-                    self.write_session_journal(journals[0], cancel)
+                    self.write_conversation_journal(journals[0], cancel)
                     journals.pop(0)  # only once it's written (an interruption keeps it for later)
+                if house and not pending and self._quiet_for_background():
+                    self._housekeeping(cancel)  # interrupted: it runs again at the next quiet moment
             except Interrupted:
                 # You started talking: put the work back and finish it at the next quiet moment.
                 pending = batch + pending
@@ -2314,14 +2495,12 @@ class Assistant:
         while self.running:
             time.sleep(5)
             try:
-                s = self.session
-                if s is not None and s.get("ended") and time.time() - s["ended"] > SESSION_RESUME:
-                    with self.session_lock:  # too late to continue it: the session is over for good
-                        if self.session is s:
-                            self.session = None
-                            self._finish_session(s)
                 for r in self.reminders.pop_due():  # reminders always fire, even in do not disturb
                     self.jobs.put(("proactive", "reminder", r["what"]))
+                if (self.ask_history and not self.ask_end_queued and not self.bar_is_open()
+                        and time.time() - self.ask_last > ASK_JOURNAL_AFTER):
+                    self.ask_end_queued = True  # a quick-bar conversation left alone: it's over
+                    self.jobs.put(("ask_end",))
                 idle = idle_seconds()
                 now = time.time()
                 if idle > self.args.away * 60:
@@ -2332,8 +2511,8 @@ class Assistant:
                 if returned:
                     self.away = False
                 if (self.busy.is_set() or self.talking.is_set() or not self.jobs.empty()
-                        or self.wake_listening.is_set() or self.bar_is_open() or self.chat_is_open()):
-                    continue  # (no check-ins while you're talking, in the quick bar or a chat session)
+                        or self.wake_listening.is_set() or self.bar_is_open()):
+                    continue  # (no check-ins while you're talking or the quick bar is open)
                 if self.dnd or self._quiet_now() or self.args.no_proactive:
                     continue
                 today = datetime.now().date()
@@ -2378,8 +2557,7 @@ def main():
     ap.add_argument("--quiet", default="", help="Quiet hours for check-ins, e.g. 22-7 (reminders still fire)")
     ap.add_argument("--no-proactive", action="store_true", help="Never speak up unprompted (except reminders)")
     ap.add_argument("--no-learn", action="store_true", help="Don't learn memories automatically")
-    ap.add_argument("--smart-memory", action="store_true",
-                    help="Let the model choose memory files each turn (more accurate, about a second slower)")
+
     ap.add_argument("--timings", action="store_true", help="Print how long each step takes")
     ap.add_argument("--piper-cuda", action="store_true", help="Run Piper on the GPU (needs onnxruntime-gpu)")
     ap.add_argument("--no-ready-beep", action="store_true",
@@ -2394,7 +2572,7 @@ def main():
     ap.add_argument("--ask-tokens", type=int, default=3500,
                     help="Warn in the quick bar when a request is longer than about this many tokens")
     ap.add_argument("--camera", type=int, default=0,
-                    help="Camera number for the chat window (default 0; needs opencv-python)")
+                    help="Camera number for the quick bar (default 0; needs opencv-python)")
     args = ap.parse_args()
     if args.stt == "gemma":
         args.stt = "ollama"

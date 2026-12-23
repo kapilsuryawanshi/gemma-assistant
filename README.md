@@ -1,6 +1,6 @@
 # A local voice assistant
 
-A voice assistant that runs on your own computer. Say **"Hey Jarvis"** (or hold **Right Ctrl** in any app), speak, and it answers out loud. For longer text work (reply to an email, summarize, fix grammar) there's also a **quick bar** you type into, and a **chat window** for longer working sessions, with pictures and the camera. Nothing is sent to the cloud:
+A voice assistant that runs on your own computer. Say **"Hey Jarvis"** (or hold **Right Ctrl** in any app), speak, and it answers out loud. For text work and longer back-and-forth (reply to an email, summarize, fix grammar, work through a problem) there's also a **quick bar**: a chat panel next to the face, with pictures and the camera. Nothing is sent to the cloud:
 
 - **Ollama** runs the `gemma4:e2b` model, which does the thinking and can also transcribe your speech.
 - **Whisper** (via `faster-whisper`) can transcribe your speech instead.
@@ -9,14 +9,13 @@ A voice assistant that runs on your own computer. Say **"Hey Jarvis"** (or hold 
 
 The assistant's **name is a setting** (default **Jarvis**). It's used in every window title, menu and label ("Ask Jarvis", "Quit Jarvis"), and in its personality file. See [Choosing a name](#choosing-a-name).
 
-The project is four Python files plus whatever you download:
+The project is three Python files plus whatever you download:
 
 | File | What it is |
 |---|---|
 | `assistant.py` | The assistant itself |
 | `face.py` | The animated face window (keep it next to `assistant.py`) |
-| `quickbar.py` | The quick bar for typed requests (keep it next to the others) |
-| `chat.py` | The chat window for working sessions (keep it next to the others) |
+| `quickbar.py` | The quick bar, the chat panel for typed requests (keep it next to the others) |
 | `Start Assistant.bat` | Windows launcher (starts the assistant in a minimized window) |
 | `start_assistant.sh` | Linux/macOS launcher |
 | `requirements.txt` | Python dependencies |
@@ -24,6 +23,8 @@ The project is four Python files plus whatever you download:
 | `Assistant/` | The assistant's memory and settings folder, created on first run |
 
 > **Coming from the earlier version** (`gemma_assistant.py`, `Start Gemma.bat`)? Delete the old `gemma_*.py` files and the old launchers. On first start, the old `Gemma` memory folder is renamed to `Assistant` automatically, so memories, journal and reminders carry over. Your `soul.md` is updated so its name follows the setting (a backup is kept as `soul.md.bak`). To keep the old name, start once with `--name Gemma`.
+
+> **Have a `chat.py` from an earlier version?** Delete it. The separate chat window is gone: the quick bar now does what it did (a conversation, formatted answers, memory notes, and you can make it as big as you like).
 
 ---
 
@@ -118,7 +119,7 @@ What `requirements.txt` installs:
 | `openwakeword` | The "Hey Jarvis" wake word (optional; `--wake none` turns it off) |
 | `faster-whisper` | Whisper speech-to-text (`--stt whisper`) |
 | `pystray`, `Pillow` | Tray icon (optional; the assistant runs without it) |
-| `opencv-python` | The camera in the quick bar and the chat window (optional) |
+| `opencv-python` | The camera in the quick bar (optional) |
 | `onnxruntime-gpu` *(commented out)* | Only if you want Piper on an NVIDIA GPU (`--piper-cuda`) |
 
 `winsound` (for the beeps) is part of Python on Windows and isn't installed with pip.
@@ -170,7 +171,7 @@ When you see `Jarvis is ready`, say **"Hey Jarvis"** or hold **Right Ctrl** and 
 
 ### Choosing a name
 
-The name is used in every title and label: the face window, "Ask Jarvis" in the quick bar and menus, the chat window ("Jarvis - chat"), the tray ("Open Jarvis's folder", "Quit Jarvis"), the console, the journal, and the personality.
+The name is used in every title and label: the face window, "Ask Jarvis" in the quick bar and menus, the tray ("Open Jarvis's folder", "Quit Jarvis"), the console, the journal, and the personality.
 
 - **Set it once** with `--name`, for example `Start Assistant.bat --name Friday`. It's saved in `Assistant/settings.json`, so later starts use it without the option.
 - **Or edit** `Assistant/settings.json` directly: `{"name": "Friday"}`, then restart.
@@ -214,7 +215,7 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 | `--quiet H-H` | off | Quiet hours for check-ins, e.g. `22-7`. Reminders still fire. |
 | `--no-proactive` | off | Never speak up on its own (reminders still fire) |
 | `--no-learn` | off | Don't learn memories from conversations automatically |
-| `--smart-memory` | off | Let the model pick which memory files to load each turn. More accurate, about a second slower. |
+
 | `--timings` | off (launchers turn it on) | Print how long transcription and the first words took |
 | `--piper-cuda` | off | Run Piper on the GPU (needs `onnxruntime-gpu`) |
 | `--no-ready-beep` | off | Don't chime when it's finished and listening for your reply |
@@ -223,7 +224,7 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 | `--ask-key KEYS` | `<ctrl>+<alt>+<space>` | Hotkey that opens the quick bar, written the way `pynput` writes keys (e.g. `<ctrl>+<alt>+g`). `none` turns it off. |
 | `--no-grab` | off | Don't copy the selected text into the quick bar when the hotkey opens it |
 | `--ask-tokens N` | `3500` | Show a warning in the quick bar when a request is longer than about this many tokens |
-| `--camera N` | `0` | Which camera the quick bar and the chat window use, if you have more than one |
+| `--camera N` | `0` | Which camera the quick bar uses, if you have more than one |
 
 To find your microphone number:
 ```bash
@@ -284,7 +285,7 @@ Other details:
 - **Turning it off for a while:** right-click the tray icon and untick **Listen for "Hey Jarvis"**. To turn it off at startup, use `--wake none`.
 - **Where it runs:** on the CPU. It uses a few percent of one core and never touches the GPU, so the language model keeps the whole card.
 - **Privacy:** the audio is checked on your computer, 80 ms at a time, and nothing is kept until the wake word is heard.
-- **The quick bar and chat window:** saying the wake word while the quick bar is open puts your words in the bar's box, the same as holding Right Ctrl. While the chat window is open, your words join the session.
+- **The quick bar:** saying the wake word while the quick bar is open puts your words in the bar's box, the same as holding Right Ctrl.
 
 #### Your own wake word (e.g. "Hey Gemma" or "Hey Friday")
 
@@ -296,7 +297,7 @@ Each phrase needs its own small model. Training one takes about an hour, once:
 
 ### Typing instead of talking: the quick bar
 
-For anything you'd rather not say out loud, or text too long to read out: drafting an email reply, summarizing, fixing grammar, rewriting, translating, or reading the text off a picture.
+For anything you'd rather not say out loud, or text too long to read out: drafting an email reply, summarizing, fixing grammar, rewriting, translating, reading the text off a picture, or a longer back-and-forth about a document, a problem or what the camera sees.
 
 **Opening it**
 
@@ -305,6 +306,7 @@ For anything you'd rather not say out loud, or text too long to read out: drafti
 | **Ctrl+Alt+Space** in any app | Copies the text you have selected (an email in Outlook, a paragraph in a browser) and opens the bar next to the face with that text in it: *From Outlook: "Could we move the…" · 48 words*. Your clipboard is put back the way it was afterwards. |
 | **Click the face** | Opens or closes the bar. (Dragging still moves the face.) |
 | **Right-click the face** or the **tray icon** → *Ask Jarvis* | Opens the bar |
+| **Say** *"open the chat"* | Opens the bar |
 
 **Using it**
 
@@ -315,18 +317,27 @@ For anything you'd rather not say out loud, or text too long to read out: drafti
 - **Paste a long text** (more than a few lines) and it becomes the text to work on. **Paste a picture** and it's attached.
 - **Attach** (paper clip): a text file (`.txt`, `.md`, `.csv`, `.eml`, …) or a picture. For a PDF or Word file, copy its text and paste it.
 - **Capture screen area** (corner brackets): the screen dims; drag over the part you want, and it's attached as a picture (main screen only).
-- **Camera** (camera icon): a small live preview opens in the bar and the icon lights up. While it's on, every request you send takes a fresh picture of what the camera sees, so you just type (or say) your question and send it. The question above the answer is marked *[camera 21:30:05]*. Press **Turn off** or the camera icon again to stop; closing the bar turns it off too, so the camera light never stays on behind it.
+- **Camera** (camera icon): a small live preview opens in the bar and the icon lights up. While it's on, every request you send takes a fresh picture of what the camera sees, so you just type (or say) your question and send it. Your message in the conversation is marked *[camera 21:30:05]*. Press **Turn off** or the camera icon again to stop; closing the bar turns it off too, so the camera light never stays on behind it.
 - **Mic** (microphone icon): hold it while you talk, or click once to start and again to stop. It turns red while recording.
+- **Make it bigger:** drag the diagonal grip in the bar's top-left corner up and to the left. The bar stays anchored above the face, so it grows away from it: wider, and with a taller conversation log. Double-click the grip to go back to the normal size. The size is remembered in `quickbar.json` in the assistant's folder.
+
+**The conversation**
+
+- Like a chat panel, the **Conversation** log sits at the top of the bar, with the attachments, the box and the buttons below it. Each message you send and its answer are added at the bottom of the log, right above where you type, so you can keep going: "make it friendlier", "now in Spanish", "add a line about the budget".
+- The log grows with the conversation, and a **scroll bar** appears once it's longer than the bar can show. If you scroll up to reread something, it stays put while a new answer is written.
+- **The last 10 exchanges** go to the model with every request. Older ones stay in the log, but the model no longer sees them; the bar's status line says so once you're past 10.
+- **Attachments** (selected text, a file, a picture) are sent once and stay part of the conversation. The text is sent again just before it would drop out of the last 10 exchanges. Only the newest picture is sent again with follow-ups, to keep answers quick.
+- **New** clears the log and starts a fresh conversation. Coming back after more than **30 minutes** also starts fresh. Pressing Ctrl+Alt+Space with new text selected adds that text to the current conversation; press **New** first if you want a clean start.
 
 **The answer**
 
-- It's written into the bar as it's generated, ready to copy, with no "Sure, here is…" in front. Typed requests get written answers; they aren't read out.
-- **Copy**, **Speak it** (reads it out after all), **Shorter**, and **Stop** while it's writing.
-- **Each request stands on its own:** the model sees what's in the box and what's attached, not the bar's earlier requests. Attachments stay until you remove them or press **New**.
-- **Expand** moves the conversation into the chat window, to keep working on it there.
+- It's written into the log as it's generated. Typed requests get written answers; they aren't read out.
+- **As long as it needs to be:** a quick question gets a short answer, a request to explain or plan gets a fuller one. When you ask it to write, fix, rewrite, summarize or translate something, you get just the finished result, ready to copy, with no "Sure, here is…" in front.
+- **Formatting:** answers can use **bold**, `code`, lists, short headings and code blocks, shown once the answer is complete. Drafts meant to be pasted and sent (an email, a message) stay plain text.
+- **Copy** (your last message and its answer, as written), **Speak it** (reads the last answer out after all), **Shorter** (asks for a shorter version of the last answer), and **Stop** while it's writing.
 - The face shows that it's thinking, then smiles when the answer is done.
 
-**What it knows here.** Its personality (`soul.md`) and core facts about you apply, so replies are written as you. The spoken conversation doesn't: each quick-bar task stands on its own, and nothing from it is added to the spoken conversation or to memory.
+**What it knows here.** Its personality (`soul.md`) and core facts about you apply, so replies are written as you. Like the spoken conversation, each request also brings along the memory notes it touches (family, work, …) and your pending reminders; the console shows `[memory] using …` when it does. The spoken conversation itself doesn't come along: the quick bar has its own conversation, and nothing from it is added to the spoken conversation or to memory.
 
 **Pictures** (a captured area, a pasted screenshot, the camera) only work if the model can read images. If it can't, the bar shows Ollama's error message.
 
@@ -336,29 +347,7 @@ setx OLLAMA_CONTEXT_LENGTH 8192
 ```
 A larger context uses more GPU memory, so on a 4 GB card go up a step at a time. It's set in Ollama rather than in the assistant on purpose: if different requests asked for different sizes, Ollama would reload the model between them.
 
-### A working session: the chat window
-
-For longer back-and-forth: working through a document, several drafts, questions about pictures or what the camera sees.
-
-**Opening it:** double-click the face, press **Expand** in the quick bar, choose **Open chat** from the face's right-click menu or the tray menu, or say *"open the chat"*.
-
-**It's a session.** Opening the window starts one, and only what's said and typed in it is in the assistant's mind. Its personality and what it knows about you still apply, but the day's other conversation doesn't come along.
-- The last 10 exchanges go to the model. Older ones stay on screen but drop out of what it's holding. The window's title bar says so.
-- **End session** (or closing the window) ends it. The assistant goes back to normal, and the spoken conversation carries on where it was.
-- **Reopen within 5 minutes** and the same session continues, so closing the window by accident costs nothing.
-- After that, if **Save a short summary to the journal** is ticked, one or two sentences about the session go into today's journal. Nothing from a session is added to memory.
-- When you press **Expand** in the quick bar, the text you were working on and the answer so far come along.
-
-**Talking in a session.** While the window is open, hold **Right Ctrl** (or say the wake word) and speak. What you say appears in the window marked *spoken*, and the answer is written and spoken. Typed messages get written answers only, unless **Read replies aloud** is ticked. No check-ins happen while the window is open.
-
-**Answers** show simple formatting (bold, lists, code) and have **Copy** and **Speak it** buttons. **Stop** (the Send button while it's writing) cuts an answer short.
-
-**Pictures and files**
-- **Paste** a screenshot, **Attach…** a picture or text file (its text goes into your message), or **Capture area** of the screen.
-- **Camera:** press **Camera** (or **Turn on** in the side panel) to see a live preview. While it's on, every message you send, typed or spoken, automatically takes a fresh picture of what the camera sees at that moment; there's no snapshot to take first. The Camera button reads **● Camera on** as a reminder. Turn it off when you want to send text only; ending the session turns it off too. Frames never leave your computer. The camera needs `opencv-python` (`pip install opencv-python`); use `--camera 1` if the wrong camera opens.
-- The quick bar and the chat window share one webcam, so both can have it on at once.
-- To keep things quick, only the newest picture is sent again with follow-up questions. Older ones are noted as "a picture was attached here".
-- As in the quick bar, pictures only work if the model can read images.
+**The camera** needs `opencv-python` (`pip install opencv-python`); use `--camera 1` if the wrong camera opens. Frames never leave your computer. No check-ins happen while the bar is open.
 
 ### Status display
 
@@ -373,9 +362,9 @@ For longer back-and-forth: working through a document, several drafts, questions
   | Green | Speaking |
   | Purple | Do not disturb |
 
-  Right-click the icon for **Ask Jarvis** (the quick bar), **Open chat**, **Listen for "Hey Jarvis"**, **Do not disturb**, **Show / hide face**, **Open Jarvis's folder** and **Quit Jarvis**.
+  Right-click the icon for **Ask Jarvis** (the quick bar), **Listen for "Hey Jarvis"**, **Do not disturb**, **Show / hide face**, **Open Jarvis's folder** and **Quit Jarvis**.
 - **Beeps** (Windows): when recording starts (Right Ctrl or the wake word) and stops, and when do-not-disturb or the wake word is toggled.
-- **Animated face:** a small always-on-top round window (bottom-right) with two eyes and a dot of a mouth, like the screen on a desk robot. A faint ring around it takes on the mood color. Drag it to move it; click it to open the quick bar; double-click it to open the chat window; right-click it for Ask Jarvis, Open chat, Bigger, Smaller, Round frame (untick for a rectangle), Keep on top and Hide. Its size, frame shape, keep-on-top setting and position are remembered across restarts, in `face.json` in the assistant's folder (delete it to go back to the defaults). The tray menu has **Show / hide face**. The quick bar and the chat window need the face window: with `--no-face` they aren't available.
+- **Animated face:** a small always-on-top round window (bottom-right) with two eyes and a dot of a mouth, like the screen on a desk robot. A faint ring around it takes on the mood color. Drag it to move it; click it to open or close the quick bar; right-click it for Ask Jarvis, Do something silly, Sounds, Random antics, Bigger, Smaller, Round frame (untick for a rectangle), Keep on top and Hide. Its size, frame shape, keep-on-top setting and position are remembered across restarts, in `face.json` in the assistant's folder (delete it to go back to the defaults). The tray menu has **Show / hide face**. The quick bar needs the face window: with `--no-face` it isn't available.
 
   | The assistant is… | The face |
   |---|---|
@@ -392,7 +381,7 @@ For longer back-and-forth: working through a document, several drafts, questions
 
 ### Speaking up on its own
 
-- **Daily greeting:** the first time you're at the computer each day (after 5 am), it says hello and mentions any reminders for today.
+- **Daily greeting:** the first time you're at the computer each day (after 5 am), it says hello and mentions any reminders for today. It also reads the journal of the last day you talked (up to two weeks back) and may pick up one thing from it, like how the presentation went.
 - **Welcome back:** after you've been away (default 10 minutes idle).
 - **Check-ins:** about every 45 minutes while you're working. It asks how it's going, suggests a break, or follows up on something you talked about.
 - You can limit all of this with `--quiet`, `--no-proactive`, `--checkin`, or do-not-disturb.
@@ -416,35 +405,58 @@ The assistant remembers you across sessions:
   - *"What do you know about me?"*
 - **Only relevant memories are loaded.**
   - Core facts (name, where you live, job, close family) are always in its context.
-  - Topic files (`family.md`, `work.md`, …) are loaded only when the conversation touches them. Topics from the previous turn stay loaded for follow-up questions.
-  - Matching is done by keywords by default; with `--smart-memory` the model chooses instead.
-- **Self-tidying:** when a topic file grows past 40 facts, it merges duplicates and drops outdated facts, and keeps a backup.
+  - Topic files (`family.md`, `work.md`, …) are loaded only when the conversation touches them.
+  - **The model decides which ones.** Before each answer, it reads the memory index (each topic's name, its one-line description and two of its newest notes), the recent conversation and what you just said, and picks the topics that would help, or none. It understands indirect references: *"what should I get her for her birthday?"* opens `family.md` even though no topic is named. Because it sees the recent conversation, follow-ups like *"and what about her sister?"* keep the right notes. The console shows `[memory] using …` with its choice.
+  - This is one small extra model call per turn (roughly half a second to a second on a 4 GB GPU). If it fails, the topics from last time are used.
+  - Good topic descriptions help it choose. They're the lines under **## Topics** in `memory.md`; edit them if a topic keeps being missed.
+  - At most 3 topic files (about 3,000 characters of notes) go with one message, so the prompt stays small however much it learns.
+  - This works the same in the quick bar: each request brings only the topics it touches.
+- **Every note is dated.** Each fact is stored with when it was noted: `- [2026-12-23 01:02] Has a sister named Priya.` The model sees the date (*"(noted 2026-12-23) Has a sister named Priya."*) and is told that when notes disagree, the newer one is right, so it can tell a fresh fact from one that may be out of date. Notes from older versions, or ones you add by hand without a date, still work.
+- **No duplicates when learning.** The model that picks out new facts also sees what's already known (newest first, about 4,000 characters), and is told never to note something twice, even in other words. When something you said changes a known fact (a new job, a move, a changed plan), it names the old fact, which is removed, and the new one is added with today's date. If a note it adds is word for word what's already there, apart from small wording, the old note just gets today's date (it's been confirmed). Names and numbers must match exactly for that, so *"Birthday is March 3"* never swallows *"Birthday is March 13"*.
+- **Weekly tidy (Sunday).** Once a week, at the first quiet moment after Sunday 00:00, the model goes through every topic file: it merges notes that say the same thing in different words and drops ones a newer note has replaced. A merged note keeps the newest date of the notes it came from. Near-duplicate core facts are merged too. If the computer was off or busy at midnight, it runs as soon as it's quiet, so a week is never skipped; if you start talking, it stops and runs again at the next quiet moment. The console shows `[memory] weekly tidy …`. The first tidy happens on the first quiet moment after you update.
+- **Also between Sundays:** a topic file that grows past 40 notes is tidied straight away.
+- **Safety:** before a file is tidied, the old version is saved as `memories/<topic>.backup.txt`. A tidy that would throw away most of a file is ignored.
 
 ### One ongoing conversation
 
 - The last 12 messages are kept word for word.
 - Older messages are folded into a short rolling summary, so the conversation can go on forever without the prompt growing.
-- Each summary step also adds a line to a **daily journal**.
+- Each summary step also adds a line to a **daily journal** (below).
+
+### The journal
+
+A short, dated record of what you talked about, one file per day in `journal/`. It's plain text you can read and edit, and the assistant reads it back when it's useful.
+
+**What goes in:**
+- **Spoken conversation:** when older messages are folded into the rolling summary, a sentence about them is added.
+- **Quick bar conversations:** when one ends, a sentence or two about it is added, marked *(quick bar)*. A conversation ends when you press **New**, when it has been left alone for 30 minutes with the bar closed, or when you quit. The summary is written in the background while you're quiet, so it never slows you down.
+
+**What it's used for:**
+- **Asking about the past.** Ask *"what did we talk about yesterday?"*, *"what was I working on last week?"*, *"remind me what we decided on Monday"* or *"what did I say on December 20th?"*, out loud or in the quick bar. The journal for those days goes along with your question, and the console shows `[journal] using …`. Recent talk that hasn't been folded into the journal yet is included too, so yesterday's chat is there even if it was short. If nothing was written down for those days, it says so instead of guessing.
+- **Picking up where you left off:** the daily greeting (see [Speaking up on its own](#speaking-up-on-its-own)).
+
+**What it understands:** yesterday, *N* days ago, last week (Monday to Sunday), this week, lately / recently / the past week, the other day / the last few days, a weekday (the most recent one), a date (*December 20*, *the 5th of Dec*), and today / this morning. The question has to be about the past (*did*, *was*, *talked*, *last*, *ago*, …), so *"reply saying Monday works"* doesn't load anything. At most about 2,500 characters of journal go with one question; for a long stretch, the most recent days are kept.
 
 ### Everything lives in one editable folder
 
 ```
 Assistant/
-  settings.json         the assistant's name: {"name": "Jarvis"}
+  settings.json         the assistant's name ({"name": "Jarvis"}) and when memory was last tidied
   soul.md               who it is and how it talks ({name} = its name; edit to change its personality)
   memory.md             index: core facts + one line per topic file
   memories/*.md         one file per topic, created as it learns
-  journal/YYYY-MM-DD.md short summaries of each day's conversations and chat sessions
+  journal/YYYY-MM-DD.md short summaries of each day's spoken and quick-bar conversations
   conversation.json     recent turns + rolling summary
   reminders.json        pending reminders
   face.json             the face window's size, frame shape, keep-on-top and position
+  quickbar.json         the quick bar's size, if you've resized it
 ```
 
 All of these are plain text, and you can edit them any time:
 
 - **Rename it:** use `--name`, or edit `settings.json` (see [Choosing a name](#choosing-a-name)).
 - **Change its personality:** edit `soul.md`. Write `{name}` wherever the name should appear.
-- **Fix a memory:** edit the line in `memories/…`.
+- **Fix a memory:** edit the line in `memories/…`. Keep the `[date time]` at the start if it's there; it tells the assistant how old the note is.
 - **Set your own name:** the first time it runs, the assistant creates `memory.md` with a placeholder name ("Name is Kapil."). Change it to your own name under **## Core**.
 
 If an older `Gemma` folder sits next to the script from an earlier version, it is renamed to `Assistant` automatically. An even older `soul.md` / `memory.md` next to the script is moved into the folder too.

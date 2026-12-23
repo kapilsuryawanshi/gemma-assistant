@@ -16,15 +16,21 @@ quickbar.py - the quick bar: a small text box next to the assistant's face for t
     Camera icon ..... turn the webcam on (needs opencv-python): a small preview appears, and while
                       it's on, every request you send takes a fresh picture of what it sees.
                       Closing the bar turns it off.
-    Expand .......... continue in the chat window (chat.py), taking this conversation along
+    Resize .......... drag the grip in the top-left corner (up and left = bigger); double-click
+                      it to go back to the normal size. The size is remembered (quickbar.json).
 Hover over an icon to see what it does.
 
-The answer is written into the bar, not spoken. "Speak it" reads it out; while it's being read,
-the button says "Stop speaking", and that button, Esc or a tap of Right Ctrl stops it.
-Every request stands on its own: the assistant sees only what's in the box and what's attached at
-that moment, never the bar's earlier requests or answers. Attachments stay in the bar and go with
-every request until you remove them (x) or press New. The Shorter button sends the last answer
-as the text to work on.
+The bar holds a small conversation, laid out like a chat panel: the log at the top, then the
+attachments, the box and the buttons. Each request and its answer are added at the bottom of the
+log, which gets a scroll bar once it's long. The last 10 exchanges (KEEP_EXCHANGES) go to the
+model with every request, so follow-ups like "make it friendlier" just work. New starts a fresh
+conversation, and so does coming back after 30 minutes (CONTINUE_SECONDS).
+Attachments are sent once and then stay in the conversation; the attached text is sent again if
+it's about to drop out of the last 10 exchanges. Remove one with its x.
+Answers are written, not spoken: "Speak it" reads the last one out, and "Stop speaking", Esc or
+a tap of Right Ctrl stops it. Shorter asks for a shorter version of the last answer.
+Answers can use simple formatting (**bold**, `code`, lists, headings, ``` code blocks): it's
+shown once the answer is complete. Copy copies the text as the model wrote it.
 
 The assistant's name (shown in the bar's labels) comes from the assistant: see --name.
 Pictures need a model that can see images; if it can't, the bar shows Ollama's error.
@@ -34,13 +40,16 @@ Everything here runs in the face window's tkinter thread: face.Face passes calls
 import base64
 import ctypes
 import io
+import json
 import math
 import os
+import re
 import threading
 import time
 import tkinter as tk
 from datetime import datetime
 from tkinter import filedialog
+from tkinter import font as tkfont
 
 try:
     from PIL import Image, ImageGrab
@@ -62,7 +71,11 @@ TEXT, SOFT, MUTED = "#E6EAF0", "#C9D1DC", "#9AA4B2"
 ACCENT, ACCENT_SOFT, ON_ACCENT = "#6EE1FF", "#173842", "#0E1116"
 WARN, ERROR = "#FFC864", "#FF8A7A"
 
-CONTINUE_SECONDS = 180     # reopen the bar within this long and the last answer is still there
+CONTINUE_SECONDS = 1800    # reopen the bar within this long and the conversation is still there
+KEEP_EXCHANGES = 10         # exchanges the model is given (must match ASK_KEEP in assistant.py)
+LOG_MAX_LINES = 18          # the conversation log grows up to this many lines, then scrolls (normal size)
+DEFAULT_COLS = 52           # the box's and the log's width in characters (normal size)
+INLINE = re.compile(r"(\*\*[^*\n]+\*\*|`[^`\n]+`)")   # **bold** and `code` inside a line
 LONG_PASTE = 280            # pasted text longer than this becomes "the text to work on"
 MAX_IMAGES = 4
 MAX_FILE_CHARS = 200_000
@@ -347,6 +360,11 @@ def icon_mic():
             [(12, 17.5), (12, 20.5)], [(8.5, 20.5), (15.5, 20.5)]]
 
 
+def icon_grip():
+    """Diagonal lines in the top-left corner: drag here to resize."""
+    return [[(5, 15), (15, 5)], [(5, 21), (21, 5)], [(5, 9), (9, 5)]]
+
+
 class Tooltip:
     """A small label that appears under a widget while the mouse rests on it."""
 
@@ -522,7 +540,7 @@ class QuickBar:
     """The window. Create it and call its methods only from the tkinter thread."""
 
     def __init__(self, root, anchor, on_submit, on_cancel=None, on_speak=None, open_flag=None,
-                 on_expand=None, on_mic=None, camera=None, name="Assistant"):
+                 on_mic=None, camera=None, name="Assistant", settings_path=None):
         self.root, self.anchor = root, anchor          # anchor: the face window it sits next to
         self.name = name                               # the assistant's name, for the labels
         self.camera = camera                           # a shared Camera, or None for no camera
@@ -531,7 +549,7 @@ class QuickBar:
         self.mic_button, self.mic_on, self.mic_t = None, False, 0.0
         self._mic_click_stop = False
         self.on_submit, self.on_cancel, self.on_speak = on_submit, on_cancel, on_speak
-        self.on_expand = on_expand                     # opens the chat window with this conversation
+        self.settings_path = settings_path             # where the bar's size is remembered (None: not)
         self.open_flag = open_flag                     # threading.Event, set while the bar shows
         self.context, self.source, self.images = None, None, []   # images: [[label, base64, sent]]
         self.context_sent = False      # the attached text already went to the model in this conversation
@@ -546,12 +564,19 @@ class QuickBar:
         self.question = ""       # what you sent, shown above the answer (Copy copies it too)
         self.out_lines = 0
         self.last_used = 0.0
+        self.exchanges = 0       # answered requests in this conversation
+        self.context_at = 0      # the exchange count when the attached text was last sent
         family = "Segoe UI" if os.name == "nt" else "DejaVu Sans"
         self.font = lambda size, weight="normal": (family, size, weight)
         try:
             self.k = max(1.0, root.winfo_fpixels("1i") / 96.0)   # screen scaling, for the icons
         except tk.TclError:
             self.k = 1.0
+        size = self._load_size()
+        self.cols = int(min(200, max(40, size.get("cols", DEFAULT_COLS))))
+        self.max_lines = int(min(80, max(6, size.get("lines", LOG_MAX_LINES))))
+        self.sized = bool(size)  # resized by you: the log keeps that height instead of growing
+        self._grab, self._resize_job = None, None
         self._build()
 
     # ------------------------------------------------------------ building
@@ -580,11 +605,19 @@ class QuickBar:
 
         head = tk.Frame(body, bg=BG)
         head.pack(fill="x")
+        # the bar sits above the face with its bottom-right corner fixed, so it grows up and left:
+        # the resize grip is in the top-left corner
+        grip = IconButton(head, icon_grip, "Drag to resize \u00b7 double-click for the normal size", None,
+                          self.font(9), scale=self.k, size=22)
+        grip.configure(cursor="size_nw_se")
+        grip.bind("<ButtonPress-1>", self._resize_start, add="+")
+        grip.bind("<B1-Motion>", self._resize_drag)
+        grip.bind("<ButtonRelease-1>", self._resize_end, add="+")
+        grip.bind("<Double-Button-1>", self._resize_reset)
+        grip.pack(side="left", padx=(0, 6))
         tk.Label(head, text=f"Ask {self.name}", bg=BG, fg=TEXT, font=self.font(11, "bold")).pack(side="left")
         self._button(head, "\u00d7", self.close, small=True).pack(side="right")
         self._button(head, "New", self.new, small=True).pack(side="right", padx=(0, 6))
-        if self.on_expand is not None:
-            self._button(head, "Expand", self.expand, small=True).pack(side="right", padx=(0, 6))
         tk.Label(head, text="Esc to close", bg=BG, fg=MUTED, font=self.font(8)).pack(side="right", padx=(0, 10))
 
         self.attach_box = tk.Frame(body, bg=BG)
@@ -611,7 +644,7 @@ class QuickBar:
                  font=self.font(9)).pack(anchor="w", pady=(6, 3))
         box = tk.Frame(body, bg=BORDER)
         box.pack(fill="x")
-        self.input = tk.Text(box, height=3, width=52, wrap="word", bg=PANEL, fg=TEXT, insertbackground=TEXT,
+        self.input = tk.Text(box, height=3, width=self.cols, wrap="word", bg=PANEL, fg=TEXT, insertbackground=TEXT,
                              selectbackground="#2E5560", relief="flat", bd=0, padx=8, pady=6,
                              font=self.font(11), undo=True, highlightthickness=0)
         self.input.pack(padx=1, pady=1, fill="x")
@@ -642,23 +675,35 @@ class QuickBar:
         self.note = tk.Label(self.note_box, bg=BG, fg=WARN, font=self.font(9), justify="left",
                              anchor="w", wraplength=400)
 
-        # the answer (hidden until the first request)
+        # the conversation log (hidden until the first request); a scroll bar appears once it's long.
+        # Like a chat panel, it sits at the top, above the attachments, the box and the buttons
+        # (see _begin), so the newest answer is right above where you type.
         self.res = tk.Frame(body, bg=BG)
-        tk.Frame(self.res, bg=BORDER, height=1).pack(fill="x", pady=(12, 10))
         top = tk.Frame(self.res, bg=BG)
-        top.pack(fill="x")
-        tk.Label(top, text="ANSWER", bg=BG, fg=MUTED, font=self.font(8, "bold")).pack(side="left")
+        top.pack(fill="x", pady=(10, 0))
+        tk.Label(top, text="CONVERSATION", bg=BG, fg=MUTED, font=self.font(8, "bold")).pack(side="left")
         self.res_status = tk.Label(top, text="", bg=BG, fg=ACCENT, font=self.font(9))
         self.res_status.pack(side="right")
-        self.q_label = tk.Label(self.res, text="", bg=BG, fg=MUTED, font=self.font(9, "italic"),
-                                justify="left", anchor="w", wraplength=420)
-        self.q_label.pack(fill="x", pady=(6, 2))
-        self.out = tk.Text(self.res, height=3, width=52, wrap="word", bg=BG, fg=TEXT, relief="flat", bd=0,
+        log_box = tk.Frame(self.res, bg=BG)
+        log_box.pack(fill="x", pady=(6, 0))
+        self.out = tk.Text(log_box, height=3, width=self.cols, wrap="word", bg=BG, fg=TEXT, relief="flat", bd=0,
                            font=self.font(10), padx=0, pady=4, highlightthickness=0, cursor="arrow",
-                           selectbackground="#2E5560", state="disabled")
-        self.out.pack(fill="x")
+                           selectbackground="#2E5560", state="disabled", yscrollcommand=self._log_scrolled)
+        self.log_bar = tk.Scrollbar(log_box, orient="vertical", command=self.out.yview)
+        self.out.pack(side="left", fill="x", expand=True)
+        self.out.tag_configure("who", foreground=ACCENT, font=self.font(8, "bold"))
+        self.out.tag_configure("q", foreground=SOFT, font=self.font(10, "italic"))
+        self.out.tag_configure("note", foreground=MUTED, font=self.font(9, "italic"))
+        self.out.tag_configure("err", foreground=ERROR)
+        # formatting in answers (see _render)
+        self.out.tag_configure("b", font=self.font(10, "bold"))
+        self.out.tag_configure("h", font=self.font(11, "bold"), spacing1=4)
+        mono = ("Consolas", 10) if os.name == "nt" else ("DejaVu Sans Mono", 9)
+        self.out.tag_configure("code", font=mono, background=PANEL)
+        self.out.tag_configure("bullet", lmargin1=10, lmargin2=26)
         self.res_buttons = tk.Frame(self.res, bg=BG)
         self.res_buttons.pack(fill="x", pady=(8, 0))
+        tk.Frame(self.res, bg=BORDER, height=1).pack(fill="x", pady=(12, 4))  # divides it from the box
         self.speak_button = self._button(self.res_buttons, "Speak it", self.speak)
         self.done_buttons = [
             self._button(self.res_buttons, "Copy", self.copy, primary=True),
@@ -671,7 +716,9 @@ class QuickBar:
     def open(self, text=None, source=None):
         """Show the bar. With text (a selection), start over with that text to work on."""
         if text:
-            self.new()
+            # newly selected text joins the conversation; after a long break it starts a new one
+            if not self.busy and (not self.exchanges or time.time() - self.last_used > CONTINUE_SECONDS):
+                self.new()
             self._set_context(text, source)
         elif not self.busy and time.time() - self.last_used > CONTINUE_SECONDS:
             self.new(keep_attachments=True)  # it's been a while: a fresh conversation, same attachments
@@ -764,10 +811,10 @@ class QuickBar:
             where = _short(self.source or "clipboard", 28)
             words = f"{len(self.context.split()):,} words"
             self._card(f"From {where}: \u201c{_short(self.context, 34)}\u201d",
-                       words + (" \u00b7 goes with each request" if self.context_sent else ""),
+                       words + (" \u00b7 in the conversation" if self.context_sent else ""),
                        self._clear_context)
         for i, (label, _b64, sent) in enumerate(self.images):
-            self._card(f"Picture: {label}", "goes with each request" if sent else "",
+            self._card(f"Picture: {label}", "in the conversation" if sent else "",
                        lambda i=i: self._remove_image(i))
         if self.shown:
             self.place()
@@ -902,33 +949,41 @@ class QuickBar:
             self.warn(f"{self.name} is still answering. Press Stop first, or wait a moment.")
             return
         instruction = self.input.get("1.0", "end").strip()
-        shown = instruction      # as you typed it, for above the answer
+        shown = instruction      # as you typed it, for the conversation log
         attached = bool(self.context or self.images or self._camera_live())
-        # Every request stands on its own: the model gets this instruction and everything attached
-        # right now, and none of the bar's earlier requests or answers.
         if not (instruction or attached):
             self.warn("Select or paste the text to work on first, or type it in the box.")
             return
         if not instruction:
             self.warn(f"Your attachments are still here. Type or say what {self.name} should do with them.")
             return
-        images = [im[1] for im in self.images]
+        # Earlier exchanges go with every request (the assistant keeps them), so attachments are
+        # sent once. The text is sent again if it's about to drop out of the last KEEP_EXCHANGES.
+        resend = bool(self.context) and (not self.context_sent or
+                                         self.exchanges - self.context_at >= KEEP_EXCHANGES - 1)
+        context = self.context if resend else None
+        new_images = [im for im in self.images if not im[2]]
+        images = [im[1] for im in new_images]
         frame, problem = self._camera_picture()   # camera on: a fresh picture with every request
         if frame is not None:
             images.append(frame)
             shown = (shown + " " if shown else "") + f"[camera {datetime.now():%H:%M:%S}]"
-        self._send({"action": None, "instruction": instruction, "context": self.context,
-                    "source": self.source if self.context else None,
-                    "images": images, "new": True}, shown)
+        self._send({"action": None, "instruction": instruction, "context": context,
+                    "source": self.source if context else None,
+                    "images": images, "new": self.fresh}, shown, sent=(resend, new_images))
         if problem:
             self.warn(problem)
 
-    def _send(self, request, shown=""):
+    def _send(self, request, shown="", sent=(False, [])):
+        """sent: (whether the attached text goes with this request, the pictures sent for the
+        first time), so they're marked as in the conversation (and unmarked if it fails)."""
         self.question = shown  # also copied by Copy
         self.fresh = False
-        self._just_sent = (False, [])
-        self.context_sent = bool(self.context)   # only changes the label: it goes with every request
-        for im in self.images:
+        ctx_sent, imgs = sent
+        self._just_sent = (ctx_sent, list(imgs))
+        if ctx_sent:
+            self.context_sent, self.context_at = True, self.exchanges
+        for im in imgs:
             im[2] = True
         self.action = None
         self.input.delete("1.0", "end")
@@ -937,12 +992,11 @@ class QuickBar:
         self.on_submit(request)
 
     def followup(self, instruction):
-        """The Shorter button: requests stand alone, so the last answer is sent as the text."""
+        """The Shorter button: a follow-up in the conversation, about the last answer."""
         if self.busy or not self.result.strip():
             return
-        self.input.delete("1.0", "end")
-        self._send({"action": None, "instruction": instruction, "context": self.result.strip(),
-                    "source": "the previous answer", "images": [], "new": True}, instruction)
+        self._send({"action": None, "instruction": instruction, "context": None, "source": None,
+                    "images": [], "new": self.fresh}, instruction)
 
     # ------------------------------------------------------------ talking into the bar
     def listening(self, on=True):
@@ -1029,12 +1083,77 @@ class QuickBar:
         self.input.mark_set("insert", "end")
         self.input.see("end")
 
-    def expand(self):
-        """Carry this little conversation into the chat window and continue there."""
-        if self.busy:
-            self.stop()
-        self.close()
-        self.on_expand()
+    # ------------------------------------------------------------ resizing
+    def _load_size(self):
+        """{'cols': .., 'lines': ..} saved last time, or {} for the normal size."""
+        if not self.settings_path:
+            return {}
+        try:
+            with open(self.settings_path, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        return {k: int(data[k]) for k in ("cols", "lines") if isinstance(data.get(k), (int, float))}
+
+    def _save_size(self):
+        if not self.settings_path:
+            return
+        try:
+            if not self.sized:  # back to the normal size: nothing to remember
+                if os.path.exists(self.settings_path):
+                    os.remove(self.settings_path)
+                return
+            os.makedirs(os.path.dirname(self.settings_path) or ".", exist_ok=True)
+            tmp = self.settings_path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump({"cols": self.cols, "lines": self.max_lines}, fh)
+            os.replace(tmp, self.settings_path)
+        except OSError:
+            pass
+
+    def _resize_start(self, e):
+        char_w = max(1, tkfont.Font(font=self.font(11)).measure("0"))
+        line_h = max(1, tkfont.Font(font=self.font(10)).metrics("linespace"))
+        self._grab = (e.x_root, e.y_root, self.cols, self.max_lines, char_w, line_h)
+
+    def _resize_drag(self, e):
+        """Dragging the grip up and left makes the bar wider and its conversation taller."""
+        if self._grab is None:
+            return
+        x0, y0, cols, lines, char_w, line_h = self._grab
+        sw, sh = self.win.winfo_screenwidth(), self.win.winfo_screenheight()
+        max_cols = max(40, int((sw - 120) / char_w))
+        max_lines = max(6, int((sh - 320) / line_h))  # leaves room for the box and the buttons
+        self.cols = int(min(max_cols, max(40, cols + (x0 - e.x_root) / char_w)))
+        self.max_lines = int(min(max_lines, max(6, lines + (y0 - e.y_root) / line_h)))
+        self.sized = True
+        if self._resize_job is None:  # redraw at most every 30 ms while dragging
+            self._resize_job = self.win.after(30, self._apply_size)
+
+    def _resize_end(self, _e=None):
+        if self._grab is None:
+            return
+        self._grab = None
+        self._apply_size()
+        self._save_size()
+
+    def _resize_reset(self, _e=None):
+        self.cols, self.max_lines, self.sized = DEFAULT_COLS, LOG_MAX_LINES, False
+        self._apply_size()
+        self._save_size()
+
+    def _apply_size(self):
+        self._resize_job = None
+        self.input.configure(width=self.cols)
+        self.out.configure(width=self.cols)
+        self.win.update_idletasks()
+        self.note.configure(wraplength=max(300, self.input.winfo_reqwidth() - 10))
+        self.out_lines = 0  # make _fit set the log's height again
+        self._fit()
+        if self.shown:
+            self.place()
 
     def new(self, keep_attachments=False):
         """Start over: forget the last answer and the little conversation, and (unless
@@ -1049,7 +1168,13 @@ class QuickBar:
             im[2] = False  # a new conversation: they're sent again with the next request
         self._just_sent = (False, [])
         self.action, self.result, self.question = None, "", ""
+        self.exchanges, self.context_at = 0, 0
         self.input.delete("1.0", "end")
+        self.out.configure(state="normal")
+        self.out.delete("1.0", "end")
+        self.out.configure(state="disabled")
+        self.log_bar.pack_forget()
+        self._fit()
         self._refresh_attachments()
         self.clear_note()
         self.res.pack_forget()
@@ -1058,19 +1183,28 @@ class QuickBar:
 
     # ------------------------------------------------------------ the answer (calls from the assistant)
     def _begin(self):
+        """A request went out: add it to the log; the answer is written in under it."""
         self.busy = True
         self.result = ""
         self.clear_note()
-        self._set_out("")
-        self.res_status.configure(text="Thinking\u2026", fg=ACCENT)
         q = self.question if len(self.question) <= 400 else self.question[:399].rstrip() + "\u2026"
-        self.q_label.configure(text=f"You: {q}" if q else "",
-                               wraplength=max(200, self.input.winfo_width() - 4))
+        o = self.out
+        o.configure(state="normal")
+        if o.get("1.0", "end-1c"):
+            o.insert("end", "\n\n")
+        o.insert("end", "YOU  ", "who")
+        o.insert("end", (q or "(help with this)") + "\n", "q")
+        o.insert("end", f"{self.name.upper()}\n", "who")
+        o.mark_set("answer", "end-1c")   # where the answer starts (redrawn with formatting when done)
+        o.mark_gravity("answer", "left")
+        o.configure(state="disabled")
+        o.see("end")
+        self.res_status.configure(text="Thinking\u2026", fg=ACCENT)
         for b in self.done_buttons:
             b.pack_forget()
         self.stop_button.pack(side="left")
         if not self.res.winfo_ismapped():
-            self.res.pack(fill="x")
+            self.res.pack(fill="x", before=self.attach_box)  # above the attachments and the box
         self._fit()
         self.place()
 
@@ -1084,26 +1218,50 @@ class QuickBar:
             fragment = fragment.lstrip()
             self.res_status.configure(text="Writing\u2026")
         self.result += fragment
+        self._append(fragment)
+
+    def _append(self, text, tag=None):
+        """Add to the end of the log; follow along only if you haven't scrolled up to read."""
+        at_bottom = self.out.yview()[1] >= 0.999
         self.out.configure(state="normal")
-        self.out.insert("end", fragment)
+        self.out.insert("end", text, tag)
         self.out.configure(state="disabled")
-        self.out.see("end")
+        if at_bottom:
+            self.out.see("end")
         self._fit()
+
+    def _log_scrolled(self, first, last):
+        """The log's scroll position changed: show the scroll bar once there's more than fits.
+        (It stays until New, so the text doesn't jump back and forth as it rewraps.)"""
+        self.log_bar.set(first, last)
+        if (float(first) > 0.0 or float(last) < 1.0) and not self.log_bar.winfo_ismapped():
+            self.log_bar.pack(side="right", fill="y", before=self.out)
+            if self.shown:
+                self.place()
 
     def done(self, stopped=False):
         self.busy = False
         self.last_used = time.time()
-        if not self.result.strip():
-            self._set_out("(no answer)" if not stopped else "")
+        if self.result.strip():
+            self.exchanges += 1
+            self._format_answer()
+        else:
+            self._append("(stopped)" if stopped else "(no answer)", "note")
             self._unsend()
-        self.res_status.configure(text="Stopped" if stopped else "Text in, text out \u00b7 not spoken", fg=MUTED)
+        if stopped:
+            status = "Stopped"
+        elif self.exchanges > KEEP_EXCHANGES:
+            status = f"{self.exchanges} exchanges \u00b7 the last {KEEP_EXCHANGES} are remembered"
+        else:
+            status = "Text in, text out \u00b7 not spoken"
+        self.res_status.configure(text=status, fg=MUTED)
         self._end_buttons()
 
     def error(self, message):
         self.busy = False
         self.result = ""
         self._unsend()
-        self._set_out(message)
+        self._append(message, "err")
         self.res_status.configure(text="Something went wrong", fg=ERROR)
         self._end_buttons()
 
@@ -1138,6 +1296,8 @@ class QuickBar:
             self.context_sent = False
         for im in imgs:
             im[2] = False
+        if not self.exchanges:
+            self.fresh = True  # nothing was kept yet: the next request still starts the conversation
         self._refresh_attachments()
 
     def speak(self):
@@ -1167,21 +1327,69 @@ class QuickBar:
         self._fit()
         self.place()
 
-    def _set_out(self, text):
-        self.out.configure(state="normal")
-        self.out.delete("1.0", "end")
-        self.out.insert("1.0", text)
-        self.out.configure(state="disabled")
+    # ------------------------------------------------------------ formatting
+    def _format_answer(self):
+        """Redraw the streamed (plain) answer with its formatting, keeping the scroll position."""
+        o = self.out
+        top, at_bottom = o.yview()[0], o.yview()[1] >= 0.999
+        o.configure(state="normal")
+        o.delete("answer", "end-1c")
+        self._render(self.result.strip())
+        o.configure(state="disabled")
+        if at_bottom:
+            o.see("end")
+        else:
+            o.yview_moveto(top)
         self._fit()
 
+    def _render(self, text):
+        """Write an answer at the end of the log: **bold**, `code`, lists, headings, code blocks."""
+        o, in_code = self.out, False
+        lines = text.split("\n")
+        for i, line in enumerate(lines):
+            nl = "\n" if i < len(lines) - 1 else ""
+            if line.strip().startswith("```"):
+                in_code = not in_code
+                continue
+            if in_code:
+                o.insert("end", line + nl, "code")
+                continue
+            m = re.match(r"\s*#{1,6}\s+(.*)", line)
+            if m:
+                self._inline(m.group(1), ("h",))
+                o.insert("end", nl, "h")
+                continue
+            m = re.match(r"\s*(?:[-*\u2022]|(\d+[.)]))\s+(.*)", line)
+            if m:
+                o.insert("end", (m.group(1) or "\u2022") + "  ", "bullet")
+                self._inline(m.group(2), ("bullet",))
+                o.insert("end", nl, "bullet")
+                continue
+            self._inline(line, ())
+            o.insert("end", nl)
+        while o.compare("end-2c", ">", "answer") and o.get("end-2c") == "\n":
+            o.delete("end-2c")  # no blank lines left over at the end (e.g. after a code block)
+
+    def _inline(self, line, tags):
+        for part in INLINE.split(line):
+            if not part:
+                continue
+            if len(part) > 4 and part.startswith("**") and part.endswith("**"):
+                self.out.insert("end", part[2:-2], tags + ("b",))
+            elif len(part) > 2 and part.startswith("`") and part.endswith("`"):
+                self.out.insert("end", part[1:-1], tags + ("code",))
+            else:
+                self.out.insert("end", part, tags)
+
     def _fit(self):
-        """Grow the answer box with the text, up to 16 lines (then it scrolls)."""
+        """Grow the conversation log with the text, up to max_lines (then it scrolls). Once you've
+        resized the bar, the log keeps the height you gave it."""
         try:
             n = self.out.count("1.0", "end", "displaylines")
             n = n[0] if isinstance(n, tuple) else n
         except tk.TclError:
             n = None
-        lines = max(3, min(16, n or 3))
+        lines = self.max_lines if self.sized else max(3, min(self.max_lines, n or 3))
         if lines != self.out_lines:
             self.out_lines = lines
             self.out.configure(height=lines)
