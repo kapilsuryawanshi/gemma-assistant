@@ -544,6 +544,8 @@ _NEEDS = [(re.compile(_LOOK + words, re.I), what) for words, what in (
      r"websites?|web|internet|online)\b", "internet"),
     (r"(?:downloads|desktop|documents|files|folders?|github|pull requests|repo(?:sitory)?|disk space)\b", "files_or_apps"))]
 _ASKS = re.compile(r"\b(?:ask|remind)(?:s|ing)? (?:me|them|the user|him|her|you|if|whether|about|to)\b", re.I)
+_ONLY_IF = re.compile(r"\b(?:warn|alert|notify|tell) me (?:only )?(?:if|when)\b|\blet me know (?:only )?(?:if|when)\b|"
+                      r"\bonly (?:if|when) there(?:'s| is| are)\b", re.I)
 _YES = re.compile(r"^(?:(?:yes|yeah|yep|yup|sure|ok|okay|correct|right|exactly|please|go ahead|do|it|that|remove|delete|stop|"
                   r"cancel|the|routine|thanks|thank you)\b[\s,.!]*)+$", re.I)
 _NO = re.compile(r"^(?:no|nope|nah|never ?mind|don't|do not|leave it|keep it|forget it)\b[\s,.!]*(?:thanks|thank you|leave it|"
@@ -681,7 +683,7 @@ class Routines:
         if len(listed) >= MOST_ROUTINES:
             return f"You already have {len(listed)} routines, which is the most I can keep. Remove one first."
         draft = {"name": self._name(name, activity), "activity": activity, "uses": uses,
-                 "only_if": _true(only_if_something)}
+                 "only_if": _true(only_if_something) or bool(uses and _ONLY_IF.search(said))}
         return self._set_up(draft, str(when or ""), said, now)
 
     @staticmethod

@@ -103,6 +103,11 @@ def test_a_time_that_was_not_said_is_pointed_out(routines):
     assert spoken_schedule(routines.store.load()[0]["schedule"]) == "every day at 9 AM"
 
 
+def test_warn_me_if_means_only_then(routines):
+    create(routines, "Each morning at 8, warn me if a task is due", when="each morning at 8", looks_at=["tasks"])
+    assert routines.store.load()[0]["only_if"] is True
+
+
 def test_starting_later(routines):
     create(routines, "From now on, every day at 9 am starting Monday, go through my tasks", when="every day at 9 am starting Monday")
     r, = routines.store.load()

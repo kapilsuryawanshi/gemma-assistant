@@ -342,7 +342,7 @@ def ollama_tools(model, messages, tools, think=False):
     (the real answer comes from the conversation), so the call is stopped at its first words."""
     body = {"model": model, "messages": messages, "tools": tools, "stream": True, "think": think,
             # a call is short; without a limit, a confused model can go on for minutes
-            "keep_alive": -1, "options": {"temperature": 0, "num_predict": 1000 if think else 150}}
+            "keep_alive": -1, "options": {"temperature": 0, "num_predict": 1000 if think else 300}}
     calls = []
     with requests.post(f"{OLLAMA}/api/chat", json=body, stream=True, timeout=180) as r:
         if r.status_code >= 400:
