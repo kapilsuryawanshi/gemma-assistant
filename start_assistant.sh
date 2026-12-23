@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
-# Starts Gemma, the local voice assistant, on Linux / macOS.
-# Linux/macOS counterpart of "Start Gemma.bat".
+# Starts the local voice assistant on Linux / macOS.
+# Linux/macOS counterpart of "Start Assistant.bat".
 #
-#   ./start_gemma.sh                      # same defaults as the .bat file
-#   ./start_gemma.sh --checkin 30 --quiet 22-7
-#   ./start_gemma.sh --stt gemma          # later options override the defaults below
+#   ./start_assistant.sh                      # same defaults as the .bat file
+#   ./start_assistant.sh --name Friday        # pick a name (remembered for next time)
+#   ./start_assistant.sh --checkin 30 --quiet 22-7
+#   ./start_assistant.sh --wake none          # later options override the defaults below
 #
-# Hold Right Ctrl to talk. Press Ctrl+C in this terminal to quit.
+# Say "Hey Jarvis" or hold Right Ctrl to talk. Press Ctrl+C in this terminal to quit.
 
 set -euo pipefail
 
-# Run from the folder this script lives in, so the voice file and the Gemma folder are found.
+# Run from the folder this script lives in, so the voice file and the Assistant folder are found.
 cd "$(dirname "$(readlink -f "$0")")"
 
 MODEL="gemma4:e2b"
@@ -40,7 +41,7 @@ fi
 # Start the Ollama server if it isn't already running.
 if ! curl -fsS "$OLLAMA_URL/api/tags" >/dev/null 2>&1; then
     echo "Starting Ollama server..."
-    nohup ollama serve >/tmp/ollama-gemma.log 2>&1 &
+    nohup ollama serve >/tmp/ollama-assistant.log 2>&1 &
     for _ in $(seq 1 20); do
         sleep 1
         curl -fsS "$OLLAMA_URL/api/tags" >/dev/null 2>&1 && break
@@ -59,4 +60,4 @@ if [ ! -f "$VOICE" ]; then
     exit 1
 fi
 
-exec "$PYTHON" gemma_assistant.py --timings --stt whisper --voice "$VOICE" "$@"
+exec "$PYTHON" assistant.py --timings --stt whisper --voice "$VOICE" --wake hey_jarvis "$@"

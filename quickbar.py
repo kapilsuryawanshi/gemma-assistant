@@ -1,7 +1,7 @@
 """
-gemma_quickbar.py - the quick bar: a small text box next to Gemma's face for typed requests.
+quickbar.py - the quick bar: a small text box next to the assistant's face for typed requests.
 
-    Click the face, or press Ctrl+Alt+Space in any app, and the bar opens beside her.
+    Click the face, or press Ctrl+Alt+Space in any app, and the bar opens beside it.
     Text you had selected comes along ("From Outlook: ..."), so you only say what to do with it.
 
     Type or say what you want done ("reply saying Thursday works", "summarize this").
@@ -16,18 +16,19 @@ gemma_quickbar.py - the quick bar: a small text box next to Gemma's face for typ
     Camera icon ..... turn the webcam on (needs opencv-python): a small preview appears, and while
                       it's on, every request you send takes a fresh picture of what it sees.
                       Closing the bar turns it off.
-    Expand .......... continue in the chat window (gemma_chat.py), taking this conversation along
+    Expand .......... continue in the chat window (chat.py), taking this conversation along
 Hover over an icon to see what it does.
 
-The answer is written into the bar, not spoken. "Speak it" reads it out; while she reads, the
-button says "Stop speaking", and that button, Esc or a tap of Right Ctrl stops her.
-Every request stands on its own: Gemma sees only what's in the box and what's attached at that
-moment, never the bar's earlier requests or answers. Attachments stay in the bar and go with
+The answer is written into the bar, not spoken. "Speak it" reads it out; while it's being read,
+the button says "Stop speaking", and that button, Esc or a tap of Right Ctrl stops it.
+Every request stands on its own: the assistant sees only what's in the box and what's attached at
+that moment, never the bar's earlier requests or answers. Attachments stay in the bar and go with
 every request until you remove them (x) or press New. The Shorter button sends the last answer
 as the text to work on.
 
+The assistant's name (shown in the bar's labels) comes from the assistant: see --name.
 Pictures need a model that can see images; if it can't, the bar shows Ollama's error.
-Everything here runs in the face window's tkinter thread: gemma_face.Face passes calls in.
+Everything here runs in the face window's tkinter thread: face.Face passes calls in.
 """
 
 import base64
@@ -173,16 +174,17 @@ def _wait_for_keys_up(timeout=1.0):
         time.sleep(0.02)
 
 
-def grab_selection(wait=0.6):
+def grab_selection(wait=0.6, own_title=None):
     """Copy whatever is selected in the window in front, then put the clipboard back.
 
     Returns (text or None, that window's title). Called from a normal thread, never the
     tkinter one. Only text is put back: if the clipboard held a picture, it's replaced.
+    own_title: the assistant's name; its own windows (titles starting with it) are skipped.
     """
     if os.name != "nt":
         return None, None
     title = foreground_title()
-    if title.startswith("Gemma"):  # the face or the bar itself is in front: nothing to grab
+    if own_title and title.startswith(own_title):  # the face or the bar is in front: nothing to grab
         return None, None
     from pynput.keyboard import Controller, Key
     _wait_for_keys_up()
@@ -520,8 +522,9 @@ class QuickBar:
     """The window. Create it and call its methods only from the tkinter thread."""
 
     def __init__(self, root, anchor, on_submit, on_cancel=None, on_speak=None, open_flag=None,
-                 on_expand=None, on_mic=None, camera=None):
+                 on_expand=None, on_mic=None, camera=None, name="Assistant"):
         self.root, self.anchor = root, anchor          # anchor: the face window it sits next to
+        self.name = name                               # the assistant's name, for the labels
         self.camera = camera                           # a shared Camera, or None for no camera
         self.cam_photo, self.cam_ticking = None, False
         self.on_mic = on_mic                           # on_mic(True) starts recording, (False) stops
@@ -531,7 +534,7 @@ class QuickBar:
         self.on_expand = on_expand                     # opens the chat window with this conversation
         self.open_flag = open_flag                     # threading.Event, set while the bar shows
         self.context, self.source, self.images = None, None, []   # images: [[label, base64, sent]]
-        self.context_sent = False      # the attached text already went to Gemma in this conversation
+        self.context_sent = False      # the attached text already went to the model in this conversation
         self._just_sent = (False, [])  # what the request now being answered sent for the first time
         self.dictating, self.dictation_base = False, ""   # Right Ctrl held: live words in the box
         self.speaking_now = False      # "Speak it" is reading the answer out
@@ -567,7 +570,7 @@ class QuickBar:
     def _build(self):
         w = self.win = tk.Toplevel(self.root)
         w.withdraw()
-        w.title("Gemma quick bar")
+        w.title(f"{self.name} quick bar")
         w.overrideredirect(True)
         w.attributes("-topmost", True)
         w.configure(bg=BORDER)
@@ -577,7 +580,7 @@ class QuickBar:
 
         head = tk.Frame(body, bg=BG)
         head.pack(fill="x")
-        tk.Label(head, text="Ask Gemma", bg=BG, fg=TEXT, font=self.font(11, "bold")).pack(side="left")
+        tk.Label(head, text=f"Ask {self.name}", bg=BG, fg=TEXT, font=self.font(11, "bold")).pack(side="left")
         self._button(head, "\u00d7", self.close, small=True).pack(side="right")
         self._button(head, "New", self.new, small=True).pack(side="right", padx=(0, 6))
         if self.on_expand is not None:
@@ -604,7 +607,8 @@ class QuickBar:
                  font=self.font(8), justify="left", anchor="w").pack(anchor="w", pady=(2, 6))
         self._button(cam_text, "Turn off", self._camera_off, small=True).pack(anchor="w")
 
-        tk.Label(body, text="What should Gemma do?", bg=BG, fg=MUTED, font=self.font(9)).pack(anchor="w", pady=(6, 3))
+        tk.Label(body, text=f"What should {self.name} do?", bg=BG, fg=MUTED,
+                 font=self.font(9)).pack(anchor="w", pady=(6, 3))
         box = tk.Frame(body, bg=BORDER)
         box.pack(fill="x")
         self.input = tk.Text(box, height=3, width=52, wrap="word", bg=PANEL, fg=TEXT, insertbackground=TEXT,
@@ -689,7 +693,7 @@ class QuickBar:
         self.input.focus_set()
 
     def _escape(self, _event=None):
-        if self.speaking_now:  # the first Esc stops her reading aloud; the next one closes the bar
+        if self.speaking_now:  # the first Esc stops the read-aloud; the next one closes the bar
             self.speak()
             return "break"
         return self.close()
@@ -794,7 +798,7 @@ class QuickBar:
 
     def _attach(self):
         path = filedialog.askopenfilename(
-            parent=self.win, title="Attach a file for Gemma",
+            parent=self.win, title=f"Attach a file for {self.name}",
             filetypes=[("Text and pictures", " ".join("*" + e for e in TEXT_FILES + IMAGE_FILES)),
                        ("All files", "*.*")])
         self._show()  # the file dialog takes focus away
@@ -812,7 +816,7 @@ class QuickBar:
             with open(path, "rb") as fh:
                 raw = fh.read(MAX_FILE_CHARS * 4)
             if b"\0" in raw[:4096]:
-                self.warn(f"Gemma can read text files and pictures for now, and {name} is neither. "
+                self.warn(f"{self.name} can read text files and pictures for now, and {name} is neither. "
                           "For a PDF or Word file, copy the text and paste it here.")
                 return
             self._set_context(raw.decode("utf-8", errors="replace")[:MAX_FILE_CHARS], name)
@@ -895,18 +899,18 @@ class QuickBar:
     # ------------------------------------------------------------ sending
     def submit(self):
         if self.busy:
-            self.warn("Gemma is still answering. Press Stop first, or wait a moment.")
+            self.warn(f"{self.name} is still answering. Press Stop first, or wait a moment.")
             return
         instruction = self.input.get("1.0", "end").strip()
         shown = instruction      # as you typed it, for above the answer
         attached = bool(self.context or self.images or self._camera_live())
-        # Every request stands on its own: Gemma gets this instruction and everything attached
+        # Every request stands on its own: the model gets this instruction and everything attached
         # right now, and none of the bar's earlier requests or answers.
         if not (instruction or attached):
             self.warn("Select or paste the text to work on first, or type it in the box.")
             return
         if not instruction:
-            self.warn("Your attachments are still here. Type or say what Gemma should do with them.")
+            self.warn(f"Your attachments are still here. Type or say what {self.name} should do with them.")
             return
         images = [im[1] for im in self.images]
         frame, problem = self._camera_picture()   # camera on: a fresh picture with every request
@@ -967,8 +971,8 @@ class QuickBar:
         self.input.see("end")
 
     def spoken(self, text):
-        """What you said while holding Right Ctrl with the bar open: added to what was already in
-        the box, then sent (unless SEND_WHEN_SPOKEN is False)."""
+        """What you said (Right Ctrl or the wake word) with the bar open: added to what was already
+        in the box, then sent (unless SEND_WHEN_SPOKEN is False)."""
         if not self.shown:
             self._show()
         base = self.dictation_base if self.dictating else self.input.get("1.0", "end-1c").rstrip()
@@ -1052,7 +1056,7 @@ class QuickBar:
         if self.shown:
             self.place()
 
-    # ------------------------------------------------------------ the answer (calls from Gemma)
+    # ------------------------------------------------------------ the answer (calls from the assistant)
     def _begin(self):
         self.busy = True
         self.result = ""
@@ -1127,7 +1131,7 @@ class QuickBar:
         self.res_status.configure(text="Copied", fg=ACCENT)
 
     def _unsend(self):
-        """No answer was kept, so Gemma never saw these attachments: send them again next time."""
+        """No answer was kept, so the model never saw these attachments: send them again next time."""
         ctx, imgs = self._just_sent
         self._just_sent = (False, [])
         if ctx:
@@ -1148,7 +1152,7 @@ class QuickBar:
             self.on_speak(self.result.strip())
 
     def speaking(self, on):
-        """Gemma started or stopped reading out loud."""
+        """The answer started or stopped being read out loud."""
         self.speaking_now = on
         self.speak_button.configure(text="Stop speaking" if on else "Speak it")
         if on:

@@ -1,48 +1,50 @@
 """
-gemma_face.py - a little animated face for Gemma: two eyes and a dot of a mouth.
+face.py - a little animated face for the assistant: two eyes and a dot of a mouth.
 
-A small always-on-top window that shows what Gemma is doing, like the screen on a desk robot:
+A small always-on-top window that shows what the assistant is doing, like the screen on a desk robot:
 
   idle ........ blinks and glances around (and follows your mouse pointer when it moves);
-                after a while she gets bored and yawns (with a yawning sound), and if nobody
-                talks to her for a few minutes she dozes off (floating z's, soft snoring, and
-                now and then a snort that half wakes her up)
+                after a while it gets bored and yawns (with a yawning sound), and if nobody
+                talks to it for a few minutes it dozes off (floating z's, soft snoring, and
+                now and then a snort that half wakes it up)
   listening ... wide, attentive eyes that pulse with your voice
   thinking .... eyes roll up and wander, amber tint, three little "thinking" dots
-  speaking .... the mouth moves with her actual voice (it follows the audio being played)
+  speaking .... the mouth moves with the actual voice (it follows the audio being played)
   dnd ......... asleep, purple, and completely silent
 
 Plus short reactions:
-  happy ....... squinty smiling eyes when she's done answering
-  confused .... one eye squints and she looks around when she didn't catch you
-  wake ........ startled wide eyes ("huh?") when you talk to her while she's dozing
+  happy ....... squinty smiling eyes when it's done answering
+  confused .... one eye squints and it looks around when it didn't catch you
+  wake ........ startled wide eyes ("huh?") when you talk to it while it's dozing, or say the
+                wake word
 
 And some silliness:
-  pet her ..... rub the mouse pointer back and forth over the face: she blushes, smiles,
-                hums and floats little hearts (and it perks her up when she's bored).
-                Pet her while she's asleep and she smiles in her sleep.
-  shake her ... drag the face back and forth quickly: spiral eyes, wobbly mouth, "woooah"
+  pet it ...... rub the mouse pointer back and forth over the face: it blushes, smiles,
+                hums and floats little hearts (and it perks up when bored).
+                Pet it while it's asleep and it smiles in its sleep.
+  shake it .... drag the face back and forth quickly: spiral eyes, wobbly mouth, "woooah"
   sneezes ..... "ah... ah... CHOO!" with >_< eyes, every now and then when idle
   hiccups ..... a little fit of hiccups now and then when idle
 
 Right-click > "Do something silly" plays any of these on demand. Right-click > "Sounds" mutes
-her, and "Random antics" stops the surprise sneezes, hiccups and snorts. Sounds only ever play
-while she's idle (never while you're talking, while she speaks, or in do not disturb).
+it, and "Random antics" stops the surprise sneezes, hiccups and snorts. Sounds only ever play
+while it's idle (never while you're talking, while it speaks, or in do not disturb).
 
 The sounds are made in code, so there's nothing to download. To use your own instead, put WAV
-files in a "sounds" folder next to face.json (in Gemma's folder), named after the sound:
+files in a "sounds" folder next to face.json (in the assistant's folder), named after the sound:
 yawn.wav, sneeze.wav, hiccup.wav, snore.wav, snort.wav, huh.wav, woah.wav, hum.wav.
 
 Frames are drawn with Pillow (smooth, anti-aliased) and shown with tkinter, which comes with
 Python on Windows. Drag the face to move it; right-click it for options. Click it (without
-dragging) to open the quick bar for typed requests (gemma_quickbar.py); double-click it to open
-the chat window for a working session (gemma_chat.py).
+dragging) to open the quick bar for typed requests (quickbar.py); double-click it to open
+the chat window for a working session (chat.py).
 
+The window title and menu labels use the assistant's name (Face(name=...), from --name).
 The face remembers its size, round/rectangle frame, keep-on-top, position, sounds and antics
-across restarts, in face.json in Gemma's folder (delete that file to go back to the defaults).
+across restarts, in face.json in the assistant's folder (delete that file to go back to the defaults).
 
 Run this file on its own for a demo that cycles through every mood:
-    python gemma_face.py
+    python face.py
 """
 
 import json
@@ -59,8 +61,8 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 W, H = 320, 200          # logical size of the face; the window is this times `scale`
-BORED_AFTER = 45         # seconds of idle before she starts looking bored
-ASLEEP_AFTER = 180       # seconds of idle before she dozes off
+BORED_AFTER = 45         # seconds of idle before it starts looking bored
+ASLEEP_AFTER = 180       # seconds of idle before it dozes off
 BG = (0, 0, 0)
 
 PALETTE = {
@@ -73,7 +75,7 @@ PALETTE = {
 
 REACTION_SECONDS = {"happy": 1.6, "confused": 2.2, "wake": 0.8, "sneeze": 2.4, "hiccup": 0.45,
                     "snort": 1.9, "dizzy": 2.8, "pet": 1.2, "dreamy": 1.5}
-# reactions that only make sense while she's idle: they stop when she starts listening etc.
+# reactions that only make sense while it's idle: they stop when it starts listening etc.
 IDLE_REACTIONS = {"sneeze", "hiccup", "snort", "pet", "dreamy"}
 YAWN_SECONDS = 3.0
 
@@ -82,9 +84,9 @@ ROUND_FIT = 0.9          # how much the face shrinks to sit nicely inside the ci
 ROUND_CY = 110           # the face's visual middle (in face coordinates) goes to the circle's middle
 KEY = (255, 0, 255)      # "see-through" color painted outside the circle
 
-# where the face's size, frame, keep-on-top and position are kept between runs: Gemma's folder
-# (the assistant passes its own --home folder; this default matches the assistant's default)
-SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Gemma", "face.json")
+# where the face's size, frame, keep-on-top and position are kept between runs: the assistant's
+# folder (the assistant passes its own --home folder; this default matches the assistant's default)
+SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Assistant", "face.json")
 
 EYE_Y = 86
 EYE_GAP = 64             # distance from the center line to each eye's center
@@ -281,8 +283,8 @@ def make_sound(name, seed=7):
 
 
 class SoundBox:
-    """Plays the face's little sounds on their own audio stream, so they never cut off Gemma's
-    voice. Your own WAV files in `folder` (yawn.wav, ...) are used in place of the built-in ones."""
+    """Plays the face's little sounds on their own audio stream, so they never cut off the
+    assistant's voice. Your own WAV files in `folder` (yawn.wav, ...) replace the built-in ones."""
 
     def __init__(self, folder=None, volume=SOUND_VOLUME, on_error=print):
         self.folder, self.volume, self.on_error = folder, volume, on_error
@@ -296,7 +298,7 @@ class SoundBox:
         try:
             self.q.put_nowait(name)
         except queue.Full:
-            pass  # she's busy making noise already: skip this one
+            pass  # it's busy making noise already: skip this one
 
     def stop(self):
         while True:
@@ -363,7 +365,7 @@ class SoundBox:
             try:
                 audio = audio * self.volume
                 if self._backend == "sounddevice":
-                    # its own stream: Gemma's voice (sd.play) keeps going untouched
+                    # its own stream: the assistant's voice (sd.play) keeps going untouched
                     with sd.OutputStream(samplerate=SOUND_RATE, channels=1, dtype="float32") as s:
                         for i in range(0, len(audio), 1024):
                             if self.halt.is_set():
@@ -379,7 +381,7 @@ class SoundBox:
 
     def _play_winsound(self, name, audio):
         import winsound
-        folder = os.path.join(tempfile.gettempdir(), "gemma_face_sounds")
+        folder = os.path.join(tempfile.gettempdir(), "assistant_face_sounds")
         os.makedirs(folder, exist_ok=True)
         path = os.path.join(folder, name + ".wav")
         with wave.open(path, "wb") as w:
@@ -478,10 +480,10 @@ class FaceModel:
             self.events.append("woah")
             self.zs = []
         if self.state == "idle":
-            self.state_since = now  # well, she's awake now
+            self.state_since = now  # well, it's awake now
 
     def pointer(self, dx, dy, inside, now=None):
-        """Where the mouse pointer is, in face units from the spot between her eyes. inside:
+        """Where the mouse pointer is, in face units from the spot between the eyes. inside:
         it's over the face (and no button is held)."""
         now = time.monotonic() if now is None else now
         with self.lock:
@@ -510,7 +512,7 @@ class FaceModel:
                 self.events.append("hum")
                 self.last_hum = now
         if name == "pet":
-            self.state_since = now  # petting cheers her up: back to bright-eyed
+            self.state_since = now  # petting cheers it up: back to bright-eyed
 
     def pop_events(self):
         with self.lock:
@@ -518,7 +520,7 @@ class FaceModel:
         return ev
 
     def feed_audio(self, audio, rate=22050, now=None):
-        """Call right before a chunk of Gemma's voice starts playing (None = playback stopped)."""
+        """Call right before a chunk of the assistant's voice starts playing (None = playback stopped)."""
         if audio is None:
             self.audio = None
             return
@@ -532,7 +534,7 @@ class FaceModel:
         self.audio = (time.monotonic() if now is None else now, hop / rate, env)
 
     def mic_level(self, rms):
-        """Loudness of the microphone (int16 RMS) while she's listening."""
+        """Loudness of the microphone (int16 RMS) while it's listening."""
         self.mic = max(self.mic * 0.7, min(1.0, rms / 2500.0))
 
     # ------------------------------------------------------------ behavior
@@ -569,7 +571,7 @@ class FaceModel:
         return True
 
     def _quirks(self, t, mood, yawning):
-        """Random sneezes and hiccup fits while she's awake or bored, snores while asleep."""
+        """Random sneezes and hiccup fits while awake or bored, snores while asleep."""
         r = self.rng
         if mood in ("awake", "bored") and self.antics:
             if self.next_quirk is None:
@@ -727,7 +729,7 @@ class FaceModel:
                          look_y=-0.1, bob=-2 + 1.5 * math.sin(k * 7), glow=1.0, blush=1.0,
                          mouth_curve=1.0, mouth_w=30, mouth_h=12, mouth_dx=0)
                 flags.update(blink=False, hearts=True)
-            elif rx == "dreamy":  # petted in her sleep: a sleepy smile
+            elif rx == "dreamy":  # petted in its sleep: a sleepy smile
                 T.update(blush=0.8, mouth_curve=1.0, mouth_w=22, mouth_h=9, mouth_dx=0)
                 flags["hearts"] = True
         else:
@@ -792,7 +794,7 @@ class FaceModel:
 
     @staticmethod
     def eye_anchor(scale=1.0, round_frame=True):
-        """(x, y) in window pixels of the spot between her eyes, and window pixels per face unit."""
+        """(x, y) in window pixels of the spot between the eyes, and window pixels per face unit."""
         if round_frame:
             k = scale * ROUND_FIT
             D = round(ROUND_D * scale)
@@ -810,7 +812,7 @@ class FaceModel:
         D = round(ROUND_D * scale)
         layer = Image.new("RGB", (D, D), BG)
         layer.paste(face, ((D - face.width) // 2, round(D / 2 - face.height * ROUND_CY / H)))
-        # a faint ring tinted with her current mood color, like the bezel of a little screen
+        # a faint ring tinted with the current mood color, like the bezel of a little screen
         c = self.cur
         ring = tuple(int(max(0, min(255, v * c["glow"] * 0.28))) for v in (c["r"], c["g"], c["b"]))
         w = max(2, round(3 * scale))
@@ -852,7 +854,7 @@ class FaceModel:
 
         ox, oy = p["look_x"] * 22, p["look_y"] * 14 + p["bob"]
         for side, lid, sc in ((-1, p["lid_l"], p["scale_l"]), (1, p["lid_r"], p["scale_r"])):
-            # eyes nearer the direction she looks get a touch bigger, like turning her head
+            # eyes nearer the direction it looks get a touch bigger, like turning its head
             persp = 1 + 0.06 * side * p["look_x"]
             cx, cy = W / 2 + side * EYE_GAP + ox, EYE_Y + oy
             if p["dizzy"] > 0.5:      # @ @ spinning spirals, each eye the other way round
@@ -897,7 +899,7 @@ class FaceModel:
             y = (72 - a * 15) * S
             d.text((x, y), "z", fill=c, font=self._font((11 + a * 5) * S), anchor="mm")
 
-        for t0, jitter in hearts:  # little hearts rising when she's petted
+        for t0, jitter in hearts:  # little hearts rising when it's petted
             a = t - t0
             fade = min(1.0, a * 3) * max(0.0, 1 - a / 2.4)
             c = tuple(int(v * fade * g) for v in (255, 105, 150))
@@ -972,9 +974,12 @@ class Face:
 
     def __init__(self, scale=1.0, on_error=print, round_frame=True,
                  on_ask=None, on_bar_speak=None, on_bar_cancel=None, chat=None,
-                 settings_path=SETTINGS_FILE, on_bar_mic=None):
+                 settings_path=SETTINGS_FILE, on_bar_mic=None, name="Assistant",
+                 ask_key_label="Ctrl+Alt+Space"):
         self.model = FaceModel()
         self.on_error = on_error
+        self.name = name                    # the assistant's name: window titles and menu labels
+        self.ask_key_label = ask_key_label  # shown next to "Ask <name>" in the menu
         # size, frame, keep-on-top and position from last time win over the arguments
         # (settings_path=None: remember nothing)
         self.settings_path = str(settings_path) if settings_path else None
@@ -990,12 +995,12 @@ class Face:
                                on_error=on_error)
         self.cmds = queue.Queue()
         self.visible = True
-        # the quick bar (only when the assistant passes on_ask): see gemma_quickbar.py
+        # the quick bar (only when the assistant passes on_ask): see quickbar.py
         self.on_ask, self.on_bar_speak, self.on_bar_cancel = on_ask, on_bar_speak, on_bar_cancel
         self.on_bar_mic = on_bar_mic        # the bar's Mic button: on_bar_mic(True/False)
         self.bar_open = threading.Event()   # set while the quick bar is showing
         # the chat window: a dict of callbacks (send, cancel, end, speak, open) plus settings
-        # (camera, keep), or None for no chat window. See gemma_chat.py
+        # (camera, keep), or None for no chat window. See chat.py
         self.chat = chat
         self.chat_open = threading.Event()  # set while the chat window is showing
         threading.Thread(target=self._run, daemon=True).start()
@@ -1092,7 +1097,7 @@ class Face:
         self.cmds.put(("bar", "partial", (text,)))
 
     def bar_speaking(self, on):
-        """Gemma started or stopped reading aloud (the bar's Speak it / Stop speaking button)."""
+        """Reading aloud started or stopped (the bar's Speak it / Stop speaking button)."""
         self.cmds.put(("bar", "speaking", (on,)))
 
     # the chat window: all of these are safe from any thread
@@ -1136,7 +1141,7 @@ class Face:
             pass
 
         root = tk.Tk()
-        root.title("Gemma")
+        root.title(self.name)
         root.overrideredirect(True)            # no title bar: just the face
         root.attributes("-topmost", self.on_top)
         key_hex = "#%02x%02x%02x" % KEY
@@ -1188,7 +1193,7 @@ class Face:
                 sx, sy, sw, sh = screen_area()
                 if isinstance(px, int) and isinstance(py, int) and \
                         sx - w // 2 <= px <= sx + sw - w // 2 and sy <= py <= sy + sh - h // 2:
-                    x, y = px, py  # where you left her, as long as that's still on a screen
+                    x, y = px, py  # where you left it, as long as that's still on a screen
                 state["pos"] = (x, y)
                 root.geometry(f"{w}x{h}+{x}+{y}")
             else:
@@ -1231,7 +1236,7 @@ class Face:
             x, y = root.winfo_x() + e.x - dx, root.winfo_y() + e.y - dy
             state["pos"] = (x, y)
             root.geometry(f"+{x}+{y}")
-            # shaking her back and forth makes her dizzy
+            # shaking it back and forth makes it dizzy
             now = time.monotonic()
             trail = state["trail"]
             trail.append((now, x, y))
@@ -1243,7 +1248,7 @@ class Face:
         camera = None  # one webcam, shared by the quick bar and the chat window
         if self.on_ask is not None or self.chat is not None:
             try:
-                from gemma_quickbar import Camera
+                from quickbar import Camera
                 camera = Camera((self.chat or {}).get("camera", 0))
             except Exception as e:
                 self.on_error(f"[face] camera unavailable: {e}")
@@ -1251,12 +1256,12 @@ class Face:
         chat_win = None
         if self.chat is not None:
             try:
-                from gemma_chat import ChatWindow
+                from chat import ChatWindow
                 cb = self.chat
                 chat_win = ChatWindow(root, max(1.0, dpi), on_send=cb["send"], on_cancel=cb["cancel"],
                                       on_end=cb["end"], on_speak=cb["speak"], open_flag=self.chat_open,
                                       camera_index=cb.get("camera", 0), keep_exchanges=cb.get("keep", 10),
-                                      camera=camera)
+                                      camera=camera, name=self.name)
             except Exception as e:
                 self.on_error(f"[face] chat window unavailable: {e}")
 
@@ -1267,10 +1272,10 @@ class Face:
         bar = None
         if self.on_ask is not None:
             try:
-                from gemma_quickbar import QuickBar
+                from quickbar import QuickBar
                 bar = QuickBar(root, root, on_submit=self.on_ask, on_cancel=self.on_bar_cancel,
                                on_speak=self.on_bar_speak, open_flag=self.bar_open,
-                               on_mic=self.on_bar_mic, camera=camera,
+                               on_mic=self.on_bar_mic, camera=camera, name=self.name,
                                on_expand=(lambda: open_chat_request(True)) if chat_win is not None else None)
             except Exception as e:
                 self.on_error(f"[face] quick bar unavailable: {e}")
@@ -1301,14 +1306,15 @@ class Face:
 
         menu = tk.Menu(root, tearoff=0)
         if bar is not None:
-            menu.add_command(label="Ask Gemma\u2026 (Ctrl+Alt+Space)", command=lambda: bar.open())
+            hotkey = f" ({self.ask_key_label})" if self.ask_key_label else ""
+            menu.add_command(label=f"Ask {self.name}\u2026{hotkey}", command=lambda: bar.open())
         if chat_win is not None:
             menu.add_command(label="Open chat (double-click)", command=open_chat_request)
         if bar is not None or chat_win is not None:
             menu.add_separator()
         silly = tk.Menu(menu, tearoff=0)
         for text, name in (("Yawn", "yawn"), ("Sneeze", "sneeze"), ("Hiccups", "hiccups"),
-                           ("Get dizzy (or shake her)", "dizzy"), ("Snort", "snort")):
+                           ("Get dizzy (or shake the face)", "dizzy"), ("Snort", "snort")):
             silly.add_command(label=text, command=lambda n=name: self.model.trigger(n))
         menu.add_cascade(label="Do something silly", menu=silly)
         menu.add_checkbutton(label="Sounds", variable=sounds_var, command=toggle_sounds)
@@ -1329,7 +1335,7 @@ class Face:
         place(first=True)
 
         def track_pointer():
-            """Tell the face where the mouse is (she follows it, and you can pet her)."""
+            """Tell the face where the mouse is (it follows it, and you can pet it)."""
             try:
                 px, py = root.winfo_pointerxy()
                 rnd = round_var.get()
@@ -1381,7 +1387,7 @@ class Face:
                                                           round_frame=round_var.get(), key=key))
                 except Exception as e:  # never let a drawing glitch kill the window
                     self.on_error(f"[face] {e}")
-            # sounds only while she's idle: never over your voice, hers, or do not disturb
+            # sounds only while idle: never over your voice, the assistant's, or do not disturb
             quiet = self.model.state in ("listening", "speaking", "dnd")
             for name in self.model.pop_events():
                 if sounds_var.get() and self.visible and not quiet:
@@ -1419,7 +1425,7 @@ def _demo():
         ("dnd", None, 5, "do not disturb"),
     ]
     time.sleep(0.5)
-    print("tip: rub the mouse back and forth over her face to pet her")
+    print("tip: rub the mouse back and forth over the face to pet it")
     while True:
         for state, reaction, secs, text in steps:
             print(text)

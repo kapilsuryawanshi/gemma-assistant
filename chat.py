@@ -1,22 +1,24 @@
 """
-gemma_chat.py - the chat window: a focused working session with Gemma.
+chat.py - the chat window: a focused working session with the assistant.
 
     Open it ......... double-click the face, press Expand in the quick bar, right-click the face
                       or the tray icon -> Open chat, or say "open the chat"
     A session ....... opening the window starts one. What's said and typed in it, and only that,
-                      is what Gemma has in mind (her personality and what she knows about you
-                      still apply). The last 10 exchanges go to the model; older ones stay on screen.
-    End session ..... closing the window. She goes back to her usual self. Reopen within
+                      is what the assistant has in mind (its personality and what it knows about
+                      you still apply). The last 10 exchanges go to the model; older ones stay on
+                      screen.
+    End session ..... closing the window. The assistant goes back to normal. Reopen within
                       5 minutes and the session continues; after that, a one-line summary goes
-                      into her journal (untick the box to skip it).
-    Talking ......... hold Right Ctrl while the window is open: what you say joins the session
-                      and she answers out loud as well as in writing. Typed messages get written
-                      answers, unless "Read replies aloud" is ticked.
+                      into the journal (untick the box to skip it).
+    Talking ......... hold Right Ctrl (or say the wake word) while the window is open: what you
+                      say joins the session and the answer is spoken as well as written. Typed
+                      messages get written answers, unless "Read replies aloud" is ticked.
     Pictures ........ paste one, Attach..., Capture area, or the camera (needs opencv-python).
                       While the camera is on, every message you send, typed or spoken, takes a
                       fresh picture of what it sees. No snapshot button to press.
 
-Everything here runs in the face window's tkinter thread: gemma_face.Face passes calls in.
+The assistant's name (shown in the title and labels) comes from the assistant: see --name.
+Everything here runs in the face window's tkinter thread: face.Face passes calls in.
 """
 
 import os
@@ -25,9 +27,9 @@ import tkinter as tk
 from datetime import datetime
 from tkinter import filedialog
 
-from gemma_quickbar import (ACCENT, BG, BORDER, CARD, ERROR, IMAGE_FILES, MAX_FILE_CHARS, MAX_IMAGES,
-                            MUTED, ON_ACCENT, PANEL, SOFT, TEXT, TEXT_FILES, WARN, Camera, _short,
-                            bring_to_front, image_to_b64, pick_screen_area)
+from quickbar import (ACCENT, BG, BORDER, CARD, ERROR, IMAGE_FILES, MAX_FILE_CHARS, MAX_IMAGES,
+                      MUTED, ON_ACCENT, PANEL, SOFT, TEXT, TEXT_FILES, WARN, Camera, _short,
+                      bring_to_front, image_to_b64, pick_screen_area)
 
 try:
     from PIL import Image, ImageGrab, ImageTk
@@ -45,15 +47,16 @@ INLINE = re.compile(r"(\*\*[^*\n]+\*\*|`[^`\n]+`)")
 CAM_OFF_NOTE = "Turn it on and every message you send includes what it sees. Frames stay on this computer."
 CAM_ON_NOTE = ("On: each message you send, typed or spoken, takes a fresh picture from it. "
                "Frames stay on this computer.")
-# the Camera class lives in gemma_quickbar.py, so the bar and this window share one webcam
+# the Camera class lives in quickbar.py, so the bar and this window share one webcam
 
 
 class ChatWindow:
     """The window. Create it and call its methods only from the tkinter thread."""
 
     def __init__(self, root, dpi, on_send, on_cancel, on_end, on_speak, open_flag=None,
-                 camera_index=0, keep_exchanges=10, camera=None):
+                 camera_index=0, keep_exchanges=10, camera=None, name="Assistant"):
         self.root, self.s = root, dpi
+        self.name = name
         self.on_send, self.on_cancel, self.on_end, self.on_speak = on_send, on_cancel, on_end, on_speak
         self.open_flag = open_flag
         self.keep = keep_exchanges
@@ -89,7 +92,7 @@ class ChatWindow:
     def _build(self):
         w = self.win = tk.Toplevel(self.root)
         w.withdraw()
-        w.title("Gemma - chat")
+        w.title(f"{self.name} - chat")
         w.configure(bg=BG)
         w.geometry(f"{self.px(1040)}x{self.px(740)}")
         w.minsize(self.px(700), self.px(480))
@@ -97,7 +100,7 @@ class ChatWindow:
 
         head = tk.Frame(w, bg=SIDE, padx=16, pady=10)
         head.pack(fill="x")
-        self._label(head, "Gemma", size=12, weight="bold").pack(side="left")
+        self._label(head, self.name, size=12, weight="bold").pack(side="left")
         self.state_lbl = self._label(head, "", fg=WARN, size=9)
         self.state_lbl.pack(side="left", padx=(12, 0))
         self.session_lbl = self._label(head, "", fg=SOFT, size=9)
@@ -181,10 +184,11 @@ class ChatWindow:
         tk.Frame(side, bg=SIDE).pack(fill="both", expand=True)
         tk.Frame(side, bg=BORDER, height=1).pack(fill="x", pady=(0, 12))
         self._label(side, "WHEN THIS SESSION ENDS", fg=MUTED, size=8, weight="bold").pack(anchor="w")
-        self._label(side, "This conversation leaves Gemma's working context, and she goes back to her "
-                    "usual self.", fg=SOFT, size=9, justify="left", wraplength=self.px(260)).pack(anchor="w", pady=(6, 6))
+        self._label(side, f"This conversation leaves {self.name}'s working context, and {self.name} "
+                    "goes back to normal.", fg=SOFT, size=9, justify="left",
+                    wraplength=self.px(260)).pack(anchor="w", pady=(6, 6))
         self.save_journal = tk.BooleanVar(value=True)
-        tk.Checkbutton(side, text="Save a short summary to her journal", variable=self.save_journal, bg=SIDE,
+        tk.Checkbutton(side, text="Save a short summary to the journal", variable=self.save_journal, bg=SIDE,
                        fg=TEXT, selectcolor=SIDE, activebackground=SIDE, activeforeground=TEXT, bd=0,
                        highlightthickness=0, font=self.font(9)).pack(anchor="w")
         self._label(side, "Reopen within 5 minutes to continue this session.", fg=MUTED, size=8,
@@ -240,7 +244,7 @@ class ChatWindow:
         self.log.delete("1.0", "end")
         self.log.configure(state="disabled")
         self.photos = []
-        self.add_note(f"Session started {started} \u00b7 Gemma's memory and reminders apply, "
+        self.add_note(f"Session started {started} \u00b7 {self.name}'s memory and reminders apply, "
                       "earlier chatter doesn't")
         for e in entries:
             if e["role"] == "note":
@@ -252,7 +256,7 @@ class ChatWindow:
                     text = f"[{n} picture{'s' if n > 1 else ''}] " + text
                 self.add_user(text, e.get("spoken"), when=e.get("time"))
             else:
-                self._write(f"Gemma \u00b7 {e.get('time', '')}\n", ("meta",))
+                self._write(f"{self.name} \u00b7 {e.get('time', '')}\n", ("meta",))
                 self._render(e["text"])
                 self._message_buttons(e["text"])
         if continued:
@@ -344,12 +348,12 @@ class ChatWindow:
         self.status("Copied")
         self.win.after(1500, lambda: self.status("") if not self.busy else None)
 
-    # ------------------------------------------------------------ answers (calls from Gemma)
+    # ------------------------------------------------------------ answers (calls from the assistant)
     def begin(self):
         self.busy = True
         self.answer = ""
         self.send_btn.configure(text="Stop")
-        self._write(f"Gemma \u00b7 {datetime.now():%H:%M}\n", ("meta",))
+        self._write(f"{self.name} \u00b7 {datetime.now():%H:%M}\n", ("meta",))
         self.log.mark_set("answer", "end-1c")
         self.log.mark_gravity("answer", "left")
         self._write("\u2026", ("a", "pending"))
@@ -437,11 +441,12 @@ class ChatWindow:
             self.warn(problem)
 
     def spoken(self, text):
-        """What you said while holding Right Ctrl: it joins the session (with any attached pictures)."""
+        """What you said (Right Ctrl or the wake word): it joins the session (with any attached pictures)."""
         if self.busy:
             self.input.delete("1.0", "end")
             self.input.insert("1.0", text)
-            self.warn("Gemma is still answering: your words are in the box. Press Enter when she's done.")
+            self.warn(f"{self.name} is still answering: your words are in the box. "
+                      "Press Enter when the answer is done.")
             return
         self._send(spoken_text=text)
 
@@ -480,7 +485,7 @@ class ChatWindow:
 
     def _attach(self):
         path = filedialog.askopenfilename(
-            parent=self.win, title="Attach a file for Gemma",
+            parent=self.win, title=f"Attach a file for {self.name}",
             filetypes=[("Text and pictures", " ".join("*" + e for e in TEXT_FILES + IMAGE_FILES)),
                        ("All files", "*.*")])
         if not path:
@@ -497,7 +502,7 @@ class ChatWindow:
             with open(path, "rb") as fh:
                 raw = fh.read(MAX_FILE_CHARS * 4)
             if b"\0" in raw[:4096]:
-                self.warn(f"Gemma can read text files and pictures for now, and {name} is neither.")
+                self.warn(f"{self.name} can read text files and pictures for now, and {name} is neither.")
                 return
             text = raw.decode("utf-8", errors="replace")[:MAX_FILE_CHARS]
             current = self.input.get("1.0", "end").strip()

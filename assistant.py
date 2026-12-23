@@ -1,59 +1,66 @@
 """
-gemma_assistant.py - Gemma, an always-available local voice assistant for Windows.
+assistant.py - an always-available local voice assistant for Windows.
 
-    Hold Right Ctrl (from any app) -> talk -> release -> Gemma answers out loud.
+    Say "Hey Jarvis" (the wake word), or hold Right Ctrl (from any app) -> talk -> it answers out loud.
 
-Everything runs locally: Ollama (gemma4:e2b) for listening and thinking, Piper for the voice.
+Everything runs locally: Ollama (gemma4:e2b by default) for listening and thinking, Piper for the
+voice, openWakeWord for the wake word.
+
+The assistant's name
+  It's set with --name (e.g. --name Jarvis) and remembered in settings.json in its folder, so
+  you only pass it once; edit that file or pass --name again to change it. The name is used in
+  every window title, menu and label ("Ask Jarvis"), and in soul.md wherever it says {name}.
 
 Controls
+  Say the wake word ....... "Hey Jarvis", then what you want; a short pause ends it
   Hold Right Ctrl ......... talk (release when you're done; no waiting for silence)
-  Tap Right Ctrl .......... stop Gemma mid-sentence
+  Tap Right Ctrl .......... stop it mid-sentence
   Double-tap Right Ctrl ... do not disturb on/off (no check-ins or welcome-backs)
-  After Gemma speaks, the mic stays open for a few seconds so you can just answer.
-  Tray icon (bottom-right of the taskbar) shows what she's doing; right-click for options.
-  A little animated face (gemma_face.py) shows her mood: drag it to move it, right-click it.
+  After it speaks, the mic stays open for a few seconds so you can just answer.
+  Tray icon (bottom-right of the taskbar) shows what it's doing; right-click for options.
+  A little animated face (face.py) shows its mood: drag it to move it, right-click it.
 
-Typing instead of talking: the quick bar (gemma_quickbar.py)
+Typing instead of talking: the quick bar (quickbar.py)
   Ctrl+Alt+Space (any app)  opens a text box next to the face, with your selected text in it
   Click the face .......... opens it too
-  Pick a chip (Reply to this, Summarize, Fix grammar...) and/or type what you want, Enter sends.
-  Holding Right Ctrl while the bar is open (or holding/clicking its Mic button) types your
-  instruction by voice: the words show up in the box as you talk, and you edit and send them.
-  Answers are written into the bar, ready to copy; "Speak it" reads one
-  out, and "Stop speaking", Esc or a tap of Right Ctrl stops her.
+  Type what you want, Enter sends. Holding Right Ctrl while the bar is open (or holding/clicking
+  its Mic button) types your instruction by voice. Answers are written into the bar, ready to
+  copy; "Speak it" reads one out, and "Stop speaking", Esc or a tap of Right Ctrl stops it.
 
-A working session: the chat window (gemma_chat.py)
+A working session: the chat window (chat.py)
   Double-click the face, press Expand in the quick bar, or say "open the chat".
-  Opening it starts a session: only what's said and typed in it is in Gemma's mind.
-  Talking (Right Ctrl) while it's open joins the session. End session = close the window;
+  Opening it starts a session: only what's said and typed in it is in the assistant's mind.
+  Talking while it's open joins the session. End session = close the window;
   reopen within 5 minutes to continue, otherwise a one-line summary goes into the journal.
 
 Sounds (so you never need to look at the screen)
-  High beep ............... Right Ctrl held long enough: she's recording you
-  Lower beep .............. Right Ctrl released: she's working on it
-  Rising two-note chime ... she's completely done and the mic is open: your turn
-  Falling two-note tone ... she didn't catch anything (nothing heard, or an error)
+  High beep ............... it's recording you (Right Ctrl held long enough, or wake word heard)
+  Lower beep .............. recording done: it's working on it
+  Rising two-note chime ... it's completely done and the mic is open: your turn
+  Falling two-note tone ... it didn't catch anything (nothing heard, or an error)
 
-Gemma speaks up on her own
+It speaks up on its own
   - Greets you the first time you're at the computer each day.
   - Welcomes you back after you've been away.
   - Checks in now and then while you're working.
   - Reminders: "remind me in 20 minutes to stretch", "remind me at 3 pm to call the vendor".
 
-Everything she knows lives in one folder (default: "Gemma" next to this script):
-  Gemma/
-    soul.md              who Gemma is and how she talks (yours to edit)
+Everything it knows lives in one folder (default: "Assistant" next to this script):
+  Assistant/
+    settings.json        the assistant's name
+    soul.md              who it is and how it talks (yours to edit; {name} = its name)
     memory.md            the index: core facts + one line per topic file
-    memories/*.md        one file per topic (family.md, work.md, ...), created as she learns
+    memories/*.md        one file per topic (family.md, work.md, ...), created as it learns
     journal/YYYY-MM-DD.md  short summaries of what you talked about each day
     conversation.json    the ongoing conversation (recent turns + rolling summary)
     reminders.json       pending reminders
     face.json            the face window's size, frame, keep-on-top and position
 
 Usage
-    python gemma_assistant.py
-    python gemma_assistant.py --checkin 30 --quiet 22-7
-    python gemma_assistant.py --stt whisper --voice en_US-amy-medium.onnx
+    python assistant.py
+    python assistant.py --name Jarvis --wake hey_jarvis
+    python assistant.py --checkin 30 --quiet 22-7
+    python assistant.py --stt whisper --voice en_US-amy-medium.onnx
 """
 
 import argparse
@@ -91,27 +98,39 @@ except ImportError:
     winsound = None
 
 try:
-    from gemma_face import Face  # the animated face window (optional)
+    from face import Face  # the animated face window (optional)
 except ImportError:
     Face = None
 
 try:
-    from gemma_quickbar import grab_selection  # copies the selected text for the quick bar
+    from quickbar import grab_selection  # copies the selected text for the quick bar
 except ImportError:
     grab_selection = None
 
 # ================================================================ settings
 
 OLLAMA = "http://localhost:11434"
-MIC_RATE = 16000              # Gemma's audio encoder expects 16 kHz mono
+MIC_RATE = 16000              # the speech models expect 16 kHz mono
 BLOCK_MS = 30
-MAX_SECONDS = 28              # Gemma 4 accepts at most 30 s of audio per clip
+MAX_SECONDS = 28              # Ollama's audio input takes at most 30 s per clip
 MIN_HOLD = 0.3                # shorter Right Ctrl presses count as taps
 DOUBLE_TAP = 0.6              # two taps within this many seconds = do not disturb
-FOLLOWUP_SECONDS = 6          # how long the mic stays open for a reply after Gemma speaks
-SILENCE_TO_STOP = 1.5         # pause that ends a hands-free follow-up reply
-FOLLOWUP_MAX_THRESHOLD = 1500 # mic level above this always counts as speech in a follow-up
+FOLLOWUP_SECONDS = 6          # how long the mic stays open for a reply after the assistant speaks
+SILENCE_TO_STOP = 1.5         # pause that ends a hands-free reply (follow-up or after the wake word)
+FOLLOWUP_MAX_THRESHOLD = 1500 # mic level above this always counts as speech in a hands-free reply
 LIVE_DICTATION_EVERY = 1.0    # seconds between live transcriptions while you talk into the quick bar
+
+DEFAULT_NAME = "Jarvis"       # the assistant's name until you pick one with --name
+HOME_FOLDER = "Assistant"     # the default folder for memory, journal, reminders and settings
+LEGACY_HOME_FOLDER = "Gemma"  # the folder's name in earlier versions: renamed automatically
+
+WAKE_FRAME = 1280             # openWakeWord listens in 80 ms pieces of 16 kHz audio
+WAKE_LISTEN_SECONDS = 5       # after the wake word, how long it waits for you to start talking
+WAKE_COOLDOWN = 1.5           # seconds after a wake-up before the wake word can fire again
+WAKE_FOLDER = "wakewords"     # the wake word model files, next to this script
+# openWakeWord 0.6 no longer ships any model files; the ready-made ones are release files of v0.5.1
+WAKE_MODEL_URL = "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/{}"
+WAKE_FEATURE_FILES = ("melspectrogram.onnx", "embedding_model.onnx")  # shared by every wake word
 
 RECENT_TURNS = 12             # messages kept word-for-word; older ones get summarized
 COMPACT_CHUNK = 6             # how many old messages are folded into the summary at a time
@@ -170,9 +189,10 @@ CHAT_RULES = (
 )
 OPEN_CHAT = re.compile(r"\b(?:open|show|start)\b.{0,20}\bchat\b", re.I)
 
+# {name} is replaced with the assistant's name (--name) every time the soul is read.
 DEFAULT_SOUL = """# Soul
 
-You are Gemma, a warm, curious and down-to-earth personal voice assistant.
+You are {name}, a warm, curious and down-to-earth personal voice assistant.
 
 ## Personality
 - Friendly and relaxed, like a smart friend rather than a customer-service agent.
@@ -192,8 +212,8 @@ You are Gemma, a warm, curious and down-to-earth personal voice assistant.
 
 MEMORY_HEADER = """# Memory
 
-This is Gemma's memory index. Core facts are always remembered. Each topic below has its
-own file in the memories folder, which Gemma opens only when the conversation needs it.
+This is the assistant's memory index. Core facts are always remembered. Each topic below has its
+own file in the memories folder, which the assistant opens only when the conversation needs it.
 You can edit anything here; keep one fact per line, starting with "- ".
 """
 
@@ -201,7 +221,7 @@ You can edit anything here; keep one fact per line, starting with "- ".
 # ================================================================ small helpers
 
 class Interrupted(Exception):
-    """A background model call was stopped because you started talking to Gemma."""
+    """A background model call was stopped because you started talking to the assistant."""
 
 
 def ollama_chat(model, messages, schema=None, temperature=None, cancel=None):
@@ -308,6 +328,28 @@ def clean_for_speech(text):
     return text.strip()
 
 
+def strip_address(text, names):
+    """Drop a greeting at the start of what was said: 'Hey Jarvis, what time is it?' ->
+    'what time is it?'. Only 'hey/hi/ok <name>' or '<name>,' counts, so 'Jarvis is a nice
+    name' is left alone. If nothing would be left, the text is returned unchanged."""
+    for name in names:
+        if not name:
+            continue
+        n = re.escape(name)
+        pat = rf"^\s*(?:(?:hey|hi|hello|ok|okay)[\s,]+{n}\b|{n}\s*[,.!?:])[\s,.!?:;-]*"
+        rest = re.sub(pat, "", text, count=1, flags=re.I)
+        if rest != text and rest.strip():
+            return rest
+    return text
+
+
+def pretty_key(spec):
+    """'<ctrl>+<alt>+<space>' -> 'Ctrl+Alt+Space' (for menu labels). '' for 'none'."""
+    if not spec or spec.lower() == "none":
+        return ""
+    return "+".join(p.strip().strip("<>").capitalize() for p in spec.split("+"))
+
+
 def slugify(name):
     s = re.sub(r"[^a-z0-9]+", "-", name.lower().replace(".md", "")).strip("-")[:40]
     return s or "general"
@@ -333,7 +375,7 @@ def beep_sync(*tones):
 
 
 def ready_chime():
-    """Rising two notes: Gemma is finished and listening for you."""
+    """Rising two notes: the assistant is finished and listening for you."""
     beep_sync((660, 70), (990, 90))
 
 
@@ -374,25 +416,40 @@ class Presence:
         self.label, self.t0 = None, 0.0
         self.state = "idle"
         self.icon = None
+        name = app.name
+        key = pretty_key(app.args.ask_key)
         chat = {"send": app.on_chat_send, "cancel": app.on_chat_cancel, "end": app.on_chat_end,
                 "speak": app.on_bar_speak, "open": app.open_chat, "camera": app.args.camera,
                 "keep": SESSION_KEEP // 2}
         self.face = Face(face_scale, on_error=self.note, on_ask=app.on_ask, on_bar_speak=app.on_bar_speak,
                          on_bar_cancel=app.on_bar_cancel, on_bar_mic=app.on_bar_mic, chat=chat,
-                         settings_path=face_settings) if (face and Face is not None) else None
+                         settings_path=face_settings, name=name,
+                         ask_key_label=key) if (face and Face is not None) else None
         threading.Thread(target=self._spin, daemon=True).start()
         if pystray is not None:
             menu = pystray.Menu(
-                pystray.MenuItem("Ask Gemma (Ctrl+Alt+Space)", lambda: app.open_quickbar(),
+                pystray.MenuItem(f"Ask {name}" + (f" ({key})" if key else ""), lambda: app.open_quickbar(),
                                  visible=self.face is not None),
                 pystray.MenuItem("Open chat", lambda: app.open_chat(), visible=self.face is not None),
+                pystray.MenuItem(lambda _: f'Listen for "{app.wake.phrase}"' if app.wake else "Wake word",
+                                 lambda: app.toggle_wake(),
+                                 checked=lambda _: bool(app.wake and app.wake.enabled),
+                                 visible=lambda _: app.wake is not None),
                 pystray.MenuItem("Do not disturb", lambda: app.toggle_dnd(), checked=lambda _: app.dnd),
                 pystray.MenuItem("Show / hide face", lambda: self.face.toggle(), visible=self.face is not None),
-                pystray.MenuItem("Open Gemma's folder", lambda: os.startfile(app.home.root)),
-                pystray.MenuItem("Quit Gemma", lambda: app.quit()),
+                pystray.MenuItem(f"Open {name}'s folder", lambda: os.startfile(app.home.root)),
+                pystray.MenuItem(f"Quit {name}", lambda: app.quit()),
             )
-            self.icon = pystray.Icon("gemma", self._image("idle"), "Gemma", menu)
+            self.icon = pystray.Icon("assistant", self._image("idle"), name, menu)
             self.icon.run_detached()
+
+    def refresh_menu(self):
+        """Re-read the tray menu's labels, ticks and hidden items (after something changed)."""
+        if self.icon is not None:
+            try:
+                self.icon.update_menu()
+            except Exception:
+                pass
 
     def _image(self, state):
         img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
@@ -413,7 +470,7 @@ class Presence:
             self.face.set_state(shown)
         if self.icon:
             self.icon.icon = self._image(shown)
-            self.icon.title = "Gemma - " + ("do not disturb" if shown == "dnd" else shown)
+            self.icon.title = f"{self.app.name} - " + ("do not disturb" if shown == "dnd" else shown)
 
     def react(self, name):
         """A short facial expression: 'happy', 'confused' or 'wake'."""
@@ -452,10 +509,25 @@ class Presence:
             self.icon.stop()
 
 
-# ================================================================ Gemma's home folder & memory
+# ================================================================ the assistant's home folder & memory
+
+def default_home(script_dir):
+    """The 'Assistant' folder next to the script. A folder from an earlier version (with the old
+    name) is renamed to it the first time, so memory, journal and reminders carry over."""
+    new, old = script_dir / HOME_FOLDER, script_dir / LEGACY_HOME_FOLDER
+    if not new.exists() and old.is_dir():
+        try:
+            old.rename(new)
+            print(f"Moved your memory folder: {old.name} -> {new.name}")
+        except OSError as e:
+            print(f"Couldn't rename {old} to {new} ({e}); using {old}.")
+            return old
+    return new
+
 
 class Home:
-    """The Gemma folder: soul, memory index, topic files, journal, conversation, reminders."""
+    """The assistant's folder: settings, soul, memory index, topic files, journal, conversation,
+    reminders."""
 
     def __init__(self, root, script_dir):
         self.root = Path(root)
@@ -463,6 +535,7 @@ class Home:
         self.journal = self.root / "journal"
         for d in (self.root, self.memories, self.journal):
             d.mkdir(parents=True, exist_ok=True)
+        self.settings_path = self.root / "settings.json"
         self.soul_path = self.root / "soul.md"
         self.index_path = self.root / "memory.md"
         self.conversation_path = self.root / "conversation.json"
@@ -471,6 +544,7 @@ class Home:
         self._migrate(Path(script_dir))
         if not self.soul_path.exists():
             self.soul_path.write_text(DEFAULT_SOUL, encoding="utf-8")
+        self._template_soul()
         if not self.index_path.exists():
             self.write_index(["Name is Kapil."], {})
 
@@ -487,13 +561,38 @@ class Home:
                     "# General\n\n" + "".join(f"- {f}\n" for f in facts), encoding="utf-8")
                 self.write_index(["Name is Kapil."], {"general.md": "Things learned before topics existed."})
 
-    # ---- soul
-    def soul(self):
-        return self.soul_path.read_text(encoding="utf-8").strip()
+    # ---- settings (the assistant's name)
+    def load_settings(self):
+        try:
+            data = json.loads(self.settings_path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError) as e:
+            print(f"Ignoring {self.settings_path} ({e})")
+            return {}
 
-    def assistant_name(self):
-        m = re.search(r"\bYou are ([A-Z][\w-]*)", self.soul())
-        return m.group(1) if m else "Gemma"
+    def save_settings(self, data):
+        tmp = self.settings_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, self.settings_path)
+
+    # ---- soul
+    def _template_soul(self):
+        """An older soul.md has the name written in ("You are Gemma"). Turn that name into
+        {name} once, so the configured name is used from now on. A backup is kept."""
+        text = self.soul_path.read_text(encoding="utf-8")
+        if "{name}" in text:
+            return
+        m = re.search(r"\bYou are ([A-Z][\w-]*)", text)
+        if not m:
+            return
+        old = m.group(1)
+        shutil.copy(self.soul_path, self.soul_path.with_name("soul.md.bak"))
+        self.soul_path.write_text(re.sub(rf"\b{re.escape(old)}\b", "{name}", text), encoding="utf-8")
+
+    def soul(self, name):
+        return self.soul_path.read_text(encoding="utf-8").strip().replace("{name}", name)
 
     # ---- index
     def read_index(self):
@@ -551,19 +650,20 @@ class Home:
 class Memory:
     """Skill-style memory: an index that's always read, topic files loaded only when relevant."""
 
-    def __init__(self, home, model, presence):
+    def __init__(self, home, model, presence, name):
         self.home, self.model, self.presence = home, model, presence
         self.lock = threading.RLock()
         self.recent_topics = []  # topics used in the last couple of turns stay loaded
+        self.stopwords = self.STOPWORDS | {name.lower().rstrip("s")}
 
     # ---- choosing what to load
     STOPWORDS = set("""what that this have with about your there they them their just like know
         would could should when where which will from been were does doing tell think going want
         really today right okay yeah please thanks thank much some something anything more also
-        here then than into over very good well make need gemma""".split())
+        here then than into over very good well make need""".split())
 
     def _words(self, text):
-        return {w.rstrip("s") for w in re.findall(r"[a-z]{4,}", text.lower())} - self.STOPWORDS
+        return {w.rstrip("s") for w in re.findall(r"[a-z]{4,}", text.lower())} - self.stopwords
 
     def select_topics(self, user_text, context_text="", smart=False):
         """Pick topic files to load. Fast word matching by default (no extra model call)."""
@@ -767,8 +867,8 @@ class Memory:
 class Conversation:
     """One endless conversation: recent turns word-for-word + a rolling summary of the rest."""
 
-    def __init__(self, home, model, presence):
-        self.home, self.model, self.presence = home, model, presence
+    def __init__(self, home, model, presence, name):
+        self.home, self.model, self.presence, self.name = home, model, presence, name
         self.lock = threading.Lock()
         self.summary, self.turns = "", []
         if home.conversation_path.exists():
@@ -808,7 +908,7 @@ class Conversation:
         text = "\n".join(f"[{t.get('time', '')}] {t['role']}: {t['content']}" for t in old)
         prompt = (
             "You keep a running summary of an ongoing conversation between a user and their voice "
-            "assistant Gemma.\n"
+            f"assistant {self.name}.\n"
             f"Current summary:\n{self.summary or '(empty)'}\n\n"
             f"Older messages to fold in:\n{text}\n\n"
             "Return 'summary': the updated running summary in at most 120 words, keeping what is "
@@ -830,11 +930,7 @@ class Conversation:
         self.save()
         entry = out.get("journal", "").strip()
         if entry:
-            day = self.home.journal / f"{datetime.now():%Y-%m-%d}.md"
-            if not day.exists():
-                day.write_text(f"# {datetime.now():%A, %B %d, %Y}\n\n", encoding="utf-8")
-            with day.open("a", encoding="utf-8") as fh:
-                fh.write(f"- {datetime.now():%H:%M} {entry}\n")
+            self.home.add_journal(entry)
 
 
 # ================================================================ reminders
@@ -927,7 +1023,8 @@ def to_wav_bytes(samples):
     return buf.getvalue()
 
 
-def transcribe_with_gemma(samples, model):
+def transcribe_with_ollama(samples, model):
+    """Speech-to-text by the Ollama model itself (--stt ollama; needs a model that hears audio)."""
     files = {"file": ("speech.wav", to_wav_bytes(samples), "audio/wav")}
     data = {"model": model, "response_format": "text"}
     r = requests.post(f"{OLLAMA}/v1/audio/transcriptions", files=files, data=data, timeout=120)
@@ -946,7 +1043,7 @@ class WhisperSTT:
     def __init__(self, size="base.en"):
         from faster_whisper import WhisperModel
         # Runs on the CPU on purpose: it's fast for short clips, needs no extra CUDA libraries,
-        # and leaves all of the 4 GB GPU to Gemma.
+        # and leaves all of the 4 GB GPU to the language model.
         self.model = WhisperModel(size, device="cpu", compute_type="int8")
 
     def __call__(self, samples, _model=None):
@@ -1043,7 +1140,7 @@ class PushToTalk:
 
     def ui_stop(self):
         """The Mic button again (or let go): stop and transcribe, as if Right Ctrl came up.
-        Never counts as a tap, so it can't stop Gemma speaking or toggle do not disturb."""
+        Never counts as a tap, so it can't stop the voice or toggle do not disturb."""
         if self.down:
             self.down = False
             self.events.put(("up", max(time.time() - self.t_down, MIN_HOLD), False))
@@ -1098,67 +1195,237 @@ class PushToTalk:
                     self.app.toggle_dnd()
                 else:
                     self.last_tap = now
-                    self.app.stop_speaking()  # a single tap just stops Gemma talking
+                    self.app.stop_speaking()  # a single tap just stops the voice
                 continue
             beep(660, 60)
             audio = np.concatenate(frames).flatten() if frames else None
             self.app.on_talk_end(audio)
 
 
-def listen_for_followup(seconds, abort, mic=None, chime=True, level_cb=None):
-    """Keep the mic open briefly after Gemma speaks; return speech if the user answers."""
-    if chime and not abort.is_set():
-        ready_chime()  # finishes before the mic opens, so the chime isn't heard as speech
+def capture_speech(read, seconds, abort, level_cb=None):
+    """Record what's said next from an open mic stream, until a pause ends it.
+
+    read(n) returns (n int16 samples, overflow flag), like sounddevice's InputStream.read.
+    Returns the speech, or None if nobody started talking within `seconds` or abort was set.
+    Used for hands-free replies after the assistant speaks, and after the wake word."""
     block = int(MIC_RATE * BLOCK_MS / 1000)
     frames, started, quiet = [], False, 0
     preroll = collections.deque(maxlen=10)  # ~300 ms kept so the first word isn't clipped
     stop_after = int(SILENCE_TO_STOP * 1000 / BLOCK_MS)
     wait_blocks = int(seconds * 1000 / BLOCK_MS)
     max_blocks = int(MAX_SECONDS * 1000 / BLOCK_MS)
+    calib = [read(block)[0].copy() for _ in range(8)]
+    noise = [float(np.sqrt(np.mean(b.astype(np.float32) ** 2))) for b in calib]
+    # If you start talking right away, these first blocks are your voice, not room
+    # noise. Take the quietest one and cap the result, so talking immediately can't
+    # push the threshold above your own voice.
+    threshold = min(max(500.0, min(noise) * 3.5), FOLLOWUP_MAX_THRESHOLD)
+    preroll.extend(calib)
+    loud_run = 0
+    for i in range(max_blocks):
+        if abort.is_set():
+            return None
+        data, _overflow = read(block)
+        level = np.sqrt(np.mean(data.astype(np.float32) ** 2))
+        if level_cb:
+            level_cb(float(level))
+        if level > threshold:
+            loud_run += 1
+            quiet = 0
+            if loud_run >= 3 and not started:  # ~90 ms of sound: real speech, not a click
+                started = True
+                frames.extend(preroll)
+        else:
+            loud_run = 0
+            if started:
+                quiet += 1
+        if started:
+            frames.append(data.copy())
+        else:
+            preroll.append(data.copy())
+        if started and quiet >= stop_after:
+            break
+        if not started and i >= wait_blocks:
+            return None
+    return np.concatenate(frames).flatten() if started and frames else None
+
+
+def listen_for_followup(seconds, abort, mic=None, chime=True, level_cb=None):
+    """Keep the mic open briefly after the assistant speaks; return speech if the user answers."""
+    if chime and not abort.is_set():
+        ready_chime()  # finishes before the mic opens, so the chime isn't heard as speech
+    block = int(MIC_RATE * BLOCK_MS / 1000)
     try:
         with sd.InputStream(samplerate=MIC_RATE, channels=1, dtype="int16", blocksize=block, device=mic) as s:
-            calib = [s.read(block)[0].copy() for _ in range(8)]
-            noise = [float(np.sqrt(np.mean(b.astype(np.float32) ** 2))) for b in calib]
-            # If you start talking right away, these first blocks are your voice, not room
-            # noise. Take the quietest one and cap the result, so talking immediately can't
-            # push the threshold above your own voice (that used to make Gemma ignore you).
-            threshold = min(max(500.0, min(noise) * 3.5), FOLLOWUP_MAX_THRESHOLD)
-            preroll.extend(calib)
-            loud_run = 0
-            for i in range(max_blocks):
-                if abort.is_set():
-                    return None
-                data, _overflow = s.read(block)
-                level = np.sqrt(np.mean(data.astype(np.float32) ** 2))
-                if level_cb:
-                    level_cb(float(level))
-                if level > threshold:
-                    loud_run += 1
-                    quiet = 0
-                    if loud_run >= 3 and not started:  # ~90 ms of sound: real speech, not a click
-                        started = True
-                        frames.extend(preroll)
-                else:
-                    loud_run = 0
-                    if started:
-                        quiet += 1
-                if started:
-                    frames.append(data.copy())
-                else:
-                    preroll.append(data.copy())
-                if started and quiet >= stop_after:
-                    break
-                if not started and i >= wait_blocks:
-                    return None
+            return capture_speech(s.read, seconds, abort, level_cb)
     except Exception:
         return None
-    return np.concatenate(frames).flatten() if started and frames else None
+
+
+# ================================================================ the wake word
+
+class WakeWord:
+    """Listens for the wake word ("Hey Jarvis") with openWakeWord, on the CPU.
+
+    It listens only while nothing else is going on: never while you hold Right Ctrl, while the
+    assistant is thinking or speaking (so it can't wake itself up), or while a request is queued.
+    When the wake word is heard, it records what you say next on the same mic stream (nothing
+    between the wake word and your request is lost) until you pause, then hands it on exactly
+    like a Right Ctrl recording.
+
+    spec: the name of one of openWakeWord's ready-made models ('hey_jarvis', 'alexa',
+    'hey_mycroft', 'hey_rhasspy'), or the path to your own trained .onnx model.
+
+    The model files live in the 'wakewords' folder next to this script. Ready-made ones (and the
+    two shared feature models every wake word needs) are downloaded there on first use, about
+    2 MB in all; after that everything works offline. To install them by hand, download
+    melspectrogram.onnx, embedding_model.onnx and hey_jarvis_v0.1.onnx from openWakeWord's
+    v0.5.1 release on GitHub into that folder.
+    """
+
+    def __init__(self, app, spec, threshold=0.5, mic=None, folder=None, debug=False):
+        from openwakeword.model import Model  # ImportError: the caller explains how to install it
+        self.app, self.threshold, self.mic, self.debug = app, threshold, mic, debug
+        self.enabled = True
+        self.abort = threading.Event()   # set when Right Ctrl takes over during a wake recording
+        self.quiet_until = 0.0
+        self.folder = Path(folder or Path(__file__).resolve().parent / WAKE_FOLDER)
+        path = Path(spec)
+        if path.suffix.lower() == ".onnx":   # your own model
+            for candidate in (path, Path(__file__).resolve().parent / path, self.folder / path.name):
+                if candidate.is_file():
+                    path = candidate
+                    break
+            else:
+                raise FileNotFoundError(f"wake word model not found: {spec} (put it in {self.folder})")
+        elif path.suffix:
+            raise ValueError(f"use an .onnx wake word model ({spec} isn't one)")
+        else:                                # a ready-made one: hey_jarvis -> hey_jarvis_v0.1.onnx
+            path = self.folder / f"{spec.lower().replace(' ', '_')}_v0.1.onnx"
+        self._fetch([path.name] if path.parent == self.folder and not path.is_file() else [])
+        self._fetch(WAKE_FEATURE_FILES)
+        melspec, embedding = (str(self.folder / f) for f in WAKE_FEATURE_FILES)
+        try:
+            self.model = Model(wakeword_models=[str(path)], inference_framework="onnx",
+                               melspec_model_path=melspec, embedding_model_path=embedding)
+        except TypeError:
+            # an older openWakeWord that only looks in its own package folder: put copies there
+            import openwakeword
+            pkg = Path(openwakeword.__file__).resolve().parent / "resources" / "models"
+            pkg.mkdir(parents=True, exist_ok=True)
+            for f in WAKE_FEATURE_FILES:
+                shutil.copy(self.folder / f, pkg / f)
+            self.model = Model(wakeword_models=[str(path)], inference_framework="onnx")
+        self.model_path = path
+        # 'hey_jarvis_v0.1' -> 'Hey Jarvis' (for messages and the tray menu)
+        self.phrase = re.sub(r"_v\d[\w.]*$", "", path.stem).replace("_", " ").strip().title() or "the wake word"
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def _fetch(self, names):
+        """Download the named model files into the wakewords folder, if they aren't there yet."""
+        self.folder.mkdir(parents=True, exist_ok=True)
+        for name in names:
+            target = self.folder / name
+            if target.is_file() and target.stat().st_size > 1000:
+                continue
+            url = WAKE_MODEL_URL.format(name)
+            self.app.presence.note(f"[wake] downloading {name} (first run only)...")
+            try:
+                r = requests.get(url, timeout=60)
+                r.raise_for_status()
+            except Exception as e:
+                raise RuntimeError(f"couldn't download {url} ({e}). Download it in a browser and save "
+                                   f"it in {self.folder}") from e
+            if len(r.content) < 1000:
+                raise RuntimeError(f"{url} didn't return a model file. Download it in a browser and "
+                                   f"save it in {self.folder}")
+            tmp = target.with_name(target.name + ".part")
+            tmp.write_bytes(r.content)
+            os.replace(tmp, target)
+
+    def _paused(self):
+        a = self.app
+        ptt = getattr(a, "ptt", None)
+        return (not self.enabled or not a.running or a.busy.is_set() or a.talking.is_set()
+                or not a.jobs.empty() or (ptt is not None and ptt.down))
+
+    @staticmethod
+    def _close(stream):
+        try:
+            stream.stop()
+            stream.close()
+        except Exception:
+            pass
+
+    def _loop(self):
+        stream, failed_at = None, 0.0
+        peak, shown_at = 0.0, 0.0          # for --wake-debug
+        while self.app.running:
+            if self._paused() or time.time() - failed_at < 10:
+                if stream is not None:
+                    self._close(stream)  # the mic is free for push-to-talk and follow-ups
+                    stream = None
+                time.sleep(0.1)
+                continue
+            if stream is None:
+                try:
+                    stream = sd.InputStream(samplerate=MIC_RATE, channels=1, dtype="int16",
+                                            blocksize=WAKE_FRAME, device=self.mic)
+                    stream.start()
+                except Exception as e:
+                    self.app.presence.note(f"[wake] couldn't open the microphone: {e}")
+                    stream, failed_at = None, time.time()
+                    continue
+                self.model.reset()
+                # the model needs a moment of fresh audio before its scores mean anything
+                self.quiet_until = max(self.quiet_until, time.time() + 0.6)
+            try:
+                data, _overflow = stream.read(WAKE_FRAME)
+                scores = self.model.predict(data[:, 0])
+            except Exception as e:
+                self.app.presence.note(f"[wake] {e}")
+                self._close(stream)
+                stream, failed_at = None, time.time()
+                continue
+            score = max(scores.values(), default=0.0)
+            if self.debug:  # --wake-debug: the highest score of each second, to tune the threshold
+                peak = max(peak, score)
+                if time.time() - shown_at >= 1.0:
+                    self.app.presence.note(f"[wake] score {peak:.2f}" +
+                                           ("  <-- would wake" if peak >= self.threshold else ""))
+                    shown_at, peak = time.time(), 0.0
+            if score < self.threshold or time.time() < self.quiet_until:
+                continue
+            self.app.presence.note(f'[wake] heard "{self.phrase}" ({score:.2f})')
+            try:
+                self._capture(stream)
+            except Exception as e:
+                self.app.presence.note(f"[wake] {e}")
+                self.app.presence.set("idle")
+            self.model.reset()
+            self.quiet_until = time.time() + WAKE_COOLDOWN
+        if stream is not None:
+            self._close(stream)
+
+    def _capture(self, stream):
+        a = self.app
+        self.abort.clear()
+        a.wake_listening.set()
+        try:
+            a.on_wake()
+            audio = capture_speech(stream.read, WAKE_LISTEN_SECONDS, self.abort,
+                                   level_cb=a.presence.mic_level)
+        finally:
+            a.wake_listening.clear()
+        if self.abort.is_set():
+            return  # Right Ctrl went down: push-to-talk has it now
+        a.on_wake_end(audio)
 
 
 # ================================================================ the assistant
 
-REMEMBER = re.compile(r"^\s*(?:hey gemma,?\s*)?(?:please\s+)?remember(?:\s+that)?\s+(.+)", re.I)
-FORGET = re.compile(r"^\s*(?:hey gemma,?\s*)?(?:please\s+)?forget(?:\s+that|\s+about)?\s+(.+)", re.I)
+REMEMBER = re.compile(r"^\s*(?:please\s+)?remember(?:\s+that)?\s+(.+)", re.I)
+FORGET = re.compile(r"^\s*(?:please\s+)?forget(?:\s+that|\s+about)?\s+(.+)", re.I)
 RECALL = re.compile(r"what do you (?:remember|know) about me", re.I)
 LIST_REMINDERS = re.compile(r"\b(?:what|which|any|list|read)\b.*\breminders?\b|\bmy reminders\b", re.I)
 
@@ -1167,18 +1434,21 @@ class Assistant:
     def __init__(self, args):
         self.args = args
         script_dir = Path(__file__).resolve().parent
-        self.home = Home(args.home or script_dir / "Gemma", script_dir)
+        self.home = Home(args.home or default_home(script_dir), script_dir)
+        self.name = self._resolve_name(args.name)
         self.dnd = False
         self.running = True
+        self.wake = None                       # the wake word listener (see WakeWord), if on
+        self.wake_listening = threading.Event()  # set while recording after the wake word
         self.presence = Presence(self, face=not args.no_face, face_scale=args.face_size,
                                  face_settings=self.home.face_settings_path)
         self.presence.note("Loading voice...")
         self.speaker = Speaker(args.voice, use_cuda=args.piper_cuda)
         if self.presence.face:
             self.speaker.on_audio = self.presence.face.feed_audio
-        self.transcribe = WhisperSTT() if args.stt == "whisper" else transcribe_with_gemma
-        self.memory = Memory(self.home, args.model, self.presence)
-        self.convo = Conversation(self.home, args.model, self.presence)
+        self.transcribe = WhisperSTT() if args.stt == "whisper" else transcribe_with_ollama
+        self.memory = Memory(self.home, args.model, self.presence, self.name)
+        self.convo = Conversation(self.home, args.model, self.presence, self.name)
         self.reminders = Reminders(self.home, args.model)
 
         self.ask_history = []                  # the quick bar's little conversation
@@ -1195,7 +1465,7 @@ class Assistant:
         self.abort_followup = threading.Event()
         self.bg_cancel = threading.Event()     # set = background memory work must stop now
         self.stt_lock = threading.Lock()       # one transcription at a time (live + final)
-        self.say_gen = 0                       # bumped when you stop her: queued read-alouds are skipped
+        self.say_gen = 0                       # bumped when you stop the voice: queued read-alouds are skipped
         self._vision = None                    # can the model read pictures? (asked once, see model_sees_pictures)
 
         now = time.time()
@@ -1216,10 +1486,74 @@ class Assistant:
                 hotkeys.start()
             except ValueError as e:
                 self.presence.note(f"[quick bar] can't use --ask-key {args.ask_key!r}: {e}")
+        self._start_wake_word()
+
+    def _resolve_name(self, from_args):
+        """The assistant's name: --name (which is then remembered), else settings.json, else
+        the default. settings.json is written on first run so the name is easy to find and edit."""
+        settings = self.home.load_settings()
+        saved = str(settings.get("name") or "").strip()
+        name = (from_args or "").strip() or saved or DEFAULT_NAME
+        if name != saved:
+            settings["name"] = name
+            try:
+                self.home.save_settings(settings)
+            except OSError as e:
+                print(f"Couldn't save the name to {self.home.settings_path}: {e}")
+        return name
+
+    def _start_wake_word(self):
+        spec = (self.args.wake or "none").strip()
+        if spec.lower() == "none":
+            return
+        try:
+            self.wake = WakeWord(self, spec, self.args.wake_threshold, self.args.mic,
+                                 debug=self.args.wake_debug)
+        except ImportError as e:
+            self.presence.note(f"[wake] WAKE WORD OFF: openWakeWord isn't installed ({e}). Run: "
+                               "pip install openwakeword   (Right Ctrl still works.)")
+            return
+        except Exception as e:
+            self.presence.note(f"[wake] WAKE WORD OFF: {e}   (Right Ctrl still works.)")
+            return
+        self.presence.note(f'[wake] ready: say "{self.wake.phrase}" (model {self.wake.model_path}, '
+                           f"threshold {self.args.wake_threshold})")
+        self.presence.refresh_menu()  # shows the tray's "Listen for ..." item
+
+    # ---------------------------------------------------------- the wake word
+    def on_wake(self):
+        """The wake word was heard (called from the wake word thread): listen for the request."""
+        self.bg_cancel.set()  # free the model now, while you're still talking
+        self.last_activity = time.time()
+        self.presence.react("wake")
+        beep(880, 60)
+        self.presence.set("listening", "Listening (just talk; a pause ends it)")
+
+    def on_wake_end(self, audio):
+        """What was said after the wake word (None: nothing)."""
+        self.last_activity = time.time()
+        if audio is None or len(audio) < MIC_RATE * 0.3:
+            self.presence.note("[wake] didn't hear a request after the wake word")
+            self.presence.set("idle")
+            missed_tone()
+            return
+        beep(660, 60)
+        self.presence.set("thinking", "Transcribing")
+        self.jobs.put(("speech", audio))
+
+    def toggle_wake(self):
+        if self.wake is None:
+            return
+        self.wake.enabled = not self.wake.enabled
+        beep(990 if self.wake.enabled else 520, 120)
+        self.presence.note(f'[wake word {"ON: say " + repr(self.wake.phrase) if self.wake.enabled else "OFF (Right Ctrl still works)"}]')
+        self.presence.refresh_menu()
 
     # ---------------------------------------------------------- Right Ctrl callbacks
     def on_talk_start(self):
         self.bg_cancel.set()  # free the model now, while you're still talking
+        if self.wake is not None:
+            self.wake.abort.set()  # Right Ctrl wins over a wake-word recording in progress
         self.last_activity = time.time()
         self.talking.set()
         self.abort_followup.set()
@@ -1255,7 +1589,7 @@ class Assistant:
     def toggle_dnd(self):
         self.dnd = not self.dnd
         beep(520 if self.dnd else 990, 120)
-        self.presence.note(f"[do not disturb {'ON - Gemma will stay quiet except for reminders' if self.dnd else 'OFF'}]")
+        self.presence.note(f"[do not disturb {'ON - ' + self.name + ' will stay quiet except for reminders' if self.dnd else 'OFF'}]")
         self.presence.set(self.presence.state, self.presence.label)
 
     def quit(self):
@@ -1274,7 +1608,7 @@ class Assistant:
         text = source = None
         if grab and grab_selection is not None and not self.args.no_grab:
             try:
-                text, source = grab_selection()
+                text, source = grab_selection(own_title=self.name)
             except Exception as e:
                 self.presence.note(f"[quick bar] couldn't copy the selection: {e}")
         face.open_bar(text, source)
@@ -1405,13 +1739,13 @@ class Assistant:
         lines = []
         for e in s["display"]:
             if e["role"] in ("user", "assistant"):
-                who = "User" if e["role"] == "user" else "Gemma"
+                who = "User" if e["role"] == "user" else self.name
                 lines.append(f"{who}: {e.get('text', '')[:600]}")
         self.background.put(("journal", "\n".join(lines)[-6000:]))
 
     def write_session_journal(self, transcript, cancel=None):
         name = self.home.user_name()
-        prompt = (f"Here is a chat session between {name} and their assistant Gemma.\n\n{transcript}\n\n"
+        prompt = (f"Here is a chat session between {name} and their assistant {self.name}.\n\n{transcript}\n\n"
                   f"Write 'journal': one or two sentences for {name}'s daily journal saying what the "
                   "session was about and anything decided or produced.")
         schema = {"type": "object", "required": ["journal"], "properties": {"journal": {"type": "string"}}}
@@ -1444,13 +1778,13 @@ class Assistant:
 
     def picture_warning(self):
         return (f"{self.args.model} can't read pictures (Ollama doesn't list 'vision' for it), so the "
-                "picture will be ignored. Start Gemma with a model that can, e.g. --model gemma3:4b.")
+                "picture will be ignored. Start with a model that can, e.g. --model gemma3:4b.")
 
     # ---------------------------------------------------------- prompt building
     def system_prompt(self):
         """Only things that rarely change, so Ollama can reuse the processed prompt between turns."""
         name = self.home.user_name()
-        parts = [self.home.soul(), self.memory.core_block()]
+        parts = [self.home.soul(self.name), self.memory.core_block()]
         if self.convo.summary:
             parts.append(f"# Earlier in your ongoing conversation with {name}\n{self.convo.summary}")
         parts.append(VOICE_RULES)
@@ -1472,7 +1806,7 @@ class Assistant:
     def chat_system_prompt(self):
         name = self.home.user_name()
         return "\n\n".join([
-            self.home.soul(), self.memory.core_block(), CHAT_RULES.format(name=name),
+            self.home.soul(self.name), self.memory.core_block(), CHAT_RULES.format(name=name),
             "Messages may start with a bracketed context note from the app (time, notes, reminders). "
             "Use it silently; never read it out or mention it."])
 
@@ -1556,11 +1890,11 @@ class Assistant:
                 self.presence.react("happy")
 
     def text_system_prompt(self):
-        """For the quick bar: who Gemma is and what she knows, but written answers and none of
-        the spoken conversation (each quick-bar task stands on its own)."""
+        """For the quick bar: who the assistant is and what it knows, but written answers and none
+        of the spoken conversation (each quick-bar task stands on its own)."""
         name = self.home.user_name()
         return "\n\n".join([
-            self.home.soul(), self.memory.core_block(), TEXT_RULES.format(name=name),
+            self.home.soul(self.name), self.memory.core_block(), TEXT_RULES.format(name=name),
             "A message may start with a bracketed note from the app (the time). Use it silently."])
 
     def ask_message(self, req):
@@ -1630,7 +1964,7 @@ class Assistant:
         if reply.strip():
             # Kept only for Expand (carried into the chat window): the last request and its answer.
             self.ask_history = [msg, {"role": "assistant", "content": reply.strip()}]
-            self.presence.note(f"{self.home.assistant_name()} (quick bar): {len(reply.split())} words"
+            self.presence.note(f"{self.name} (quick bar): {len(reply.split())} words"
                                + (" (stopped)" if stopped else ""))
             if not stopped:
                 self.presence.react("happy")
@@ -1643,7 +1977,6 @@ class Assistant:
     # ---------------------------------------------------------- speaking
     def speak_reply(self, messages):
         """Stream a reply from the model, speak it sentence by sentence. Returns the text."""
-        name = self.home.assistant_name()
         self.speaker.reset()
         reply, buffer = "", ""
         self.presence.set("thinking", "Thinking")
@@ -1660,7 +1993,7 @@ class Assistant:
                                            f"first words {t1 - self.t_transcribed:.1f}s")
                         self.t_heard = None
                     self.presence.set("speaking")
-                    self.presence.note(f"{name}: ", end="")
+                    self.presence.note(f"{self.name}: ", end="")
                     frag = frag.lstrip()
                 self.presence.note(frag, end="")
                 reply += frag
@@ -1683,7 +2016,7 @@ class Assistant:
 
     def say_fixed(self, text):
         self.speaker.reset()
-        self.presence.note(f"{self.home.assistant_name()}: {text}")
+        self.presence.note(f"{self.name}: {text}")
         self.presence.set("speaking", "Speaking")
         self.speaker.say(text)
         self.speaker.wait()
@@ -1692,8 +2025,17 @@ class Assistant:
             self.presence.react("happy")
 
     # ---------------------------------------------------------- handling a turn
+    def address_names(self):
+        """Words that count as calling the assistant: its name, and the wake word's last word."""
+        names = [self.name]
+        if self.wake is not None:
+            last = self.wake.phrase.split()[-1]
+            if last.lower() != self.name.lower():
+                names.append(last)
+        return names
+
     def handle_text(self, text):
-        """Respond to something the user said. Returns True if Gemma spoke."""
+        """Respond to something the user said. Returns True if the assistant spoke."""
         self.presence.note(f"You: {text}")
         self.last_interaction = time.time()
         self.next_checkin = time.time() + self._checkin_gap()
@@ -1781,6 +2123,7 @@ class Assistant:
             self.presence.react("confused")
             missed_tone()
             return False
+        text = strip_address(text, self.address_names())  # "Hey Jarvis, ..." -> "..."
         if self.bar_is_open():
             # The quick bar is open: what you said is the instruction for it, answered in writing.
             self.presence.note(f"You (said to the quick bar): {text}")
@@ -1788,14 +2131,14 @@ class Assistant:
             self.presence.face.bar_spoken(text)
             return False
         if self.chat_is_open():
-            # A chat session is going on: what you said joins it (and she answers out loud too).
+            # A chat session is going on: what you said joins it (and the answer is spoken too).
             self.presence.set("idle")
             self.presence.face.chat_spoken(text)
             return False
         return self.handle_text(text)
 
     def proactive(self, kind, detail):
-        """Gemma speaks up on her own."""
+        """The assistant speaks up on its own."""
         name = self.home.user_name()
         if kind == "reminder":
             event = (f"It's time for a reminder {name} asked you to give: '{detail}'. Tell them clearly "
@@ -1821,7 +2164,7 @@ class Assistant:
             reply = f"Hey {name}, here's your reminder: {detail}."
             self.say_fixed(reply)
         if reply:
-            self.convo.add(f"(Gemma spoke up on her own: {kind})", reply)
+            self.convo.add(f"({self.name} spoke up on its own: {kind})", reply)
         self.last_proactive = self.last_interaction = time.time()
         self.next_checkin = time.time() + self._checkin_gap()
         return bool(reply) and not self.speaker.cancelled.is_set()
@@ -1829,10 +2172,15 @@ class Assistant:
     # ---------------------------------------------------------- main loop
     def run(self):
         n_core, n_topics = (len(x) for x in self.home.read_index())
+        wake = (f'Say "{self.wake.phrase}" or hold Right Ctrl to talk.' if self.wake is not None
+                else "Hold Right Ctrl to talk.")
         self.presence.note(
-            f"\nGemma is ready ({self.args.model}). Memory folder: {self.home.root}\n"
+            f"\n{self.name} is ready ({self.args.model}). Memory folder: {self.home.root}\n"
             f"{n_core} core facts, {n_topics} topic files, {len(self.convo.turns) // 2} recent exchanges.\n"
-            "Hold Right Ctrl to talk. Tap to stop her. Double-tap for do not disturb. Ctrl+C here to quit.\n")
+            f"{wake} Tap Right Ctrl to stop. Double-tap for do not disturb. Ctrl+C here to quit.\n")
+        if self.wake is not None and self.name.lower() not in self.wake.phrase.lower():
+            self.presence.note(f'(The wake word is "{self.wake.phrase}" but the name is {self.name}. '
+                               "Use --name or --wake if you'd like them to match.)")
         self.presence.set("idle")
         while self.running:
             try:
@@ -1849,16 +2197,16 @@ class Assistant:
                     spoke = False  # a written answer: no listening for a spoken reply
                 elif job[0] == "chat":
                     self.handle_chat(job[1])
-                    spoke = False  # in a session, hold Right Ctrl to talk
+                    spoke = False  # in a session, hold Right Ctrl (or say the wake word) to talk
                 elif job[0] == "say":
-                    if len(job) < 3 or job[2] == self.say_gen:  # skip it if you stopped her meanwhile
+                    if len(job) < 3 or job[2] == self.say_gen:  # skip it if you stopped it meanwhile
                         self._say_aloud(job[1])
                     spoke = False
                 elif job[0] == "speech":
                     spoke = self.handle_speech(job[1])
                 else:
                     spoke = self.proactive(job[1], job[2])
-                # Conversation mode: after Gemma speaks, listen briefly for an answer.
+                # Conversation mode: after the assistant speaks, listen briefly for an answer.
                 while spoke and self.running and self.jobs.empty() and not self.talking.is_set():
                     self.abort_followup.clear()
                     self.presence.set("listening", "Listening for your reply")
@@ -1897,6 +2245,7 @@ class Assistant:
 
     def _quiet_for_background(self):
         return (not self.busy.is_set() and not self.talking.is_set() and self.jobs.empty()
+                and not self.wake_listening.is_set()
                 and time.time() - self.last_activity > IDLE_BEFORE_BACKGROUND)
 
     def _background_loop(self):
@@ -1983,8 +2332,8 @@ class Assistant:
                 if returned:
                     self.away = False
                 if (self.busy.is_set() or self.talking.is_set() or not self.jobs.empty()
-                        or self.bar_is_open() or self.chat_is_open()):
-                    continue  # (no check-ins while you're in the quick bar or a chat session)
+                        or self.wake_listening.is_set() or self.bar_is_open() or self.chat_is_open()):
+                    continue  # (no check-ins while you're talking, in the quick bar or a chat session)
                 if self.dnd or self._quiet_now() or self.args.no_proactive:
                     continue
                 today = datetime.now().date()
@@ -2002,11 +2351,26 @@ class Assistant:
 # ================================================================ entry point
 
 def main():
-    ap = argparse.ArgumentParser(description="Gemma: always-available local voice assistant")
+    ap = argparse.ArgumentParser(description="A local, always-available voice assistant")
+    ap.add_argument("--name", default=None,
+                    help=f"The assistant's name, used in every title and label (default {DEFAULT_NAME}). "
+                         "Remembered in settings.json, so you only need to pass it once.")
+    ap.add_argument("--wake", default="hey_jarvis",
+                    help="Wake word: an openWakeWord model name (hey_jarvis, alexa, hey_mycroft, ...), "
+                         "a path to your own .onnx model, or 'none' to turn it off (default hey_jarvis)")
+    ap.add_argument("--wake-threshold", type=float, default=0.5,
+                    help="How sure the wake word detector must be, 0-1 (default 0.5). Higher = fewer "
+                         "false wake-ups, lower = wakes more easily")
+    ap.add_argument("--wake-debug", action="store_true",
+                    help="Print the wake word detector's score every second (to check it hears you "
+                         "and to pick a --wake-threshold)")
     ap.add_argument("--model", default="gemma4:e2b", help="Ollama model (default gemma4:e2b)")
     ap.add_argument("--voice", default="en_US-lessac-medium.onnx", help="Path to a Piper .onnx voice")
-    ap.add_argument("--stt", default="gemma", choices=["gemma", "whisper"], help="Speech-to-text engine")
-    ap.add_argument("--home", default=None, help="Gemma's folder (default: 'Gemma' next to this script)")
+    ap.add_argument("--stt", default="ollama", choices=["ollama", "whisper", "gemma"],
+                    help="Speech-to-text engine: the Ollama model itself, or local Whisper "
+                         "('gemma' is the old name for 'ollama')")
+    ap.add_argument("--home", default=None,
+                    help=f"The assistant's folder (default: '{HOME_FOLDER}' next to this script)")
     ap.add_argument("--mic", type=int, default=None, help="Microphone device number (see --list-mics)")
     ap.add_argument("--list-mics", action="store_true", help="List audio devices and exit")
     ap.add_argument("--checkin", type=float, default=45, help="Minutes between check-ins (default 45)")
@@ -2019,7 +2383,7 @@ def main():
     ap.add_argument("--timings", action="store_true", help="Print how long each step takes")
     ap.add_argument("--piper-cuda", action="store_true", help="Run Piper on the GPU (needs onnxruntime-gpu)")
     ap.add_argument("--no-ready-beep", action="store_true",
-                    help="Don't chime when Gemma is finished and listening for your reply")
+                    help="Don't chime when the assistant is finished and listening for your reply")
     ap.add_argument("--no-face", action="store_true", help="Don't show the animated face window")
     ap.add_argument("--face-size", type=float, default=1.0, help="Size of the face window (default 1.0)")
     # Not Ctrl+Space: Word and Outlook use it to clear the formatting of the selected text.
@@ -2032,6 +2396,8 @@ def main():
     ap.add_argument("--camera", type=int, default=0,
                     help="Camera number for the chat window (default 0; needs opencv-python)")
     args = ap.parse_args()
+    if args.stt == "gemma":
+        args.stt = "ollama"
 
     if args.list_mics:
         print(sd.query_devices())

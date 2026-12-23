@@ -1,21 +1,18 @@
-# ---- Gemma's personal data: memory, journal, conversation, reminders ----
-# Never commit this folder. It holds what Gemma has learned about you.
-Gemma/
-soul.md
-memory.md
+# Personal data: memories, journal, conversation, reminders, settings, face position
+Assistant/
 
-# ---- Downloaded models (large, fetched during setup) ----
+# Downloaded models (fetched again automatically, or by the setup steps in README.md)
+wakewords/
 *.onnx
 *.onnx.json
+# To commit a wake word model you trained yourself, un-ignore it, e.g.:
+# !wakewords/hey_friday.onnx
 
-# ---- Python ----
+# Python
 __pycache__/
-*.py[cod]
+*.pyc
 .venv/
 venv/
-env/
-*.egg-info/
-.pytest_cache/
 
 # ---- Editors and OS clutter ----
 .vscode/
@@ -28,3 +25,4 @@ desktop.ini
 # ---- Logs and temporary files ----
 *.log
 *.tmp
+
