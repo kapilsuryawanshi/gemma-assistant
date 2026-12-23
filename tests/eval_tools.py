@@ -50,6 +50,19 @@ CASES = [
     ("How much does a car service usually cost?", NONE, None, None),
     ("What should I say to the vendor about the late delivery?", NONE, None, None),
     ("Reminders really help me stay on top of things", NONE, None, None),
+    # added after the wording of the tools was settled, so nothing was tuned to these
+    ("I'll do the fruits in an hour from now", (MOVE, SET), 3, "2026-12-23 13:00"),
+    ("Can we have the vendor call reminder half an hour later, at 3:30 pm?", MOVE, 2, "2026-12-23 15:30"),
+    ("Sorry, I meant 6 pm for the stretching reminder", MOVE, 1, "2026-12-23 18:00"),
+    ("Garage is closed Friday, remind me on Saturday at 9 am instead", MOVE, 4, "2026-12-26 09:00"),
+    ("Scrap the vendor thing", CANCEL, 2, None),
+    ("The fruits reminder isn't needed, kindly remove", CANCEL, 3, None),
+    ("I've done my stretching already, so no reminder please", CANCEL, 1, None),
+    ("Ping me at 7:30 pm about the electricity bill", SET, "electricity", "2026-12-23 19:30"),
+    ("Put a reminder for my mother's medicine tomorrow at 8 am", SET, "medicine", "2026-12-24 08:00"),
+    ("Is there any reminder left for today?", READ, None, None),
+    ("The vendor was really rude to me yesterday", NONE, None, None),
+    ("Do you think stretching helps with back pain?", NONE, None, None),
 ]
 
 
@@ -73,14 +86,14 @@ def run(model, think):
             started = time.time()
             try:
                 answer = box.use_tools(said, NOW)
-                if tool == MOVE and answer and answer.startswith("Do you want me"):
+                if answer and answer.startswith(("Do you want me to change", "You already have")):
                     answer += " / yes: " + (box.command("yes", NOW) or "")
             except Exception as e:
                 answer = f"ERROR {e}"
             times.append(time.time() - started)
             name, args = called[0] if called else (None, {})
-            ok = name in (tool if isinstance(tool, tuple) else (tool,))
-            if ok and isinstance(which, int):
+            ok = not str(answer).startswith("ERROR") and name in (tool if isinstance(tool, tuple) else (tool,))
+            if ok and isinstance(which, int) and name != SET:
                 ok = str(args.get("number")) == str(which)
             if ok and when:
                 about = LIST[which - 1][1] if isinstance(which, int) else which
