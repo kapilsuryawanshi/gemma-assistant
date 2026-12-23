@@ -462,7 +462,7 @@ class IconButton(tk.Canvas):
 # ================================================================ the camera
 
 class Camera:
-    """One webcam shared by the quick bar and the chat window.
+    """One webcam, turned on and off by the windows that use it (the quick bar).
 
     Each window turns it on for itself with acquire(window) and off with release(window); the
     device opens for the first and closes (camera light off) when the last one lets go.
