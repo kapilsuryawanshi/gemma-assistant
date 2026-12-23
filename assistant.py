@@ -144,6 +144,8 @@ BLOCK_MS = 30
 MAX_SECONDS = 28              # Ollama's audio input takes at most 30 s per clip
 MIN_HOLD = 0.3                # shorter Right Ctrl presses count as taps
 DOUBLE_TAP = 0.6              # two taps within this many seconds = do not disturb
+CALL_AGAIN_MINUTES = (10, 15)  # no yes to "Hey Kapil?": the check-in waits this long (at random) and tries again
+CALL_ANSWER_SECONDS = 180     # a yes by Right Ctrl or the wake word still counts this long after the call
 FOLLOWUP_SECONDS = 6          # how long the mic stays open for a reply after the assistant speaks
 SILENCE_TO_STOP = 1.5         # pause that ends a hands-free reply (follow-up or after the wake word)
 FOLLOWUP_MAX_THRESHOLD = 1500 # mic level above this always counts as speech in a hands-free reply
@@ -1812,6 +1814,20 @@ def said_yes(text, also=()):
     if words & {"thanks", "thank"}:
         yes -= {"ok", "okay"}  # 'okay, thanks' ends the subject
     return bool(yes) and words <= YES_WORDS | YES_FILLER | set(also)
+
+
+# The answer to "Hey Kapil?". Strict on purpose: in a meeting the microphone hears other talk, and
+# starting to speak then is worse than asking again later.
+_CALL_YES = (r"yes|yeah|yep|yup|sure|ok|okay|mm ?hmm|uh ?huh|go ahead|go on|tell me|what up|what is up|what is it|"
+             r"i'm (?:here|listening|free|all ears)|i am (?:here|listening|free|all ears)")
+_CALL_FILLER = r"please|hey|hi|hello|i do|i have|a minute|a moment|now"
+
+
+def answers_call(text, names=()):
+    """Is this a yes to being called ('Yes?', 'yeah, go ahead', "I'm here, what's up?")?"""
+    said = re.sub(r"[-\s]+", " ", plain(text))
+    filler = "|".join([_CALL_FILLER, *(re.escape(n.lower()) for n in names if n)])
+    return bool(re.search(rf"\b(?:{_CALL_YES})\b", said) and re.fullmatch(rf"(?:(?:{_CALL_YES}|{filler})\b ?)+", said))
 
 
 def read_clock(m):
@@ -3599,6 +3615,7 @@ class Assistant:
         what = f": {fact_text(removed[0]).rstrip('.')}" if len(removed) == 1 else ""
         return f"Okay, I've forgotten {self._count_notes(removed)}{what}. Say undo that to bring it back."
 
+    called = 0.0     # when it last called your name without getting a yes
     checkins = None  # what it asks you about on its own (checkins.py)
     routines = None  # the scheduled jobs, if there are any
     offered = None  # what you said, the reply that offered to do something, and when
@@ -3628,6 +3645,9 @@ class Assistant:
         """Respond to something the user said. Returns True if the assistant spoke.
         screen: the screenshot being taken as they spoke (a future from _start_screen_grab), or None."""
         self.presence.note(f"You: {text}")
+        (called, self.called), quiet = (self.called, 0.0), time.time() - self.last_interaction if self.called else 0
+        if time.time() - called < CALL_ANSWER_SECONDS and answers_call(text, self.address_names()):
+            return self.proactive("checkin", int(quiet / 60), answered=True)
         self.last_interaction = time.time()
         self.next_checkin = time.time() + self._checkin_gap()
 
@@ -3787,13 +3807,44 @@ class Assistant:
             notes += [(f"{day} {line[:5]}", line[6:]) for line in self.home.read_journal(day)]
         return sorted(notes, key=lambda n: n[0])
 
-    def proactive(self, kind, detail):
-        """The assistant speaks up on its own."""
+    def has_a_moment(self):
+        """Calls your name and listens. True only for a yes: no answer, a no, or other talk in the
+        room (a meeting) all mean not now. What was heard isn't kept."""
+        name = self.home.user_name()
+        self.abort_followup.clear()  # before the call, so that Right Ctrl during it counts
+        self.say_fixed(f"Hey {name}?" if name != "the user" else "Hey, do you have a moment?")
+        if self.speaker.cancelled.is_set():
+            return False
+        self.presence.set("listening", "Do you have a moment? Say yes")
+        # no chime: it would only be more noise in a meeting
+        audio = listen_for_followup(FOLLOWUP_SECONDS, self.abort_followup, self.args.mic, chime=False,
+                                    level_cb=self.presence.mic_level)
+        yes = False
+        if audio is not None and not self.talking.is_set():
+            self.presence.set("thinking", "Listening")
+            try:
+                with self.stt_lock:
+                    yes = answers_call(self.transcribe(audio, self.args.model) or "", self.address_names())
+            except Exception as e:
+                self.presence.note(f"[check-in] couldn't hear the answer: {e}")
+        if not self.talking.is_set():
+            self.presence.set("idle")
+        return yes
+
+    def proactive(self, kind, detail, answered=False):
+        """The assistant speaks up on its own. A check-in calls your name first and goes on only after
+        a yes (answered: you already gave it)."""
         if kind == "routine":
             return self._run_routine(*detail)
         name = self.home.user_name()
         part = part_of_day()
         opening = care = topic = None
+        if kind == "checkin" and not answered and not self.has_a_moment():
+            self.called = self.last_proactive = time.time()
+            wait = random.uniform(*CALL_AGAIN_MINUTES)
+            self.next_checkin = time.time() + wait * 60
+            self.presence.note(f"[check-in] not now; trying again in {wait:.0f} minutes")
+            return False
         if kind == "checkin":
             self.offered = None  # a "yes" is now about the check-in
             topic = self.checkins.pick()
