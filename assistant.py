@@ -101,6 +101,8 @@ import sounddevice as sd
 from piper import PiperVoice
 from pynput import keyboard
 
+from toolbox import Tool, Toolbox
+
 try:
     import pystray
     from PIL import Image, ImageDraw
@@ -179,7 +181,11 @@ VOICE_RULES = (
     "short, natural sentences unless asked for more. Never use markdown, lists, emojis, "
     "code blocks or URLs. Write numbers the way people say them. Reply to what was just said, "
     "like a friend would: when they thank you, laugh or just react, answer that in a sentence. "
-    "Never list the time, the date, reminders or what you know about them unless asked."
+    "Never list the time, the date, reminders or what you know about them unless asked. "
+    "Reminders are set, changed and cancelled by the app, not by your reply. So never say that you "
+    "did it, and never say that it can't be done. If they want that and it hasn't happened, ask them "
+    "to say it in one sentence, like 'move the reminder to eat fruit to 10 PM' or 'cancel the "
+    "reminder to eat fruit'."
 )
 
 # How it talks to you: like a personal assistant who knows you and is on your side.
@@ -320,6 +326,18 @@ def ollama_json(model, prompt, schema, cancel=None):
     return ollama_chat(model, [{"role": "user", "content": prompt}], schema=schema, cancel=cancel)
 
 
+def ollama_tools(model, messages, tools, think=False):
+    """One chat call in which the model may call functions. Returns [(name, arguments), ...], empty
+    when it called none."""
+    body = {"model": model, "messages": messages, "tools": tools, "stream": False, "think": think,
+            "keep_alive": -1, "options": {"temperature": 0}}
+    r = requests.post(f"{OLLAMA}/api/chat", json=body, timeout=180)
+    if r.status_code >= 400:
+        raise RuntimeError(f"Ollama error {r.status_code}: {r.text.strip()[:300]}")
+    calls = [c.get("function", {}) for c in r.json()["message"].get("tool_calls") or []]
+    return [(c.get("name"), c.get("arguments") or {}) for c in calls]
+
+
 def stream_chat(model, messages, cancel=None):
     """Yield text fragments of the model's reply as they are generated.
 
@@ -352,6 +370,9 @@ NOTE_STARTS = ("[time:", "[background")
 # start every answer that way.
 RECITAL = re.compile(r"^\s*(?:it(?:'s| is)|the (?:time|date) is|today is)\s+(?:now\s+)?"
                      r"\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?\s+on\b", re.I)
+# A "fact" that's only the state of a reminder ("The reminder for eating fruit is set for today").
+REMINDER_NOTE = re.compile(r"\b(?:the|an?|this|that) (?:\w+ ){0,3}reminder\b|"
+                           r"\breminders? (?:is|are|was|were|to|for|about|set|at)\b", re.I)
 RECITAL_HINTS = ("the conversation covered", "the screenshot you mentioned", "the reminder for",
                  "is set for", "you mentioned", "is working on")
 
@@ -1321,7 +1342,9 @@ class Memory:
             done = self.care.resolve(out.get("care_done", []))
             if done:
                 self.presence.note(f"[care] {done} thing{'s' if done != 1 else ''} resolved")
-            return self.save(out.get("facts", [])[:8], cancel)
+            # reminders are kept in reminders.json; a note about one is soon wrong
+            facts = [f for f in out.get("facts", []) if not REMINDER_NOTE.search(str(f.get("fact", "")))]
+            return self.save(facts[:8], cancel)
         except Interrupted:
             raise
         except Exception as e:
@@ -1637,7 +1660,7 @@ NUMBER_WORDS = {"a": 1, "an": 1, "a couple of": 2, "couple of": 2,
                 **{w: n for n, w in enumerate(_ONES + _TEENS, 1)},
                 **{w: n * 10 for n, w in enumerate(_TENS, 2)},
                 **{f"{t} {o}": n * 10 + k for n, t in enumerate(_TENS, 2) for k, o in enumerate(_ONES, 1)}}
-REMIND = re.compile(r"\bremind me\b|\bset (?:a |an )?reminder\b", re.I)
+REMIND = re.compile(r"\bremind me\b|\b(?:set|create|add|make)(?: up)?(?: me)? (?:an? |another )?(?:new )?reminder\b", re.I)
 
 # Lengths of time: '20 minutes', 'an hour and a half', '1 hour and 30 minutes', '2 hours, 5 minutes'.
 _UNIT = r"(?:weeks?|days?|hours?|hrs?|minutes?|mins?|seconds?|secs?)\b"
@@ -1673,17 +1696,30 @@ def parse_duration(text):
 
 # Cancelling and changing: 'cancel my reminder to stretch', 'move the 3 pm reminder to 4 pm'.
 # Both must start the sentence, so 'remind me to cancel my gym membership' still sets a reminder.
-_LEAD = r"^\s*(?:(?:please|hey|ok|okay|actually|no|now|can you|could you|would you|will you|i want to|i'd like to)[\s,]+)*"
+_LEAD = (r"^\s*(?:(?:please|kindly|hey|ok|okay|yes|yeah|yep|sure|alright|well|so|and|then|also|just|actually|no|now|"
+         r"can you|could you|would you|will you|can we|let's|go ahead and|i want to|i want you to|i need you to|"
+         r"i'd like to|i'd like you to|i would like to|i would like you to)[\s,.]+)*")
 _THE_REMINDER = r"(?=\s+(?:\S+\s+){0,6}?\S*reminders?\b)\s+(?P<rest>.+)$"
 CANCEL_REMINDER = re.compile(
     _LEAD + r"(?:(?P<verb>cancel|delete|remove|clear|erase|drop|scrap|dismiss|get rid of|turn off|stop|forget)"
     + _THE_REMINDER + r"|(?:don['\u2019]?t|do not|stop|no need to)\s+remind(?:ing)? me\b\s*(?P<dont>.+)$)", re.I | re.S)
 CHANGE_REMINDER = re.compile(
-    _LEAD + r"(?P<verb>change|move|reschedule|update|edit|shift|bring|postpone|delay|push|extend)"
+    _LEAD + r"(?P<verb>change|modify|adjust|alter|move|reschedule|update|edit|shift|bring|postpone|delay|push|extend)"
     + _THE_REMINDER, re.I | re.S)
 PUT_OFF = {"postpone", "delay", "push", "extend"}  # these mean 'later' without saying so
 SHIFT = re.compile(rf"\b((?:(?:by|for|back|up|forward)\s+)*)({DURATION})(\s+(?:later|earlier|sooner|back|up|forward))?"
                    r"[\s,.!?]*(?:please)?[\s.!?]*$", re.I)
+
+# What the model gets to decide about: anything cancel() and change() don't recognise. See toolbox.py.
+REMINDER_TALK = re.compile(r"\b(?:remind\w*|alarm|nudge|notify|alert me|ping me|wake me|let me forget)\b", re.I)
+# Answers to 'Should I cancel that one?'
+YES_WORDS = {"yes", "yeah", "yep", "yup", "sure", "ok", "okay", "correct", "right", "exactly", "absolutely",
+             "definitely", "please", "do", "go"}
+YES_FILLER = set("ahead and that it this the one reminder i would i'd like to want you can could thank thanks".split())
+NO = re.compile(r"^(?:no|nope|nah|never ?mind|don't(?: do (?:it|that))?|do not|leave (?:it|that)|forget it)\b\s*"
+                r"(?:thanks|thank you|please|leave it|it's fine|that's fine)?\s*")
+ORDINALS = {"first": 0, "second": 1, "third": 2, "fourth": 3, "fifth": 4, "last": -1}
+ANSWER_WITHIN = timedelta(minutes=3)  # how long a question about a reminder stays open
 
 # A time of day: '3 pm', '4:30', 'at 4', "5 o'clock", 'noon'.
 _HOUR = r"\d{1,2}|" + "|".join(_ONES + _TEENS[:3])
@@ -1701,8 +1737,8 @@ TIME_WORDS = re.compile(r"\d+(?::\d\d)?(?:st|nd|rd|th|am|pm)?|today|tonight|tomo
                         r"august|(?:septem|octo|novem|decem)ber|" + "|".join(_ONES + _TEENS + _TENS))
 # Words that don't say which reminder is meant. Any other word that matches nothing stops the
 # command ('all my reminders except the vendor one'), rather than being ignored.
-REMINDER_FILLER = set("""a about an and at back called for from have i in is it just me my now of off on one please
-    reminder reminders said saying set thank thanks that the these this those time to was which with
+REMINDER_FILLER = set("""a about an and at back any anymore called concerning do for from have i in is it just me my named now of off on one please
+    regarding related relating reminder reminders said saying set thank thanks that the these this those time to was which with
     you your""".split())
 
 
@@ -1716,10 +1752,40 @@ def reminder_words(text):
     return [w for w in re.findall(r"[\w':]+", plain(text)) if w not in REMINDER_FILLER]
 
 
+def stem(word):
+    """eat/eating, fruit/fruits, take/taking, city/cities: the part they share."""
+    for ending in ("ing", "ed", "es", "s"):
+        if word.endswith(ending) and len(word) - len(ending) >= 3:
+            word = word[:-len(ending)]
+            break
+    if len(word) > 3 and word.endswith("e"):
+        word = word[:-1]
+    if len(word) > 3 and word[-1] == word[-2]:
+        word = word[:-1]
+    return word[:-1] + "i" if len(word) > 3 and word.endswith("y") else word
+
+
 def similar_word(a, b):
-    """'stretch' also matches 'stretching'."""
+    """'stretch' also matches 'stretching', and 'eat fruits' matches 'eating fruit'."""
     short, long = sorted((a, b), key=len)
-    return short == long or (len(short) >= 4 and long.startswith(short) and len(long) - len(short) <= 3)
+    return (stem(a) == stem(b) or
+            (len(short) >= 4 and long.startswith(short) and len(long) - len(short) <= 3))
+
+
+def heard_reminder(text):
+    """Speech-to-text often writes 'remainder' for 'reminder'."""
+    if re.search(r"\b(?:divi\w+|quotient|modulo|subtract\w*)\b", text, re.I):
+        return text
+    return re.sub(r"\bremainder(s?)\b", r"reminder\1", text, flags=re.I)
+
+
+def said_yes(text, also=()):
+    """Is this just a yes ('yeah, please go ahead and do that')? also: other words that mean it."""
+    words = set(plain(heard_reminder(text)).split())
+    yes = words & (YES_WORDS | set(also))
+    if words & {"thanks", "thank"}:
+        yes -= {"ok", "okay"}  # 'okay, thanks' ends the subject
+    return bool(yes) and words <= YES_WORDS | YES_FILLER | set(also)
 
 
 def read_clock(m):
@@ -1767,6 +1833,7 @@ class Reminders:
         self.path, self.model = home.reminders_path, model
         self.lock = threading.Lock()
         self.latest = None  # the one set or changed last, for 'cancel that reminder'
+        self.waiting = None  # the question about a reminder that was just asked (see _ask)
 
     def _load(self):
         try:
@@ -1790,7 +1857,7 @@ class Reminders:
             # 'in 20 minutes' is done exactly, without the model ('in 2 days at 9' is not)
             delta = parse_duration(m.group(1) or m.group(2))
             rest = (text[:m.start()] + " " + text[m.end():])
-            rest = re.sub(r".*?(?:\bremind me\b|\bset (?:an? )?reminder\b)\s*(?:to\s+)?", "", rest, count=1,
+            rest = re.sub(r".*?(?:" + REMIND.pattern + r")\s*(?:to\s+)?", "", rest, count=1,
                           flags=re.I).strip(" ,.")
             what = re.sub(r"^(to|that|about|for)\s+", "", rest, flags=re.I).strip(" ,.") or None
             if what:
@@ -1891,24 +1958,176 @@ class Reminders:
             return found, True
         return matching(words, pending, any), False
 
-    def _pick(self, target, now, verb):
-        """The one reminder that's meant, or what to say when that isn't clear."""
+    def command(self, text, now=None):
+        """Carries out a request to cancel or change a reminder, or the answer to a question about
+        one. Returns what to say, or None if the sentence is about something else."""
+        now, text = now or datetime.now(), heard_reminder(text)
+        return self._answer(text, now) or self.cancel(text, now) or self.change(text, now)
+
+    def _ask(self, question, now, hits=(), verb="", act=None, time_for=None, new=None):
+        """Asks something and remembers it, so the next sentence can be the answer: which of the
+        hits to do act(reminder) on, the new time for the reminder time_for, or the time for a new reminder that says `new`."""
+        self.waiting = {"question": question, "hits": list(hits), "verb": verb, "act": act,
+                        "time_for": time_for, "new": new, "until": now + ANSWER_WITHIN}
+        if len(hits) == 1:
+            self.latest = hits[0]  # 'cancel that reminder' means the one just asked about
+        return question
+
+    def _answer(self, text, now):
+        w, self.waiting = self.waiting, None
+        if not w or now > w["until"]:
+            return None
+        said = plain(text)
+        if m := NO.match(said):
+            said = said[m.end():]
+            if not said:
+                return "Okay, I left it as it is."
+        if w["time_for"] or w["new"]:
+            said = re.sub(r"^(?:(?:yes|yeah|okay|ok|please|make it|(?:change|move|set) it|to|for)\s+)+", "", said)
+            if not is_time(said):
+                return None
+            if w["new"]:
+                return self._new_at(w["new"], said, now)
+            return self._set_time(w["time_for"], said, now)
+        cancelling = w["verb"] == "cancel"
+        verbs = {"cancel", "delete", "remove"} if cancelling else {"change", "move", "update", "modify", w["verb"]}
+        if said_yes(said, verbs):
+            if len(w["hits"]) == 1:
+                return w["act"](w["hits"][0])
+            self.waiting = w  # 'yes' doesn't say which
+            return w["question"]
+        words = [x for x in reminder_words(said) if x not in YES_WORDS | verbs]
+        if not words or len(said.split()) > 12:
+            return None
+        if len(words) == 1 and words[0] in ORDINALS:  # 'the second one', of those that were read out
+            shown, n = w["hits"][:5], ORDINALS[words[0]]
+            return w["act"](shown[n]) if n < len(shown) else None
+        found, exact = self.find(" ".join(x for x in said.split() if x not in YES_WORDS | verbs), now)
+        found = [r for r in found if r in w["hits"]]
+        return w["act"](found[0]) if exact and len(found) == 1 else None
+
+    def _choose(self, target, now, verb, act):
+        """Does act(reminder) on the one that's meant, or asks when that isn't clear."""
         hits, exact = self.find(target, now)
         if exact and hits and all(r == hits[0] for r in hits):
-            return hits[0]
-        return self._which(hits, exact, now, verb)
+            return act(hits[0])
+        return self._which(hits, exact, now, verb, act)
 
-    def _which(self, hits, exact, now, verb):
+    def _which(self, hits, exact, now, verb, act=None):
         if not self.pending():
             return "You don't have any reminders right now."
         if not hits:
             return "I couldn't find that reminder. You can ask me, what are my reminders?"
         times = [spoken_when(reminder_time(r), now) for r in hits[:5]]
+        if act and not exact and len(hits) == 1:
+            return self._ask(f"I couldn't find exactly that one. The closest I have is {times[0]}, "
+                             f"{hits[0]['what']}. Should I {verb} that one?", now, hits, verb, act)
         listed = ". ".join(f"{t[0].upper()}{t[1:]}, {r['what']}" for t, r in zip(times, hits))
-        if not exact:
-            return f"I couldn't find exactly that one, so I left everything as it is. The closest I have: {listed}."
-        return (f"You have {len(hits)} reminders like that. {listed}. Which one should I "
-                f"{verb}? Tell me again with its time or what it's about.")
+        if not act:
+            return f"I couldn't find exactly that, so I left everything as it is. The closest I have: {listed}."
+        start = f"You have {len(hits)} reminders like that." if exact else "I couldn't find exactly that one. I have:"
+        return self._ask(f"{start} {listed}. Which one should I {verb}?", now, hits, verb, act)
+
+    @property
+    def tools(self):
+        when = "in the user's own words, like 'today at 10 pm', 'tomorrow at 9' or 'in 2 hours'"
+        number = ("integer", "The number of the reminder in the list", True)
+        return [
+            Tool("set_reminder", "Set a new reminder. Not for one that is already in the list.", self._tool_set, {
+                "what": ("string", "What to remind them of, like 'call the vendor'", True),
+                "when": ("string", f"When, {when}. Empty if they didn't say.", True)}),
+            Tool("change_reminder", "Move a reminder in the list to another time, or change its text.",
+                 self._tool_change, {
+                     "number": number,
+                     "new_time": ("string", f"The new time, {when}", False),
+                     "new_text": ("string", "The new text, only if they want it to say something else", False)}),
+            Tool("cancel_reminder", "Cancel, remove or delete a reminder in the list.", self._tool_cancel,
+                 {"number": number}),
+            Tool("list_reminders", "Read out the user's reminders.", lambda: self.read_out(self.asked[1]), {}),
+        ]
+
+    def about(self, text):
+        """Could this be about a reminder: does it say so, or name something that's pending?"""
+        text = heard_reminder(text)
+        words = [w for w in reminder_words(text) if len(w) > 3]
+        return bool(REMINDER_TALK.search(text)) or any(
+            similar_word(w, v) for r in self.pending() for v in reminder_words(r["what"]) if len(v) > 3 for w in words)
+
+    def context(self, text, now):
+        self.asked = (heard_reminder(text), now, self.pending()[:20])  # what the tools' numbers refer to
+        return "The user's reminders:\n" + ("\n".join(
+            f"{n}. {r['what']} ({spoken_when(reminder_time(r), now)})"
+            for n, r in enumerate(self.asked[2], 1)) or "(none)")
+
+    def drop_question(self):
+        self.waiting = None
+
+    def _numbered(self, number):
+        try:
+            n = int(number)
+        except (TypeError, ValueError):
+            n = 0
+        return self.asked[2][n - 1] if 1 <= n <= len(self.asked[2]) else None
+
+    def _tool_set(self, what, when=""):
+        now, what = self.asked[1], str(what).strip(" .")
+        return self._new_at(what, when, now) if what else None
+
+    def _new_at(self, what, when, now):
+        at = self._first_time(str(when), now) if str(when).strip() else None
+        if not at:
+            return self._ask(f"When should I remind you to {what}?", now, new=what)
+        self.add(at, what)
+        return f"Okay, I'll remind you {spoken_when(at, now)} to {what}."
+
+    def _tool_cancel(self, number):
+        text, now, pending = self.asked
+        r = self._numbered(number)
+        if not r:
+            return self._which(pending, True, now, "cancel", lambda r: self._cancel_one(r, now))
+        return self._ask(f"Do you want me to cancel your reminder for {spoken_when(reminder_time(r), now)}, "  # can't be undone
+                         f"{r['what']}?", now, [r], "cancel", lambda r: self._cancel_one(r, now))
+
+    def _tool_change(self, number, new_time="", new_text=""):
+        text, now, pending = self.asked
+        new_time, new_text, r = str(new_time).strip(" ."), str(new_text).strip(" ."), self._numbered(number)
+        if r and plain(new_text) == plain(r["what"]):
+            new_text = ""
+        if new_time:
+            def act(r):
+                return self._set_time(r, new_time, now)
+        elif new_text:
+            def act(r):
+                return self._reword(r, new_text, now)
+        else:
+            def act(r):
+                return self._ask(f"When should I remind you to {r['what']} instead?", now, time_for=r)
+        if not r:
+            return self._which(pending, True, now, "change", act)
+        # done at once if it's clear which one was meant; otherwise the model may have guessed
+        if len(pending) == 1 or r in self.find(text, now)[0]:
+            return act(r)
+        to = f" to {new_time}" if new_time else f" to say {new_text}" if new_text else ""
+        return self._ask(f"Do you want me to change your reminder for {spoken_when(reminder_time(r), now)}, "
+                         f"{r['what']},{to}?", now, [r], "change", act)
+
+    def _first_time(self, said, now):
+        """When a new reminder is for, from words like 'today at 10 pm'."""
+        text = plain(said)
+        if re.search(DURATION, text) or CLOCK.search("at " + text):
+            when = self._new_time(said, now, now)
+            if when and when <= now and not DAY.search(text):
+                when += timedelta(days=1)  # 'at 9 am', said at noon
+            return when if when and when > now else None
+        parsed = self.parse(f"remind me {said} to do it", now)
+        return parsed and parsed[0]
+
+    def read_out(self, now=None):
+        pending = self.pending()
+        if not pending:
+            return "You don't have any reminders right now."
+        return "Here's what's coming up. " + ". ".join(
+            f"{reminder_time(r):%A at %I:%M %p}, {r['what']}" for r in pending[:5]) + "."
 
     def cancel(self, text, now=None):
         """Carries out 'cancel my reminder to ...' and returns what to say, or None if the sentence
@@ -1933,10 +2152,14 @@ class Reminders:
             if len(gone) > 1:
                 return f"Okay, I've cancelled {len(gone)} reminders."
         else:
-            r = self._pick(target, now, "cancel")
-            if isinstance(r, str):
-                return r
-            gone = self.remove([r])
+            return self._choose(target, now, "cancel", lambda r: self._cancel_one(r, now))
+        return self._cancelled(gone, now)
+
+    def _cancel_one(self, r, now):
+        return self._cancelled(self.remove([r]), now)
+
+    @staticmethod
+    def _cancelled(gone, now):
         if not gone:
             return "That reminder has just gone off."
         return f"Okay, I've cancelled your reminder for {spoken_when(reminder_time(gone[0]), now)}, {gone[0]['what']}."
@@ -1951,24 +2174,18 @@ class Reminders:
         # 'by half an hour', 'an hour later'
         s = SHIFT.search(rest)
         if s and (verb in PUT_OFF or s[3] or re.search(r"\b(?:by|back|up|forward)\b", s[1], re.I)):
-            r = self._pick(re.sub(r"\b(?:forward|up)\b", "", rest[:s.start()], flags=re.I), now, verb)
-            if isinstance(r, str):
-                return r
-            shift = rest[s.start():]
-            if verb != "bring" and re.search(r"\bforward\b", shift + " " + rest.split()[0], re.I):
-                return (f"Do you want it earlier or later? Say, for example, move the reminder to {r['what']} "
-                        "an hour later.")
-            earlier = verb == "bring" or re.search(r"\b(?:earlier|sooner|up)\b", shift + " " + rest.split()[0], re.I)
-            return self._move(r, reminder_time(r) + parse_duration(s[2]) * (-1 if earlier else 1), now)
+            target = re.sub(r"\b(?:forward|up)\b", "", rest[:s.start()], flags=re.I)
+            direction = rest[s.start():] + " " + rest.split()[0]
+            if verb != "bring" and re.search(r"\bforward\b", direction, re.I):
+                return "Do you want it earlier or later? Say, for example, move the reminder an hour later."
+            earlier = verb == "bring" or re.search(r"\b(?:earlier|sooner|up)\b", direction, re.I)
+            by = parse_duration(s[2]) * (-1 if earlier else 1)
+            return self._choose(target, now, verb, lambda r: self._move(r, reminder_time(r) + by, now))
         # 'to 4 pm', 'to tomorrow at 9', 'for Friday': the first place from which it's all a time
         for sep in re.finditer(r"\b(?:to|for|until|till|at|on)\s+", rest, re.I):
             if is_time(rest[sep.end():]):
-                r = self._pick(rest[:sep.start()], now, verb)
-                if isinstance(r, str):
-                    return r
-                when = self._new_time(rest[sep.end():], reminder_time(r), now)
-                return self._move(r, when, now) if when else (
-                    f"Sorry, I didn't catch the new time. Say, for example, move the reminder to {r['what']} to 4 PM.")
+                return self._choose(rest[:sep.start()], now, verb,
+                                    lambda r: self._set_time(r, rest[sep.end():], now))
         # otherwise new words: 'change the reminder to stretch to take a walk'
         splits = [(rest[:p.start()], rest[p.end():].strip(" ,.!?"))
                   for p in re.finditer(r"\bto\s+(?:say\s+)?", rest, re.I)]
@@ -1980,23 +2197,29 @@ class Reminders:
                 named.append((not mine, len(named), hits[0], what))
         if named:  # best where the words before 'to' are exactly the reminder's
             _, _, r, what = min(named, key=lambda n: n[:2])
-        elif splits and splits[0][1] and not reminder_words(splits[0][0]) and not all(self.find(rest, now)):
-            r, what = self._pick(splits[0][0], now, verb), splits[0][1]  # 'change my reminder to call Bob'
-            if isinstance(r, str):
-                return r
-        else:
-            r = self._pick(rest, now, verb)
-            if isinstance(r, str):
-                return r
-            return f"What should I change it to? Say, for example, move the reminder to {r['what']} to 4 PM."
+            return self._reword(r, what, now)
+        if splits and splits[0][1] and not reminder_words(splits[0][0]) and not all(self.find(rest, now)):
+            return self._choose(splits[0][0], now, verb,  # 'change my reminder to call Bob'
+                                lambda r: self._reword(r, splits[0][1], now))
+        return self._choose(rest, now, verb, lambda r: self._ask(
+            f"When should I remind you to {r['what']} instead? Say, for example, 4 PM.", now, time_for=r))
+
+    def _reword(self, r, what, now):
         new = self.update(r, what=what)
         if not new:
             return "That reminder has just gone off."
         return f"Okay, I'll remind you {spoken_when(reminder_time(new), now)} to {new['what']} instead."
 
+    def _set_time(self, r, said, now):
+        when = self._new_time(said, reminder_time(r), now)
+        if not when:
+            return self._ask("Sorry, I didn't catch the new time. Say, for example, 4 PM.", now, time_for=r)
+        return self._move(r, when, now)
+
     def _move(self, r, when, now):
         if when <= now:
-            return f"That would be {spoken_when(when, now)}, which has already passed, so I left it as it is."
+            return self._ask(f"That would be {spoken_when(when, now)}, which has already passed, so I left it as "
+                             "it is. What time do you want?", now, time_for=r)
         new = self.update(r, when=when)
         if not new:
             return "That reminder has just gone off."
@@ -2592,6 +2815,8 @@ class Assistant:
         self.memory = Memory(self.home, args.model, self.presence, self.name)
         self.convo = Conversation(self.home, args.model, self.presence, self.name)
         self.reminders = Reminders(self.home, args.model)
+        self.toolbox = Toolbox(lambda messages, tools: ollama_tools(args.tool_model or args.model, messages, tools))
+        self.toolbox.register(self.reminders)
 
         self.ask_history = []                  # the quick bar's little conversation
         self.ask_cancel = threading.Event()    # set = stop writing the quick-bar answer
@@ -3328,6 +3553,29 @@ class Assistant:
         what = f": {fact_text(removed[0]).rstrip('.')}" if len(removed) == 1 else ""
         return f"Okay, I've forgotten {self._count_notes(removed)}{what}. Say undo that to bring it back."
 
+    offered = None  # what you said, the reply that offered to do something, and when
+
+    def _set_reminder(self, text, when, what):
+        self.reminders.add(when, what)
+        answer = f"Okay, I'll remind you {spoken_when(when)} to {what}."
+        self.say_fixed(answer)
+        self.convo.add(text, answer)
+
+    def _use_tools(self, text, history=()):
+        """Function calling (see toolbox.py). True if that took care of what was said."""
+        self.presence.set("thinking", "Working out what to do")
+        started = time.time()
+        try:
+            answer = self.toolbox.use_tools(text, history=history)
+        except Exception as e:
+            self.presence.note(f"[tools] function calling failed: {e}")
+            return False
+        self.presence.note(f"[tools] function calling took {time.time() - started:.1f}s")
+        if answer:
+            self.say_fixed(answer)
+            self.convo.add(text, answer)
+        return bool(answer)
+
     def handle_text(self, text, screen=None):
         """Respond to something the user said. Returns True if the assistant spoke.
         screen: the screenshot being taken as they spoke (a future from _start_screen_grab), or None."""
@@ -3335,12 +3583,16 @@ class Assistant:
         self.last_interaction = time.time()
         self.next_checkin = time.time() + self._checkin_gap()
 
-        if CANCEL_REMINDER.match(text) or CHANGE_REMINDER.match(text):
-            self.presence.set("thinking", "Updating your reminders")
-            answer = self.reminders.cancel(text) or self.reminders.change(text)
-            if answer:
-                self.say_fixed(answer)
-                self.convo.add(text, answer)
+        heard, (offered, self.offered) = heard_reminder(text), (self.offered, None)
+        if CHANGE_REMINDER.match(heard):
+            self.presence.set("thinking", "Updating your reminders")  # may need the model for the new time
+        if answer := self.toolbox.command(text):
+            self.say_fixed(answer)
+            self.convo.add(text, answer)
+            return True
+        if offered and time.time() - offered[2] < 180 and said_yes(text):
+            before = [{"role": "user", "content": offered[0]}, {"role": "assistant", "content": offered[1]}]
+            if self._use_tools(text, before):
                 return True
         if m := REMEMBER.match(text):
             self.presence.set("thinking", "Saving to memory")
@@ -3371,26 +3623,19 @@ class Assistant:
                 msg += " I also keep notes about " + ", ".join(t[:-3].replace("-", " ") for t in topics) + "."
             self.say_fixed(msg, copy=True)
             return True
-        if LIST_REMINDERS.search(text) and not REMIND.search(text):
-            pending = self.reminders.pending()
-            if not pending:
-                self.say_fixed("You don't have any reminders right now.")
-            else:
-                items = [f"{datetime.strptime(r['when'], '%Y-%m-%d %H:%M'):%A at %I:%M %p}, {r['what']}"
-                         for r in pending[:5]]
-                self.say_fixed("Here's what's coming up. " + ". ".join(items) + ".", copy=True)
+        if LIST_REMINDERS.search(heard) and not REMIND.search(heard):
+            self.say_fixed(self.reminders.read_out(), copy=True)
             return True
-        if REMIND.search(text):
+        if REMIND.search(heard):
             self.presence.set("thinking", "Setting a reminder")
-            parsed = self.reminders.parse(text)
+            parsed = self.reminders.parse(heard)
             if parsed:
-                when, what = parsed
-                self.reminders.add(when, what)
-                answer = f"Okay, I'll remind you {spoken_when(when)} to {what}."
-                self.say_fixed(answer)
-                self.convo.add(text, answer)
+                self._set_reminder(text, *parsed)
             else:
                 self.say_fixed("Sorry, I didn't catch when. Try something like, remind me at three PM to call the vendor.")
+            return True
+
+        if self.toolbox.about(text) and self._use_tools(text):
             return True
 
         # A normal conversational turn.
@@ -3411,6 +3656,8 @@ class Assistant:
         if not reply:
             return False
         self.convo.add(text, reply)
+        if self.toolbox.about(reply):
+            self.offered = (text, reply, time.time())  # a "yes" next may mean: do what you offered
         if not self.args.no_learn:
             self.background.put(("learn", text, reply))
         if self.convo.needs_compaction():
@@ -3763,6 +4010,8 @@ def main():
                     help="Print the wake word detector's score every second (to check it hears you "
                          "and to pick a --wake-threshold)")
     ap.add_argument("--model", default="gemma4:e2b", help="Ollama model (default gemma4:e2b)")
+    ap.add_argument("--tool-model", default="", help="Another Ollama model to pick functions with, such as "
+                    "functiongemma (default: the same as --model)")
     ap.add_argument("--voice", default="en_US-lessac-medium.onnx", help="Path to a Piper .onnx voice")
     ap.add_argument("--stt", default="ollama", choices=["ollama", "whisper", "gemma"],
                     help="Speech-to-text engine: the Ollama model itself, or local Whisper "

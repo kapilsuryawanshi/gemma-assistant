@@ -9,7 +9,7 @@ A voice assistant that runs on your own computer. Say **"Hey Jarvis"** (or hold 
 
 The assistant's **name is a setting** (default **Jarvis**). It's used in every window title, menu and label ("Ask Jarvis", "Quit Jarvis"), and in its personality file. See [Choosing a name](#choosing-a-name).
 
-The project is three Python files plus whatever you download:
+The project is four Python files plus whatever you download:
 
 | File | What it is |
 |---|---|
@@ -18,6 +18,7 @@ The project is three Python files plus whatever you download:
 | `quickbar.py` | The quick bar, the chat panel for typed requests (keep it next to the others) |
 | `Start Assistant.bat` | Windows launcher (starts the assistant in a minimized window) |
 | `start_assistant.sh` | Linux/macOS launcher |
+| `toolbox.py` | Function calling: how reminders and other features offer the model things it can do |
 | `requirements.txt` | Python dependencies |
 | `requirements-dev.txt`, `pytest.ini`, `tests/` | The automated tests (only needed if you change the code) |
 | `en_US-lessac-medium.onnx` (+ `.onnx.json`) | Piper voice, downloaded during setup |
@@ -204,6 +205,7 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 | `--wake-debug` | off | Print the wake word detector's score every second, to check that it hears you and to pick a threshold |
 | `--wake-threshold N` | `0.5` | How sure the detector must be (0–1). Raise it (e.g. `0.7`) for fewer false wake-ups, lower it if it misses you |
 | `--model NAME` | `gemma4:e2b` | Which Ollama model to use |
+| `--tool-model NAME` | same as `--model` | Another Ollama model for picking which function to call (see [Adding functions](#adding-functions)) |
 | `--voice PATH` | `en_US-lessac-medium.onnx` | Path to the Piper `.onnx` voice |
 | `--stt {ollama,whisper}` | `ollama` (launchers use `whisper`) | Speech-to-text engine: the Ollama model, or local Whisper. (`gemma` still works as the old name for `ollama`.) |
 | `--home PATH` | `Assistant` folder next to the script | Where the assistant keeps its memory, journal, reminders and settings |
@@ -432,7 +434,8 @@ It remembers what's going on in your life the way a friend would, and checks in 
 - *"What are my reminders?"*: it reads out the next five.
 - *"Cancel my reminder to stretch"*, *"cancel the 3 pm reminder"*, *"cancel that reminder"* or *"cancel all my reminders"*: say what it's about, its time, or both.
 - *"Move the vendor reminder to 4 pm"*, *"postpone my next reminder by half an hour"*, or *"change the reminder to stretch to take a walk"*. What you don't mention stays as it was: *"to 4 pm"* keeps the day, *"to Friday"* keeps the time.
-- If more than one reminder fits, or none fits exactly, it says so and changes nothing.
+- If more than one reminder fits, or none fits exactly, it asks. Answer with *"yes"*, *"no"*, *"the second one"*, *"the 3 pm one"* or a new time.
+- If you say it another way (*"I don't need the fruit reminder any more"*), the model picks the function to call. The app checks what it picked, and asks before cancelling, or when it isn't clear which reminder was meant.
 - Reminders are saved to disk, so they survive a restart.
 - They always fire, even in do-not-disturb or quiet hours.
 
@@ -533,3 +536,12 @@ python -m pytest
 ```
 
 Tests listed as `xfailed` are known bugs: each describes what should happen, and starts failing the run once the bug is fixed, so that its marker gets removed.
+
+### Adding functions
+
+Things the assistant can do are functions the model picks from. Each feature keeps its own in its own file, as a list of `Tool`s, and is added with one line in `Assistant.__init__`: `self.toolbox.register(feature)`. From then on the model is told about them. The top of `toolbox.py` describes what a feature needs; `Reminders` in `assistant.py` is an example.
+
+To see how reliably a model picks the right one, with Ollama running:
+```bash
+python tests/eval_tools.py gemma4:e2b functiongemma
+```
