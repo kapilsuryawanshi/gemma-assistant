@@ -462,6 +462,50 @@ def test_which_sentences_go_to_function_calling(fruits, text, about):
     assert fruits.about(text) is about
 
 
+def test_a_second_one_like_it_is_a_question(three):
+    box = tools(three, ("set_reminder", {"what": "stretching", "when": "in 2 hours"}))
+    assert box.use_tools("I'll do the stretching in two hours", NOW).endswith("Should I move it to today at 2:00 PM?")
+    assert pending(three) == [STRETCH, VENDOR, DENTIST]
+    box.command("Yes", NOW)
+    assert (at(14), "stretch") in pending(three) and len(three.pending()) == 3
+
+
+def test_tonight_is_never_the_morning(three):
+    tools(three, ("change_reminder", {"number": 2, "new_time": "tonight at 10:00 AM"})).use_tools(
+        "The vendor reminder, at 10 tonight", NOW)
+    assert pending(three)[1] == (at(22), "call the vendor")
+
+
+def reply_lines(monkeypatch, *messages):
+    """Makes Ollama stream these messages. Returns the lines that were read."""
+    read = []
+
+    class Reply:
+        status_code = 200
+        __enter__ = lambda self: self
+        __exit__ = lambda self, *_: False
+
+        def iter_lines(self):
+            for m in messages:
+                read.append(m)
+                yield json.dumps({"message": m, "done": m is messages[-1]}).encode()
+
+    monkeypatch.setattr(assistant.requests, "post", lambda *a, **k: Reply())
+    return read
+
+
+def test_function_calls_are_read_from_the_stream(monkeypatch):
+    call = {"function": {"name": "cancel_reminder", "arguments": {"number": 1}}}
+    reply_lines(monkeypatch, {"content": "", "tool_calls": [call]}, {"content": ""})
+    assert assistant.ollama_tools("m", [], []) == [("cancel_reminder", {"number": 1})]
+
+
+def test_an_answer_instead_of_a_call_is_stopped_at_once(monkeypatch):
+    read = reply_lines(monkeypatch, {"content": ""}, {"content": "A good"}, {"content": " page"}, {"content": ""})
+    assert assistant.ollama_tools("m", [], []) == []
+    assert len(read) == 2
+
+
 def test_yes_to_an_offer(heard):
     a = heard.assistant
     a.offered = ("I keep forgetting to eat fruit", "I can set a reminder for 10 PM if you'd like.", assistant.time.time())
@@ -483,3 +527,12 @@ def test_yes_to_an_offer(heard):
 ])
 def test_the_state_of_a_reminder_is_not_a_memory(fact, kept):
     assert bool(assistant.REMINDER_NOTE.search(fact)) is not kept
+
+
+@pytest.mark.parametrize("text, listed", [
+    ("What are my reminders?", True), ("Do I have any reminders today?", True), ("Read out my reminders.", True),
+    ("Can you list my reminders?", True), ("I don't want the fruits one any more, so take that reminder away", False),
+    ("Any idea why my reminder didn't go off?", False), ("I love my reminders", False),
+])
+def test_asking_for_the_list(text, listed):
+    assert bool(assistant.LIST_REMINDERS.search(text)) is listed

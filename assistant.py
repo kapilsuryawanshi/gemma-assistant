@@ -332,13 +332,27 @@ def ollama_json(model, prompt, schema, cancel=None):
 
 def ollama_tools(model, messages, tools, think=False):
     """One chat call in which the model may call functions. Returns [(name, arguments), ...], empty
-    when it called none."""
-    body = {"model": model, "messages": messages, "tools": tools, "stream": False, "think": think,
-            "keep_alive": -1, "options": {"temperature": 0}}
-    r = requests.post(f"{OLLAMA}/api/chat", json=body, timeout=180)
-    if r.status_code >= 400:
-        raise RuntimeError(f"Ollama error {r.status_code}: {r.text.strip()[:300]}")
-    calls = [c.get("function", {}) for c in r.json()["message"].get("tool_calls") or []]
+    when it called none.
+
+    It's streamed, because a model that calls nothing writes an answer instead. That one isn't used
+    (the real answer comes from the conversation), so the call is stopped at its first words."""
+    body = {"model": model, "messages": messages, "tools": tools, "stream": True, "think": think,
+            # a call is short; without a limit, a confused model can go on for minutes
+            "keep_alive": -1, "options": {"temperature": 0, "num_predict": 1000 if think else 150}}
+    calls = []
+    with requests.post(f"{OLLAMA}/api/chat", json=body, stream=True, timeout=180) as r:
+        if r.status_code >= 400:
+            raise RuntimeError(f"Ollama error {r.status_code}: {r.text.strip()[:300]}")
+        for line in r.iter_lines():
+            if not line:
+                continue
+            data = json.loads(line)
+            if "error" in data:
+                raise RuntimeError(f"Ollama error: {data['error']}")
+            message = data.get("message", {})
+            calls += [c.get("function", {}) for c in message.get("tool_calls") or []]
+            if data.get("done") or message.get("content", "").strip():
+                break  # leaving the 'with' closes the connection, and Ollama stops writing
     return [(c.get("name"), c.get("arguments") or {}) for c in calls]
 
 
@@ -2047,9 +2061,9 @@ class Reminders:
                      "number": number,
                      "new_time": ("string", f"The new time, {when}", False),
                      "new_text": ("string", "The new text, only if they want it to say something else", False)}),
-            Tool("cancel_reminder", "Cancel, remove or delete a reminder in the list.", self._tool_cancel,
+            Tool("cancel_reminder", "Cancel, remove or delete a reminder, or take it off the list.", self._tool_cancel,
                  {"number": number}),
-            Tool("list_reminders", "Read out the user's reminders.", lambda: self.read_out(self.asked[1]), {}),
+            Tool("list_reminders", "Read out the reminders, when the user asks which ones there are.", lambda: self.read_out(self.asked[1]), {}),
         ]
 
     def about(self, text):
@@ -2077,7 +2091,15 @@ class Reminders:
 
     def _tool_set(self, what, when=""):
         now, what = self.asked[1], str(what).strip(" .")
-        return self._new_at(what, when, now) if what else None
+        if not what:
+            return None
+        at = self._first_time(str(when), now) if str(when).strip() else None
+        for r in self.asked[2]:  # the model may set a second one where you meant to move the first
+            if at and set(map(stem, reminder_words(what))) == set(map(stem, reminder_words(r["what"]))):
+                return self._ask(f"You already have a reminder for {spoken_when(reminder_time(r), now)}, {r['what']}. "
+                                 f"Should I move it to {spoken_when(at, now)}?", now, [r], "move",
+                                 lambda r: self._move(r, at, now))
+        return self._new_at(what, when, now)
 
     def _new_at(self, what, when, now):
         at = self._first_time(str(when), now) if str(when).strip() else None
@@ -2248,6 +2270,8 @@ class Reminders:
         if (clock or (day and day != "tonight")) and not set(said.split()) - TIME_FILLER:
             as_was = datetime.combine(day_of(day, now.date()) if day else old.date(), old.time())
             hour, minute, sure = clock or (old.hour, old.minute, True)
+            if day == "tonight" and 5 <= hour <= 11:
+                hour += 12  # the model sometimes makes 'ten tonight' into 'tonight at 10 AM'
             hours = [hour] if sure else [hour % 12 + 12] if day == "tonight" else [hour % 12 + 12, hour % 12]
             times = [as_was.replace(hour=h, minute=minute) for h in hours]
             # am or pm wasn't said: the one still ahead that's closest to the old time
@@ -2774,7 +2798,9 @@ UNFORGET = re.compile(r"^\s*(?:please\s+)?(?:un-?forget\b|undo\s+(?:the\s+|that\
 UNDO = re.compile(r"^\s*(?:please\s+)?(?:undo(?:\s+(?:that|it))?|(?:bring|put)\s+(?:that|it|them|those)\s+back)"
                   r"(?:,?\s+please)?\s*[.!]*\s*$", re.I)
 RECALL = re.compile(r"what do you (?:remember|know) about me", re.I)
-LIST_REMINDERS = re.compile(r"\b(?:what|which|any|list|read)\b.*\breminders?\b|\bmy reminders\b", re.I)
+# Only the plain question; other ways of asking go to function calling.
+LIST_REMINDERS = re.compile(r"^\W*(?:(?:hey|ok|okay|so|please|can you|could you)\W+)*(?:what|which|list|read|show|tell me|"
+                            r"do i have|are there|any|my)\b[^,.]*\breminders\b[^,.]*[.?!]*\s*$", re.I)
 # Short reactions that don't need memory notes ("thank you", "haha, that's funny"): the model call
 # that picks memory topics is skipped for them, so the answer starts sooner.
 SMALL_TALK = re.compile(r"\b(?:thanks?|thank you|ha(?:ha)+|ho(?:ho)+|lol|funny|hilarious|cool|nice|"
