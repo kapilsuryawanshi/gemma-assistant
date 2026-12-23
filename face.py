@@ -39,6 +39,12 @@ Python on Windows. Drag the face to move it; right-click it for options. Click i
 dragging) to open the quick bar, the chat panel for typed requests and conversations
 (quickbar.py).
 
+Screenshots: with Face(hide_from_capture=True) (the assistant's default; --no-screen turns it
+off), Windows is asked to leave the face out of every screen capture (Windows 10 2004 or newer),
+so the screenshots sent with voice questions show what's behind it. This also keeps it out of
+screen sharing, recordings and the Snipping Tool; you still see it on your screen. Where Windows
+can't do that, the assistant blacks out the face's spot in the picture instead.
+
 The window title and menu labels use the assistant's name (Face(name=...), from --name).
 The face remembers its size, round/rectangle frame, keep-on-top, position, sounds and antics
 across restarts, in face.json in the assistant's folder (delete that file to go back to the defaults).
@@ -975,7 +981,7 @@ class Face:
     def __init__(self, scale=1.0, on_error=print, round_frame=True,
                  on_ask=None, on_bar_speak=None, on_bar_cancel=None, camera_index=0,
                  settings_path=SETTINGS_FILE, on_bar_mic=None, name="Assistant",
-                 ask_key_label="Ctrl+Alt+Space"):
+                 ask_key_label="Ctrl+Alt+Space", hide_from_capture=False):
         self.model = FaceModel()
         self.on_error = on_error
         self.name = name                    # the assistant's name: window titles and menu labels
@@ -1000,6 +1006,11 @@ class Face:
         self.on_bar_mic = on_bar_mic        # the bar's Mic button: on_bar_mic(True/False)
         self.bar_open = threading.Event()   # set while the quick bar is showing
         self.camera_index = camera_index    # the webcam the quick bar uses (--camera)
+        # screenshots: leave the face out of them (see the module docstring)
+        self.hide_from_capture = hide_from_capture
+        self.capture_hidden = False         # True once Windows really leaves it out of captures
+        self.hwnd = None                    # the window's handle (Windows), once it's open
+        self.box = None                     # (x, y, w, h, screen_w, screen_h) while it's showing
         threading.Thread(target=self._run, daemon=True).start()
 
     # remembered settings
@@ -1096,6 +1107,10 @@ class Face:
     def bar_speaking(self, on):
         """Reading aloud started or stopped (the bar's Speak it / Stop speaking button)."""
         self.cmds.put(("bar", "speaking", (on,)))
+
+    def set_capture_hidden(self, on):
+        """Leave the face out of screenshots (on), or let it be captured again (off)."""
+        self.cmds.put(("capture", on))
 
     # tkinter lives entirely in this thread
     def _run(self):
@@ -1275,6 +1290,31 @@ class Face:
         label.bind("<Button-3>", lambda e: menu.tk_popup(e.x_root, e.y_root))
         place(first=True)
 
+        def hide_from_capture(on):
+            """Ask Windows to leave the face out of screen captures (WDA_EXCLUDEFROMCAPTURE,
+            Windows 10 2004+), or to capture it again. Sets capture_hidden to what really happened."""
+            self.hide_from_capture = on
+            ok = False
+            if os.name == "nt" and self.hwnd:
+                try:
+                    import ctypes
+                    flag = 0x11 if on else 0x0  # WDA_EXCLUDEFROMCAPTURE / WDA_NONE
+                    ok = bool(ctypes.windll.user32.SetWindowDisplayAffinity(ctypes.c_void_p(self.hwnd), flag))
+                except Exception:
+                    ok = False
+                if on and not ok:
+                    self.on_error("[face] Windows can't leave the face out of screenshots here, so it's "
+                                  "blacked out of them instead")
+            self.capture_hidden = on and ok
+
+        root.update_idletasks()
+        try:
+            self.hwnd = int(root.wm_frame(), 16)
+        except (ValueError, tk.TclError):
+            self.hwnd = None
+        if self.hide_from_capture:
+            hide_from_capture(True)
+
         def track_pointer():
             """Tell the face where the mouse is (it follows it, and you can pet it)."""
             try:
@@ -1296,6 +1336,9 @@ class Face:
                     cmd = self.cmds.get_nowait()
                 except queue.Empty:
                     break
+                if isinstance(cmd, tuple) and cmd[0] == "capture":
+                    hide_from_capture(cmd[1])
+                    continue
                 if isinstance(cmd, tuple):  # ("bar", method, args)
                     target = bar if cmd[0] == "bar" else None
                     if target is not None:
@@ -1321,6 +1364,9 @@ class Face:
                     root.attributes("-topmost", on_top.get())
                 if bar is not None and bar.shown:
                     bar.place()  # the face appeared or disappeared: move the bar to match
+            # where the face is, for blacking it out of screenshots when Windows can't leave it out
+            self.box = (root.winfo_rootx(), root.winfo_rooty(), root.winfo_width(), root.winfo_height(),
+                        root.winfo_screenwidth(), root.winfo_screenheight()) if self.visible else None
             if self.visible:
                 track_pointer()
                 try:

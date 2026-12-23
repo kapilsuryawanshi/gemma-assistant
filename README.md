@@ -225,6 +225,8 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 | `--no-grab` | off | Don't copy the selected text into the quick bar when the hotkey opens it |
 | `--ask-tokens N` | `3500` | Show a warning in the quick bar when a request is longer than about this many tokens |
 | `--camera N` | `0` | Which camera the quick bar uses, if you have more than one |
+| `--no-screen` | off | Don't send a screenshot of the screen under the mouse with what you say (see [It sees your screen](#it-sees-your-screen-when-you-talk)) |
+| `--screen-debug` | off | Save each screenshot sent with a voice question as `last_screen.jpg` in the assistant's folder |
 
 To find your microphone number:
 ```bash
@@ -255,6 +257,7 @@ The assistant was written for Windows. On other systems it runs, but with some l
 - **Tray menu:** the "Open … folder" item won't work.
 - **Wayland (Linux):** global key capture through `pynput` may not work. Use an X11 session. (The wake word doesn't need key capture.)
 - **Quick bar:** it opens and works, but the hotkey doesn't copy your selection (paste the text in instead), and Capture area may not work.
+- **Screenshots with voice questions:** the whole main screen is taken rather than the one under the mouse, and the face is blacked out of it. On Wayland, screen capture may not work at all; start with `--no-screen` if you see `[screen] couldn't take a screenshot`.
 - **macOS:** grant your terminal **Accessibility** and **Microphone** permission so it can see the Right Ctrl key and use the mic.
 
 ---
@@ -277,6 +280,20 @@ Other details:
 - It starts speaking as soon as the first sentence is generated.
 - Replies are kept short and spoken naturally, without markdown, lists or links.
 - A leading "Hey Jarvis," or "Jarvis," is removed from what you said before it's answered, so commands like "Jarvis, remember that…" work.
+
+### It sees your screen when you talk
+
+Whenever you talk to the face (wake word, Right Ctrl, or answering it hands-free), a screenshot goes along with what you said. That way *"what does this error mean?"*, *"summarize this page"* or *"which of these should I pick?"* just work.
+
+- **Which screen:** the monitor your **mouse pointer** is on, so with several monitors it's the one you're working on. Mixed scaling (e.g. a 150% laptop screen next to a 100% monitor) is handled.
+- **No face in it:** Windows is asked to leave the face window out of screen captures, so the picture shows whatever is behind it. This needs Windows 10 version 2004 or newer. On older systems the face's spot is blacked out instead, and the console says so at startup.
+- **When:** it's taken while your speech is being transcribed, so it adds no waiting. It's used only for normal questions, not for commands like reminders or "remember that…". Only the current question carries a picture; the saved conversation keeps just the words.
+- **Not with the quick bar open:** while the bar is open, nothing is captured automatically. Use its **Capture screen area** button when you want to show it something. The assistant's own greetings and check-ins never send the screen either.
+- **The model has to read pictures.** If Ollama doesn't list "vision" for your model, voice questions go without a screenshot, and the console says so once.
+- **The console shows** `[screen] attached the screen under the mouse (2560x1440)` each time. To see exactly what it saw, start with `--screen-debug`. The latest screenshot is then saved as `last_screen.jpg` in the assistant's folder.
+- **Turning it off:** untick **Send my screen when I talk** in the tray menu (this also lets the face show up in screenshots again), or start with `--no-screen`.
+
+> **Side effect:** while this is on, the face is also left out of screen sharing (Teams, Zoom), recordings and the Snipping Tool. You still see it on your screen. To show the face in a screen share, untick **Send my screen when I talk** first.
 
 ### The wake word
 
@@ -362,7 +379,7 @@ A larger context uses more GPU memory, so on a 4 GB card go up a step at a time.
   | Green | Speaking |
   | Purple | Do not disturb |
 
-  Right-click the icon for **Ask Jarvis** (the quick bar), **Listen for "Hey Jarvis"**, **Do not disturb**, **Show / hide face**, **Open Jarvis's folder** and **Quit Jarvis**.
+  Right-click the icon for **Ask Jarvis** (the quick bar), **Listen for "Hey Jarvis"**, **Do not disturb**, **Send my screen when I talk**, **Show / hide face**, **Open Jarvis's folder** and **Quit Jarvis**.
 - **Beeps** (Windows): when recording starts (Right Ctrl or the wake word) and stops, and when do-not-disturb or the wake word is toggled.
 - **Animated face:** a small always-on-top round window (bottom-right) with two eyes and a dot of a mouth, like the screen on a desk robot. A faint ring around it takes on the mood color. Drag it to move it; click it to open or close the quick bar; right-click it for Ask Jarvis, Do something silly, Sounds, Random antics, Bigger, Smaller, Round frame (untick for a rectangle), Keep on top and Hide. Its size, frame shape, keep-on-top setting and position are remembered across restarts, in `face.json` in the assistant's folder (delete it to go back to the defaults). The tray menu has **Show / hide face**. The quick bar needs the face window: with `--no-face` it isn't available.
 
@@ -464,6 +481,7 @@ If an older `Gemma` folder sits next to the script from an earlier version, it i
 ### Privacy and performance
 
 - **Fully local:** the only network traffic is to Ollama on `localhost`, plus one-time model downloads.
+- **Screenshots** sent with voice questions go only to Ollama on your computer. They aren't saved anywhere (unless you use `--screen-debug`), and they aren't kept in the conversation or in memory.
 - **Quick replies:**
   - The model stays loaded in memory.
   - The system prompt changes rarely, so Ollama can reuse it from cache.

@@ -20,6 +20,12 @@ Controls
   Tray icon (bottom-right of the taskbar) shows what it's doing; right-click for options.
   A little animated face (face.py) shows its mood: drag it to move it, right-click it.
 
+It sees your screen when you talk
+  Each time you talk to it (wake word, Right Ctrl, or answering it), a screenshot of the monitor
+  your mouse pointer is on goes along with what you said, so "what does this error mean?" just
+  works. The face itself is left out of the picture. Nothing is sent while the quick bar is open,
+  or with the assistant's own check-ins. Turn it off in the tray menu, or start with --no-screen.
+
 Typing instead of talking: the quick bar (quickbar.py)
   Ctrl+Alt+Space (any app)  opens a text box next to the face, with your selected text in it
   Click the face .......... opens it too
@@ -62,6 +68,7 @@ Usage
 """
 
 import argparse
+import base64
 import collections
 import ctypes
 import difflib
@@ -76,6 +83,7 @@ import sys
 import threading
 import time
 import wave
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -141,6 +149,10 @@ MEMORY_CHARS_PER_TURN = 3000  # cap on topic notes sent with one question (keeps
 IDLE_BEFORE_BACKGROUND = 20   # seconds of quiet before memory learning/summaries run
 JOURNAL_CHARS_PER_TURN = 2500 # cap on journal text loaded when you ask about a past day
 ASK_JOURNAL_AFTER = 1800      # a quick-bar conversation left alone this long is over: it gets a journal line
+
+SCREEN_MAX_SIDE = 1280        # the screenshot sent with a voice question is shrunk to this (longest side)
+SCREEN_JPEG_QUALITY = 80
+SCREEN_WAIT = 3.0             # longest a voice reply waits for its screenshot (it's usually ready long before)
 
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
@@ -447,6 +459,82 @@ def idle_seconds():
         return 0.0  # not on Windows
 
 
+# ================================================================ the screen under the mouse
+
+def _monitor_under_mouse_win(hide_hwnd=None):
+    """Windows: (the box of the monitor under the mouse pointer, the box of hide_hwnd or None),
+    in real pixels of the whole desktop. They're asked for in per-monitor DPI mode (for this
+    thread only), the coordinates Pillow grabs in, so the box is right even when the monitors
+    use different scaling."""
+    from ctypes import wintypes
+    u32 = ctypes.WinDLL("user32", use_last_error=True)
+
+    class MONITORINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                    ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+    u32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+    u32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+    u32.MonitorFromPoint.restype = wintypes.HMONITOR
+    u32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MONITORINFO)]
+    u32.IsWindowVisible.argtypes = [wintypes.HWND]
+    u32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    old = None
+    try:
+        u32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+        u32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+        old = u32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))  # per-monitor aware (v2)
+    except AttributeError:
+        pass  # older than Windows 10 1607: the process's own DPI mode is used
+    try:
+        pt = wintypes.POINT()
+        u32.GetCursorPos(ctypes.byref(pt))
+        info = MONITORINFO()
+        info.cbSize = ctypes.sizeof(MONITORINFO)
+        if not u32.GetMonitorInfoW(u32.MonitorFromPoint(pt, 2), ctypes.byref(info)):  # 2 = nearest
+            raise OSError("couldn't find the monitor under the mouse pointer")
+        r = info.rcMonitor
+        hide = None
+        if hide_hwnd and u32.IsWindowVisible(hide_hwnd):
+            wr = wintypes.RECT()
+            if u32.GetWindowRect(hide_hwnd, ctypes.byref(wr)):
+                hide = (wr.left, wr.top, wr.right, wr.bottom)
+        return (r.left, r.top, r.right, r.bottom), hide
+    finally:
+        if old:
+            u32.SetThreadDpiAwarenessContext(ctypes.c_void_p(old))
+
+
+def grab_screen_under_mouse(hide_hwnd=None, hide_box=None, max_side=SCREEN_MAX_SIDE):
+    """A screenshot of the monitor the mouse pointer is on, as (JPEG bytes, (width, height)).
+
+    The face normally isn't in it at all (face.py asks Windows to leave it out of captures).
+    Where that isn't possible, pass the face's window (hide_hwnd, Windows) or its box
+    (hide_box = (x, y, w, h, screen_w, screen_h), elsewhere) and it's blacked out instead.
+    Outside Windows the whole main screen is taken."""
+    from PIL import ImageDraw, ImageGrab
+    hide = None
+    if os.name == "nt":
+        box, hide = _monitor_under_mouse_win(hide_hwnd)
+        img = ImageGrab.grab(bbox=box, all_screens=True)
+        if hide:
+            hide = tuple(v - box[i % 2] for i, v in enumerate(hide))
+    else:
+        img = ImageGrab.grab()
+        if hide_box:
+            x, y, w, h, sw, _sh = hide_box
+            k = img.width / max(1, sw)  # e.g. 2 on a Retina screen
+            hide = (x * k, y * k, (x + w) * k, (y + h) * k)
+    if hide:
+        ImageDraw.Draw(img).rectangle((hide[0], hide[1], hide[2] - 1, hide[3] - 1), fill=(0, 0, 0))
+    size = img.size
+    img = img.convert("RGB")
+    img.thumbnail((max_side, max_side))
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=SCREEN_JPEG_QUALITY)
+    return buf.getvalue(), size
+
+
 # ================================================================ presence: console + tray
 
 class Presence:
@@ -468,7 +556,8 @@ class Presence:
                          on_bar_cancel=app.on_bar_cancel, on_bar_mic=app.on_bar_mic,
                          camera_index=app.args.camera,
                          settings_path=face_settings, name=name,
-                         ask_key_label=key) if (face and Face is not None) else None
+                         ask_key_label=key,
+                         hide_from_capture=not app.args.no_screen) if (face and Face is not None) else None
         threading.Thread(target=self._spin, daemon=True).start()
         if pystray is not None:
             menu = pystray.Menu(
@@ -480,6 +569,8 @@ class Presence:
                                  checked=lambda _: bool(app.wake and app.wake.enabled),
                                  visible=lambda _: app.wake is not None),
                 pystray.MenuItem("Do not disturb", lambda: app.toggle_dnd(), checked=lambda _: app.dnd),
+                pystray.MenuItem("Send my screen when I talk", lambda: app.toggle_screen(),
+                                 checked=lambda _: app.screen_on),
                 pystray.MenuItem("Show / hide face", lambda: self.face.toggle(), visible=self.face is not None),
                 pystray.MenuItem(f"Open {name}'s folder", lambda: os.startfile(app.home.root)),
                 pystray.MenuItem(f"Quit {name}", lambda: app.quit()),
@@ -1640,6 +1731,9 @@ class Assistant:
         self.running = True
         self.wake = None                       # the wake word listener (see WakeWord), if on
         self.wake_listening = threading.Event()  # set while recording after the wake word
+        self.screen_on = not args.no_screen    # voice questions come with a screenshot (tray menu toggles it)
+        self.screen_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="screen")
+        self._screen_warned = False
         self.presence = Presence(self, face=not args.no_face, face_scale=args.face_size,
                                  face_settings=self.home.face_settings_path)
         self.presence.note("Loading voice...")
@@ -1792,6 +1886,58 @@ class Assistant:
         self.presence.note(f"[do not disturb {'ON - ' + self.name + ' will stay quiet except for reminders' if self.dnd else 'OFF'}]")
         self.presence.set(self.presence.state, self.presence.label)
 
+    # ---------------------------------------------------------- the screen, sent with voice questions
+    def toggle_screen(self):
+        self.screen_on = not self.screen_on
+        if self.presence.face:
+            self.presence.face.set_capture_hidden(self.screen_on)
+        self.presence.note("[screen] " + ("ON: what you say comes with a screenshot of the screen "
+                                          "under the mouse" if self.screen_on else "OFF"))
+        self.presence.refresh_menu()
+
+    def _start_screen_grab(self):
+        """Start taking a screenshot of the monitor under the mouse, in the background (it's ready
+        while the speech is still being transcribed). Returns a future, or None: the feature is
+        off, the quick bar is open (it never sends the screen by itself), or the model can't read
+        pictures."""
+        if not self.screen_on or self.bar_is_open():
+            return None
+        if self.model_sees_pictures() is False:
+            if not self._screen_warned:
+                self._screen_warned = True
+                self.presence.note(f"[screen] {self.args.model} can't read pictures, so voice questions "
+                                   "go without a screenshot. Use a model that can, e.g. --model gemma3:4b.")
+            return None
+        return self.screen_pool.submit(self._grab_screen)
+
+    def _grab_screen(self):
+        """The screenshot as base64 JPEG, or None. Runs in the screen thread."""
+        face = self.presence.face
+        hwnd = box = None
+        if face is not None and not face.capture_hidden:
+            hwnd, box = face.hwnd, face.box  # Windows couldn't leave the face out: black it out
+        try:
+            jpeg, size = grab_screen_under_mouse(hwnd, box)
+        except Exception as e:
+            self.presence.note(f"[screen] couldn't take a screenshot: {e}")
+            return None
+        if self.args.screen_debug:
+            try:
+                (self.home.root / "last_screen.jpg").write_bytes(jpeg)
+            except OSError:
+                pass
+        self.presence.note(f"[screen] attached the screen under the mouse ({size[0]}x{size[1]})")
+        return base64.b64encode(jpeg).decode("ascii")
+
+    @staticmethod
+    def _screen_result(future):
+        if future is None:
+            return None
+        try:
+            return future.result(timeout=SCREEN_WAIT)
+        except Exception:
+            return None
+
     def quit(self):
         self.running = False
         self.jobs.put(("quit",))
@@ -1909,10 +2055,16 @@ class Assistant:
                      "reminders, and journal entries when a past day is asked about). Use it silently; "
                      "never read it out or mention it. Answer questions about past days from the "
                      "journal entries given; if there are none, say you don't have notes from then.")
+        parts.append(f"A message may come with a screenshot of the screen {name} is looking at right "
+                     "now (the monitor under the mouse pointer; your own face isn't in it). Use it when "
+                     "what they say is about something on screen, like 'what does this error mean?', "
+                     "'summarize this page' or 'which one should I pick?'. Otherwise ignore it, and "
+                     "never describe the screen unless asked.")
         return "\n\n".join(parts)
 
-    def turn_message(self, said, topic_files):
-        """The new user message, with this turn's context (time, notes, reminders) in front."""
+    def turn_message(self, said, topic_files, screen=None):
+        """The new user message, with this turn's context (time, notes, reminders) in front, and
+        the screenshot (base64 JPEG) attached if there is one."""
         ctx = [f"Time: {datetime.now():%A %B %d, %I:%M %p}"]
         notes = self.memory.notes_block(topic_files)
         if notes:
@@ -1924,7 +2076,12 @@ class Assistant:
             journal = self.journal_block(said)
             if journal:
                 ctx.append(journal)
-        return {"role": "user", "content": "[" + " | ".join(ctx) + "]\n" + said}
+        if screen:
+            ctx.append("Screenshot attached: the screen they're looking at as they speak")
+        msg = {"role": "user", "content": "[" + " | ".join(ctx) + "]\n" + said}
+        if screen:
+            msg["images"] = [screen]  # this turn only: the saved conversation keeps just the words
+        return msg
 
     # ---------------------------------------------------------- the journal
     def _day_notes(self, day):
@@ -2118,10 +2275,10 @@ class Assistant:
             self.home.add_journal(f"(quick bar) {entry}")
             self.presence.note(f"[journal] + {entry}")
 
-    def messages_for(self, said, topic_files, history=None):
+    def messages_for(self, said, topic_files, history=None, screen=None):
         history = self.convo.messages() if history is None else history
         return [{"role": "system", "content": self.system_prompt()}] + history + \
-               [self.turn_message(said, topic_files)]
+               [self.turn_message(said, topic_files, screen)]
 
     # ---------------------------------------------------------- speaking
     def speak_reply(self, messages):
@@ -2183,8 +2340,9 @@ class Assistant:
                 names.append(last)
         return names
 
-    def handle_text(self, text):
-        """Respond to something the user said. Returns True if the assistant spoke."""
+    def handle_text(self, text, screen=None):
+        """Respond to something the user said. Returns True if the assistant spoke.
+        screen: the screenshot being taken as they spoke (a future from _start_screen_grab), or None."""
         self.presence.note(f"You: {text}")
         self.last_interaction = time.time()
         self.next_checkin = time.time() + self._checkin_gap()
@@ -2242,7 +2400,8 @@ class Assistant:
         topics = self.memory.select_topics(text, self.convo.recent_text())
         if topics:
             self.presence.note(f"[memory] using {', '.join(t[:-3] for t in topics)}")
-        reply = self.speak_reply(self.messages_for(text, topics))
+        shot = self._screen_result(screen)
+        reply = self.speak_reply(self.messages_for(text, topics, screen=shot))
         if not reply:
             return False
         self.convo.add(text, reply)
@@ -2254,6 +2413,7 @@ class Assistant:
 
     def handle_speech(self, audio):
         self.presence.set("thinking", "Transcribing")
+        screen = self._start_screen_grab()  # the screen as it is while you ask (never with the quick bar open)
         self.t_heard = time.time()
         try:
             with self.stt_lock:
@@ -2279,9 +2439,9 @@ class Assistant:
             self.presence.note(f"You (said to the quick bar): {text}")
             self.presence.set("idle")
             self.presence.face.bar_spoken(text)
-            return False
+            return False  # (a screenshot already being taken is simply not used)
 
-        return self.handle_text(text)
+        return self.handle_text(text, screen)
 
     def proactive(self, kind, detail):
         """The assistant speaks up on its own."""
@@ -2573,6 +2733,11 @@ def main():
                     help="Warn in the quick bar when a request is longer than about this many tokens")
     ap.add_argument("--camera", type=int, default=0,
                     help="Camera number for the quick bar (default 0; needs opencv-python)")
+    ap.add_argument("--no-screen", action="store_true",
+                    help="Don't send a screenshot of the screen under the mouse with what you say")
+    ap.add_argument("--screen-debug", action="store_true",
+                    help="Save each screenshot sent with a voice question as last_screen.jpg in the "
+                         "assistant's folder (to check what it sees)")
     args = ap.parse_args()
     if args.stt == "gemma":
         args.stt = "ollama"
