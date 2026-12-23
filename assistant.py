@@ -61,6 +61,7 @@ Everything it knows lives in one folder (default: "Assistant" next to this scrip
     soul.md              who it is and how it talks (yours to edit; {name} = its name)
     memory.md            the index: core facts + one line per topic file
     memories/*.md        one file per topic (family.md, work.md, ...), created as it learns
+    forgotten.json       notes you asked it to forget, kept for 30 days so they can be restored
     journal/YYYY-MM-DD.md  short summaries of what you talked about each day
     conversation.json    the ongoing conversation (recent turns + rolling summary)
     reminders.json       pending reminders
@@ -158,6 +159,8 @@ TOPIC_TIDY_AT = 40            # facts in one topic file before it gets merged/ti
 DUP_SIMILARITY = 0.9          # a new note this close to an old one is the same note (its date is refreshed)
 KNOWN_CHARS_FOR_LEARNING = 4000  # how much of what's already known the learner sees, newest first
 MEMORY_CHARS_PER_TURN = 3000  # cap on topic notes sent with one question (keeps prompts small)
+FORGOTTEN_KEEP_DAYS = 30      # notes you asked it to forget can be restored for this long
+UNDO_FORGET_MINUTES = 10      # a bare "undo that" restores them for this long after forgetting
 IDLE_BEFORE_BACKGROUND = 20   # seconds of quiet before memory learning/summaries run
 JOURNAL_CHARS_PER_TURN = 2500 # cap on journal text loaded when you ask about a past day
 ASK_JOURNAL_AFTER = 1800      # a quick-bar conversation left alone this long is over: it gets a journal line
@@ -540,6 +543,53 @@ def same_note(a, b):
     return _key_words(a) == _key_words(b) and similar(a, b) >= DUP_SIMILARITY
 
 
+# ---- "forget ...": which notes are meant
+# Words that don't say which note is meant. Never matched against the notes.
+FILLER_WORDS = frozenset("""a an the i i'm i've me my mine you your it its this that these those
+    he she they him her his hers them their we us our is am are was were be been do does did
+    have has had of in on at to for with from and or about regarding please now then thanks""".split())
+# A request made of nothing but these and fillers ("the last thing I said") names no note either.
+VAGUE_WORDS = frozenset("""everything anything something nothing all what whatever thing things stuff last
+    just said say saying told tell asked mentioned know memory memories note notes ever again mind
+    never okay ok""".split())
+# "everything you know about Priya" -> "Priya"
+FORGET_LEAD = re.compile(r"^\s*(?:everything|anything|all|what(?:ever)?|the\s+(?:things?|stuff|notes?|"
+                         r"memory|memories))\b[^.,;!?]*?\babout\s+", re.I)
+
+
+def plain_words(text):
+    """The words of a text in lower case, without punctuation or a possessive 's. (The ranges keep
+    accents and Indian vowel signs, which \\w leaves out, inside their word.)"""
+    words = re.split(r"[^\w'\u0300-\u036f\u0900-\u0dff]+", text.lower().replace("\u2019", "'"))
+    return [w for w in (re.sub(r"'s$", "", w.strip("'_")) for w in words) if w]
+
+
+def same_word(a, b):
+    """The same word, allowing for simple endings: work/works, name/named, city/cities."""
+    if a == b:
+        return True
+    short, long = sorted((a, b), key=len)
+    if len(short) < 3 or not short.isalpha():
+        return False
+    return (long == short + "s" or
+            (len(short) >= 4 and (long in (short + "es", short + "ed") or
+                                  (short.endswith("e") and long == short + "d") or
+                                  (short.endswith("y") and long == short[:-1] + "ies"))))
+
+
+def forget_words(phrase):
+    """The words that say which notes to forget. Empty when the request is too vague to act on
+    ("it", "that", "everything", "what I just said")."""
+    words = [w for w in plain_words(FORGET_LEAD.sub("", phrase)) if w not in FILLER_WORDS]
+    return [] if all(w in VAGUE_WORDS for w in words) else words
+
+
+def note_matches(words, note):
+    """True when every one of the words is in the note, as a whole word."""
+    have = plain_words(fact_text(note))
+    return bool(words) and all(any(same_word(w, h) for h in have) for w in words)
+
+
 def beep(freq, ms):
     if winsound:
         threading.Thread(target=winsound.Beep, args=(freq, ms), daemon=True).start()
@@ -804,6 +854,7 @@ class Home:
         self.reminders_path = self.root / "reminders.json"
         self.face_settings_path = self.root / "face.json"
         self.care_path = self.root / "care.json"
+        self.forgotten_path = self.root / "forgotten.json"
         self._migrate(Path(script_dir))
         if not self.soul_path.exists():
             self.soul_path.write_text(DEFAULT_SOUL, encoding="utf-8")
@@ -1326,26 +1377,83 @@ class Memory:
         return self.save(items)
 
     def forget(self, phrase):
-        phrase = norm(phrase)
-        if not phrase:
+        """Remove the notes that contain every meaningful word of the phrase, and return them. A
+        phrase that names nothing ("it", "everything") removes nothing. The notes are saved to
+        forgotten.json first, so unforget() can put them back; if that fails, nothing is removed."""
+        words = forget_words(phrase)
+        if not words:
             return []
-        removed = []
         with self.lock:
             core, topics = self.home.read_index()
-            keep_core = [c for c in core if phrase not in norm(fact_text(c))]
-            removed += [c for c in core if c not in keep_core]
-            for t in list(topics):
-                facts = self.home.topic_facts(t)
-                keep = [f for f in facts if phrase not in norm(fact_text(f))]
-                if len(keep) != len(facts):
-                    removed += [f for f in facts if f not in keep]
-                    if keep:
-                        self.home.write_topic(t, keep)
-                    else:
-                        (self.home.memories / t).unlink(missing_ok=True)
-                        topics.pop(t)
-            self.home.write_index(keep_core, topics)
-        return removed
+            files = {None: core, **{t: self.home.topic_facts(t) for t in topics}}  # None = core facts
+            gone = [{"topic": t, "description": topics.get(t, ""), "position": i, "note": f}
+                    for t, facts in files.items() for i, f in enumerate(facts) if note_matches(words, f)]
+            if not gone:
+                return []
+            self._store_forgotten(self._load_forgotten() +
+                                  [{"when": stamp_now(), "phrase": phrase.strip(), "notes": gone}])
+            for t in {g["topic"] for g in gone}:
+                keep = [f for f in files[t] if not note_matches(words, f)]
+                if t is None:
+                    core = keep
+                elif keep:
+                    self.home.write_topic(t, keep)
+                else:
+                    (self.home.memories / t).unlink(missing_ok=True)
+                    topics.pop(t)
+            self.home.write_index(core, topics)
+        return [g["note"] for g in gone]
+
+    def unforget(self):
+        """Put back the notes removed by the latest forget(), where they were. Asking again goes one
+        request further back. Returns the notes it put back."""
+        with self.lock:
+            batches = self._load_forgotten()
+            if not batches:
+                return []
+            core, topics = self.home.read_index()
+            files, restored = {None: core}, []
+            for g in batches[-1]["notes"]:
+                t = g["topic"]
+                facts = files.setdefault(t, self.home.topic_facts(t) if t else core)
+                if g["note"] not in facts:
+                    facts.insert(g["position"], g["note"])
+                restored.append(g["note"])
+                if t and t not in topics:
+                    topics[t] = g["description"]
+            for t, facts in files.items():
+                if t:
+                    self.home.write_topic(t, facts)
+            self.home.write_index(core, topics)
+            self._store_forgotten(batches[:-1])
+        return restored
+
+    def forgot_just_now(self):
+        """Was something forgotten in the last few minutes? (Then a bare "undo" means that.)"""
+        since = f"{datetime.now() - timedelta(minutes=UNDO_FORGET_MINUTES):%Y-%m-%d %H:%M}"
+        with self.lock:
+            return any(b["when"] >= since for b in self._load_forgotten()[-1:])
+
+    def _load_forgotten(self):
+        """The forget requests that can still be undone, oldest first."""
+        cutoff = f"{datetime.now() - timedelta(days=FORGOTTEN_KEEP_DAYS):%Y-%m-%d %H:%M}"
+        try:
+            data = json.loads(self.home.forgotten_path.read_text(encoding="utf-8"))
+            return [b for b in data if b["when"] >= cutoff and b["notes"]]
+        except FileNotFoundError:
+            return []
+        except (ValueError, TypeError, KeyError) as e:
+            self.presence.note(f"[memory] ignoring {self.home.forgotten_path.name} ({e})")
+            return []
+
+    def _store_forgotten(self, batches):
+        path = self.home.forgotten_path
+        if not batches:
+            path.unlink(missing_ok=True)
+            return
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(batches, indent=1, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
 
     def tidy(self, topic_file, cancel=None):
         """Merge notes that say the same thing and drop ones a newer note has replaced. Each kept
@@ -1404,6 +1512,8 @@ class Memory:
         the whole pass runs again at the next quiet moment. Returns how many files changed."""
         changed = 0
         with self.lock:
+            if self.home.forgotten_path.exists():
+                self._store_forgotten(self._load_forgotten())  # the expired ones go for good
             core, topics = self.home.read_index()
             kept = []
             for c in core:
@@ -2085,6 +2195,13 @@ def journal_window(text, today=None):
 
 REMEMBER = re.compile(r"^\s*(?:please\s+)?remember(?:\s+that)?\s+(.+)", re.I)
 FORGET = re.compile(r"^\s*(?:please\s+)?forget(?:\s+that|\s+about)?\s+(.+)", re.I)
+# "Restore that memory", "bring back what you forgot": always about forgotten notes.
+UNFORGET = re.compile(r"^\s*(?:please\s+)?(?:un-?forget\b|undo\s+(?:the\s+|that\s+)?forget\w*|"
+                      r"(?:restore|bring\s+back)\s+(?:the|that|those|my)\s+(?:last\s+|forgotten\s+)?"
+                      r"(?:memory|memories|notes?)\b|(?:restore|bring\s+back)\s+what\s+you\s+forgot\b)", re.I)
+# These could be about anything, so they only count right after something was forgotten.
+UNDO = re.compile(r"^\s*(?:please\s+)?(?:undo(?:\s+(?:that|it))?|(?:bring|put)\s+(?:that|it|them|those)\s+back)"
+                  r"(?:,?\s+please)?\s*[.!]*\s*$", re.I)
 RECALL = re.compile(r"what do you (?:remember|know) about me", re.I)
 LIST_REMINDERS = re.compile(r"\b(?:what|which|any|list|read)\b.*\breminders?\b|\bmy reminders\b", re.I)
 # Short reactions that don't need memory notes ("thank you", "haha, that's funny"): the model call
@@ -2843,6 +2960,32 @@ class Assistant:
                 names.append(last)
         return names
 
+    @staticmethod
+    def _count_notes(notes):
+        return f"{len(notes)} thing{'s' if len(notes) != 1 else ''}"
+
+    @staticmethod
+    def _drops_subject(phrase):
+        """'it, what's the weather?': nothing to forget, followed by something else."""
+        first, _, rest = re.sub(r"[.,;!?]+", "|", phrase, count=1).partition("|")
+        return not forget_words(first) and bool(forget_words(rest))
+
+    def _forget(self, phrase):
+        """Forget what the phrase names. Returns what to say about it."""
+        if not forget_words(phrase):
+            return ("Okay, never mind. I haven't removed any memories. To remove one, tell me what it's "
+                    "about, like, forget about the dentist.")
+        try:
+            removed = self.memory.forget(phrase)
+        except OSError as e:
+            self.presence.note(f"[memory] forgetting failed: {e}")
+            return "Sorry, I couldn't change my memory files just now."
+        if not removed:
+            return "I couldn't find that in my memory. You can also edit my memory folder directly."
+        self.presence.note("[memory] - " + " | ".join(fact_text(n) for n in removed))
+        what = f": {fact_text(removed[0]).rstrip('.')}" if len(removed) == 1 else ""
+        return f"Okay, I've forgotten {self._count_notes(removed)}{what}. Say undo that to bring it back."
+
     def handle_text(self, text, screen=None):
         """Respond to something the user said. Returns True if the assistant spoke.
         screen: the screenshot being taken as they spoke (a future from _start_screen_grab), or None."""
@@ -2858,10 +3001,14 @@ class Assistant:
             self.say_fixed("Got it, I'll remember that." if saved else "I already knew that one.")
             self.convo.add(text, "Got it, I'll remember that.")
             return True
-        if m := FORGET.match(text):
-            removed = self.memory.forget(m.group(1))
-            self.say_fixed(f"Okay, I've forgotten {len(removed)} thing{'s' if len(removed) != 1 else ''}."
-                           if removed else "I couldn't find that in my memory. You can also edit my memory folder directly.")
+        if UNFORGET.match(text) or (UNDO.match(text) and self.memory.forgot_just_now()):
+            restored = self.memory.unforget()
+            self.say_fixed(f"Okay, I remember {self._count_notes(restored)} again." if restored
+                           else "There's nothing I forgot recently that I could bring back.")
+            return True
+        # "Forget it. What's the weather?" drops the subject and goes on: the rest is answered below.
+        if (m := FORGET.match(text)) and not self._drops_subject(m.group(1)):
+            self.say_fixed(self._forget(m.group(1)))
             return True
         if self.presence.face and OPEN_CHAT.search(text) and len(text.split()) <= 8:
             self.open_quickbar()

@@ -441,7 +441,9 @@ The assistant remembers you across sessions:
 - **Automatic learning:** after a conversation, while you're quiet (about 20 seconds of idle time), it picks out lasting facts about you and files them by topic. Examples are people in your life, work, preferences, routines and important dates. This happens in the background so it never slows a conversation down.
 - **Voice commands:**
   - *"Remember that my sister's name is Priya"*
-  - *"Forget about Priya"*
+  - *"Forget about Priya"* removes the notes that mention Priya. Every meaningful word you say has to be in a note, as a whole word, so *"forget that I work with Kafka"* leaves your other work notes alone. When one note is removed, it reads it back to you; the console always lists what was removed.
+  - *"Undo that"*, within 10 minutes, or *"restore that memory"*, any time in the next 30 days, brings back what was last forgotten. Say it again to go one step further back.
+  - *"Forget it"*, *"forget that"* and *"forget everything"* don't say which note you mean, so they remove nothing.
   - *"What do you know about me?"*
 - **Only relevant memories are loaded.**
   - Core facts (name, where you live, job, close family) are always in its context.
@@ -456,6 +458,7 @@ The assistant remembers you across sessions:
 - **Weekly tidy (Sunday).** Once a week, at the first quiet moment after Sunday 00:00, the model goes through every topic file: it merges notes that say the same thing in different words and drops ones a newer note has replaced. A merged note keeps the newest date of the notes it came from. Near-duplicate core facts are merged too. If the computer was off or busy at midnight, it runs as soon as it's quiet, so a week is never skipped; if you start talking, it stops and runs again at the next quiet moment. The console shows `[memory] weekly tidy …`. The first tidy happens on the first quiet moment after you update.
 - **Also between Sundays:** a topic file that grows past 40 notes is tidied straight away.
 - **Safety:** before a file is tidied, the old version is saved as `memories/<topic>.backup.txt`. A tidy that would throw away most of a file is ignored.
+- **Forgotten notes stay on disk for a while:** they're kept in `forgotten.json` so they can be restored, and are cleared by the first weekly tidy after 30 days. To remove them for good right away, delete that file (and the topic's `.backup.txt`, if there is one).
 
 ### One ongoing conversation
 
