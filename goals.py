@@ -932,7 +932,7 @@ class Goals:
         if _PROGRESS.search(self.asked):  # never left to the model: it takes a weightage of 25% for progress
             known = self.progress(id)
             return f"For {self.name(id)}, I know about {known}." if known else (
-                f"I don't have anything on the progress of {self.name(id)} yet: no task is linked to it.")
+                f"I don't have anything on the progress of {self.name(id)} yet: no task is linked to it, and no evidence is logged.")
         g = self.get(id)
         items = [i for i in self.all() if i["parent"] == id]
         said = [f"{self.name(id)}" + (f": {self._facts(g).replace('%', ' percent')}" if self._facts(g) else "") + "."]

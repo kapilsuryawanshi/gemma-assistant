@@ -35,6 +35,7 @@ BRIEF_ITEMS = 3                           # most things in the first check-in of
 SCAN_NOTES = 30                           # most notes the model looks through
 FRESH_DAYS = 7                            # a note without a day in it can matter for this long
 MOST_IMPORTANT = 5                        # most notes kept as important for one day
+EVIDENCE_FROM_HOUR = 16                   # when to ask what moved a goal forward today (Monday to Friday)
 FROM_HOUR = 5                             # the day starts here, as for the daily greeting
 
 _MONTH = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|"
@@ -120,11 +121,11 @@ def note_day(text, noted, today):
 
 class Checkins:
     def __init__(self, path, tasks, reminders=None, care=None, notes=None, personalize=None, spoken_today=None,
-                 goals=None):
+                 goals=None, evidence=None):
         """notes() gives the memory notes as (day noted 'YYYY-MM-DD' or '', text), newest last.
         personalize(text) turns 'Kapil's' into 'your'. spoken_today() gives (time, name, text) for
         what the scheduled jobs said today."""
-        self.path, self.goals = Path(path), goals
+        self.path, self.goals, self.evidence = Path(path), goals, evidence
         self.tasks, self.reminders, self.care = tasks, reminders, care
         self.notes = notes or (lambda: [])
         self.personalize = personalize or (lambda text: text)
@@ -290,6 +291,8 @@ class Checkins:
                              about=care["about"], care=care))
         if self.goals and self.goals.pending():  # worded in pick()
             out.append(Topic("goals", f"goals:{self.goals.fingerprint()[:8]}", 85, ""))
+        if self.evidence and self.goals.ready and now.hour >= EVIDENCE_FROM_HOUR and today.weekday() < 5:
+            out.append(Topic("evidence", "evidence", 78, self.evidence.check_in()))
         for t in self.tasks.store.load():
             if t["status"] == "done":
                 continue
@@ -410,6 +413,8 @@ class Checkins:
         self._change(change)
         if topic.kind not in ("mention", "goals"):  # goals.py waits for the answer itself
             self.asked = (topic, said, now)
+        if topic.kind == "evidence":
+            self.evidence.expect()
         if topic.task:  # 'yes, it's done' is about this one
             self.tasks.latest = (topic.task["title"], topic.task["project"])
 
@@ -580,7 +585,7 @@ class Checkins:
                     + ("" if kind else " Use this when it isn't a task on the to-do list."), self.log_activity, {
                         "activity": ("string", "What they're doing, in a few of their own words, starting with a verb: "
                                                "'working on the budget slides', 'writing emails'", True),
-                        "task": ("string", "Its title copied from the to-do list, only if it's one of those", False)})] if kind not in ("task", "note", "care") else []
+                        "task": ("string", "Its title copied from the to-do list, only if it's one of those", False)})] if kind not in ("task", "note", "care", "evidence") else []
         out += [
             Tool("what_i_did", "Tell the user what they worked on and finished today or yesterday, when they ask.",
                  self.what_i_did, {"day": ({"type": "string", "enum": ["today", "yesterday"]}, "Which day", True)}),

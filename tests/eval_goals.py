@@ -1,7 +1,7 @@
 """Scores how well a model handles goals, with real calls to Ollama. Not part of the test run.
 
     python tests/eval_goals.py                       everything, with the default model
-    python tests/eval_goals.py read say              only these parts: read, say, fix, suggest, talk
+    python tests/eval_goals.py read say              only these parts: read, say, fix, evidence, suggest, talk
     python tests/eval_goals.py --model other:tag say
 
 It uses invented appraisal forms in a temporary folder, never your own goals.
@@ -140,6 +140,25 @@ FIXES = [
     ("No, remove G4, that's just a greeting", _ALL[:3]),
 ]
 
+DONE = [  # (what's said, one line after the other; the evidence there must be then, or None)
+    (["I presented the migration design to the retail customer today, that's for goal 1",
+      "They signed it off, and the proof is the email from Priya"],
+     {"what": "present.*design", "goals": "G1'", "result": "signed", "where": "priya"}),
+    (["We held the design review for the March release", "yes", "The notes are in the architecture folder on SharePoint"],
+     {"what": "design review", "goals": "G1", "where": "sharepoint"}),
+    (["I finished writing the cutover plan", "It's on Confluence"], {"task": "cutover", "goals": "G1.1", "where": "confluence"}),
+    (["Yesterday I passed the Azure practice exam", "yes", "skip"], {"goals": "G4", "date": "2026-12-23", "where": "None"}),
+    (["Log this as evidence for goal 2: I coached Asha on the architecture review"], {"what": "coached", "goals": "G2"}),
+    (["Note for my appraisal that I built a chatbot demo with an LLM", "yes"], {"what": "demo", "goals": "G3"}),
+    (["I published the reference architecture for goal 2", "What's the weather like?"], {"goals": "G2", "where": "None", "result": "None"}),
+    (["I finished my lunch"], None),
+    (["I watched a great movie last night"], None),
+    (["I still need to hold the design review"], None),
+    (["I called the electrician"], None),
+    (["How do I collect good evidence for an appraisal?"], None),
+    (["What evidence do I have for goal 1?"], None),
+]
+
 # (what's said, what the answer must have, what it mustn't have)
 GOAL_WORDS = r"\bgoals?\b|\bobjectives?\b|delivery excellence|technical leadership|innovation|certification"
 TALK = [
@@ -203,7 +222,8 @@ def say(model, ask):
                 return called
 
             box = assistant.Toolbox(call)
-            box.register(g), box.register(t)
+            for module in (assistant.Evidence(Path(folder) / "evidence.json", g, t, today=lambda: TODAY), g, t):
+                box.register(module)
             answer = box.command(said, NOW) or box.use_tools(said, NOW)
             name = called[0][0] if called else None
             ok = answer is None if function is None else name == function and answer is not None
@@ -230,6 +250,29 @@ def fix(model, ask):
             good += got == want
             print(f"{'ok  ' if got == want else 'MISS'} {said}\n       {answer}")
     return good, len(FIXES)
+
+
+def evidence(model, ask):
+    """Logging what was done. Each case is a short conversation, and what must be stored after it."""
+    good = 0
+    for lines, want in DONE[args.first:]:
+        with tempfile.TemporaryDirectory() as folder:
+            g = goals_in(folder, GOALS, ask)
+            t = assistant.Tasks(Path(folder) / "tasks.json", today=lambda: TODAY, goals=g)
+            t.store.save([{"title": "write the cutover plan", "goal": "G1.1"}, {"title": "call the electrician", "goal": "none"}], "")
+            e = assistant.Evidence(Path(folder) / "evidence.json", g, t, today=lambda: TODAY)
+            box = assistant.Toolbox(lambda messages, schemas: assistant.ollama_tools(model, messages, schemas))
+            for module in (e, g, t):
+                box.register(module)
+            print("---")
+            for said in lines:
+                print(f"     {said}\n       -> {box.command(said, NOW) or box.use_tools(said, NOW)}")
+            stored = e.all()
+            ok = len(stored) == bool(want) and all(
+                re.search(pattern, str(stored[0][key]), re.I) for key, pattern in (want or {}).items())
+            good += ok
+            print(f"{'ok  ' if ok else 'MISS'} {stored}")
+    return good, len(DONE[args.first:])
 
 
 def suggest(model, ask):
@@ -265,8 +308,9 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("parts", nargs="*", default=[])
     ap.add_argument("--model", default="gemma4:e2b")
+    ap.add_argument("--first", type=int, default=0, help="skip this many of the evidence cases")
     args = ap.parse_args()
-    for part in args.parts or ["read", "say", "fix", "suggest", "talk"]:
+    for part in args.parts or ["read", "say", "fix", "evidence", "suggest", "talk"]:
         print(f"=== {part}")
         good, total = globals()[part](args.model, lambda p, s: assistant.ollama_json(args.model, p, s))
         print(f"{part}: {good} of {total} right")
