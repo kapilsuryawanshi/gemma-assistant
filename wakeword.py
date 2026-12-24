@@ -161,6 +161,7 @@ class WakeWord:
                 self._capture(stream)
             except Exception as e:
                 self.app.presence.note(f"[wake] {e}")
+                self.app.drop_words()
                 self.app.presence.set("idle")
             self.model.reset()
             self.quiet_until = time.time() + WAKE_COOLDOWN
@@ -171,10 +172,11 @@ class WakeWord:
         a = self.app
         self.abort.clear()
         a.wake_listening.set()
+        frames = []  # filled while you talk, so your words can be shown meanwhile
         try:
-            a.on_wake()
+            a.on_wake(frames)
             audio = capture_speech(stream.read, WAKE_LISTEN_SECONDS, self.abort,
-                                   level_cb=a.presence.mic_level)
+                                   level_cb=a.presence.mic_level, frames=frames)
         finally:
             a.wake_listening.clear()
         if self.abort.is_set():

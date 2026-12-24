@@ -175,7 +175,7 @@ class PushToTalk:
         self.combo = False
         self.t_down = 0.0
         self.last_tap = 0.0
-        self.frames = []  # the recording while Right Ctrl is held (snapshot() reads it)
+        self.frames = []  # the recording while Right Ctrl is held (also read for the live words)
         threading.Thread(target=self._controller, daemon=True).start()
         listener = keyboard.Listener(on_press=self._on_press, on_release=self._on_release)
         listener.daemon = True
@@ -196,13 +196,13 @@ class PushToTalk:
             self.events.put(("up", time.time() - self.t_down, self.combo))
 
     def ui_start(self):
-        """The quick bar's Mic button: start recording, as if Right Ctrl went down."""
+        """The quick bar's "Hold to talk" button: start recording, as if Right Ctrl went down."""
         if not self.down:
             self.down, self.combo, self.t_down = True, False, time.time()
             self.events.put("down")
 
     def ui_stop(self):
-        """The Mic button again (or let go): stop and transcribe, as if Right Ctrl came up.
+        """The button was let go: stop and transcribe, as if Right Ctrl came up.
         Never counts as a tap, so it can't stop the voice or toggle do not disturb."""
         if self.down:
             self.down = False
@@ -211,11 +211,6 @@ class PushToTalk:
     def _maybe_start(self):
         if self.down and not self.combo and time.time() - self.t_down >= MIN_HOLD - 0.05:
             self.app.on_talk_start()
-
-    def snapshot(self):
-        """Everything recorded so far while Right Ctrl is still held (for live dictation)."""
-        frames = list(self.frames)
-        return np.concatenate(frames).flatten() if frames else None
 
     def _controller(self):
         stream, count = None, [0]
@@ -265,14 +260,22 @@ class PushToTalk:
             self.app.on_talk_end(audio)
 
 
-def capture_speech(read, seconds, abort, level_cb=None):
+def joined(frames):
+    """A recording so far as one array, or None if it's still empty. Safe while it's growing."""
+    frames = list(frames)
+    return np.concatenate(frames).flatten() if frames else None
+
+
+def capture_speech(read, seconds, abort, level_cb=None, frames=None):
     """Record what's said next from an open mic stream, until a pause ends it.
 
     read(n) returns (n int16 samples, overflow flag), like sounddevice's InputStream.read.
     Returns the speech, or None if nobody started talking within `seconds` or abort was set.
+    frames: an empty list to record into, so the caller can read along (for the live words).
     Used for hands-free replies after the assistant speaks, and after the wake word."""
     block = int(MIC_RATE * BLOCK_MS / 1000)
-    frames, started, quiet = [], False, 0
+    frames = [] if frames is None else frames
+    started, quiet = False, 0
     preroll = collections.deque(maxlen=10)  # ~300 ms kept so the first word isn't clipped
     stop_after = int(SILENCE_TO_STOP * 1000 / BLOCK_MS)
     wait_blocks = int(seconds * 1000 / BLOCK_MS)
@@ -313,13 +316,13 @@ def capture_speech(read, seconds, abort, level_cb=None):
     return np.concatenate(frames).flatten() if started and frames else None
 
 
-def listen_for_followup(seconds, abort, mic=None, chime=True, level_cb=None):
+def listen_for_followup(seconds, abort, mic=None, chime=True, level_cb=None, frames=None):
     """Keep the mic open briefly after the assistant speaks; return speech if the user answers."""
     if chime and not abort.is_set():
         ready_chime()  # finishes before the mic opens, so the chime isn't heard as speech
     block = int(MIC_RATE * BLOCK_MS / 1000)
     try:
         with sd.InputStream(samplerate=MIC_RATE, channels=1, dtype="int16", blocksize=block, device=mic) as s:
-            return capture_speech(s.read, seconds, abort, level_cb)
+            return capture_speech(s.read, seconds, abort, level_cb, frames)
     except Exception:
         return None
