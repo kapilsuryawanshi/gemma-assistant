@@ -80,13 +80,14 @@ class Toolbox:
     def about(self, text):
         return any(m.about(text) for m in self.modules)
 
-    def use_tools(self, text, now=None, history=()):
+    def use_tools(self, text, now=None, history=(), only=None):
         """Lets the model pick a function for what was said, in any wording, and carries it out.
-        Returns what to say, or None if it's just conversation. history: the messages before this."""
+        Returns what to say, or None if it's just conversation. history: the messages before this.
+        only: the modules to choose from, instead of all."""
         now = now or datetime.now()
         # the fewer functions a small model has to choose from, the better it chooses
         said = " ".join([text, *(m["content"] for m in history)])
-        modules = [m for m in self.modules if m.about(said)]
+        modules = [m for m in only or self.modules if m.about(said)]
         if not modules:
             return None
         system = "\n\n".join([

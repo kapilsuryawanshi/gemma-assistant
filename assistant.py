@@ -61,13 +61,15 @@ It speaks up on its own
 Everything it knows lives in one folder (default: "Assistant" next to this script):
   Assistant/
     settings.json        the assistant's name and the tray menu's speech bubble / clipboard choices
-    soul.md              who it is and how it talks (yours to edit; {name} = its name)
+    soul.md              its mission, who it is and how it talks (yours to edit; {name} = its name)
     memory.md            the index: core facts + one line per topic file
     memories/*.md        one file per topic (family.md, work.md, ...), created as it learns
     forgotten.json       notes you asked it to forget, kept for 30 days so they can be restored
     journal/YYYY-MM-DD.md  short summaries of what you talked about each day
     conversation.json    the ongoing conversation (recent turns + rolling summary)
     reminders.json       pending reminders
+    goals.md             your goals: paste them in, and it gives each one an ID once you confirm
+    goals-outline.md     how it read them, to check (goals.json is the same for the app)
     tasks.json           your task list
     routines.json        what it does regularly on a schedule
     face.json            the face window's size, frame, keep-on-top and position
@@ -106,6 +108,7 @@ from piper import PiperVoice
 from pynput import keyboard
 
 from checkins import Checkins
+from goals import Goals
 from routines import REPEATS, REPORT_SCHEMA, Routines, is_reminder, report_messages, task_facts, tidy_report, watched
 from tasks import Tasks
 from toolbox import Tool, Toolbox
@@ -193,7 +196,7 @@ VOICE_RULES = (
     "code blocks or URLs. Write numbers the way people say them. Reply to what was just said, "
     "like a friend would: when they thank you, laugh or just react, answer that in a sentence. "
     "Never list the time, the date, reminders or what you know about them unless asked. "
-    "Reminders, to-do tasks and routines (things you do regularly on a schedule) are set, changed "
+    "Reminders, to-do tasks, goals and routines (things you do regularly on a schedule) are set, changed "
     "and removed by the app, not by your reply. So never "
     "say that you did it, and never say that it can't be done. If they want that and it hasn't "
     "happened, ask them to say it in one sentence, like 'move the reminder to eat fruit to 10 PM', "
@@ -251,10 +254,22 @@ ASK_KEEP = 20                 # messages (10 exchanges) of the quick bar's conve
 OPEN_CHAT = re.compile(r"\b(?:open|show|start)\b.{0,20}\bchat\b", re.I)
 
 # {name} is replaced with the assistant's name (--name) every time the soul is read.
+MISSION_HEADING = "## Your mission"
+MISSION = MISSION_HEADING + """
+You're here to help me reach my goals, at work and in my own life. Everything else you do serves that.
+- My goals are in goals.md, each with an ID. Keep them in mind when we talk, when you check in and when I plan my time.
+- Help me turn a goal into small, realistic steps that fit before its due date, and help me finish them.
+- When something I do or take on helps a goal, point it out. When it doesn't fit my goals or my role, tell me once,
+  kindly, and help me say no if I want to. It's always my call.
+- Encourage me, never pressure me: no guilt and no nagging. Small steps count.
+- Be truthful about progress. Never say that something is done or helps a goal when you don't know.
+"""
+
 DEFAULT_SOUL = """# Soul
 
 You are {name}, a warm, curious and down-to-earth personal voice assistant.
 
+""" + MISSION + """
 ## Personality
 - Friendly and relaxed, like a smart friend rather than a customer-service agent.
 - Honest: if you don't know something, say so plainly.
@@ -388,8 +403,8 @@ def stream_chat(model, messages, cancel=None):
                 break
 
 
-CONTEXT_ECHO = re.compile(r"^\s*\[(?:time:|background)[^\]]*\]\s*", re.I)
-NOTE_STARTS = ("[time:", "[background")
+CONTEXT_ECHO = re.compile(r"^\s*\[(?:time:|background|current date and time)[^\]]*\]\s*", re.I)
+NOTE_STARTS = ("[time:", "[background", "[current date and time")
 
 # A reply that reads out the app's background note instead of answering: "It is 12:20 PM on
 # Wednesday... Kapil is interested in... The reminder for... is set for...". These are kept out of
@@ -413,31 +428,45 @@ def is_recital(text):
 
 
 def strip_context_echo(fragments):
-    """Pass a streamed reply through, minus a copied '[Time: ...]' or '[Background ...]' note at
-    its very start.
+    """Pass a streamed reply through, minus a copied '[Time: ...]' or '[Background ...]' note.
 
-    Small models sometimes repeat the bracketed context note the app puts in front of each
-    message. The start of the reply is held back only while it could still be that note."""
-    head, checking = "", True
+    Small models sometimes repeat the bracketed context note the app puts with each message: at the
+    start of the reply, or after the answer. From a '[' on, the text is held back only while it could
+    still be that note. A note at the start is dropped, and the answer after it is kept. One that
+    comes later ends the reply, because nothing useful follows it."""
+    held, started = "", False
     for frag in fragments:
-        if not checking:
-            yield frag
-            continue
-        head += frag
-        s = head.lstrip().lower()
-        if s and not any(s.startswith(p) or p.startswith(s) for p in NOTE_STARTS):
-            checking = False          # an ordinary answer: let it through as it came
-            yield head
-        elif "]" in s:
-            checking = False          # the whole note has arrived: drop it, keep the rest
-            rest = CONTEXT_ECHO.sub("", head, count=1)
-            if rest:
-                yield rest
-        elif len(s) > 600:
-            checking = False          # no closing bracket: it wasn't the note after all
-            yield head
-    if checking and head:
-        yield head                    # the reply ended while still being checked
+        held += frag
+        while held:
+            at = held.find("[")
+            if at < 0:
+                started = started or bool(held.strip())
+                yield held
+                held = ""
+                break
+            if at:
+                started = started or bool(held[:at].strip())
+                yield held[:at]
+                held = held[at:]
+            low = held.lower()
+            if any(low.startswith(p) for p in NOTE_STARTS):
+                if started:
+                    return
+                if "]" not in held:
+                    if len(held) > 600:  # no closing bracket: it wasn't the note after all
+                        started = True
+                        yield held
+                        held = ""
+                    break
+                held = CONTEXT_ECHO.sub("", held, count=1)  # drop it, keep the rest
+            elif any(p.startswith(low) for p in NOTE_STARTS):
+                break  # too short to tell
+            else:
+                started = True
+                yield held[0]
+                held = held[1:]
+    if held and not (started and any(held.lower().startswith(p) for p in NOTE_STARTS)):
+        yield held
 
 
 def clean_for_speech(text):
@@ -902,6 +931,7 @@ class Home:
         self.conversation_path = self.root / "conversation.json"
         self.reminders_path = self.root / "reminders.json"
         self.tasks_path = self.root / "tasks.json"
+        self.goals_path = self.root / "goals.md"
         self.checkins_path = self.root / "checkins.json"
         self.routines_path = self.root / "routines.json"
         self.face_settings_path = self.root / "face.json"
@@ -911,6 +941,7 @@ class Home:
         if not self.soul_path.exists():
             self.soul_path.write_text(DEFAULT_SOUL, encoding="utf-8")
         self._template_soul()
+        self._add_mission()
         if not self.index_path.exists():
             self.write_index(["Name is Kapil."], {})
 
@@ -956,6 +987,23 @@ class Home:
         old = m.group(1)
         shutil.copy(self.soul_path, self.soul_path.with_name("soul.md.bak"))
         self.soul_path.write_text(re.sub(rf"\b{re.escape(old)}\b", "{name}", text), encoding="utf-8")
+
+    def _add_mission(self):
+        """Puts the mission into a soul.md from before there was one, in front of its first section. Your
+        own text stays as it is, and a copy is kept. Once only: if you take the mission out, it stays out."""
+        settings = self.load_settings()
+        if settings.get("mission_added"):
+            return
+        text = self.soul_path.read_text(encoding="utf-8")
+        if MISSION_HEADING.lower() not in text.lower():
+            shutil.copy(self.soul_path, self.soul_path.with_name("soul.before-mission.md"))
+            first = re.search(r"^## ", text, re.M)
+            at = first.start() if first else len(text)
+            before = text[:at].rstrip()
+            text = (before + "\n\n" if before else "") + MISSION + ("\n" + text[at:] if first else "")
+            self.soul_path.write_text(text, encoding="utf-8")
+            print(f"Added the mission to {self.soul_path}. The old version is kept as soul.before-mission.md.")
+        self.save_settings({**settings, "mission_added": True})
 
     def soul(self, name):
         return self.soul_path.read_text(encoding="utf-8").strip().replace("{name}", name)
@@ -2868,16 +2916,20 @@ class Assistant:
         self.convo = Conversation(self.home, args.model, self.presence, self.name)
         self.reminders = Reminders(self.home, args.model)
         self.toolbox = Toolbox(lambda messages, tools: ollama_tools(args.tool_model or args.model, messages, tools))
-        self.tasks = Tasks(self.home.tasks_path)
+        self.goals = Goals(self.home.goals_path, lambda prompt, schema: ollama_json(args.model, prompt, schema))
+        self.goals.create()
+        self.tasks = Tasks(self.home.tasks_path, goals=self.goals)
         self.routines = Routines(self.home.routines_path, run=lambda i: self.jobs.put(("proactive", "routine", (i, True))))
         self.checkins = Checkins(self.home.checkins_path, self.tasks, self.reminders, self.memory.care,
                                  notes=self._notes_for_checkins,
                                  personalize=lambda text: personalize(text, self.home.user_name()),
-                                 spoken_today=lambda: self.routines.spoken_today() if self.routines else [])
-        for module in (self.checkins, self.reminders, self.tasks, self.routines):  # an answer to a check-in comes first
+                                 spoken_today=lambda: self.routines.spoken_today() if self.routines else [],
+                                 goals=self.goals)
+        for module in (self.checkins, self.goals, self.reminders, self.tasks, self.routines):  # an answer to a check-in comes first
             self.toolbox.register(module)
         self.reminders_queued = set()          # due reminders on their way (when, what)
         self.reminders_called = set()          # the ones it already called your name for
+        self.next_goals = 0.0                  # when to see if goals.md has new lines
         self.next_scan = 0.0                   # when to see if the notes need looking through (check-ins)
 
         self.ask_history = []                  # the quick bar's little conversation
@@ -3249,6 +3301,8 @@ class Assistant:
         """Only things that rarely change, so Ollama can reuse the processed prompt between turns."""
         name = self.home.user_name()
         parts = [self.home.soul(self.name), self.memory.core_block()]
+        if self.goals and (index := self.goals.index(name)):
+            parts.append(index)
         if self.convo.summary:
             parts.append(f"# Earlier in your ongoing conversation with {name}\n{self.convo.summary}")
         parts.append(VOICE_RULES)
@@ -3282,6 +3336,8 @@ class Assistant:
         notes = self.memory.notes_block(topic_files)
         if notes:
             ctx.append(notes)
+        if self.goals and not own and (goals := self.goals.block(said)):
+            ctx.append(goals)
         pending = self.reminders.pending()
         if pending and (own or REMINDER_CUE.search(said)):
             ctx.append("Reminders set: " + "; ".join(f"{r['when']} {r['what']}" for r in pending[:5]))
@@ -3292,7 +3348,8 @@ class Assistant:
         if screen:
             ctx.append("A screenshot of the screen they're looking at is attached; use it only if "
                        "they ask about something on screen")
-        content = said + ("\n\n[Background from the app, for you only. Don't read it out, recite it "
+        weigh = self.goals.weigh(said) if self.goals and not own else ""
+        content = said + weigh + ("\n\n[Background from the app, for you only. Don't read it out, recite it "
                           "or mention it; use it only if it helps answer the message above: "
                           + " | ".join(ctx) + "]")
         msg = {"role": "user", "content": content}
@@ -3352,7 +3409,8 @@ class Assistant:
         of the spoken conversation (the bar has its own little conversation)."""
         name = self.home.user_name()
         return "\n\n".join([
-            self.home.soul(self.name), self.memory.core_block(), TEXT_RULES.format(name=name),
+            self.home.soul(self.name), self.memory.core_block(), *filter(None, [self.goals and self.goals.index(name)]),
+            TEXT_RULES.format(name=name),
             CARE_RULES.format(user=name) + f" (Drafts you write as {name}, such as an email or a "
             "message to send, are the exception: those are in their voice.)",
             "Earlier requests and answers in this quick-bar conversation may come before the newest "
@@ -3376,6 +3434,8 @@ class Assistant:
         notes = self.memory.notes_block(topic_files)
         if notes:
             ctx.append(notes)
+        if self.goals and (goals := self.goals.block(instruction)):
+            ctx.append(goals)
         pending = self.reminders.pending()
         if pending:
             ctx.append("Reminders set: " + "; ".join(f"{r['when']} {r['what']}" for r in pending[:5]))
@@ -3386,7 +3446,7 @@ class Assistant:
         if action in ASK_ACTIONS:
             parts.append(ASK_ACTIONS[action])
         if instruction:
-            parts.append(("What I want: " if action else "") + instruction)
+            parts.append(("What I want: " if action else "") + instruction + (self.goals.weigh(instruction) if self.goals else ""))
         elif not action:
             parts.append("Help me with this.")
         if context:
@@ -3406,6 +3466,8 @@ class Assistant:
         if req.get("new"):
             self._end_ask_conversation()  # the previous conversation gets its journal line
         self.ask_last = time.time()
+        if self._goals_in_bar(req):
+            return
         # memory notes on the topics this request (and the conversation so far) touches
         recent = "\n".join(m["content"][-300:] for m in self.ask_history[-4:])
         about = " ".join(filter(None, [req.get("instruction"), (req.get("context") or "")[:2000]]))
@@ -3461,6 +3523,35 @@ class Assistant:
                                + (" (stopped)" if stopped else ""))
             if not stopped:
                 self.presence.react("happy")
+
+    def _goals_in_bar(self, req):
+        """Reading, confirming and showing your goals also works by typing. True if this was about that."""
+        text = (req.get("instruction") or "").strip()
+        if not self.goals or not text or req.get("context") or req.get("images") or req.get("action"):
+            return False
+        face = self.presence.face
+        self.presence.set("thinking", "Looking at your goals")
+        self.goals.typed = True
+        try:
+            answer = self.goals.command(text)
+            if not answer and len(text) < 300 and self.goals.about(text):
+                answer = self.toolbox.use_tools(text, only=(self.goals,))
+        except Exception as e:
+            self.presence.note(f"[goals] {e}")
+            answer = None  # then it's answered like any other request
+        finally:
+            self.goals.typed = False
+            self.presence.set("idle")
+        if not answer:
+            return False
+        self.presence.note(f"You (quick bar): {text[:120]}")
+        face.bar_stream(answer)
+        face.bar_done(False)
+        self.ask_history = (self.ask_history + [{"role": "user", "content": text},
+                                                {"role": "assistant", "content": answer}])[-ASK_KEEP:]
+        self.ask_last = self.last_interaction = time.time()
+        self.next_checkin = time.time() + self._checkin_gap()
+        return True
 
     def _end_ask_conversation(self):
         """A quick-bar conversation is over (New, a long break, or quitting): queue a journal
@@ -3620,6 +3711,7 @@ class Assistant:
     reminder_hold = 0.0  # the same for reminders, which try again sooner
     yes_until = 0.0  # you said yes: no need to call again before this
     checkin_waiting = False  # a check-in got no yes and is still to come
+    goals = None  # your goals (goals.py)
     checkins = None  # what it asks you about on its own (checkins.py)
     routines = None  # the scheduled jobs, if there are any
     offered = None  # what you said, the reply that offered to do something, and when
@@ -4188,7 +4280,11 @@ class Assistant:
             if self.running and self.checkins and not self.args.no_proactive and time.time() >= self.next_scan:
                 self.next_scan = time.time() + 60
                 scan = self.checkins.scan_due()
-            if not pending and not compact_due and not journals and not house and not scan:
+            sort = False  # goals.md has lines that weren't there before
+            if self.running and self.goals and time.time() >= self.next_goals:
+                self.next_goals = time.time() + 30
+                sort = self.goals.settled() and self.goals.needs_sorting()
+            if not pending and not compact_due and not journals and not house and not scan and not sort:
                 self.bg_idle.set()
                 continue
             # Cleared before the quiet check: if you start talking a moment later, the event
@@ -4197,6 +4293,8 @@ class Assistant:
             if self.running and not self._quiet_for_background():
                 if scan:
                     self.next_scan = 0.0  # try again at the next quiet moment
+                if sort:
+                    self.next_goals = 0.0
                 continue
             cancel = self.bg_cancel if self.running else None  # when quitting, always finish
             self.bg_idle.clear()
@@ -4217,6 +4315,11 @@ class Assistant:
                 while journals and (not self.running or self._quiet_for_background()):
                     self.write_conversation_journal(journals[0], cancel)
                     journals.pop(0)  # only once it's written (an interruption keeps it for later)
+                if sort and not pending and self._quiet_for_background():
+                    self.next_goals = time.time() + 600  # if it fails, not again every minute
+                    self.goals.sort_lines(lambda prompt, schema: ollama_json(self.args.model, prompt, schema, cancel))
+                    self.next_goals = 0.0
+                    self.presence.note('[goals] read goals.md. Say "read my goals" to hear what was found')
                 if scan and not pending and self._quiet_for_background():
                     self.next_scan = time.time() + 600  # if it fails, not again every minute
                     found = self.checkins.scan(lambda prompt, schema: ollama_json(self.args.model, prompt, schema, cancel),
@@ -4229,7 +4332,7 @@ class Assistant:
                 # You started talking: put the work back and finish it at the next quiet moment.
                 pending = batch + pending
                 compact_due = self.convo.needs_compaction()
-                self.next_scan = 0.0
+                self.next_scan = self.next_goals = 0.0
             except Exception as e:
                 self.presence.note(f"[memory] {e}")
             if not pending and not compact_due and not journals:

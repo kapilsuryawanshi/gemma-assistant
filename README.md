@@ -19,6 +19,7 @@ The project is a handful of Python files plus whatever you download:
 | `Start Assistant.bat` | Windows launcher (starts the assistant in a minimized window) |
 | `start_assistant.sh` | Linux/macOS launcher |
 | `tasks.py` | The task list (keep it next to the others) |
+| `goals.py` | Your goals: reads `goals.md`, gives each goal an ID, and knows which one is meant (keep it next to the others) |
 | `checkins.py` | What it raises on its own during the day, and what you answer (keep it next to the others) |
 | `toolbox.py` | Function calling: how reminders and other features offer the model things it can do |
 | `routines.py` | Scheduled jobs: what it does regularly on its own (keep it next to the others) |
@@ -458,6 +459,31 @@ It remembers what's going on in your life the way a friend would, and checks in 
 - **They ask first:** *"Hey Kapil?"*, and the reminder comes after your yes (see [Check-ins](#check-ins) for what counts as one). Without a yes, it tries again every 2 minutes. If you're away from the computer, it calls once and then again when you're back. A reminder stays in the list until it's been said, and says its time if it comes late.
 - They call you even in do-not-disturb or quiet hours.
 
+### Goals
+
+What the assistant is for: helping you reach your goals, such as the objectives in your yearly appraisal. Its mission is the first section of `soul.md`, and your goals are in `goals.md`.
+
+**Setting them up**
+
+1. Open `goals.md` in the assistant's folder and paste your goals in as they are: objectives, weightage, sub-items, KPIs, due dates. Any layout works: numbered, bulleted, plain lines, or a table copied from Excel. If all goals are for the same period, write it at the top (*"January to December 2027"*). You can also describe your role under **My role and responsibilities**.
+2. Say *"read my goals"*, or type it in the quick bar. (Without that, it reads the file at a quiet moment and asks you in a check-in.)
+3. It tells you what it found, and what doesn't add up, such as a weightage that isn't 100% in total. `goals-outline.md` shows all of it. Say *"yes"* if it's right. If not, say what's wrong (*"G4 is part of G3"*, *"G5 isn't a goal"*), or change `goals.md` and have it read again. *"Confirm my goals"* works later too.
+
+**IDs.** After your yes, each objective in `goals.md` has an ID in front of it, like `[G3]`, and each item under it one like `[G3.2]`. The rest of your text isn't touched, and the version before that is kept as `goals.md.bak`. You can edit the file any time:
+
+- New wording, dates or weightages count right away, and the ID stays. Leave the IDs where they are.
+- When a goal is added or removed, it asks you first. The ID of a removed goal is never given to another one.
+- If you paste the whole form in again without IDs, each line gets the ID it had.
+
+**What it does with them**
+
+- A short list (ID, title, weightage, due date) is always in its context, in conversation and in the quick bar. The full text of a goal goes along when you talk about it.
+- **Tasks** can count towards a goal: *"add write the runbook to my tasks, for goal 1"*, *"the slides task counts towards goal 2"*, *"the milk task serves no goal"*. When a new task seems to fit a goal, it asks (*"Does that count towards G2?"*), and links it only after your yes.
+- **Ask:** *"What are my goals?"*, *"what's in goal two?"*, *"how far am I with goal 2?"*, *"which tasks do I have for goal 2?"*, *"show my tasks by goal"*. What it knows about progress comes from the linked tasks, and it says so when there's nothing.
+- **When someone asks you to take something on** (*"They asked me to take on support tickets. Should I?"*), it compares that with your role and goals. It's a small model's opinion, so treat it as one.
+
+The model only sorts the lines of `goals.md` into objectives, items, measures and the rest. Titles, weightages and dates are copied from your text. A date that isn't certain (*Q3*, *5/6/2027*) is kept in your words. Everything stays on your computer.
+
 ### Tasks
 
 A light to-do list, by voice. Say it any way you like: the model picks what to do, and the app works out which task you mean, makes the change and tells you exactly what it did. Each task has a status (to do, in progress, blocked or done), a priority (high, normal or low), and can have a project and a due date.
@@ -545,12 +571,15 @@ A short, dated record of what you talked about, one file per day in `journal/`. 
 Assistant/
   settings.json         the assistant's name ({"name": "Jarvis"}), the speech bubble and clipboard
                         choices ("speech_bubble", "copy_reply") and when memory was last tidied
-  soul.md               who it is and how it talks ({name} = its name; edit to change its personality)
+  soul.md               its mission, who it is and how it talks ({name} = its name; edit to change its personality)
   memory.md             index: core facts + one line per topic file
   memories/*.md         one file per topic, created as it learns
   journal/YYYY-MM-DD.md short summaries of each day's spoken and quick-bar conversations
   conversation.json     recent turns + rolling summary
   reminders.json        pending reminders
+  goals.md              your goals, pasted in by you; it adds the IDs once you confirm them
+  goals-outline.md      how it read your goals, to check (written again each time)
+  goals.json            the same for the app, including goals you removed and their IDs
   tasks.json            your task list
   checkins.json         what it asked you about, and what you said you were doing
   routines.json         what it does regularly on a schedule
@@ -562,7 +591,7 @@ Assistant/
 All of these are plain text, and you can edit them any time:
 
 - **Rename it:** use `--name`, or edit `settings.json` (see [Choosing a name](#choosing-a-name)).
-- **Change its personality:** edit `soul.md`. Write `{name}` wherever the name should appear.
+- **Change its mission or personality:** edit `soul.md`. A `soul.md` from before there was a mission gets that section added once; your own text stays, and the old version is kept as `soul.before-mission.md`. Write `{name}` wherever the name should appear.
 - **Fix a memory:** edit the line in `memories/…`. Keep the `[date time]` at the start if it's there; it tells the assistant how old the note is.
 - **Set your own name:** the first time it runs, the assistant creates `memory.md` with a placeholder name ("Name is Kapil."). Change it to your own name under **## Core**.
 
@@ -603,4 +632,5 @@ python tests/eval_tools.py gemma4:e2b functiongemma     # reminders
 python tests/eval_tasks.py gemma4:e2b functiongemma     # tasks
 python tests/eval_checkins.py gemma4:e2b                # check-ins
 python tests/eval_routines.py gemma4:e2b                # routines: setting them up, and doing them
+python tests/eval_goals.py                               # goals: reading a form, correcting it, linking tasks, talking
 ```
