@@ -473,7 +473,8 @@ class Memory:
             "List NEW, lasting facts about the user that the USER stated or clearly implied: "
             "people in their life, pets, work, projects, preferences, routines, goals, health, "
             "plans, important dates. Skip questions, small talk, temporary moods and things only "
-            "the assistant said. Return an empty list if there is nothing new."
+            "the assistant said. The assistant likes to joke and exaggerate: never take its jokes as facts. "
+            "Return an empty list if there is nothing new."
         )
         try:
             prompt = (self._classify_prompt(intro) + "\n\n" +

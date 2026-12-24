@@ -8,6 +8,24 @@ import random
 import re
 from datetime import datetime
 
+# Words that mean something may be wrong. No jokes then: a small model doesn't notice that by itself often
+# enough (it joked about a child with a fever), so this errs on the side of being kind.
+SERIOUS = re.compile(
+    r"\b(?:ill|illness|sick|sickness|fever|flu|unwell|not well|hurt|hurts|hurting|pain|painful|injur\w+|accident|hospital\w*|surgery|"
+    r"emergency|doctor'?s?|medicines?|medication|pills?|diagnos\w+|cancer|tumou?r|heart attack|stroke|"
+    r"miscarr\w+|pregnan\w+|die[ds]?|dying|dead|death|passed away|passed over|funeral|condolences|grie(?:f|v\w+)|suicid\w*|"
+    r"kill(?:ing)? myself|hopeless|worthless|worr(?:y|ied|ying|ies)|afraid|scared|anxi\w+|panic\w*|"
+    r"depress\w+|sad|cry|crying|upset|lonely|heartbroken|terrible|awful|miserable|"
+    r"stress(?:ed|ful|ing)?|overwhelm\w+|burn(?:ed|t)?[ -]?out|exhausted|struggling|can't cope|failing|"
+    r"ashamed|guilty|divorce\w*|break(?:ing)? up|broke up|laid off|layoffs?|fired|lost my|lose my|bad (?:news|day))\b", re.I)
+
+QUESTION = re.compile(r"^\W*(?:(?:hey|ok|okay|so|and|please|jarvis)\W+)*(?:who|what|when|where|which|why|how|is|are|"
+                      r"was|were|do|does|did|can|could|will|would|should|explain|tell me|describe|compare|define|"
+                      r"calculate|convert|translate|spell|list|give me|summari[sz]e|help me)\b", re.I)
+
+SMALL_QUESTION = re.compile(r"\b(?:how are you|how(?:'s| is) (?:it going|life|your)|how do you (?:feel|do)|what'?s up|"
+                            r"are you (?:there|ok|okay|awake)|(?:tell me|make) (?:a joke|something funny))\b", re.I)
+
 CONTEXT_ECHO = re.compile(r"^\s*\[(?:time:|background|current date and time)[^\]]*\]\s*", re.I)
 NOTE_STARTS = ("[time:", "[background", "[current date and time")
 
@@ -19,6 +37,18 @@ RECITAL = re.compile(r"^\s*(?:it(?:'s| is)|the (?:time|date) is|today is)\s+(?:n
                      r"\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?\s+on\b", re.I)
 RECITAL_HINTS = ("the conversation covered", "the screenshot you mentioned", "the reminder for",
                  "is set for", "you mentioned", "is working on")
+
+
+def is_serious(*texts):
+    """Is this no moment for jokes: illness, loss, worry, stress or bad news?"""
+    return any(SERIOUS.search((t or "").replace("\u2019", "'")) for t in texts)
+
+
+def is_question(text):
+    """Is something asked for, so that a right answer matters more than a joke? Not 'how are you?'."""
+    if SMALL_QUESTION.search(text.replace("\u2019", "'")):
+        return False
+    return "?" in text or bool(QUESTION.match(text))
 
 
 def is_recital(text):
@@ -115,13 +145,24 @@ OPENINGS = {
     "evening": ["Good evening, {name}!", "Good evening, {name}, it's really nice to see you."],
     "night": ["Hi {name}, you're up late!", "Hello {name}, nice to see you, even at this hour."],
 }
+# Added to those when it has its sense of humor.
+WITTY_OPENINGS = {
+    "morning": ["Good morning, {name}. You're up, I'm up, let's not make a fuss about it.",
+                "Good morning, {name}. I've been awake all night, not that anyone asked."],
+    "afternoon": ["Good afternoon, {name}. I was starting to think I'd have to run the place alone.",
+                  "Good afternoon, {name}. Fashionably late, I see."],
+    "evening": ["Good evening, {name}. The night shift, how glamorous.",
+                "Good evening, {name}. I kept the lights on, metaphorically."],
+    "night": ["Hello {name}. Sleep is optional, apparently.", "Hi {name}. Only you, me and the owls, then."],
+}
 GREETING_WORDS = re.compile(r"\b(?:good\s+(?:morning|afternoon|evening|day)|morning|afternoon|"
                             r"evening|hello|hi|hey|welcome|namaste)\b", re.I)
 
 
-def opening_line(name, part=None):
+def opening_line(name, part=None, witty=False):
     """'Good morning, Kapil!' for the time of day (without a name if none is known)."""
-    line = random.choice(OPENINGS[part or part_of_day()])
+    part = part or part_of_day()
+    line = random.choice(OPENINGS[part] + (WITTY_OPENINGS[part] if witty else []))
     if not name or name == "the user":
         line = re.sub(r",?\s*\{name\}", "", line)
     return line.format(name=name)

@@ -642,6 +642,7 @@ All of these are plain text, and you can edit them any time:
 
 - **Rename it:** use `--name`, or edit `settings.json` (see [Choosing a name](#choosing-a-name)).
 - **Change its mission or personality:** edit `soul.md`. A `soul.md` from before there was a mission gets that section added once; your own text stays, and the old version is kept as `soul.before-mission.md`. Write `{name}` wherever the name should appear.
+- **Make it funnier, milder or serious:** its humor, dry and a little sarcastic like Jarvis in the Iron Man films, is the section **## Your sense of humor** in `soul.md`. Change it to taste, or take the whole section out and it stops joking. A `soul.md` from before there was one gets the section added once; the rest of your text stays, except for the line that ruled out sarcasm, and the old version is kept as `soul.before-humor.md`. The app drops the jokes when you mention illness, loss, stress or worry, and for your next few messages after that. Questions get the plain answer first, then the joke. Confirmations of reminders, tasks and goals stay plain, and so does text it writes for you in the quick bar.
 - **Fix a memory:** edit the line in `memories/…`. Keep the `[date time]` at the start if it's there; it tells the assistant how old the note is.
 - **Set your own name:** the first time it runs, the assistant creates `memory.md` with a placeholder name ("Name is Kapil."). Change it to your own name under **## Core**.
 
@@ -682,5 +683,6 @@ python tests/eval_tools.py gemma4:e2b functiongemma     # reminders
 python tests/eval_tasks.py gemma4:e2b functiongemma     # tasks
 python tests/eval_checkins.py gemma4:e2b                # check-ins
 python tests/eval_routines.py gemma4:e2b                # routines: setting them up, and doing them
+python tests/eval_personality.py                         # personality: read for yourself whether it is funny
 python tests/eval_goals.py                               # goals: reading a form, correcting it, linking tasks, talking
 ```

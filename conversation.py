@@ -80,7 +80,7 @@ class Conversation:
             f"Current summary:\n{self.summary or '(empty)'}\n\n"
             f"Older messages to fold in:\n{text}\n\n"
             f"Always call them {user}, never 'the user'. {user}'s projects and plans are {user}'s, "
-            f"not {self.name}'s. "
+            f"not {self.name}'s. {self.name}'s jokes and exaggerations aren't facts: leave them out. "
             "Return 'summary': the updated running summary in at most 120 words, keeping what is "
             "still relevant (open questions, plans, ongoing topics, anything that matters in their "
             "life such as someone unwell, a worry or good news) and dropping trivia; and "

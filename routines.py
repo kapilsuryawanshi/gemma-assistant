@@ -22,6 +22,7 @@ from pathlib import Path
 
 from tasks import PRIORITIES, parse_due, spoken_day
 from toolbox import Tool
+from wording import is_serious
 
 SHORTEST_GAP = 15      # minutes; anything more often would be nagging, and keep the model busy
 MOST_ROUTINES = 20
@@ -498,12 +499,14 @@ REPORT_SCHEMA = {"type": "object", "required": ["found", "worth_saying", "say"],
     "found": {"type": "string"}, "worth_saying": {"type": "boolean"}, "say": {"type": "string"}}}
 
 
-def report_messages(routine, facts, assistant_name, user, now):
+def report_messages(routine, facts, assistant_name, user, now, witty=False):
     """What the model is asked when a routine runs. facts: {source: text}, collected by the code."""
     system = (
         f"You are {assistant_name}, {user}'s personal voice assistant. {user} gave you a job that you do on a "
         f"schedule, and it's time to do it. What you write in 'say' is read aloud to {user}.\n"
         "- Speak to them directly as 'you', warmly, in one to three short sentences. No lists or markdown.\n"
+        + ("- After the facts, add one short, deadpan joke about the job itself or about yourself. Not about what "
+           "they're late with.\n" if witty and not is_serious(routine["activity"], *facts.values()) else "") +
         "- Use only the facts below for anything about their life, work, tasks or plans. Never make up a task, "
         "a name, a date or a number. You have no internet, email or calendar, and no news or weather.\n"
         "- Name tasks by their title: 'The invoice was due yesterday', never just 'you have two overdue tasks'. "

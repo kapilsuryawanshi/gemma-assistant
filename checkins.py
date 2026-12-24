@@ -24,6 +24,7 @@ from pathlib import Path
 
 from tasks import parse_due, spoken_day
 from toolbox import Tool
+from wording import is_serious
 
 ANSWER_WITHIN = timedelta(minutes=3)      # how long what you say may be the answer to a check-in
 FOLLOW_UP_AFTER = timedelta(minutes=40)   # when to ask how the thing you're doing is going
@@ -122,15 +123,16 @@ def note_day(text, noted, today):
 
 class Checkins:
     def __init__(self, path, tasks, reminders=None, care=None, notes=None, personalize=None, spoken_today=None,
-                 goals=None, evidence=None, reviews=None):
+                 goals=None, evidence=None, reviews=None, witty=None):
         """notes() gives the memory notes as (day noted 'YYYY-MM-DD' or '', text), newest last.
         personalize(text) turns 'Kapil's' into 'your'. spoken_today() gives (time, name, text) for
-        what the scheduled jobs said today."""
+        what the scheduled jobs said today. witty() says whether a question may be a bit funny."""
         self.path, self.goals, self.evidence, self.reviews = Path(path), goals, evidence, reviews
         self.tasks, self.reminders, self.care = tasks, reminders, care
         self.notes = notes or (lambda: [])
         self.personalize = personalize or (lambda text: text)
         self.spoken_today = spoken_today or (lambda: [])
+        self.witty = witty or (lambda: False)
         self.lock = threading.RLock()
         self.asked = None      # (topic, what was said, when) until you answer
         self.answering = None  # the same, while your answer is handled
@@ -298,6 +300,11 @@ class Checkins:
         today = [e for e in data["log"] if e["at"][:10] == f"{now:%Y-%m-%d}"]
         return today[-1] if today else None
 
+    def _wording(self, plain, witty, about=""):
+        """One of the ways to ask, picked at random. The witty ones, which say the same thing, are used
+        when it has its sense of humor and it's about nothing serious. Never for what you're late with."""
+        return random.choice(witty if self.witty() and not is_serious(about) else plain)
+
     def _candidates(self, data, now):
         today, out = now.date(), []
         for key, m in data["mentions"].items():
@@ -316,8 +323,11 @@ class Checkins:
                 continue
             title, high = _cap(t["title"]), t["priority"] == "high"
             due = date.fromisoformat(t["due"]) if t["due"] else None
+            witty = None
             if t["status"] == "blocked":
                 score, text = 45, (f"{title} was blocked. Is it moving again?", f"Is {t['title']} still blocked?")
+                witty = (f"{title} was blocked. Has it moved, or shall we put a plaque on it?",
+                         f"Is {t['title']} still blocked, or has a miracle occurred?")
             elif due and due < today:
                 late = spoken_day(due, today)
                 score, text = 90 if high else 65, (f"{title} was due {late}. Have you done it yet?",
@@ -327,13 +337,15 @@ class Checkins:
                                                    f"How is {t['title']} coming along? It's due today.")
             elif t["status"] == "in_progress":
                 score, text = 55, (f"How is {t['title']} going?", f"You started on {t['title']}. How is it coming along?")
+                witty = (f"How is {t['title']} going? I ask purely out of professional nosiness.",
+                         f"You started on {t['title']}. Who's winning, you or it?")
             elif due == today + timedelta(days=1) and now.hour >= 12:
                 score, text = 40, (f"{title} is due tomorrow. Will you get to it today?",)
             elif high:
                 score, text = 38, (f"{title} is high priority. Will you get to it today?",)
             else:
                 continue
-            out.append(Topic("task", f"task:{t['title']}", score, random.choice(text), task=t, about=t["title"]))
+            out.append(Topic("task", f"task:{t['title']}", score, self._wording(text, witty or text, t["title"]), task=t, about=t["title"]))
         if data.get("scanned", "").startswith(today.isoformat()):
             for item in data["important"]:
                 score = 70 if item["day"] == today.isoformat() else 42
@@ -341,13 +353,18 @@ class Checkins:
         last = self._last_activity(data, now)
         since = now - _when(last["at"]) if last else None
         if last and not last.get("followed") and since >= FOLLOW_UP_AFTER:
-            out.append(Topic("follow", f"follow:{last['at']}", 80, random.choice((
-                f"Earlier you were {last['text']}. How did that go?",
-                f"Are you still {last['text']}, or is it done?")), about=last["text"]))
+            out.append(Topic("follow", f"follow:{last['at']}", 80, self._wording(
+                (f"Earlier you were {last['text']}. How did that go?",
+                 f"Are you still {last['text']}, or is it done?"),
+                (f"Earlier you were {last['text']}. How did that go? Spare me no detail. Well, spare me some.",
+                 f"Are you still {last['text']}, or did you make it out?"), last["text"]), about=last["text"]))
         elif not last or since >= ASK_DOING_AFTER:
-            out.append(Topic("doing", "doing", 60, random.choice((
-                "What are you working on right now?", "What are you up to at the moment?",
-                "What has your attention right now?"))))
+            out.append(Topic("doing", "doing", 60, self._wording(
+                ("What are you working on right now?", "What are you up to at the moment?",
+                 "What has your attention right now?"),
+                ("What are you working on right now? I like to pretend I'm supervising.",
+                 "What are you up to at the moment? My own schedule is tragically empty.",
+                 "What has your attention right now? Besides me, obviously."))))
         return out
 
     def _may_ask(self, data, topic, now):
