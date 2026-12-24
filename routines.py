@@ -499,7 +499,7 @@ REPORT_SCHEMA = {"type": "object", "required": ["found", "worth_saying", "say"],
     "found": {"type": "string"}, "worth_saying": {"type": "boolean"}, "say": {"type": "string"}}}
 
 
-def report_messages(routine, facts, assistant_name, user, now, witty=False):
+def report_messages(routine, facts, assistant_name, user, now, witty=False, rules=()):
     """What the model is asked when a routine runs. facts: {source: text}, collected by the code."""
     system = (
         f"You are {assistant_name}, {user}'s personal voice assistant. {user} gave you a job that you do on a "
@@ -517,6 +517,7 @@ def report_messages(routine, facts, assistant_name, user, now, witty=False):
         "- If the job is to ask or remind them of something, do just that.\n"
         "- You haven't changed anything and can't during this job. If something should change, ask one question "
         "about one change, like 'Shall I mark the report as done?'.\n"
+        + (f"- How {user} asked you to behave: {' '.join(rules)}\n" if rules else "") +
         "Fill in 'found' first: the titles or facts that the job is about, copied from below, or 'nothing'. "
         "'worth_saying': " + (
             "the user only wants to hear about it when there is something. So it's false when you found nothing "

@@ -164,3 +164,12 @@ def test_a_routine_may_joke_unless_it_is_serious():
     assert "joke" in system("go through my tasks", {"tasks": "- write the test plan"}, True)
     assert "joke" not in system("go through my tasks", {"tasks": "- write the test plan"}, False)
     assert "joke" not in system("remind me to take my pills", {}, True)
+
+
+def test_your_rules_come_last(app):
+    app.home.save_rules(["Call me boss."])
+    text = last(app, "I fixed the bug")
+    assert assistant.FUNNY in text and text.endswith("Call me boss.)")
+    app.home.save_rules(["Don't make jokes."])
+    text = last(app, "I fixed the bug")
+    assert assistant.FUNNY not in text and text.endswith("Don't make jokes.)")

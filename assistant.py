@@ -105,6 +105,7 @@ from pynput import keyboard
 
 from audio import (MIC_RATE, SENTENCE_END, PushToTalk, Speaker, WhisperSTT, beep, joined,
                    listen_for_followup, missed_tone, transcribe_with_ollama)
+from behaviour import Behaviour
 from checkins import Checkins
 from conversation import Conversation
 from desktop import grab_screen_under_mouse, idle_seconds
@@ -310,7 +311,8 @@ class Assistant:
                                  spoken_today=lambda: self.routines.spoken_today() if self.routines else [],
                                  witty=self.home.has_humor,
                                  goals=self.goals, evidence=self.evidence, reviews=self.reviews)
-        for module in (self.planner, self.checkins, self.reviews, self.results, self.evidence, self.goals, self.reminders, self.tasks, self.routines):  # an answer to a check-in comes first
+        self.behaviour = Behaviour(self.home)  # how you ask it to behave, in soul.md
+        for module in (self.planner, self.checkins, self.reviews, self.results, self.evidence, self.goals, self.reminders, self.tasks, self.routines, self.behaviour):  # an answer to a check-in comes first
             self.toolbox.register(module)
         self.reminders_queued = set()          # due reminders on their way (when, what)
         self.reminders_called = set()          # the ones it already called your name for
@@ -778,7 +780,13 @@ class Assistant:
 
     def tone(self, said, own=False, serious=False):
         """Whether and how to joke, or KIND when this or what you said just before is serious. '' when the
-        sense of humor isn't in soul.md. own: it speaks up by itself."""
+        sense of humor isn't in soul.md. own: it speaks up by itself. Your own rules come last, because
+        that's what a small model follows best."""
+        rules = " ".join(self.home.rules())
+        rules = f"(How they asked you to behave, which goes before anything else: {rules})" if rules else ""
+        return "\n".join(filter(None, [self._joking(said, own, serious), rules]))
+
+    def _joking(self, said, own, serious):
         if not self.home.has_humor():
             return ""
         before = [m["content"] for m in self.convo.messages()[-4:] if m["role"] == "user"]
@@ -1557,7 +1565,8 @@ class Assistant:
             said, found = None, "nothing"
             if there != []:
                 facts = {"tasks": task_facts(there, now.date())} if there else self._routine_facts(routine, now)
-                report = ollama_chat(self.args.model, report_messages(routine, facts, self.name, self.home.user_name(), now, self.home.has_humor()),
+                report = ollama_chat(self.args.model, report_messages(routine, facts, self.name, self.home.user_name(), now, self.home.has_humor(),
+                                                                          self.home.rules()),
                                      schema=REPORT_SCHEMA, cancel=self.talking)
                 found = report.get("found")
                 if there or not routine["only_if"] or report.get("worth_saying"):

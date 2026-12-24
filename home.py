@@ -46,6 +46,13 @@ The tone, in examples (find your own words, never use these):
 - "My daughter is ill." -> "I'm sorry to hear that. How is she doing? I can remind you about her medicine."
 """
 
+RULES_HEADING = "## How I've asked you to behave"
+RULES_SECTION = re.compile(rf"^{re.escape(RULES_HEADING)}[ \t]*\n(?P<body>(?:(?!#).*(?:\n|\Z))*)", re.M | re.I)
+BACKUPS_KEPT = 20
+# A rule that ends the jokes altogether. 'No jokes about my cooking' or 'before nine' doesn't.
+NO_JOKES = re.compile(r"\b(?:no|not|stop|don't|do not|never|without|quit|drop)\b(?:\W+\w+){0,4}?\W+(?:jok\w*|humou?r\w*|"
+                      r"funny|witty|teas\w*)\b(?!.*\b(?:about|before|after|when|while|during|at|in|on|if)\b)|^be serious\b", re.I)
+
 # Lines that earlier versions of soul.md came with, and that rule out this kind of humor.
 OLD_HUMOR_LINES = ("- A light sense of humor, never sarcastic or preachy.\n",
                    "- Never snarky, smug or lecture-y. Have opinions, just don't push them on me.\n")
@@ -214,9 +221,33 @@ class Home:
         self.save_settings({**settings, "humor_added": True})
 
     def has_humor(self):
-        """Is the sense of humor still in soul.md? Taking that section out also stops the jokes that the
-        app itself asks for or makes."""
-        return HUMOR_HEADING.lower() in self.soul_path.read_text(encoding="utf-8").lower()
+        """Is the sense of humor still in soul.md, and no rule against joking? If not, the jokes that the
+        app itself asks for or makes stop as well."""
+        return (HUMOR_HEADING.lower() in self.soul_path.read_text(encoding="utf-8").lower()
+                and not any(NO_JOKES.search(r) for r in self.rules()))
+
+    def rules(self):
+        """How you asked it to behave (behaviour.py): the lines of that section in soul.md."""
+        section = RULES_SECTION.search(self.soul_path.read_text(encoding="utf-8"))
+        lines = re.sub(r"\n[ \t]+(?=[^\s-])", " ", section["body"]).splitlines() if section else []
+        return [ln.strip()[2:].strip() for ln in lines if ln.strip().startswith("- ") and ln.strip()[2:].strip()]
+
+    def save_rules(self, rules):
+        """Writes that section, and nothing else in soul.md. The file as it was goes to soul-backups."""
+        text = self.soul_path.read_text(encoding="utf-8")
+        backups = self.root / "soul-backups"
+        backups.mkdir(exist_ok=True)
+        shutil.copy(self.soul_path, backups / f"soul-{datetime.now():%Y%m%d-%H%M%S-%f}.md")
+        for old in sorted(backups.glob("soul-*.md"))[:-BACKUPS_KEPT]:
+            old.unlink()
+        new = RULES_HEADING + "\n" + "".join(f"- {r}\n" for r in rules) if rules else ""
+        if section := RULES_SECTION.search(text):
+            before, after = text[:section.start()].rstrip(), text[section.end():].lstrip("\n")
+        else:
+            before, after = text.rstrip(), ""
+        tmp = self.soul_path.with_suffix(".tmp")
+        tmp.write_text("\n\n".join(filter(None, [before, new.rstrip(), after.rstrip()])) + "\n", encoding="utf-8")
+        os.replace(tmp, self.soul_path)
 
     def soul(self, name):
         return self.soul_path.read_text(encoding="utf-8").strip().replace("{name}", name)

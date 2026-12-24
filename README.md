@@ -37,6 +37,7 @@ The project is a handful of Python files plus whatever you download:
 | `results.py` | The goal results file, for your appraisal form (keep it next to the others) |
 | `checkins.py` | What it raises on its own during the day, and what you answer (keep it next to the others) |
 | `toolbox.py` | Function calling: how reminders and other features offer the model things it can do |
+| `behaviour.py` | How you've asked it to behave: the rules it adds to `soul.md` (keep it next to the others) |
 | `routines.py` | Scheduled jobs: what it does regularly on its own (keep it next to the others) |
 | `requirements.txt` | Python dependencies |
 | `requirements-dev.txt`, `pytest.ini`, `tests/` | The automated tests (only needed if you change the code) |
@@ -619,6 +620,7 @@ Assistant/
   settings.json         the assistant's name ({"name": "Jarvis"}), the speech bubble and clipboard
                         choices ("speech_bubble", "copy_reply") and when memory was last tidied
   soul.md               its mission, who it is and how it talks ({name} = its name; edit to change its personality)
+  soul-backups/         soul.md as it was before each rule you added by voice
   memory.md             index: core facts + one line per topic file
   memories/*.md         one file per topic, created as it learns
   journal/YYYY-MM-DD.md short summaries of each day's spoken and quick-bar conversations
@@ -645,6 +647,11 @@ All of these are plain text, and you can edit them any time:
 - **Rename it:** use `--name`, or edit `settings.json` (see [Choosing a name](#choosing-a-name)).
 - **Change its mission or personality:** edit `soul.md`. A `soul.md` from before there was a mission gets that section added once; your own text stays, and the old version is kept as `soul.before-mission.md`. Write `{name}` wherever the name should appear.
 - **Make it funnier, milder or serious:** its humor, dry and a little sarcastic like Jarvis in the Iron Man films, is the section **## Your sense of humor** in `soul.md`. Change it to taste, or take the whole section out and it stops joking. A `soul.md` from before there was one gets the section added once; the rest of your text stays, except for the line that ruled out sarcasm, and the old version is kept as `soul.before-humor.md`. The app drops the jokes when you mention illness, loss, stress or worry, and for your next few messages after that. Questions get the plain answer first, then the joke. Confirmations of reminders, tasks and goals stay plain, and so does text it writes for you in the quick bar.
+- **Tell it how to behave:** say *"from now on, keep your answers short"*, *"stop asking me how I slept"* or *"call me captain"*. It reads the rule back and writes it to `soul.md` only after your yes, in a section of its own, **## How I've asked you to behave**. It can't change the rest of the file.
+  - *"What have I asked you to change?"* reads the rules out. *"Forget the rule about short answers"* drops one, and *"undo that"* takes back the last change.
+  - It keeps up to 12 rules, and they go before its usual character: after *"no more jokes"*, it stops joking. A small model won't follow every rule every time.
+  - Rules count in conversation, greetings, routines and the quick bar, but you set them by speaking. Fixed sentences, such as *"Okay, I'll remind you …"*, don't change.
+  - Each change first saves the file to `soul-backups` (the last 20 are kept). You can also edit the section by hand.
 - **Fix a memory:** edit the line in `memories/…`. Keep the `[date time]` at the start if it's there; it tells the assistant how old the note is.
 - **Set your own name:** the first time it runs, the assistant creates `memory.md` with a placeholder name ("Name is Kapil."). Change it to your own name under **## Core**.
 
@@ -686,5 +693,6 @@ python tests/eval_tasks.py gemma4:e2b functiongemma     # tasks
 python tests/eval_checkins.py gemma4:e2b                # check-ins
 python tests/eval_routines.py gemma4:e2b                # routines: setting them up, and doing them
 python tests/eval_personality.py                         # personality: read for yourself whether it is funny
+python tests/eval_behaviour.py gemma4:e2b               # rules for how it behaves
 python tests/eval_goals.py                               # goals: reading a form, correcting it, linking tasks, talking
 ```
