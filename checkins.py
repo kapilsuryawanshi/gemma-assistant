@@ -119,11 +119,12 @@ def note_day(text, noted, today):
 
 
 class Checkins:
-    def __init__(self, path, tasks, reminders=None, care=None, notes=None, personalize=None, spoken_today=None):
+    def __init__(self, path, tasks, reminders=None, care=None, notes=None, personalize=None, spoken_today=None,
+                 goals=None):
         """notes() gives the memory notes as (day noted 'YYYY-MM-DD' or '', text), newest last.
         personalize(text) turns 'Kapil's' into 'your'. spoken_today() gives (time, name, text) for
         what the scheduled jobs said today."""
-        self.path = Path(path)
+        self.path, self.goals = Path(path), goals
         self.tasks, self.reminders, self.care = tasks, reminders, care
         self.notes = notes or (lambda: [])
         self.personalize = personalize or (lambda text: text)
@@ -287,6 +288,8 @@ class Checkins:
         if self.care and (care := self.care.pick(now)):
             out.append(Topic("care", f"care:{care['about']}", 72 if care.get("importance", 2) >= 3 else 50, "",
                              about=care["about"], care=care))
+        if self.goals and self.goals.pending():  # worded in pick()
+            out.append(Topic("goals", f"goals:{self.goals.fingerprint()[:8]}", 85, ""))
         for t in self.tasks.store.load():
             if t["status"] == "done":
                 continue
@@ -383,7 +386,10 @@ class Checkins:
         for t in topics:  # not the same kind of question twice in a row, unless it's pressing
             if t.kind == data.get("last_kind") and t.score < 90:
                 t.score -= 30
-        return max(topics, key=lambda t: t.score, default=None)
+        best = max(topics, key=lambda t: t.score, default=None)
+        if best and best.kind == "goals":
+            best.text = "I've read your goals file. " + self.goals.propose()
+        return best
 
     def raised(self, topic, said, now=None):
         """It was said aloud: remember that, and take what you say next as the answer."""
@@ -402,7 +408,7 @@ class Checkins:
                     if f"follow:{entry['at']}" == topic.key:
                         entry["followed"] = True
         self._change(change)
-        if topic.kind != "mention":
+        if topic.kind not in ("mention", "goals"):  # goals.py waits for the answer itself
             self.asked = (topic, said, now)
         if topic.task:  # 'yes, it's done' is about this one
             self.tasks.latest = (topic.task["title"], topic.task["project"])

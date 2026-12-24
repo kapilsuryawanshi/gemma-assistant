@@ -21,6 +21,7 @@ from toolbox import Tool
 STATUSES = {"todo": "to do", "in_progress": "in progress", "blocked": "blocked", "done": "done"}
 PRIORITIES = ("high", "normal", "low")
 GROUPINGS = ("project", "priority", "status", "due")
+NO_GOAL = "none"    # a task you said serves no goal; None means that nobody said
 _OPEN = set(STATUSES) - {"done"}
 SPOKEN_TASKS = 10   # most tasks read out in one answer
 UNDO_STEPS = 10     # how many changes can be undone, one at a time
@@ -69,6 +70,12 @@ _YES = re.compile(r"^(?:(?:yes|yeah|yep|yup|sure|ok|okay|correct|right|exactly|p
 _YES_START = re.compile(r"^(?:yes|yeah|yep|yup|sure|ok|okay|correct|right|exactly|please|go ahead|do)\b", re.I)
 _NO = re.compile(r"^(?:no|nope|nah|never ?mind|don't|do not|leave it|forget it)\b[\s,.!]*(?:thanks|thank you|leave it|"
                  r"do it|do that)?[\s,.!]*", re.I)
+_ADVICE = re.compile(r"\b(?:how (?:can|do|should|could|would) (?:i|we)|should i|help me|advice|ideas?|suggest\w*|plan(?:ning)?)\b", re.I)
+_NO_GOAL = re.compile(r"\b(?:no|not|isn't|doesn't|none|nothing|without|unrelated)\b.*\b(?:goals?|objectives?)\b(?! ?(?:\d|one|two|three|four|five|six|"
+                      r"seven|eight|nine|ten)\b)", re.I)
+_LINK_ANSWER = re.compile(r"^(?:no|nope|yes|yeah|actually|rather|it|its|it's|that|that's|for|to|towards?|goal|objective|g ?\d+)\b[^?]*$", re.I)
+_NOT_THAT = re.compile(r"^(?:no,? )?(?:it|that) (?:doesn't|does not|isn't|is not)(?: count| really| it)*[\s.!]*$", re.I)
+_COUNTS = re.compile(r"^(?:(?:yes|yeah|yep|sure|right),? )?(?:it|that|they) (?:does|do|counts?|is)(?: indeed)?[\s.!]*$", re.I)
 _ORDINALS = {"first": 0, "second": 1, "third": 2, "fourth": 3, "last": -1}
 
 _WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
@@ -214,7 +221,8 @@ def _count(n, word="task"):
 # ================================================================ the list on disk
 
 class TaskStore:
-    """tasks.json: a list of {title, project, priority, status, due, created, done_on}."""
+    """tasks.json: a list of {title, project, priority, status, due, created, done_on, goal}. goal is the ID
+    of the goal that the task counts towards (see goals.py), NO_GOAL or None."""
 
     def __init__(self, path):
         self.path = Path(path)
@@ -240,7 +248,7 @@ class TaskStore:
     @staticmethod
     def _complete(task):
         """Fills in what's missing or was mistyped when the file was edited by hand."""
-        task = {"project": None, "due": None, "created": None, "done_on": None, **task}
+        task = {"project": None, "due": None, "created": None, "done_on": None, "goal": None, **task}
         task["title"] = str(task["title"])
         if task.get("status") not in STATUSES:
             task["status"] = "todo"
@@ -284,8 +292,12 @@ class TaskStore:
 class Tasks:
     """The task commands. Each one takes what the model filled in and returns the sentence to say."""
 
-    def __init__(self, path, today=None):
+    def __init__(self, path, today=None, goals=None):
         self.store = TaskStore(path)
+        self.goals = goals   # goals.Goals, or None: tasks work without goals too
+        if goals:
+            goals.progress = self._progress
+        self.linking = None  # (tasks, the goal it suggested, until when) after 'does that count towards ...?'
         self.today = today or date.today
         self.latest = None   # (title, project) of the task talked about last, for 'that one'
         self.waiting = None  # (tasks, what to do with the chosen one, until when) after 'which one?'
@@ -427,6 +439,72 @@ class Tasks:
         name = re.sub(r"^the\s+|\s+project$", "", name, flags=re.I).strip()
         return name[:1].upper() + name[1:]
 
+    # ---- goals
+    @property
+    def _has_goals(self):
+        return bool(self.goals and self.goals.ready)
+
+    def _goal(self, goal):
+        """The goal the model filled in, checked against what was said: an ID, NO_GOAL, or None."""
+        said = self.asked
+        if not self._has_goals:
+            return None
+        if not (goal := _given(goal)):  # the model tends to leave out that there is none
+            return NO_GOAL if said and _NO_GOAL.search(said) else None
+        if re.sub(r"[\s_-]+", " ", goal.lower()) in ("no goal", "not a goal"):
+            return NO_GOAL if said is None or _NO_GOAL.search(said) else None
+        id = self.goals.find(goal)
+        if said is None or not id:
+            return id
+        named = [g["id"] for g in self.goals.mentioned(said)]  # the model likes to fill one in by itself
+        return id if id in named else named[0] if named else None
+
+    def _progress(self, id):
+        """What the tasks say about how far a goal is, or ''."""
+        mine = [t for t in self.store.load() if t["goal"] in self.goals.under(id)]
+        done = [t["title"] for t in mine if t["status"] == "done"]
+        left = [t["title"] for t in mine if t["status"] != "done"]
+        said = [f"{_count(len(done), 'finished task')}: {'; '.join(done[-5:])}"] if done else []
+        said += [f"{_count(len(left), 'open task')}: {'; '.join(left[:5])}"] if left else []
+        return ". ".join(said)
+
+    def _suggest_goal(self, added):
+        """Asks whether new tasks count towards the goal that they seem to fit. '' if they fit none."""
+        titles = _join(t["title"] for t in added)
+        project = added[0]["project"]
+        id = self.goals.suggest(titles + (f" (project {project})" if project else ""))
+        if not id:
+            return ""
+        self.linking = ([(t["title"], t["project"]) for t in added], id, datetime.now() + ANSWER_WITHIN)
+        return f" Does {'that' if len(added) == 1 else 'it all'} count towards {self.goals.name(id)}?"
+
+    def _answer_goal(self, text):
+        """The answer to 'does that count towards G2?', or None if this isn't one."""
+        linking, self.linking = self.linking, None
+        if not linking or datetime.now() > linking[2] or len(text.split()) > 12:
+            return None
+        keys, id, _ = linking
+        no = _NO.match(text)
+        if _NO_GOAL.search(text):
+            id = NO_GOAL
+        elif named := self.goals.mentioned(text) if re.search(r"\d|\bgoal\b", text) or no else []:
+            if _LINK_ANSWER.match(text) is None:
+                return None  # about a goal, but something else
+            id = named[0]["id"]
+        elif no and not text[no.end():].strip(" .!") or _NOT_THAT.match(text):
+            return "Okay, I left it without a goal. If it counts towards another one, tell me which."
+        elif not (_YES.match(text) and _YES_START.match(text) or _COUNTS.match(text)):
+            return None
+        with self.store.lock:
+            items = self.store.load()
+            found = [t for t in items if (t["title"], t["project"]) in keys and t["status"] != "done"]
+            if not found:
+                return "That task isn't on your list any more."
+            for t in found:
+                t["goal"] = id
+            self._save(items, f"the goal of {_join(t['title'] for t in found)}")
+        return "Okay, it serves no goal." if id == NO_GOAL else f"Okay, it counts towards {self.goals.name(id)}."
+
     def _read(self, priority, status, due):
         """Checks these arguments. Returns (values, problem); with a problem, nothing may change."""
         out = {}
@@ -446,7 +524,7 @@ class Tasks:
         return out, None
 
     # ---- the commands
-    def add_task(self, titles=None, project=None, priority=None, due=None):
+    def add_task(self, titles=None, project=None, priority=None, due=None, goal=None):
         titles = [titles] if isinstance(titles, str) else titles if isinstance(titles, list) else []
         titles = [t for x in titles if (t := (_given(x) or "").strip(" ."))]
         if not titles:
@@ -457,7 +535,7 @@ class Tasks:
         with self.store.lock:
             items = self.store.load()
             project = self._project(project, items) if (project := _given(project)) else None
-            added, there = [], []
+            goal, added, there = self._goal(goal), [], []
             for title in titles:
                 same = [t for t in items if t["status"] != "done" and _words(t["title"]) == _words(title)
                         and project in (None, t["project"])]
@@ -465,7 +543,7 @@ class Tasks:
                     there.append(same[0])
                     continue
                 task = {"title": title, "project": project, "priority": "normal", "status": "todo", "due": None,
-                        "created": self.today().isoformat(), "done_on": None, **values}
+                        "created": self.today().isoformat(), "done_on": None, "goal": goal, **values}
                 items.append(task)
                 added.append(task)
             if added:
@@ -474,14 +552,18 @@ class Tasks:
         said = f"Added {_join(t['title'] for t in added)}{self._details(added[0])}." if added else ""
         for t in there:
             said += f" {t['title']} is already on your list{self._details(t)}."
+        if added and not goal and self._has_goals:
+            said += self._suggest_goal(added)
         return said.strip()
 
-    def update_task(self, task=None, title=None, project=None, priority=None, status=None, due=None, clear=None):
+    def update_task(self, task=None, title=None, project=None, priority=None, status=None, due=None, goal=None, clear=None):
         values, problem = self._read(priority, status, due)
         if problem:
             return problem + " I haven't changed anything."
         if title := (_given(title) or "").strip(" ."):
             values["title"] = title
+        if goal := self._goal(goal):
+            values["goal"] = goal
         project = _given(project)
         clear = [clear] if isinstance(clear, str) else clear if isinstance(clear, list) else []
         clear = {str(c).lower() for c in clear} & {"project", "due"}
@@ -522,6 +604,8 @@ class Tasks:
         if "due" in changed:
             said.append(f"is now due {spoken_day(_due(task), self.today())}" if task["due"]
                         else "no longer has a due date")
+        if "goal" in changed:
+            said.append("serves no goal" if task["goal"] == NO_GOAL else f"counts towards {self.goals.name(task['goal'])}")
         return _join(said)
 
     def complete_task(self, task=None):
@@ -546,7 +630,7 @@ class Tasks:
 
         return self._choose(_given(task), "remove", [_OPEN, {"done"}], act)
 
-    def list_tasks(self, project=None, priority=None, status=None, due=None, group_by=None):
+    def list_tasks(self, project=None, priority=None, status=None, due=None, group_by=None, goal=None):
         today = self.today()
         items = self.store.load()
         about = []  # how the filter is said: 'high priority', 'in Website', 'due today'
@@ -573,6 +657,13 @@ class Tasks:
                 return f"You don't have any tasks in a project called {project}.{have}"
             items = [t for t in items if t["project"] == project]
             about.append(f"in {project}")
+        if self._has_goals and (wanted := _given(goal)):
+            if re.search(r"\b(?:un|not )linked\b|\bno[ _]goal\b|\bwithout\b", wanted, re.I):
+                items = [t for t in items if t["goal"] in (None, NO_GOAL)]
+                about.append("without a goal")
+            elif id := self._goal(wanted):
+                items = [t for t in items if t["goal"] in self.goals.under(id)]
+                about.append(f"for {self.goals.name(id)}")
         if when:
             if "overdue" in when or "late" in when.split():
                 items = [t for t in items if t["due"] and _due(t) < today and t["status"] != "done"]
@@ -593,8 +684,10 @@ class Tasks:
             return f"You don't have any {what.format('s')}."
         items.sort(key=self._order)
         intro = f"You have {len(items)} {what.format('' if len(items) == 1 else 's')}"
-        group_by = _choice(_given(group_by) or "", GROUPINGS, {"due date": "due", "projects": "project",
+        group_by_said, group_by = group_by, _choice(_given(group_by) or "", GROUPINGS, {"due date": "due", "projects": "project",
                                                               "priorities": "priority", "statuses": "status"})
+        if self._has_goals and re.search(r"\b(?:goals?|objectives?)\b", _given(group_by_said) or "", re.I):
+            group_by = "goal"
         read, left = items[:SPOKEN_TASKS], len(items) - SPOKEN_TASKS
         more = f" There {'is' if left == 1 else 'are'} {left} more." if left > 0 else ""
         if not group_by:
@@ -620,6 +713,8 @@ class Tasks:
             parts.append(STATUSES[task["status"]])
         if task["due"]:
             parts.append(f"due {spoken_day(_due(task), self.today())}")
+        if self._has_goals and task["goal"] not in (None, NO_GOAL):
+            parts.append(f"for {self.goals.name(task['goal'])}")
         return "".join(f", {p}" for p in parts)
 
     def _line(self, task, priority=None, group_by=None):
@@ -644,6 +739,9 @@ class Tasks:
         if by == "status":
             order = ("in_progress", "blocked", "todo", "done")
             return (order.index(task["status"]), STATUSES[task["status"]].capitalize())
+        if by == "goal":
+            id = None if task["goal"] in (None, NO_GOAL) else self.goals.objective_of(task["goal"])
+            return (not id, int(id[1:]) if id else 0), f"For {self.goals.name(id)}" if id else "Without a goal"
         if not task["due"]:
             return ("9999", "No due date")
         if _due(task) < self.today():
@@ -654,6 +752,8 @@ class Tasks:
     # ---- for the toolbox (toolbox.py says what each of these is for)
     def command(self, text, now=None):
         self.asked, (fresh, self.fresh) = None, (self.fresh, False)
+        if answer := self._answer_goal(text):
+            return answer
         if answer := self._answer(text):
             return answer
         if fresh and _UNDO.match(text):
@@ -665,7 +765,8 @@ class Tasks:
         return None
 
     def drop_question(self):
-        self.waiting, self.fresh = None, False
+        self.waiting = self.linking = None
+        self.fresh = False
 
     def about(self, text):
         if _TASK_TALK.search(text) or (self.store.can_undo and re.search(r"\bundo\b", text, re.I)):
@@ -687,11 +788,13 @@ class Tasks:
         items.sort(key=self._order)
         lines = [f"- {t['title']} (" + ", ".join(filter(None, [
             t["project"] and f"project {t['project']}", f"{t['priority']} priority", STATUSES[t["status"]],
-            t["due"] and f"due {t['due']}"])) + ")" for t in items[:CONTEXT_TASKS]]
+            t["due"] and f"due {t['due']}", self._has_goals and t["goal"] not in (None, NO_GOAL) and f"goal {t['goal']}"])) + ")" for t in items[:CONTEXT_TASKS]]
         if len(items) > CONTEXT_TASKS:
             lines.append(f"(and {len(items) - CONTEXT_TASKS} more)")
         latest = f"\nThe task added or changed last: {self.latest[0]}" if self.latest else ""
-        return "The user's to-do list:\n" + ("\n".join(lines) or "(empty)") + latest
+        goals = f"\n\nThe user's goals, which a task can count towards:\n{self.goals.list_lines()}" if (
+            self._has_goals and self.goals.about(text)) else ""
+        return "The user's to-do list:\n" + ("\n".join(lines) or "(empty)") + latest + goals
 
     @staticmethod
     def _order(task):
@@ -704,18 +807,22 @@ class Tasks:
         priority = ({"type": "string", "enum": list(PRIORITIES)}, "Only if the user said one", False)
         due = ("string", "Due day in the user's own words, like 'tomorrow', 'next Friday' or 'January 5'. "
                          "Only if the user said one", False)
+        # only when it's about goals: the fewer arguments there are, the better a small model fills them in
+        goal = {"goal": ("string", "The ID of the goal the user says it counts towards, like G2, or no_goal if they say "
+                                   "it serves no goal", False)} if self._has_goals and self.goals.about(self.asked or "") else {}
+        groupings = [*GROUPINGS, "goal"] if goal else list(GROUPINGS)
         return [
             Tool("add_task", "Add one or more new tasks to the to-do list. Not for reminders, which speak up at "
                  "a set time.", self.add_task, {
                      "titles": ({"type": "array", "items": {"type": "string"}},
                                 "What to do, one short title for each task, like 'call the plumber'", True),
-                     "project": project, "priority": priority, "due": due}),
+                     "project": project, "priority": priority, "due": due, **goal}),
             Tool("update_task", "Change a task in the to-do list: rename it, move it to a project, or set its "
                  "priority, status or due date. Give only what changes.", self.update_task, {
                      "task": which, "title": ("string", "The new title, only when renaming", False),
                      "project": project, "priority": priority,
                      "status": ({"type": "string", "enum": list(STATUSES)}, "Only if the user said one", False),
-                     "due": due,
+                     "due": due, **goal,
                      "clear": ({"type": "array", "items": {"type": "string", "enum": ["project", "due"]}},
                                "What to take off the task, only if the user asks for that", False)}),
             Tool("complete_task", "Mark a task in the to-do list as done, when the user says they did it.",
@@ -726,6 +833,8 @@ class Tasks:
                 "project": project, "priority": priority,
                 "status": ({"type": "string", "enum": ["open", *STATUSES, "all"]}, "Open if they didn't say", False),
                 "due": ("string", "Only tasks due then, like 'today', 'this week' or 'overdue'", False),
-                "group_by": ({"type": "string", "enum": list(GROUPINGS)}, "How to group them, if they ask", False)}),
+                "group_by": ({"type": "string", "enum": groupings}, "How to group them, if they ask", False),
+                **({"goal": ("string", "Only tasks for this goal: its ID, like G2. Or unlinked, for tasks without a goal", False)}
+                   if goal else {})}),
             Tool("undo_task_change", "Undo the last change to the to-do list.", self.undo_task_change, {}),
         ]
