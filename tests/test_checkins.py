@@ -10,6 +10,7 @@ import pytest
 import assistant
 import tasks
 from checkins import Checkins, note_day
+from memory import Care
 from toolbox import Toolbox
 
 NOW = datetime(2026, 12, 23, 10, 0)  # a Wednesday
@@ -211,7 +212,7 @@ def heard(home):
     a.presence = types.SimpleNamespace(note=lambda *_, **__: None, set=lambda *_: None, face=None)
     a.speaker = types.SimpleNamespace(cancelled=threading.Event())
     a.convo = types.SimpleNamespace(add=lambda *turn: said.append(turn[1]), messages=lambda: [], needs_compaction=lambda: False)
-    a.memory = types.SimpleNamespace(forgot_just_now=lambda: False, care=assistant.Care(home), recent_topics=[],
+    a.memory = types.SimpleNamespace(forgot_just_now=lambda: False, care=Care(home), recent_topics=[],
                                      select_topics=lambda *_, **__: [])
     a.reminders, a.tasks = assistant.Reminders(home, "test-model"), tasks.Tasks(home.tasks_path)
     a.checkins = Checkins(home.checkins_path, a.tasks, a.reminders, a.memory.care)

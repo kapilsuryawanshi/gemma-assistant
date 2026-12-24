@@ -4,7 +4,9 @@ from datetime import date, datetime
 
 import pytest
 
-from assistant import ago, journal_window, part_of_day, split_fact
+from journal import journal_window
+from memory import split_fact
+from wording import ago, part_of_day
 
 TODAY = date(2026, 12, 23)  # a Wednesday
 

@@ -18,6 +18,7 @@ for _name in ("sounddevice", "piper", "pynput"):
         sys.modules[_name] = mock.MagicMock()
 
 import assistant  # noqa: E402
+from memory import fact_text, forget_words, note_matches, same_word  # noqa: E402
 
 CORE = ["Name is Kapil.", "[2026-12-01 10:00] Lives in the city of Pune."]
 WORK = ["[2026-12-01 10:00] Works with Kafka.", "[2026-12-02 10:00] Has a security review on March 13.",
@@ -53,7 +54,7 @@ def left_out(b):
     """The notes that are gone, without their dates."""
     core, topics = notes(b)
     now = core + [f for facts in topics.values() for f in facts]
-    return [assistant.fact_text(n) for n in CORE + WORK + FAMILY if n not in now]
+    return [fact_text(n) for n in CORE + WORK + FAMILY if n not in now]
 
 
 @pytest.mark.parametrize("said", [
@@ -101,14 +102,14 @@ def test_no_match_removes_nothing(bot, said):
     ("it", "its", False), ("see", "seed", False), ("3", "13", False), ("car", "care", False),
 ])
 def test_same_word(a, b, same):
-    assert assistant.same_word(a, b) is same
-    assert assistant.same_word(b, a) is same
+    assert same_word(a, b) is same
+    assert same_word(b, a) is same
 
 
 def test_names_in_other_scripts_match_as_whole_words():
-    assert assistant.note_matches(assistant.forget_words("प्रिया"), "Has a sister named प्रिया.")
-    assert not assistant.note_matches(assistant.forget_words("प्रि"), "Has a sister named प्रिया.")
-    assert assistant.note_matches(assistant.forget_words("José"), "José is a friend.")
+    assert note_matches(forget_words("प्रिया"), "Has a sister named प्रिया.")
+    assert not note_matches(forget_words("प्रि"), "Has a sister named प्रिया.")
+    assert note_matches(forget_words("José"), "José is a friend.")
 
 
 def test_forget_it_followed_by_a_question_is_answered(bot):
@@ -137,7 +138,7 @@ def test_undo_restores_core_facts_and_keeps_newer_notes(bot):
     bot.handle_text("Restore that memory")
     core, topics = notes(bot)
     assert core == CORE
-    assert assistant.fact_text(topics["hobbies.md"][0]) == "Plays the tabla."
+    assert fact_text(topics["hobbies.md"][0]) == "Plays the tabla."
 
 
 def test_bare_undo_only_counts_right_after_forgetting(bot):
