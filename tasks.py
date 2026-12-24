@@ -297,6 +297,7 @@ class Tasks:
         self.goals = goals   # goals.Goals, or None: tasks work without goals too
         if goals:
             goals.progress = self._progress
+        self.evidence = None  # evidence.Evidence sets this: finished tasks can be evidence for a goal
         self.linking = None  # (tasks, the goal it suggested, until when) after 'does that count towards ...?'
         self.today = today or date.today
         self.latest = None   # (title, project) of the task talked about last, for 'that one'
@@ -587,7 +588,10 @@ class Tasks:
             found.update(changed)
             self._save(items, f"the change to {old['title']}")
             self._touch(found)
-            return f"Okay, {old['title']} {self._changes(found, changed)}."
+            if self.evidence and "status" in changed:
+                self.evidence.tasks_changed(items)
+            return f"Okay, {old['title']} {self._changes(found, changed)}." + (
+                self._as_evidence(found) if changed.get("status") == "done" else "")
 
         return self._choose(_given(task), "change", [_OPEN, {"done"}], act)
 
@@ -617,7 +621,7 @@ class Tasks:
             self._save(items, f"completing {found['title']}")
             left = sum(t["status"] != "done" for t in items)
             return f"Nice, {found['title']} is done. " + (
-                f"{_count(left)} left." if left else "That was the last one.")
+                f"{_count(left)} left." if left else "That was the last one.") + self._as_evidence(found)
 
         return self._choose(_given(task), "mark as done", [_OPEN, {"done"}], act)
 
@@ -699,8 +703,13 @@ class Tasks:
                  for name in sorted(groups)]
         return f"{intro}. {' '.join(parts)}{more}"
 
+    def _as_evidence(self, task):
+        return self.evidence.task_done(task) if self.evidence else ""
+
     def undo_task_change(self):
         change = self.store.undo()
+        if change and self.evidence:
+            self.evidence.tasks_changed(self.store.load())
         self.latest, self.fresh = None, bool(change)
         return f"Okay, I undid {change}." if change else "There's no recent task change to undo."
 

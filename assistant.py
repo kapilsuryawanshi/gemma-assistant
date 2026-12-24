@@ -70,6 +70,7 @@ Everything it knows lives in one folder (default: "Assistant" next to this scrip
     reminders.json       pending reminders
     goals.md             your goals: paste them in, and it gives each one an ID once you confirm
     goals-outline.md     how it read them, to check (goals.json is the same for the app)
+    evidence.json        what you did for your goals, and where the proof is
     tasks.json           your task list
     routines.json        what it does regularly on a schedule
     face.json            the face window's size, frame, keep-on-top and position
@@ -108,6 +109,7 @@ from piper import PiperVoice
 from pynput import keyboard
 
 from checkins import Checkins
+from evidence import Evidence
 from goals import Goals
 from routines import REPEATS, REPORT_SCHEMA, Routines, is_reminder, report_messages, task_facts, tidy_report, watched
 from tasks import Tasks
@@ -196,7 +198,7 @@ VOICE_RULES = (
     "code blocks or URLs. Write numbers the way people say them. Reply to what was just said, "
     "like a friend would: when they thank you, laugh or just react, answer that in a sentence. "
     "Never list the time, the date, reminders or what you know about them unless asked. "
-    "Reminders, to-do tasks, goals and routines (things you do regularly on a schedule) are set, changed "
+    "Reminders, to-do tasks, goals, evidence for goals and routines (things you do regularly on a schedule) are set, changed "
     "and removed by the app, not by your reply. So never "
     "say that you did it, and never say that it can't be done. If they want that and it hasn't "
     "happened, ask them to say it in one sentence, like 'move the reminder to eat fruit to 10 PM', "
@@ -932,6 +934,7 @@ class Home:
         self.reminders_path = self.root / "reminders.json"
         self.tasks_path = self.root / "tasks.json"
         self.goals_path = self.root / "goals.md"
+        self.evidence_path = self.root / "evidence.json"
         self.checkins_path = self.root / "checkins.json"
         self.routines_path = self.root / "routines.json"
         self.face_settings_path = self.root / "face.json"
@@ -2919,13 +2922,14 @@ class Assistant:
         self.goals = Goals(self.home.goals_path, lambda prompt, schema: ollama_json(args.model, prompt, schema))
         self.goals.create()
         self.tasks = Tasks(self.home.tasks_path, goals=self.goals)
+        self.evidence = Evidence(self.home.evidence_path, self.goals, self.tasks)
         self.routines = Routines(self.home.routines_path, run=lambda i: self.jobs.put(("proactive", "routine", (i, True))))
         self.checkins = Checkins(self.home.checkins_path, self.tasks, self.reminders, self.memory.care,
                                  notes=self._notes_for_checkins,
                                  personalize=lambda text: personalize(text, self.home.user_name()),
                                  spoken_today=lambda: self.routines.spoken_today() if self.routines else [],
-                                 goals=self.goals)
-        for module in (self.checkins, self.goals, self.reminders, self.tasks, self.routines):  # an answer to a check-in comes first
+                                 goals=self.goals, evidence=self.evidence)
+        for module in (self.checkins, self.evidence, self.goals, self.reminders, self.tasks, self.routines):  # an answer to a check-in comes first
             self.toolbox.register(module)
         self.reminders_queued = set()          # due reminders on their way (when, what)
         self.reminders_called = set()          # the ones it already called your name for

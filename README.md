@@ -20,6 +20,7 @@ The project is a handful of Python files plus whatever you download:
 | `start_assistant.sh` | Linux/macOS launcher |
 | `tasks.py` | The task list (keep it next to the others) |
 | `goals.py` | Your goals: reads `goals.md`, gives each goal an ID, and knows which one is meant (keep it next to the others) |
+| `evidence.py` | Evidence for your goals: what you did, the result and where the proof is (keep it next to the others) |
 | `checkins.py` | What it raises on its own during the day, and what you answer (keep it next to the others) |
 | `toolbox.py` | Function calling: how reminders and other features offer the model things it can do |
 | `routines.py` | Scheduled jobs: what it does regularly on its own (keep it next to the others) |
@@ -479,8 +480,18 @@ What the assistant is for: helping you reach your goals, such as the objectives 
 
 - A short list (ID, title, weightage, due date) is always in its context, in conversation and in the quick bar. The full text of a goal goes along when you talk about it.
 - **Tasks** can count towards a goal: *"add write the runbook to my tasks, for goal 1"*, *"the slides task counts towards goal 2"*, *"the milk task serves no goal"*. When a new task seems to fit a goal, it asks (*"Does that count towards G2?"*), and links it only after your yes.
-- **Ask:** *"What are my goals?"*, *"what's in goal two?"*, *"how far am I with goal 2?"*, *"which tasks do I have for goal 2?"*, *"show my tasks by goal"*. What it knows about progress comes from the linked tasks, and it says so when there's nothing.
+- **Ask:** *"What are my goals?"*, *"what's in goal two?"*, *"how far am I with goal 2?"*, *"which tasks do I have for goal 2?"*, *"show my tasks by goal"*. What it knows about progress comes from the linked tasks and the evidence, and it says so when there's nothing.
 - **When someone asks you to take something on** (*"They asked me to take on support tickets. Should I?"*), it compares that with your role and goals. It's a small model's opinion, so treat it as one.
+
+**Evidence.** All year, it collects what you did for each goal, so that your appraisal doesn't depend on your memory:
+
+- **Say what you did:** *"I presented the migration design to the customer, that's for goal 1"*. If you don't name the goal, it suggests one and logs it only after your yes. Something from before works too: *"yesterday I passed the exam"*.
+- **Result and proof:** it then asks what came of it and where the proof is. Answer in your own words (*"they signed it off, it's in Priya's email"*), or say *"skip"*. It notes only where the proof is and never copies it.
+- **Finished tasks** that count towards a goal are logged when you finish them. If a finished task has no goal but seems to fit one, it asks.
+- **On weekdays after 4 pm**, one [check-in](#check-ins) asks whether anything else moved a goal forward.
+- **Ask or change:** *"What evidence do I have?"* (it also names the goals with none), *"what evidence do I have for goal 2?"*, *"the proof for the design review is on SharePoint"*, *"remove the last evidence"*, or *"undo that"* right after logging.
+- Only words you said are stored. It's all in `evidence.json`, which you can edit.
+- Like tasks, this works when you speak to it, not in the quick bar.
 
 The model only sorts the lines of `goals.md` into objectives, items, measures and the rest. Titles, weightages and dates are copied from your text. A date that isn't certain (*Q3*, *5/6/2027*) is kept in your words. Everything stays on your computer.
 
@@ -580,6 +591,7 @@ Assistant/
   goals.md              your goals, pasted in by you; it adds the IDs once you confirm them
   goals-outline.md      how it read your goals, to check (written again each time)
   goals.json            the same for the app, including goals you removed and their IDs
+  evidence.json         what you did for your goals, and where the proof is
   tasks.json            your task list
   checkins.json         what it asked you about, and what you said you were doing
   routines.json         what it does regularly on a schedule
