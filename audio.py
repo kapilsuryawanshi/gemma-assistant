@@ -1,0 +1,325 @@
+"""Sound in and out: the beeps, speech-to-text, the Piper voice, holding Right Ctrl to talk, and
+listening for a reply without holding anything. The wake word has its own file, wakeword.py.
+
+Nothing in here needs assistant.py.
+"""
+
+import collections
+import io
+import json
+import queue
+import re
+import threading
+import time
+import wave
+
+import numpy as np
+import requests
+import sounddevice as sd
+from piper import PiperVoice
+from pynput import keyboard
+
+from ollama_client import OLLAMA
+from wording import clean_for_speech
+
+try:
+    import winsound
+except ImportError:
+    winsound = None
+
+MIC_RATE = 16000              # the speech models expect 16 kHz mono
+BLOCK_MS = 30
+MAX_SECONDS = 28              # Ollama's audio input takes at most 30 s per clip
+MIN_HOLD = 0.3                # shorter Right Ctrl presses count as taps
+DOUBLE_TAP = 0.6              # two taps within this many seconds = do not disturb
+SILENCE_TO_STOP = 1.5         # pause that ends a hands-free reply (follow-up or after the wake word)
+FOLLOWUP_MAX_THRESHOLD = 1500 # mic level above this always counts as speech in a hands-free reply
+
+SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+
+
+def beep(freq, ms):
+    if winsound:
+        threading.Thread(target=winsound.Beep, args=(freq, ms), daemon=True).start()
+
+
+def beep_sync(*tones):
+    """Play (freq, ms) tones one after another and return when they're done."""
+    if winsound:
+        for freq, ms in tones:
+            try:
+                winsound.Beep(freq, ms)
+            except RuntimeError:
+                pass
+
+
+def ready_chime():
+    """Rising two notes: the assistant is finished and listening for you."""
+    beep_sync((660, 70), (990, 90))
+
+
+def missed_tone():
+    """Falling two notes: whatever was said didn't get through."""
+    threading.Thread(target=beep_sync, args=((440, 110), (300, 160)), daemon=True).start()
+
+
+def to_wav_bytes(samples):
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(MIC_RATE)
+        w.writeframes(samples.tobytes())
+    return buf.getvalue()
+
+
+def transcribe_with_ollama(samples, model):
+    """Speech-to-text by the Ollama model itself (--stt ollama; needs a model that hears audio)."""
+    files = {"file": ("speech.wav", to_wav_bytes(samples), "audio/wav")}
+    data = {"model": model, "response_format": "text"}
+    r = requests.post(f"{OLLAMA}/v1/audio/transcriptions", files=files, data=data, timeout=120)
+    if r.status_code != 200:
+        raise RuntimeError(f"Ollama transcription failed ({r.status_code}): {r.text.strip()} "
+                           "- update Ollama, or run with --stt whisper.")
+    text = r.text.strip()
+    try:
+        text = json.loads(text).get("text", text)
+    except (ValueError, AttributeError):
+        pass
+    return text.strip()
+
+
+class WhisperSTT:
+    def __init__(self, size="base.en"):
+        from faster_whisper import WhisperModel
+        # Runs on the CPU on purpose: it's fast for short clips, needs no extra CUDA libraries,
+        # and leaves all of the 4 GB GPU to the language model.
+        self.model = WhisperModel(size, device="cpu", compute_type="int8")
+
+    def __call__(self, samples, _model=None):
+        segments, _ = self.model.transcribe(samples.astype(np.float32) / 32768.0, language="en")
+        return " ".join(s.text for s in segments).strip()
+
+
+class Speaker:
+    """Piper voice with a play queue that can be interrupted instantly."""
+
+    def __init__(self, voice_path, use_cuda=False):
+        self.voice = PiperVoice.load(voice_path, use_cuda=use_cuda)
+        self.rate = self.voice.config.sample_rate
+        self.q = queue.Queue()
+        self.cancelled = threading.Event()
+        self.on_audio = None  # called with each chunk as it starts playing (moves the face's mouth)
+        self.on_speech = None  # called with (sentence, seconds) as each one starts playing (the bubble)
+        threading.Thread(target=self._play_loop, daemon=True).start()
+
+    def say(self, text):
+        """Queue text to be spoken, one sentence at a time (each with its words, for the bubble)."""
+        text = clean_for_speech(text)
+        if not text or self.cancelled.is_set():
+            return
+        for sentence in SENTENCE_END.split(text):
+            if not sentence.strip():
+                continue
+            pieces = []
+            for chunk in self.voice.synthesize(sentence):
+                if self.cancelled.is_set():
+                    return
+                pieces.append(chunk.audio_int16_array)
+            if pieces:
+                self.q.put((np.concatenate(pieces), sentence.strip()))
+
+    def _play_loop(self):
+        while True:
+            audio, words = self.q.get()
+            try:
+                if not self.cancelled.is_set():
+                    if self.on_audio:
+                        self.on_audio(audio, self.rate)
+                    if self.on_speech:
+                        try:
+                            self.on_speech(words, len(audio) / self.rate)
+                        except Exception:
+                            pass
+                    sd.play(audio, self.rate)
+                    sd.wait()
+            finally:
+                self.q.task_done()
+
+    def interrupt(self):
+        self.cancelled.set()
+        while True:
+            try:
+                self.q.get_nowait()
+                self.q.task_done()
+            except queue.Empty:
+                break
+        sd.stop()
+        if self.on_audio:
+            self.on_audio(None, self.rate)
+
+    def reset(self):
+        self.cancelled.clear()
+
+    def wait(self):
+        self.q.join()
+
+
+class PushToTalk:
+    """Global Right Ctrl handling: hold = talk, tap = stop speaking, double-tap = do not disturb."""
+
+    def __init__(self, app, mic=None):
+        self.app, self.mic = app, mic
+        self.events = queue.Queue()
+        self.down = False
+        self.combo = False
+        self.t_down = 0.0
+        self.last_tap = 0.0
+        self.frames = []  # the recording while Right Ctrl is held (snapshot() reads it)
+        threading.Thread(target=self._controller, daemon=True).start()
+        listener = keyboard.Listener(on_press=self._on_press, on_release=self._on_release)
+        listener.daemon = True
+        listener.start()
+
+    # The keyboard hook must return fast, so it only records what happened.
+    def _on_press(self, key):
+        if key == keyboard.Key.ctrl_r:
+            if not self.down:  # ignore auto-repeat while held
+                self.down, self.combo, self.t_down = True, False, time.time()
+                self.events.put("down")
+        elif self.down:
+            self.combo = True  # Right Ctrl is part of a shortcut like Ctrl+C: ignore it
+
+    def _on_release(self, key):
+        if key == keyboard.Key.ctrl_r and self.down:
+            self.down = False
+            self.events.put(("up", time.time() - self.t_down, self.combo))
+
+    def ui_start(self):
+        """The quick bar's Mic button: start recording, as if Right Ctrl went down."""
+        if not self.down:
+            self.down, self.combo, self.t_down = True, False, time.time()
+            self.events.put("down")
+
+    def ui_stop(self):
+        """The Mic button again (or let go): stop and transcribe, as if Right Ctrl came up.
+        Never counts as a tap, so it can't stop the voice or toggle do not disturb."""
+        if self.down:
+            self.down = False
+            self.events.put(("up", max(time.time() - self.t_down, MIN_HOLD), False))
+
+    def _maybe_start(self):
+        if self.down and not self.combo and time.time() - self.t_down >= MIN_HOLD - 0.05:
+            self.app.on_talk_start()
+
+    def snapshot(self):
+        """Everything recorded so far while Right Ctrl is still held (for live dictation)."""
+        frames = list(self.frames)
+        return np.concatenate(frames).flatten() if frames else None
+
+    def _controller(self):
+        stream, count = None, [0]
+        frames = self.frames
+        max_frames = MAX_SECONDS * MIC_RATE
+
+        def callback(indata, _n, _t, _s):
+            if count[0] < max_frames:
+                frames.append(indata.copy())
+                count[0] += len(indata)
+            self.app.presence.mic_level(float(np.sqrt(np.mean(indata.astype(np.float32) ** 2))))
+
+        while True:
+            ev = self.events.get()
+            if ev == "down":
+                frames.clear()
+                count[0] = 0
+                try:  # start recording at once so the first word isn't clipped
+                    stream = sd.InputStream(samplerate=MIC_RATE, channels=1, dtype="int16",
+                                            callback=callback, device=self.mic)
+                    stream.start()
+                except Exception as e:
+                    self.app.presence.note(f"[mic] couldn't open microphone: {e}")
+                    stream = None
+                # Only a real hold counts as talking; shortcuts like Right Ctrl+C stay silent.
+                threading.Timer(MIN_HOLD, self._maybe_start).start()
+                continue
+            _, held, combo = ev
+            if stream is not None:
+                stream.stop()
+                stream.close()
+                stream = None
+            if combo:
+                self.app.on_talk_cancel()
+                continue
+            if held < MIN_HOLD:
+                now = time.time()
+                if now - self.last_tap < DOUBLE_TAP:
+                    self.last_tap = 0.0
+                    self.app.toggle_dnd()
+                else:
+                    self.last_tap = now
+                    self.app.stop_speaking()  # a single tap just stops the voice
+                continue
+            beep(660, 60)
+            audio = np.concatenate(frames).flatten() if frames else None
+            self.app.on_talk_end(audio)
+
+
+def capture_speech(read, seconds, abort, level_cb=None):
+    """Record what's said next from an open mic stream, until a pause ends it.
+
+    read(n) returns (n int16 samples, overflow flag), like sounddevice's InputStream.read.
+    Returns the speech, or None if nobody started talking within `seconds` or abort was set.
+    Used for hands-free replies after the assistant speaks, and after the wake word."""
+    block = int(MIC_RATE * BLOCK_MS / 1000)
+    frames, started, quiet = [], False, 0
+    preroll = collections.deque(maxlen=10)  # ~300 ms kept so the first word isn't clipped
+    stop_after = int(SILENCE_TO_STOP * 1000 / BLOCK_MS)
+    wait_blocks = int(seconds * 1000 / BLOCK_MS)
+    max_blocks = int(MAX_SECONDS * 1000 / BLOCK_MS)
+    calib = [read(block)[0].copy() for _ in range(8)]
+    noise = [float(np.sqrt(np.mean(b.astype(np.float32) ** 2))) for b in calib]
+    # If you start talking right away, these first blocks are your voice, not room
+    # noise. Take the quietest one and cap the result, so talking immediately can't
+    # push the threshold above your own voice.
+    threshold = min(max(500.0, min(noise) * 3.5), FOLLOWUP_MAX_THRESHOLD)
+    preroll.extend(calib)
+    loud_run = 0
+    for i in range(max_blocks):
+        if abort.is_set():
+            return None
+        data, _overflow = read(block)
+        level = np.sqrt(np.mean(data.astype(np.float32) ** 2))
+        if level_cb:
+            level_cb(float(level))
+        if level > threshold:
+            loud_run += 1
+            quiet = 0
+            if loud_run >= 3 and not started:  # ~90 ms of sound: real speech, not a click
+                started = True
+                frames.extend(preroll)
+        else:
+            loud_run = 0
+            if started:
+                quiet += 1
+        if started:
+            frames.append(data.copy())
+        else:
+            preroll.append(data.copy())
+        if started and quiet >= stop_after:
+            break
+        if not started and i >= wait_blocks:
+            return None
+    return np.concatenate(frames).flatten() if started and frames else None
+
+
+def listen_for_followup(seconds, abort, mic=None, chime=True, level_cb=None):
+    """Keep the mic open briefly after the assistant speaks; return speech if the user answers."""
+    if chime and not abort.is_set():
+        ready_chime()  # finishes before the mic opens, so the chime isn't heard as speech
+    block = int(MIC_RATE * BLOCK_MS / 1000)
+    try:
+        with sd.InputStream(samplerate=MIC_RATE, channels=1, dtype="int16", blocksize=block, device=mic) as s:
+            return capture_speech(s.read, seconds, abort, level_cb)
+    except Exception:
+        return None

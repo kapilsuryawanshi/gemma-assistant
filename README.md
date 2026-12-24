@@ -13,7 +13,18 @@ The project is a handful of Python files plus whatever you download:
 
 | File | What it is |
 |---|---|
-| `assistant.py` | The assistant itself |
+| `assistant.py` | The assistant itself: starts everything, and decides what to say and when |
+| `reminders.py` | Reminders (keep this file and the ones below next to `assistant.py`) |
+| `home.py` | The `Assistant` folder: settings, `soul.md`, the memory files and the journal |
+| `memory.py` | What it remembers about you: learning, finding, tidying and forgetting notes |
+| `conversation.py` | The ongoing conversation and its summary |
+| `journal.py` | Works out which past days a question is about |
+| `audio.py` | Beeps, speech-to-text, the voice, and holding Right Ctrl to talk |
+| `wakeword.py` | The wake word |
+| `desktop.py` | How long you've been away from the keyboard, and screenshots |
+| `presence.py` | The console status line and the tray icon |
+| `ollama_client.py` | Calls to the language model |
+| `wording.py` | Greetings, and cleaning up text before it's spoken |
 | `face.py` | The animated face window (keep it next to `assistant.py`) |
 | `quickbar.py` | The quick bar, the chat panel for typed requests (keep it next to the others) |
 | `Start Assistant.bat` | Windows launcher (starts the assistant in a minimized window) |
@@ -645,7 +656,7 @@ Tests listed as `xfailed` are known bugs: each describes what should happen, and
 
 ### Adding functions
 
-Things the assistant can do are functions the model picks from. Each feature keeps its own in its own file, as a list of `Tool`s, and is added with one line in `Assistant.__init__`: `self.toolbox.register(feature)`. From then on the model is told about them. The top of `toolbox.py` describes what a feature needs; `Reminders` in `assistant.py`, `Tasks` in `tasks.py`, `Checkins` in `checkins.py` and `Routines` in `routines.py` are examples.
+Things the assistant can do are functions the model picks from. Each feature keeps its own in its own file, as a list of `Tool`s, and is added with one line in `Assistant.__init__`: `self.toolbox.register(feature)`. From then on the model is told about them. The top of `toolbox.py` describes what a feature needs; `Reminders` in `reminders.py`, `Tasks` in `tasks.py`, `Checkins` in `checkins.py` and `Routines` in `routines.py` are examples.
 
 To see how reliably a model picks the right one, with Ollama running:
 ```bash

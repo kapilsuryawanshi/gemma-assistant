@@ -1,0 +1,134 @@
+"""How it shows what it's doing: the status line in the console, the tray icon with its menu, and the face
+window (face.py), which it opens.
+
+Nothing in here needs assistant.py, which hands itself over when it starts this.
+"""
+
+import os
+import sys
+import threading
+import time
+
+from wording import pretty_key
+
+try:
+    import pystray
+    from PIL import Image, ImageDraw
+except ImportError:
+    pystray = None
+
+try:
+    from face import Face  # the animated face window (optional)
+except ImportError:
+    Face = None
+
+
+class Presence:
+    """One animated console status line plus a colored tray icon."""
+
+    FRAMES = "|/-\\"
+    COLORS = {"idle": (128, 128, 128), "listening": (220, 50, 50), "thinking": (240, 170, 0),
+              "speaking": (40, 170, 80), "dnd": (130, 80, 200)}
+
+    def __init__(self, app, face=True, face_scale=1.0, face_settings=None):
+        self.app = app
+        self.lock = threading.Lock()
+        self.label, self.t0 = None, 0.0
+        self.state = "idle"
+        self.icon = None
+        name = app.name
+        key = pretty_key(app.args.ask_key)
+        self.face = Face(face_scale, on_error=self.note, on_ask=app.on_ask, on_bar_speak=app.on_bar_speak,
+                         on_bar_cancel=app.on_bar_cancel, on_bar_mic=app.on_bar_mic,
+                         camera_index=app.args.camera,
+                         settings_path=face_settings, name=name,
+                         ask_key_label=key,
+                         hide_from_capture=app.args.screen) if (face and Face is not None) else None
+        threading.Thread(target=self._spin, daemon=True).start()
+        if pystray is not None:
+            menu = pystray.Menu(
+                pystray.MenuItem(f"Ask {name}" + (f" ({key})" if key else ""), lambda: app.open_quickbar(),
+                                 visible=self.face is not None),
+
+                pystray.MenuItem(lambda _: f'Listen for "{app.wake.phrase}"' if app.wake else "Wake word",
+                                 lambda: app.toggle_wake(),
+                                 checked=lambda _: bool(app.wake and app.wake.enabled),
+                                 visible=lambda _: app.wake is not None),
+                pystray.MenuItem("Do not disturb", lambda: app.toggle_dnd(), checked=lambda _: app.dnd),
+                pystray.MenuItem("Send my screen when I talk", lambda: app.toggle_screen(),
+                                 checked=lambda _: app.screen_on),
+                pystray.MenuItem("Show what it says (speech bubble)", lambda: app.toggle_bubble(),
+                                 checked=lambda _: app.bubble_on, visible=self.face is not None),
+                pystray.MenuItem("Copy replies to the clipboard", lambda: app.toggle_copy(),
+                                 checked=lambda _: app.copy_on),
+                pystray.MenuItem("Show / hide face", lambda: self.face.toggle(), visible=self.face is not None),
+                pystray.MenuItem(f"Open {name}'s folder", lambda: os.startfile(app.home.root)),
+                pystray.MenuItem(f"Quit {name}", lambda: app.quit()),
+            )
+            self.icon = pystray.Icon("assistant", self._image("idle"), name, menu)
+            self.icon.run_detached()
+
+    def refresh_menu(self):
+        """Re-read the tray menu's labels, ticks and hidden items (after something changed)."""
+        if self.icon is not None:
+            try:
+                self.icon.update_menu()
+            except Exception:
+                pass
+
+    def _image(self, state):
+        img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        ImageDraw.Draw(img).ellipse((6, 6, 58, 58), fill=self.COLORS[state] + (255,))
+        return img
+
+    def set(self, state, label=None):
+        """state: idle/listening/thinking/speaking. label: text for the spinner (None = no spinner)."""
+        with self.lock:
+            if self.label:
+                self._clear()
+            self.state, self.label, self.t0 = state, label, time.time()
+        self._update_icon()
+
+    def _update_icon(self):
+        shown = "dnd" if (self.app.dnd and self.state == "idle") else self.state
+        if self.face:
+            self.face.set_state(shown)
+        if self.icon:
+            self.icon.icon = self._image(shown)
+            self.icon.title = f"{self.app.name} - " + ("do not disturb" if shown == "dnd" else shown)
+
+    def react(self, name):
+        """A short facial expression: 'happy', 'confused' or 'wake'."""
+        if self.face:
+            self.face.react(name)
+
+    def mic_level(self, rms):
+        if self.face:
+            self.face.mic_level(rms)
+
+    def note(self, msg, end="\n"):
+        with self.lock:
+            if self.label:
+                self._clear()
+            print(msg, end=end, flush=True)
+
+    @staticmethod
+    def _clear():
+        sys.stdout.write("\r" + " " * 46 + "\r")
+        sys.stdout.flush()
+
+    def _spin(self):
+        i = 0
+        while True:
+            with self.lock:
+                if self.label:
+                    sys.stdout.write(f"\r{self.FRAMES[i % 4]} {self.label}... {time.time() - self.t0:.0f}s   ")
+                    sys.stdout.flush()
+                    i += 1
+            time.sleep(0.15)
+
+    def stop(self):
+        if self.face:
+            self.face.close()
+        if self.icon:
+            self.icon.stop()

@@ -7,7 +7,8 @@ from datetime import datetime, timedelta
 import pytest
 
 import assistant
-from assistant import Reminders, parse_duration
+from memory import REMINDER_NOTE
+from reminders import Reminders, parse_duration, similar_word
 
 NOW = datetime(2026, 12, 23, 12, 0)  # a Wednesday
 
@@ -69,7 +70,7 @@ def test_relative_reminders(reminders, text, expected):
 
 
 def test_days_and_a_time_go_to_the_model(reminders, monkeypatch):
-    monkeypatch.setattr(assistant, "ollama_json",
+    monkeypatch.setattr("reminders.ollama_json",
                         lambda *a, **k: {"when": "2026-12-25 09:00", "what": "call mom"})
     assert reminders.parse("Remind me in 2 days at 9 to call mom", NOW) == (at(9, day=25), "call mom")
 
@@ -231,7 +232,7 @@ def test_other_dates_go_to_the_model(three, monkeypatch):
         prompts.append(prompt)
         return {"when": "2027-01-05 15:00"}
 
-    monkeypatch.setattr(assistant, "ollama_json", model)
+    monkeypatch.setattr("reminders.ollama_json", model)
     answer = three.change("Move the vendor reminder to January 5th", NOW)
     assert "January 5th" in prompts[0] and "2026-12-23 15:00" in prompts[0]
     assert "Tuesday, January 5 at 3:00 PM" in answer
@@ -242,7 +243,7 @@ def test_model_failure_changes_nothing(three, monkeypatch):
     def model(*_args):
         raise RuntimeError("Ollama is not running")
 
-    monkeypatch.setattr(assistant, "ollama_json", model)
+    monkeypatch.setattr("reminders.ollama_json", model)
     assert "didn't catch the new time" in three.change("Move the vendor reminder to January 5th", NOW)
     assert pending(three) == [STRETCH, VENDOR, DENTIST]
 
@@ -334,7 +335,7 @@ def test_remove_in_other_words(fruits, text):
 @pytest.mark.parametrize("a, b", [("eat", "eating"), ("fruit", "fruits"), ("take", "taking"), ("run", "running"),
                                   ("city", "cities"), ("call", "calls"), ("movie", "movies")])
 def test_word_endings(a, b):
-    assert assistant.similar_word(a, b) and assistant.similar_word(b, a)
+    assert similar_word(a, b) and similar_word(b, a)
 
 
 # ---------------------------------------------------------------- answering a question about a reminder
@@ -526,7 +527,7 @@ def test_yes_to_an_offer(heard):
     ("Has a reminder to call the vendor at 3 PM.", False), ("Likes eating fruit in the evening.", True),
 ])
 def test_the_state_of_a_reminder_is_not_a_memory(fact, kept):
-    assert bool(assistant.REMINDER_NOTE.search(fact)) is not kept
+    assert bool(REMINDER_NOTE.search(fact)) is not kept
 
 
 @pytest.mark.parametrize("text, listed", [
