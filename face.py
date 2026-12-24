@@ -29,7 +29,8 @@ And some silliness:
 The speech bubble: while the assistant speaks, a bubble next to the face types out what it's
 saying in step with the voice (for when you have no headphones on), and goes away by itself a
 fixed few seconds (BUBBLE_HOLD) after the voice stops. Hover over it to keep it; click it to close it. It never
-takes the keyboard focus. The assistant's tray menu turns it on and off.
+takes the keyboard focus. While you talk, it shows your own words as they're understood (amber
+edge). The assistant's tray menu turns it on and off.
 
 Right-click > "Do something silly" plays any of these on demand. Right-click > "Sounds" mutes
 it, and "Random antics" stops the surprise sneezes, hiccups and snorts. Sounds only ever play
@@ -111,6 +112,8 @@ BUBBLE_TEXT_W = 340      # widest the bubble's text gets, in logical pixels
 BUBBLE_MAX_CHARS = 360   # a longer reply shows its newest part, with "..." in front
 BUBBLE_HOLD = 3.0        # seconds it stays after the voice stops, however long the reply was
 BUBBLE_FILL, BUBBLE_EDGE, BUBBLE_TEXT = "#101820", "#6ee1ff", "#e6f7ff"
+HEARD_EDGE, HEARD_LIVE = "#ffc864", "#a9b6c2"   # your own words: amber edge, grey until they're final
+HEARD_HOLD = 20.0        # seconds your words stay if no spoken reply takes their place
 
 
 def _smooth(x):
@@ -992,6 +995,9 @@ class SpeechBubble:
     itself BUBBLE_HOLD seconds after the voice stops, whatever the reply's length; hover over it
     to keep it, click it to close it. A long reply shows its newest part.
 
+    While you talk it shows your words instead (heard), with an amber edge, so you can see what's
+    being understood. They stay until the reply's first words take their place.
+
     It never takes the keyboard focus from the app you're typing in. It lives entirely in the
     face's tkinter thread; Face.bubble_*() are the thread-safe way in."""
 
@@ -1004,6 +1010,8 @@ class SpeechBubble:
         self.visible = self.hover = self.below = False
         self.finished = self.stopped = self.dismissed = False
         self.done_text, self.cur, self.last = "", None, ""   # cur: (sentence, start, seconds)
+        self.words = None       # your words are in the bubble: "live" while you talk, then "final"
+        self.edge, self.fg = BUBBLE_EDGE, BUBBLE_TEXT
         self.tick_job = self.hide_job = None
         self.hwnd = None
         self.win = win = tk.Toplevel(root)
@@ -1043,11 +1051,33 @@ class SpeechBubble:
 
     # ------------------------------------------------------------ called from the face's tick
     def begin(self):
-        """A new reply is starting: the old bubble goes away."""
+        """A new reply is starting: the old bubble goes away. (What you just said stays until the
+        reply's first words, so you can read it while it's thinking.)"""
         self._cancel_jobs()
         self.done_text, self.cur, self.last = "", None, ""
         self.finished = self.stopped = self.dismissed = False
-        self.hide(force=True)
+        if self.words != "final":
+            self.hide(force=True)
+        self.words = None
+
+    def heard(self, text, final=False):
+        """What you're saying, as understood so far ("": nothing yet)."""
+        if self.words != "live" or not text:  # a new recording
+            self._cancel_jobs()
+            self.dismissed = False
+        self.done_text, self.cur = "", None
+        self.words = "final" if final else "live"
+        self.edge, self.fg = HEARD_EDGE, BUBBLE_TEXT if final else HEARD_LIVE
+        self.last = f"You: {text}" if text else "Listening\u2026"
+        self._show(self.last)
+        if final:
+            self.hide_job = self.root.after(int(HEARD_HOLD * 1000), self.hide)
+
+    def unheard(self):
+        """Nothing usable was said: your words go away."""
+        if self.words is not None:
+            self.words, self.last = None, ""
+            self.hide(force=True)
 
     def say(self, text, seconds):
         """A sentence starts playing now and lasts `seconds`: type it out over that time."""
@@ -1065,6 +1095,8 @@ class SpeechBubble:
 
     def done(self, stopped=False):
         """The voice is finished (stopped: it was cut off, so the rest is never shown)."""
+        if self.words is not None:
+            return  # you've started talking since: the bubble is showing your words now
         self.finished, self.stopped = True, stopped
         if stopped and self.cur is not None:
             text, t0, dur = self.cur
@@ -1137,6 +1169,7 @@ class SpeechBubble:
                 shown = f"{self.done_text} {text[:n]}".strip()
         if shown and shown != self.last:
             self.last = shown
+            self.edge, self.fg = BUBBLE_EDGE, BUBBLE_TEXT
             self._show(shown)
         elif not shown and self.finished:
             self.last = ""
@@ -1207,11 +1240,11 @@ class SpeechBubble:
             base = y1
             tail = [tx - t * 0.6, base - lw, tx + t * 0.1, base + t - lw, tx + t * 0.6, base - lw]
         # the tail, the bubble over it, then a patch hiding the bubble's edge where they join
-        c.create_polygon(tail, fill=BUBBLE_FILL, outline=BUBBLE_EDGE, width=lw)
+        c.create_polygon(tail, fill=BUBBLE_FILL, outline=self.edge, width=lw)
         c.create_polygon(self._rounded(x0, y0, x1, y1, r), smooth=True, fill=BUBBLE_FILL,
-                         outline=BUBBLE_EDGE, width=lw)
+                         outline=self.edge, width=lw)
         c.create_line(tail[0] + lw, base, tail[4] - lw, base, fill=BUBBLE_FILL, width=lw + 2)
-        c.create_text(x0 + pad, y0 + pad, text=text, anchor="nw", font=self.font, fill=BUBBLE_TEXT,
+        c.create_text(x0 + pad, y0 + pad, text=text, anchor="nw", font=self.font, fill=self.fg,
                       width=int(BUBBLE_TEXT_W * self.k))
 
     @staticmethod
@@ -1248,7 +1281,7 @@ class Face:
         self.visible = True
         # the quick bar (only when the assistant passes on_ask): see quickbar.py
         self.on_ask, self.on_bar_speak, self.on_bar_cancel = on_ask, on_bar_speak, on_bar_cancel
-        self.on_bar_mic = on_bar_mic        # the bar's Mic button: on_bar_mic(True/False)
+        self.on_bar_mic = on_bar_mic        # the bar's "Hold to talk" button: on_bar_mic(True/False)
         self.bar_open = threading.Event()   # set while the quick bar is showing
         self.camera_index = camera_index    # the webcam the quick bar uses (--camera)
         # screenshots: leave the face out of them (see the module docstring)
@@ -1338,7 +1371,7 @@ class Face:
         self.cmds.put(("bar", "warn", (message,)))
 
     def bar_spoken(self, text):
-        """Something you said with the bar open: it becomes the instruction and is sent."""
+        """Something you said with the bar open: it's sent (or put in the text box, if that's showing)."""
         self.cmds.put(("bar", "spoken", (text,)))
 
     def bar_listening(self, on=True):
@@ -1346,7 +1379,7 @@ class Face:
         self.cmds.put(("bar", "listening", (on,)))
 
     def bar_partial(self, text):
-        """What you've said so far, shown in the bar's box while you're still talking."""
+        """What you've said so far, shown in the bar while you're still talking."""
         self.cmds.put(("bar", "partial", (text,)))
 
     def bar_speaking(self, on):
@@ -1369,6 +1402,14 @@ class Face:
     def bubble_done(self, stopped=False):
         """The reply is over (stopped: cut off). The bubble goes away a few seconds later."""
         self.cmds.put(("bubble", "done", (stopped,)))
+
+    def bubble_heard(self, text, final=False):
+        """What you're saying, as understood so far. final: you're done, this is what it heard."""
+        self.cmds.put(("bubble", "heard", (text, final)))
+
+    def bubble_unheard(self):
+        """Nothing usable was said: take your words out of the bubble again."""
+        self.cmds.put(("bubble", "unheard", ()))
 
     def bubble_hide(self):
         self.cmds.put(("bubble", "close", ()))
