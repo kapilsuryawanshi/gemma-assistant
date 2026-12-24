@@ -12,7 +12,7 @@ import goals
 import tasks
 from checkins import Checkins
 from goals import Goals, last_day, pieces, weights
-from home import MISSION
+from home import HUMOR, MISSION
 from toolbox import Toolbox
 
 TODAY = date(2026, 12, 24)
@@ -443,7 +443,7 @@ def test_an_existing_soul_gets_the_mission_and_keeps_every_line(tmp_path):
     home = old_home(tmp_path, soul)()
     text = home.soul_path.read_text(encoding="utf-8")
     assert text.index("## Your mission") < text.index("## Vibe")
-    assert text.replace(MISSION + "\n", "") == soul
+    assert text.replace(MISSION + "\n", "").replace("\n" + HUMOR, "") == soul
     assert (home.root / "soul.before-mission.md").read_text(encoding="utf-8") == soul
 
 

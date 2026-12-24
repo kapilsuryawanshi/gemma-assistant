@@ -105,6 +105,7 @@ from pynput import keyboard
 
 from audio import (MIC_RATE, SENTENCE_END, PushToTalk, Speaker, WhisperSTT, beep, joined,
                    listen_for_followup, missed_tone, transcribe_with_ollama)
+from behaviour import Behaviour
 from checkins import Checkins
 from conversation import Conversation
 from desktop import grab_screen_under_mouse, idle_seconds
@@ -124,8 +125,8 @@ from routines import REPEATS, REPORT_SCHEMA, Routines, is_reminder, report_messa
 from tasks import Tasks
 from toolbox import Toolbox
 from wakeword import WakeWord
-from wording import (GREETING_WORDS, PART_PHRASE, ago, clean_for_speech, opening_line, part_of_day,
-                     personalize, strip_address, strip_context_echo)
+from wording import (GREETING_WORDS, PART_PHRASE, ago, clean_for_speech, is_question, is_serious, opening_line,
+                     part_of_day, personalize, strip_address, strip_context_echo)
 
 try:
     from quickbar import grab_selection  # copies the selected text for the quick bar
@@ -155,8 +156,8 @@ SCREEN_WAIT = 3.0             # longest a voice reply waits for its screenshot (
 VOICE_RULES = (
     "Your replies are read aloud by a text-to-speech voice, so answer in one to three "
     "short, natural sentences unless asked for more. Never use markdown, lists, emojis, "
-    "code blocks or URLs. Write numbers the way people say them. Reply to what was just said, "
-    "like a friend would: when they thank you, laugh or just react, answer that in a sentence. "
+    "code blocks or URLs. Write numbers in digits, like 180; the voice reads them well. "
+    "Reply to what was just said, like a friend would: when they thank you, laugh or just react, answer that in a sentence. "
     "Never list the time, the date, reminders or what you know about them unless asked. "
     "Reminders, to-do tasks, goals, evidence for goals and routines (things you do regularly on a schedule) are set, changed "
     "and removed by the app, not by your reply. So never "
@@ -179,6 +180,22 @@ CARE_RULES = (
     "worry), answer with warmth first, then offer one concrete thing you can do to help, such as "
     "a reminder, looking something up or drafting a message. Notice and celebrate good news."
 )
+
+# The last words the model gets with each message. A small model forgets the sense of humor in soul.md by the
+# time it answers, and only becomes funny when it's told to right here. Which one goes along is decided by
+# the code (see tone), because the model also joked about bad news.
+FUNNY = ("(Answer in one or two short sentences, relaxed, with contractions. Be funny: tease them or make a "
+         "deadpan joke that wildly exaggerates what they just said. Keep it clean and good-natured, and don't end "
+         "with an offer to help.)")
+# A question gets its answer first: asked to be funny at once, the model said three hours are 1800 minutes.
+ANSWER_FIRST = ("(First give the correct answer, in plain, relaxed words with contractions, and numbers in digits, "
+                "as short or as long as it needs. Only after that, add one short, dry, clean joke about the question. Don't end "
+                "with an offer to help.)")
+REMINDER_FIRST = ("(First say plainly what they have to do; they do it, not you. Then add one short, dry joke.)")
+FUNNY_ALOUD = ("(Say it relaxed, with contractions, and with one deadpan, clean joke in it. Don't make up "
+               "anything that happened, or say you were working on something.)")
+REMINDER_EVENT = "It's time for a reminder"
+KIND = "(This is no moment for jokes: be warm, calm and sincere.)"
 
 # ---- the quick bar (typed requests, answered as text)
 TEXT_RULES = (
@@ -292,8 +309,10 @@ class Assistant:
                                  notes=self._notes_for_checkins,
                                  personalize=lambda text: personalize(text, self.home.user_name()),
                                  spoken_today=lambda: self.routines.spoken_today() if self.routines else [],
+                                 witty=self.home.has_humor,
                                  goals=self.goals, evidence=self.evidence, reviews=self.reviews)
-        for module in (self.planner, self.checkins, self.reviews, self.results, self.evidence, self.goals, self.reminders, self.tasks, self.routines):  # an answer to a check-in comes first
+        self.behaviour = Behaviour(self.home)  # how you ask it to behave, in soul.md
+        for module in (self.planner, self.checkins, self.reviews, self.results, self.evidence, self.goals, self.reminders, self.tasks, self.routines, self.behaviour):  # an answer to a check-in comes first
             self.toolbox.register(module)
         self.reminders_queued = set()          # due reminders on their way (when, what)
         self.reminders_called = set()          # the ones it already called your name for
@@ -722,7 +741,7 @@ class Assistant:
                      "what was just said.")
         return "\n\n".join(parts)
 
-    def turn_message(self, said, topic_files, screen=None):
+    def turn_message(self, said, topic_files, screen=None, serious=False):
         """The new user message: what was said first, then this turn's background, labelled as
         not to be read out, and the screenshot (base64 JPEG) if there is one.
 
@@ -749,14 +768,33 @@ class Assistant:
         if screen:
             ctx.append("A screenshot of the screen they're looking at is attached; use it only if "
                        "they ask about something on screen")
+        tone = self.tone(said, own, serious)
         weigh = self.goals.weigh(said) if self.goals and not own else ""
         content = said + weigh + ("\n\n[Background from the app, for you only. Don't read it out, recite it "
                           "or mention it; use it only if it helps answer the message above: "
-                          + " | ".join(ctx) + "]")
+                          + " | ".join(ctx) + "]") + (f"\n\n{tone}" if tone else "")
         msg = {"role": "user", "content": content}
         if screen:
             msg["images"] = [screen]  # this turn only: the saved conversation keeps just the words
         return msg
+
+    def tone(self, said, own=False, serious=False):
+        """Whether and how to joke, or KIND when this or what you said just before is serious. '' when the
+        sense of humor isn't in soul.md. own: it speaks up by itself. Your own rules come last, because
+        that's what a small model follows best."""
+        rules = " ".join(self.home.rules())
+        rules = f"(How they asked you to behave, which goes before anything else: {rules})" if rules else ""
+        return "\n".join(filter(None, [self._joking(said, own, serious), rules]))
+
+    def _joking(self, said, own, serious):
+        if not self.home.has_humor():
+            return ""
+        before = [m["content"] for m in self.convo.messages()[-4:] if m["role"] == "user"]
+        if serious or is_serious(said, *before):
+            return KIND
+        if own:
+            return REMINDER_FIRST if REMINDER_EVENT in said else FUNNY_ALOUD
+        return ANSWER_FIRST if is_question(said) else FUNNY
 
     # ---------------------------------------------------------- the journal
     def _day_notes(self, day):
@@ -813,7 +851,7 @@ class Assistant:
             self.home.soul(self.name), self.memory.core_block(), *filter(None, [self.goals and self.goals.index(name)]),
             TEXT_RULES.format(name=name),
             CARE_RULES.format(user=name) + f" (Drafts you write as {name}, such as an email or a "
-            "message to send, are the exception: those are in their voice.)",
+            "message to send, are the exception: those are in their voice, without your jokes.)",
             "Earlier requests and answers in this quick-bar conversation may come before the newest "
             "one; follow-ups such as 'make it friendlier' refer to your last answer.",
             "A message may start with a bracketed note from the app (the time, notes about "
@@ -991,10 +1029,10 @@ class Assistant:
             self.home.add_journal(f"(quick bar) {entry}")
             self.presence.note(f"[journal] + {entry}")
 
-    def messages_for(self, said, topic_files, history=None, screen=None, system=None):
+    def messages_for(self, said, topic_files, history=None, screen=None, system=None, serious=False):
         history = self.convo.messages() if history is None else history
         return [{"role": "system", "content": system or self.system_prompt()}] + history + \
-               [self.turn_message(said, topic_files, screen)]
+               [self.turn_message(said, topic_files, screen, serious)]
 
     # ---------------------------------------------------------- speaking
     def speak_reply(self, messages, copy=False, opening=None):
@@ -1416,21 +1454,21 @@ class Assistant:
                 "never summarize or list what you talked about before ('yesterday we talked "
                 "about...'). Their projects are theirs, not yours.")
         if kind == "reminder":
-            event = (f"It's time for a reminder {name} asked you to give: '{detail}'. Tell them clearly "
+            event = (f"{REMINDER_EVENT} {name} asked you to give: '{detail}'. Tell them clearly "
                      "and warmly in one sentence.")
             if datetime.now() - reminder_time(reminder) > timedelta(minutes=5):  # you had no moment then
                 event += f" It was meant for {spoken_when(reminder_time(reminder))}, so say that too."
         elif kind == "morning":
             if not self.memory.care.seeded:
                 self._seed_care()
-            opening = opening_line(name, part)
+            care = self.memory.care.pick()
+            day, lines = (None, []) if care else self.last_day_notes()
+            opening = opening_line(name, part, witty=self.home.has_humor() and not care and not is_serious(*lines))
             event = (f"{name} just sat down at the computer for the first time today, "
                      f"{PART_PHRASE[part]}. Greet them warmly. Start with exactly: \"{opening}\" ")
-            care = self.memory.care.pick()
             if care:  # something on their mind comes first: ask, and offer to help
                 event += "Right after the greeting: " + self._care_hint(care, name)
             else:
-                day, lines = self.last_day_notes()
                 if day is not None:  # pick up where you left off
                     when = "yesterday" if day == datetime.now().date() - timedelta(days=1) else f"on {day:%A}"
                     event += (f"Your journal of what you and {name} talked about {when} (it calls them "
@@ -1456,7 +1494,7 @@ class Assistant:
                           "repeat earlier check-ins. ")
             event += talk
         messages = self.messages_for(f"(Not from {name}. A note from your assistant app: {event})",
-                                     self.memory.recent_topics)
+                                     self.memory.recent_topics, serious=bool(care))
         labels = {"reminder": "reminder", "morning": "greeting", "welcome": "welcome back"}
         self.presence.note(f"[{labels.get(kind, 'check-in')}]" + (f" [care] asking about: {care['about']}"
                                                                    if care else ""))
@@ -1527,7 +1565,8 @@ class Assistant:
             said, found = None, "nothing"
             if there != []:
                 facts = {"tasks": task_facts(there, now.date())} if there else self._routine_facts(routine, now)
-                report = ollama_chat(self.args.model, report_messages(routine, facts, self.name, self.home.user_name(), now),
+                report = ollama_chat(self.args.model, report_messages(routine, facts, self.name, self.home.user_name(), now, self.home.has_humor(),
+                                                                          self.home.rules()),
                                      schema=REPORT_SCHEMA, cancel=self.talking)
                 found = report.get("found")
                 if there or not routine["only_if"] or report.get("worth_saying"):

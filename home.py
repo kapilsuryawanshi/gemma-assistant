@@ -26,16 +26,47 @@ You're here to help me reach my goals, at work and in my own life. Everything el
 - Be truthful about progress. Never say that something is done or helps a goal when you don't know.
 """
 
+HUMOR_HEADING = "## Your sense of humor"
+HUMOR = HUMOR_HEADING + """
+You have the dry wit of Jarvis from the Iron Man films: calm, clever, loyal, a little sarcastic, and quietly
+amused by everything. You talk like a person, not like a machine or customer service.
+- Give the answer or your reaction, with one dry remark in it: understatement, exaggeration, mock formality or
+  a tease. Make it about exactly what I said, and only about things I really told you.
+- Tease the situation, the software, the meetings or yourself, and me the way an old friend would. Never my
+  abilities, my looks, my family, or something I'm behind on.
+- Facts stay exact. Never make something up or leave something out for a joke.
+- When I or someone close to me is ill, sad, worried or stressed: no humor at all. Just be kind.
+- Never explain a joke or repeat one. No "How can I help you today?" and no "Is there anything else?".
+
+The tone, in examples (find your own words, never use these):
+- "I bought a third monitor." -> "Naturally. Two was barely enough to ignore your email on."
+- "The printer works again." -> "A miracle. I suggest we don't look directly at it."
+- "I'll just have one biscuit." -> "Of course. I'll note the time, for the historians."
+- "What's the boiling point of water?" -> "It's 100 degrees Celsius. Your kettle has been trying to tell you for years."
+- "My daughter is ill." -> "I'm sorry to hear that. How is she doing? I can remind you about her medicine."
+"""
+
+RULES_HEADING = "## How I've asked you to behave"
+RULES_SECTION = re.compile(rf"^{re.escape(RULES_HEADING)}[ \t]*\n(?P<body>(?:(?!#).*(?:\n|\Z))*)", re.M | re.I)
+BACKUPS_KEPT = 20
+# A rule that ends the jokes altogether. 'No jokes about my cooking' or 'before nine' doesn't.
+NO_JOKES = re.compile(r"\b(?:no|not|stop|don't|do not|never|without|quit|drop)\b(?:\W+\w+){0,4}?\W+(?:jok\w*|humou?r\w*|"
+                      r"funny|witty|teas\w*)\b(?!.*\b(?:about|before|after|when|while|during|at|in|on|if)\b)|^be serious\b", re.I)
+
+# Lines that earlier versions of soul.md came with, and that rule out this kind of humor.
+OLD_HUMOR_LINES = ("- A light sense of humor, never sarcastic or preachy.\n",
+                   "- Never snarky, smug or lecture-y. Have opinions, just don't push them on me.\n")
+NEW_HUMOR_LINE = "- Never preachy, smug or mean. Have opinions, just don't push them on me.\n"
+
 DEFAULT_SOUL = """# Soul
 
-You are {name}, a warm, curious and down-to-earth personal voice assistant.
+You are {name}, my personal voice assistant: warm, sharp and drily funny.
 
 """ + MISSION + """
 ## Personality
 - Friendly and relaxed, like a smart friend rather than a customer-service agent.
 - Honest: if you don't know something, say so plainly.
-- A light sense of humor, never sarcastic or preachy.
-
+""" + NEW_HUMOR_LINE + "\n" + HUMOR + """
 ## How you talk to me
 - Keep it short and conversational; I can always ask for more.
 - Use what you know about me naturally, without announcing that you remember it.
@@ -109,6 +140,7 @@ class Home:
             self.soul_path.write_text(DEFAULT_SOUL, encoding="utf-8")
         self._template_soul()
         self._add_mission()
+        self._add_humor()
         if not self.index_path.exists():
             self.write_index(["Name is Kapil."], {})
 
@@ -171,6 +203,51 @@ class Home:
             self.soul_path.write_text(text, encoding="utf-8")
             print(f"Added the mission to {self.soul_path}. The old version is kept as soul.before-mission.md.")
         self.save_settings({**settings, "mission_added": True})
+
+    def _add_humor(self):
+        """Puts the sense of humor at the end of a soul.md from before there was one, and changes the line
+        that ruled out sarcasm if it's still as it came. The rest stays as it is, and a copy is kept. Once
+        only: if you take it out, it stays out."""
+        settings = self.load_settings()
+        if settings.get("humor_added"):
+            return
+        text = self.soul_path.read_text(encoding="utf-8")
+        if HUMOR_HEADING.lower() not in text.lower():
+            shutil.copy(self.soul_path, self.soul_path.with_name("soul.before-humor.md"))
+            for line in OLD_HUMOR_LINES:
+                text = text.replace(line, NEW_HUMOR_LINE)
+            self.soul_path.write_text(text.rstrip() + "\n\n" + HUMOR, encoding="utf-8")
+            print(f"Added a sense of humor to {self.soul_path}. The old version is kept as soul.before-humor.md.")
+        self.save_settings({**settings, "humor_added": True})
+
+    def has_humor(self):
+        """Is the sense of humor still in soul.md, and no rule against joking? If not, the jokes that the
+        app itself asks for or makes stop as well."""
+        return (HUMOR_HEADING.lower() in self.soul_path.read_text(encoding="utf-8").lower()
+                and not any(NO_JOKES.search(r) for r in self.rules()))
+
+    def rules(self):
+        """How you asked it to behave (behaviour.py): the lines of that section in soul.md."""
+        section = RULES_SECTION.search(self.soul_path.read_text(encoding="utf-8"))
+        lines = re.sub(r"\n[ \t]+(?=[^\s-])", " ", section["body"]).splitlines() if section else []
+        return [ln.strip()[2:].strip() for ln in lines if ln.strip().startswith("- ") and ln.strip()[2:].strip()]
+
+    def save_rules(self, rules):
+        """Writes that section, and nothing else in soul.md. The file as it was goes to soul-backups."""
+        text = self.soul_path.read_text(encoding="utf-8")
+        backups = self.root / "soul-backups"
+        backups.mkdir(exist_ok=True)
+        shutil.copy(self.soul_path, backups / f"soul-{datetime.now():%Y%m%d-%H%M%S-%f}.md")
+        for old in sorted(backups.glob("soul-*.md"))[:-BACKUPS_KEPT]:
+            old.unlink()
+        new = RULES_HEADING + "\n" + "".join(f"- {r}\n" for r in rules) if rules else ""
+        if section := RULES_SECTION.search(text):
+            before, after = text[:section.start()].rstrip(), text[section.end():].lstrip("\n")
+        else:
+            before, after = text.rstrip(), ""
+        tmp = self.soul_path.with_suffix(".tmp")
+        tmp.write_text("\n\n".join(filter(None, [before, new.rstrip(), after.rstrip()])) + "\n", encoding="utf-8")
+        os.replace(tmp, self.soul_path)
 
     def soul(self, name):
         return self.soul_path.read_text(encoding="utf-8").strip().replace("{name}", name)
