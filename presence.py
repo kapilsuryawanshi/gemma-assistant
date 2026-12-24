@@ -57,7 +57,7 @@ class Presence:
                 pystray.MenuItem("Do not disturb", lambda: app.toggle_dnd(), checked=lambda _: app.dnd),
                 pystray.MenuItem("Send my screen when I talk", lambda: app.toggle_screen(),
                                  checked=lambda _: app.screen_on),
-                pystray.MenuItem("Show what it says (speech bubble)", lambda: app.toggle_bubble(),
+                pystray.MenuItem("Show what you both say (speech bubble)", lambda: app.toggle_bubble(),
                                  checked=lambda _: app.bubble_on, visible=self.face is not None),
                 pystray.MenuItem("Copy replies to the clipboard", lambda: app.toggle_copy(),
                                  checked=lambda _: app.copy_on),

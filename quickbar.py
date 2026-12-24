@@ -1,15 +1,16 @@
 """
-quickbar.py - the quick bar: a small text box next to the assistant's face for typed requests.
+quickbar.py - the quick bar: a small panel next to the assistant's face, for written answers.
 
     Click the face, or press Ctrl+Alt+Space in any app, and the bar opens beside it.
     Text you had selected comes along ("From Outlook: ..."), so you only say what to do with it.
 
-    Type or say what you want done ("reply saying Thursday works", "summarize this").
-    Enter ........... send            Shift+Enter ... new line            Esc ... close
-    Right Ctrl ...... while the bar is open, hold it and speak: your words appear in the box while
-                      you talk, ready to edit and send (see SEND_WHEN_SPOKEN below)
-    Mic icon ........ the same with the mouse: hold the button while you talk, or click it once
-                      to start and click again to stop
+    Say what you want done ("reply saying Thursday works", "summarize this").
+    Hold to talk .... hold the button while you speak: your words appear above it as you talk, and
+                      letting go sends them. Holding Right Ctrl, or the wake word, does the same.
+    Keyboard icon ... shows a text box, for when you'd rather type (Enter sends, Shift+Enter is a
+                      new line). While it's showing, what you say goes into it, ready to edit and
+                      send. It's hidden again the next time you open the bar.
+    Esc ............. close
     Paste ........... a long text becomes the text to work on; a copied picture is attached
     Clip icon ....... attach a text file or an image
     Capture icon .... drag over part of the screen to attach it as a picture
@@ -21,7 +22,7 @@ quickbar.py - the quick bar: a small text box next to the assistant's face for t
 Hover over an icon to see what it does.
 
 The bar holds a small conversation, laid out like a chat panel: the log at the top, then the
-attachments, the box and the buttons. Each request and its answer are added at the bottom of the
+attachments and the buttons. Each request and its answer are added at the bottom of the
 log, which gets a scroll bar once it's long. The last 10 exchanges (KEEP_EXCHANGES) go to the
 model with every request, so follow-ups like "make it friendlier" just work. New starts a fresh
 conversation, and so does coming back after 30 minutes (CONTINUE_SECONDS).
@@ -82,8 +83,8 @@ MAX_FILE_CHARS = 200_000
 TEXT_FILES = (".txt", ".md", ".csv", ".log", ".json", ".py", ".xml", ".html", ".htm", ".ini",
               ".yaml", ".yml", ".eml")
 IMAGE_FILES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")
-SEND_WHEN_SPOKEN = False    # True: what you say is sent as soon as you stop talking
-MIC_HOLD = 0.35             # a Mic press longer than this is hold-to-talk; a shorter one is a click
+SEND_WHEN_SPOKEN = False    # with the text box showing. True: what you say is sent without a look first
+MIC_HOLD = 0.35             # letting go of "Hold to talk" sooner than this was a click: explain it
 
 
 # ================================================================ Windows helpers
@@ -360,6 +361,11 @@ def icon_mic():
             [(12, 17.5), (12, 20.5)], [(8.5, 20.5), (15.5, 20.5)]]
 
 
+def icon_keyboard():
+    keys = [[(x, 10.5), (x + 0.2, 10.5)] for x in (7, 10.3, 13.6, 17)]
+    return [_rounded_rect(2.5, 6, 21.5, 18.5, 2.5), [(8, 14.8), (16, 14.8)]] + keys
+
+
 def icon_grip():
     """Diagonal lines in the top-left corner: drag here to resize."""
     return [[(5, 15), (15, 5)], [(5, 21), (21, 5)], [(5, 9), (9, 5)]]
@@ -546,8 +552,8 @@ class QuickBar:
         self.camera = camera                           # a shared Camera, or None for no camera
         self.cam_photo, self.cam_ticking = None, False
         self.on_mic = on_mic                           # on_mic(True) starts recording, (False) stops
-        self.mic_button, self.mic_on, self.mic_t = None, False, 0.0
-        self._mic_click_stop = False
+        self.talk_parts, self.mic_on, self.mic_t = (), False, 0.0
+        self.typing = on_mic is None                   # the text box is showing (always, without a mic)
         self.on_submit, self.on_cancel, self.on_speak = on_submit, on_cancel, on_speak
         self.settings_path = settings_path             # where the bar's size is remembered (None: not)
         self.open_flag = open_flag                     # threading.Event, set while the bar shows
@@ -609,7 +615,7 @@ class QuickBar:
         # the resize grip is in the top-left corner
         grip = IconButton(head, icon_grip, "Drag to resize \u00b7 double-click for the normal size", None,
                           self.font(9), scale=self.k, size=22)
-        grip.configure(cursor="size_nw_se")
+        grip.configure(cursor="size_nw_se" if os.name == "nt" else "top_left_corner")
         grip.bind("<ButtonPress-1>", self._resize_start, add="+")
         grip.bind("<B1-Motion>", self._resize_drag)
         grip.bind("<ButtonRelease-1>", self._resize_end, add="+")
@@ -640,9 +646,15 @@ class QuickBar:
                  font=self.font(8), justify="left", anchor="w").pack(anchor="w", pady=(2, 6))
         self._button(cam_text, "Turn off", self._camera_off, small=True).pack(anchor="w")
 
-        tk.Label(body, text=f"What should {self.name} do?", bg=BG, fg=MUTED,
+        # keeps the bar's width while the text box and the log are hidden (see _apply_size)
+        self.width_box = tk.Frame(body, bg=BG, height=1)
+        self.width_box.pack()
+
+        # typing: hidden until you ask for it with the keyboard icon (see show_typing)
+        self.type_box = tk.Frame(body, bg=BG)
+        tk.Label(self.type_box, text=f"What should {self.name} do?", bg=BG, fg=MUTED,
                  font=self.font(9)).pack(anchor="w", pady=(6, 3))
-        box = tk.Frame(body, bg=BORDER)
+        box = tk.Frame(self.type_box, bg=BORDER)
         box.pack(fill="x")
         self.input = tk.Text(box, height=3, width=self.cols, wrap="word", bg=PANEL, fg=TEXT, insertbackground=TEXT,
                              selectbackground="#2E5560", relief="flat", bd=0, padx=8, pady=6,
@@ -652,10 +664,29 @@ class QuickBar:
         self.input.bind("<Return>", self._enter)
         self.input.bind("<KP_Enter>", self._enter)
         self.input.bind("<<Paste>>", self._paste)
-        tk.Label(body, text="Enter sends \u00b7 Shift+Enter for a new line \u00b7 hold Right Ctrl or the mic to say it",
+        tk.Label(self.type_box, text="Enter sends \u00b7 Shift+Enter for a new line",
                  bg=BG, fg=MUTED, font=self.font(8)).pack(anchor="w", pady=(4, 0))
+        w.bind("<<Paste>>", self._paste_hidden)
 
-        tools = tk.Frame(body, bg=BG)
+        # talking: your words as they're understood, and the button to hold
+        self.heard = tk.Label(body, bg=BG, fg=MUTED, font=self.font(11), justify="left", anchor="w")
+        self.talk_box = tk.Frame(body, bg=PANEL, cursor="hand2")
+        if self.on_mic is not None:
+            inner = tk.Frame(self.talk_box, bg=PANEL)
+            inner.pack(pady=5)
+            self.talk_icon = IconButton(inner, icon_mic, "", None, self.font(9), scale=self.k)
+            self.talk_icon.tip.show = lambda: None   # the button says what it does itself
+            self.talk_icon.pack(side="left")
+            self.talk_label = tk.Label(inner, bg=PANEL, font=self.font(11, "bold"))
+            self.talk_label.pack(side="left", padx=(4, 8))
+            self.talk_parts = (self.talk_box, inner, self.talk_icon, self.talk_label)
+            for part in self.talk_parts:
+                part.bind("<ButtonPress-1>", self._mic_press)
+                part.bind("<ButtonRelease-1>", self._mic_release)
+            self.talk_box.pack(fill="x", pady=(10, 0))
+            self._mic_paint()
+
+        self.tools = tools = tk.Frame(body, bg=BG)
         tools.pack(fill="x", pady=(8, 0))
         self._icon_button(tools, icon_attach, "Attach", self._attach).pack(side="left")
         self._icon_button(tools, icon_capture, "Capture screen area", self._capture).pack(side="left", padx=(4, 0))
@@ -663,12 +694,12 @@ class QuickBar:
         if self.camera is not None:
             self.cam_button = self._icon_button(tools, icon_camera, "Camera", self._camera_toggle)
             self.cam_button.pack(side="left", padx=(4, 0))
-        self._button(tools, "Send", self.submit, primary=True).pack(side="right")
+        self.send_button = self._button(tools, "Send", self.submit, primary=True)
+        self.type_button = None
         if self.on_mic is not None:
-            self.mic_button = self._icon_button(tools, icon_mic, "Mic (hold to talk, or click to start/stop)", None)
-            self.mic_button.bind("<ButtonPress-1>", self._mic_press, add="+")
-            self.mic_button.bind("<ButtonRelease-1>", self._mic_release, add="+")
-            self.mic_button.pack(side="right", padx=(0, 6))
+            self.type_button = self._icon_button(tools, icon_keyboard, "Type instead",
+                                                 lambda: self.show_typing(not self.typing))
+            self.type_button.pack(side="right")
 
         self.note_box = tk.Frame(body, bg=BG)
         self.note_box.pack(fill="x")
@@ -711,6 +742,43 @@ class QuickBar:
             self._button(self.res_buttons, "Shorter", lambda: self.followup("Make that shorter, keeping the key points.")),
         ]
         self.stop_button = self._button(self.res_buttons, "Stop", self.stop)
+        self._fit_width()
+        self.show_typing(self.typing)
+
+    # ------------------------------------------------------------ typing (hidden by default)
+    def show_typing(self, on=True):
+        """Show or hide the text box and its Send button."""
+        self.typing = on
+        if on:
+            self._hide_heard()
+            self.type_box.pack(fill="x", after=self.width_box)
+            self.send_button.pack(side="right", padx=(0, 6 if self.type_button else 0))
+        else:
+            self.type_box.pack_forget()
+            self.send_button.pack_forget()
+        if self.type_button is not None:
+            self.type_button.set_look(**(dict(fg=ACCENT, bg=ACCENT_SOFT, hover_bg=ACCENT_SOFT) if on else {}),
+                                      tip="Hide the text box" if on else "Type instead")
+        if self.shown:
+            self.place()
+            self._focus()
+
+    def _focus(self):
+        (self.input if self.typing else self.win).focus_set()
+
+    def _show_heard(self, text):
+        """Your words so far, above the button you're holding (the text box is hidden)."""
+        self.heard.configure(text=text)
+        if not self.heard.winfo_manager():
+            self.heard.pack(fill="x", pady=(8, 0), after=self.width_box)
+        if self.shown:
+            self.place()
+
+    def _hide_heard(self):
+        if self.heard.winfo_manager():
+            self.heard.pack_forget()
+            if self.shown:
+                self.place()
 
     # ------------------------------------------------------------ showing
     def open(self, text=None, source=None):
@@ -737,7 +805,7 @@ class QuickBar:
         self.win.deiconify()
         self.place()
         bring_to_front(self.win)
-        self.input.focus_set()
+        self._focus()
 
     def _escape(self, _event=None):
         if self.speaking_now:  # the first Esc stops the read-aloud; the next one closes the bar
@@ -749,6 +817,9 @@ class QuickBar:
         if self.busy:
             self.stop()
         self._mic_stop()
+        self._drop_dictation()
+        if self.on_mic is not None and not self.input.get("1.0", "end").strip():
+            self.show_typing(False)  # voice first again next time (unless there's a draft in the box)
         self._camera_off()  # the camera light never stays on behind a closed bar
         self.shown = False
         if self.open_flag is not None:
@@ -824,6 +895,13 @@ class QuickBar:
             return None
         self.submit()
         return "break"
+
+    def _paste_hidden(self, event):
+        """Ctrl+V without the text box: whatever you paste is something to work on."""
+        if event.widget is self.win and self._paste(event) is None:
+            clip = self.win.clipboard_get()
+            if clip.strip():
+                self._set_context(clip, "pasted text")
 
     def _paste(self, _event):
         if ImageGrab is not None:
@@ -907,7 +985,7 @@ class QuickBar:
             self.cam_ticking = True
             self._camera_tick()
         self.place()
-        self.input.focus_set()
+        self._focus()
 
     def _camera_off(self):
         if not self._camera_live():
@@ -952,7 +1030,7 @@ class QuickBar:
         shown = instruction      # as you typed it, for the conversation log
         attached = bool(self.context or self.images or self._camera_live())
         if not (instruction or attached):
-            self.warn("Select or paste the text to work on first, or type it in the box.")
+            self.warn("Select or paste the text to work on first, or say what you want.")
             return
         if not instruction:
             self.warn(f"Your attachments are still here. Type or say what {self.name} should do with them.")
@@ -1007,16 +1085,24 @@ class QuickBar:
             if not self.dictating:
                 self.dictating = True
                 self.dictation_base = self.input.get("1.0", "end-1c").rstrip()  # what you'd typed
+                self.clear_note()
             self.partial("")
         else:
             self._mic_reset()  # the recording ended without words (too short, or cancelled)
-            if self.dictating:
-                self.dictating = False
-                self._set_input(self.dictation_base)
+            self._drop_dictation()
+
+    def _drop_dictation(self):
+        if self.dictating:
+            self.dictating = False
+            self._set_input(self.dictation_base)
+            self._hide_heard()
 
     def partial(self, text):
         """Your words so far, while you're still talking: grey, replaced by the final text."""
         if not self.dictating:
+            return
+        if not self.typing:
+            self._show_heard(f"{self.dictation_base} {text.strip()}".strip() or "Listening\u2026")
             return
         self.input.delete("1.0", "end")
         if self.dictation_base:
@@ -1025,37 +1111,39 @@ class QuickBar:
         self.input.see("end")
 
     def spoken(self, text):
-        """What you said (Right Ctrl or the wake word) with the bar open: added to what was already
-        in the box, then sent (unless SEND_WHEN_SPOKEN is False)."""
+        """What you said (the button, Right Ctrl or the wake word) with the bar open: it's sent. With
+        the text box showing, it's added to the box instead, to check first (see SEND_WHEN_SPOKEN)."""
         if not self.shown:
             self._show()
         base = self.dictation_base if self.dictating else self.input.get("1.0", "end-1c").rstrip()
         self.dictating = False
         self._mic_reset()
+        self._hide_heard()
         self._set_input(f"{base} {text.strip()}".strip())
-        self.input.focus_set()  # ready for you to edit, then Enter or Send
-        if SEND_WHEN_SPOKEN and not self.busy:
+        if not self.typing and self.busy:
+            self.show_typing()  # it can't be sent yet, so your words wait in the box
+        self._focus()           # with the box: ready for you to edit, then Enter or Send
+        if (SEND_WHEN_SPOKEN or not self.typing) and not self.busy:
             self.submit()
 
-    # the Mic button: hold it while talking, or click to start and click again to stop
+    # push to talk: it records only while the button is held down
     def _mic_press(self, _event=None):
-        self.mic_button.tip.hide()
-        if self.mic_on:                 # recording after a click: this click stops it
-            self._mic_click_stop = True
+        if self.mic_on:  # its release got lost (another window took the mouse): stop
             self._mic_stop()
             return "break"
+        self.clear_note()
         self.mic_on, self.mic_t = True, time.time()
         self._mic_paint()
         self.on_mic(True)
         return "break"
 
     def _mic_release(self, _event=None):
-        if self._mic_click_stop:
-            self._mic_click_stop = False
-            return "break"
-        if self.mic_on and time.time() - self.mic_t >= MIC_HOLD:
-            self._mic_stop()            # held down while talking: letting go ends it
-        return "break"                  # a quick click: keep recording until the next click
+        if self.mic_on:
+            quick = time.time() - self.mic_t < MIC_HOLD
+            self._mic_stop()
+            if quick:
+                self.warn("Keep the button held down while you talk, then let go.")
+        return "break"
 
     def _mic_stop(self):
         if self.mic_on:
@@ -1070,12 +1158,14 @@ class QuickBar:
             self._mic_paint()
 
     def _mic_paint(self):
-        if self.mic_button is None:
+        if not self.talk_parts:
             return
-        if self.mic_on:
-            self.mic_button.set_look(fg=ON_ACCENT, bg=ERROR, hover_bg=ERROR, tip="Stop recording")
-        else:
-            self.mic_button.set_look(tip="Mic (hold to talk, or click to start/stop)")
+        fg, bg = (ON_ACCENT, ERROR) if self.mic_on else (ACCENT, ACCENT_SOFT)
+        box, inner, icon, label = self.talk_parts
+        box.configure(bg=bg)
+        inner.configure(bg=bg)
+        icon.set_look(fg=fg, bg=bg, hover_bg=bg)
+        label.configure(fg=fg, bg=bg, text="Listening\u2026 let go when you're done" if self.mic_on else "Hold to talk")
 
     def _set_input(self, text):
         self.input.delete("1.0", "end")
@@ -1148,12 +1238,19 @@ class QuickBar:
         self._resize_job = None
         self.input.configure(width=self.cols)
         self.out.configure(width=self.cols)
-        self.win.update_idletasks()
-        self.note.configure(wraplength=max(300, self.input.winfo_reqwidth() - 10))
+        self._fit_width()
         self.out_lines = 0  # make _fit set the log's height again
         self._fit()
         if self.shown:
             self.place()
+
+    def _fit_width(self):
+        """The bar is as wide as the text box, also while that's hidden."""
+        self.win.update_idletasks()
+        width = self.input.winfo_reqwidth() + 2
+        self.width_box.configure(width=width)
+        for label in (self.note, self.heard):
+            label.configure(wraplength=max(300, width - 12))
 
     def new(self, keep_attachments=False):
         """Start over: forget the last answer and the little conversation, and (unless
@@ -1253,7 +1350,7 @@ class QuickBar:
         elif self.exchanges > KEEP_EXCHANGES:
             status = f"{self.exchanges} exchanges \u00b7 the last {KEEP_EXCHANGES} are remembered"
         else:
-            status = "Text in, text out \u00b7 not spoken"
+            status = "Written, not spoken"
         self.res_status.configure(text=status, fg=MUTED)
         self._end_buttons()
 

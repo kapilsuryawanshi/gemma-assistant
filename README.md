@@ -26,7 +26,7 @@ The project is a handful of Python files plus whatever you download:
 | `ollama_client.py` | Calls to the language model |
 | `wording.py` | Greetings, and cleaning up text before it's spoken |
 | `face.py` | The animated face window (keep it next to `assistant.py`) |
-| `quickbar.py` | The quick bar, the chat panel for typed requests (keep it next to the others) |
+| `quickbar.py` | The quick bar, the chat panel for written answers (keep it next to the others) |
 | `Start Assistant.bat` | Windows launcher (starts the assistant in a minimized window) |
 | `start_assistant.sh` | Linux/macOS launcher |
 | `tasks.py` | The task list (keep it next to the others) |
@@ -265,7 +265,7 @@ python assistant.py --list-mics
 - **"couldn't download …"**: download the file named in the message from openWakeWord's v0.5.1 release on GitHub and save it in the `wakewords` folder.
 - **The wake word fires by itself** (TV, music, meetings): raise `--wake-threshold` to `0.6`–`0.75`, or untick **Listen for "Hey Jarvis"** in the tray menu for a while.
 - **The wake word doesn't react**: start with `--wake-debug` and watch the scores while you say "Hey Jarvis". If they stay near `0.00`, it isn't hearing you: check `--mic` (see `--list-mics`). If they rise but stay under 0.5, lower `--wake-threshold` to the level you see (e.g. `0.35`). The console prints `[wake] heard "Hey Jarvis" (0.87)` whenever it fires.
-- **The quick bar doesn't take your typing**: click inside its text box once. Windows sometimes refuses to move keyboard focus away from the app you were in.
+- **The quick bar doesn't take your typing**: show its text box with the keyboard icon, then click inside it once. Windows sometimes refuses to move keyboard focus away from the app you were in.
 - **The quick bar hotkey does nothing**: another app may already use Ctrl+Alt+Space. Pick another one with `--ask-key`.
 
 ### Notes for Linux / macOS
@@ -302,12 +302,14 @@ Other details:
 - Replies are kept short and spoken naturally, without markdown, lists or links.
 - A leading "Hey Jarvis," or "Jarvis," is removed from what you said before it's answered, so commands like "Jarvis, remember that…" work.
 
-### Seeing what it says (no headphones needed)
+### Seeing what you both say
 
+- **Your words, while you talk:** the bubble next to the face also shows what you're saying, about once a second as it's understood, with an amber edge and in grey. When you're done, it shows the final text it understood, which stays until the reply's first words take its place. This works for Right Ctrl, the wake word and hands-free replies. With the quick bar open, your words show there instead. (Your answer to "Hey …?" before a check-in isn't shown.)
+  - If **Send my screen when I talk** is on and Windows can't leave the bubble out of screenshots, your words aren't shown in it, so they don't end up in the picture.
 - **Speech bubble:** while it speaks, a bubble pops up above the face (or below it, when the face is near the top of the screen) and types out the words in step with the voice, sentence by sentence. It goes away by itself 3 seconds after the voice stops, whatever the length of the reply (`BUBBLE_HOLD` at the top of `face.py` sets this). Hover over it to keep it up; click it to close it. A long answer shows its newest part. It never takes the keyboard focus from what you're typing in, and like the face it's left out of screenshots.
-- It shows every spoken reply: answers, greetings, check-ins and reminders. Tap Right Ctrl to stop the voice, and the bubble keeps what was said so far, then closes after the same 3 seconds. It also closes as soon as you start talking. It isn't shown while the quick bar is open, because the bar already shows the conversation.
+- It shows every spoken reply: answers, greetings, check-ins and reminders. Tap Right Ctrl to stop the voice, and the bubble keeps what was said so far, then closes after the same 3 seconds. As soon as you start talking, your own words take its place. It isn't shown while the quick bar is open, because the bar already shows the conversation.
 - **Copied to the clipboard:** each spoken answer to a question you asked is put on the clipboard as soon as it's finished, ready to paste. The console shows `[clipboard] reply copied`. Its own greetings, check-ins and reminders are *not* copied, so they never overwrite something you copied yourself. Neither are short confirmations like "Got it, I'll remember that."
-- **Turning them off:** untick **Show what it says (speech bubble)** or **Copy replies to the clipboard** in the tray menu. Both are on by default, and your choice is remembered in `settings.json`.
+- **Turning them off:** untick **Show what you both say (speech bubble)** or **Copy replies to the clipboard** in the tray menu. Both are on by default, and your choice is remembered in `settings.json`.
 
 ### It can see your screen when you talk
 
@@ -332,7 +334,7 @@ While it's on, whenever you talk to the face (wake word, Right Ctrl, or answerin
 - **Turning it off for a while:** right-click the tray icon and untick **Listen for "Hey Jarvis"**. To turn it off at startup, use `--wake none`.
 - **Where it runs:** on the CPU. It uses a few percent of one core and never touches the GPU, so the language model keeps the whole card.
 - **Privacy:** the audio is checked on your computer, 80 ms at a time, and nothing is kept until the wake word is heard.
-- **The quick bar:** saying the wake word while the quick bar is open puts your words in the bar's box, the same as holding Right Ctrl.
+- **The quick bar:** saying the wake word while the quick bar is open sends your words to the bar, the same as holding Right Ctrl.
 
 #### Your own wake word (e.g. "Hey Gemma" or "Hey Friday")
 
@@ -342,9 +344,9 @@ Each phrase needs its own small model. Training one takes about an hour, once:
 2. Put the file in the `wakewords` folder (or next to `assistant.py`), e.g. `hey_friday.onnx`.
 3. Start with `--wake hey_friday.onnx --name Friday`, or change `--wake` in the launcher.
 
-### Typing instead of talking: the quick bar
+### Written answers: the quick bar
 
-For anything you'd rather not say out loud, or text too long to read out: drafting an email reply, summarizing, fixing grammar, rewriting, translating, reading the text off a picture, or a longer back-and-forth about a document, a problem or what the camera sees.
+You talk to it like you do to the face, but it answers in writing. It's for text too long to read out: drafting an email reply, summarizing, fixing grammar, rewriting, translating, reading the text off a picture, or a longer back-and-forth about a document, a problem or what the camera sees.
 
 **Opening it**
 
@@ -357,20 +359,20 @@ For anything you'd rather not say out loud, or text too long to read out: drafti
 
 **Using it**
 
-- **Just say what you want:** type (or say) the request, for example "reply saying Thursday 2 pm works, Friday doesn't", "summarize this" or "fix the grammar".
-- **Icons under the box** (hover over one to see its name): paper clip = **Attach**, corner brackets = **Capture screen area**, camera = **Camera**, microphone = **Mic**. **Send** is still a button.
-- **Enter** sends, **Shift+Enter** starts a new line, **Esc** closes the bar.
-- **Say it instead:** while the bar is open, hold **Right Ctrl** (or say the wake word) and speak. Your words go into the box, ready to edit and send, and the answer is written, not spoken.
+- **Hold to talk:** hold the button while you speak and let go when you're done. It turns red while recording, your words appear above it as you talk, and letting go sends them. A quick click doesn't record. Holding **Right Ctrl** or saying the wake word does the same.
+- **Just say what you want,** for example "reply saying Thursday 2 pm works, Friday doesn't", "summarize this" or "fix the grammar".
+- **Icons under the box** (hover over one to see its name): paper clip = **Attach**, corner brackets = **Capture screen area**, camera = **Camera**, keyboard = **Type instead**.
+- **Typing** (keyboard icon): the text box is hidden until you click this. **Enter** or **Send** sends, **Shift+Enter** starts a new line. While the box is showing, what you say goes into it, ready to edit and send. The next time you open the bar the box is hidden again, unless you left a draft in it.
+- **Esc** closes the bar.
 - **Paste a long text** (more than a few lines) and it becomes the text to work on. **Paste a picture** and it's attached.
 - **Attach** (paper clip): a text file (`.txt`, `.md`, `.csv`, `.eml`, …) or a picture. For a PDF or Word file, copy its text and paste it.
 - **Capture screen area** (corner brackets): the screen dims; drag over the part you want, and it's attached as a picture (main screen only).
-- **Camera** (camera icon): a small live preview opens in the bar and the icon lights up. While it's on, every request you send takes a fresh picture of what the camera sees, so you just type (or say) your question and send it. Your message in the conversation is marked *[camera 21:30:05]*. Press **Turn off** or the camera icon again to stop; closing the bar turns it off too, so the camera light never stays on behind it.
-- **Mic** (microphone icon): hold it while you talk, or click once to start and again to stop. It turns red while recording.
+- **Camera** (camera icon): a small live preview opens in the bar and the icon lights up. While it's on, every request you send takes a fresh picture of what the camera sees, so you just say your question. Your message in the conversation is marked *[camera 21:30:05]*. Press **Turn off** or the camera icon again to stop; closing the bar turns it off too, so the camera light never stays on behind it.
 - **Make it bigger:** drag the diagonal grip in the bar's top-left corner up and to the left. The bar stays anchored above the face, so it grows away from it: wider, and with a taller conversation log. Double-click the grip to go back to the normal size. The size is remembered in `quickbar.json` in the assistant's folder.
 
 **The conversation**
 
-- Like a chat panel, the **Conversation** log sits at the top of the bar, with the attachments, the box and the buttons below it. Each message you send and its answer are added at the bottom of the log, right above where you type, so you can keep going: "make it friendlier", "now in Spanish", "add a line about the budget".
+- Like a chat panel, the **Conversation** log sits at the top of the bar, with the attachments and the buttons below it. Each request and its answer are added at the bottom of the log, so you can keep going: "make it friendlier", "now in Spanish", "add a line about the budget".
 - The log grows with the conversation, and a **scroll bar** appears once it's longer than the bar can show. If you scroll up to reread something, it stays put while a new answer is written.
 - **The last 10 exchanges** go to the model with every request. Older ones stay in the log, but the model no longer sees them; the bar's status line says so once you're past 10.
 - **Attachments** (selected text, a file, a picture) are sent once and stay part of the conversation. The text is sent again just before it would drop out of the last 10 exchanges. Only the newest picture is sent again with follow-ups, to keep answers quick.
@@ -378,7 +380,7 @@ For anything you'd rather not say out loud, or text too long to read out: drafti
 
 **The answer**
 
-- It's written into the log as it's generated. Typed requests get written answers; they aren't read out.
+- It's written into the log as it's generated. Requests in the bar get written answers; they aren't read out.
 - **As long as it needs to be:** a quick question gets a short answer, a request to explain or plan gets a fuller one. When you ask it to write, fix, rewrite, summarize or translate something, you get just the finished result, ready to copy, with no "Sure, here is…" in front.
 - **Formatting:** answers can use **bold**, `code`, lists, short headings and code blocks, shown once the answer is complete. Drafts meant to be pasted and sent (an email, a message) stay plain text.
 - **Copy** (your last message and its answer, as written), **Speak it** (reads the last answer out after all), **Shorter** (asks for a shorter version of the last answer), and **Stop** while it's writing.
@@ -409,7 +411,7 @@ A larger context uses more GPU memory, so on a 4 GB card go up a step at a time.
   | Green | Speaking |
   | Purple | Do not disturb |
 
-  Right-click the icon for **Ask Jarvis** (the quick bar), **Listen for "Hey Jarvis"**, **Do not disturb**, **Send my screen when I talk**, **Show what it says (speech bubble)**, **Copy replies to the clipboard**, **Show / hide face**, **Open Jarvis's folder** and **Quit Jarvis**.
+  Right-click the icon for **Ask Jarvis** (the quick bar), **Listen for "Hey Jarvis"**, **Do not disturb**, **Send my screen when I talk**, **Show what you both say (speech bubble)**, **Copy replies to the clipboard**, **Show / hide face**, **Open Jarvis's folder** and **Quit Jarvis**.
 - **Beeps** (Windows): when recording starts (Right Ctrl or the wake word) and stops, and when do-not-disturb or the wake word is toggled.
 - **Animated face:** a small always-on-top round window (bottom-right) with two eyes and a dot of a mouth, like the screen on a desk robot. A faint ring around it takes on the mood color. Drag it to move it; click it to open or close the quick bar; right-click it for Ask Jarvis, Do something silly, Sounds, Random antics, Bigger, Smaller, Round frame (untick for a rectangle), Keep on top and Hide. Its size, frame shape, keep-on-top setting and position are remembered across restarts, in `face.json` in the assistant's folder (delete it to go back to the defaults). The tray menu has **Show / hide face**. The quick bar needs the face window: with `--no-face` it isn't available.
 

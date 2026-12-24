@@ -20,9 +20,12 @@ Controls
   Tray icon (bottom-right of the taskbar) shows what it's doing; right-click for options.
   A little animated face (face.py) shows its mood: drag it to move it, right-click it.
 
-What it says, on screen (for when you have no headphones on)
-  A speech bubble next to the face types out each reply in step with the voice, then goes away
-  by itself a few seconds after the voice stops (hover over it to keep it, click to close it).
+What you both say, on screen
+  While you talk, a speech bubble next to the face shows your words as they're understood, so you
+  can see what it heard. (With the quick bar open, they show there instead.)
+  The bubble then types out each reply in step with the voice (for when you have no headphones
+  on) and goes away by itself a few seconds after the voice stops (hover over it to keep it,
+  click to close it).
   Its spoken answers to you are also copied to the clipboard (not its own greetings and
   check-ins). Both can be turned off in the tray menu; the choice is kept in settings.json.
 
@@ -32,11 +35,11 @@ It can see your screen when you talk (off unless you turn it on)
   works. The face itself is left out of the picture. Nothing is sent while the quick bar is open,
   or with the assistant's own check-ins.
 
-Typing instead of talking: the quick bar (quickbar.py)
-  Ctrl+Alt+Space (any app)  opens a text box next to the face, with your selected text in it
+Written answers: the quick bar (quickbar.py)
+  Ctrl+Alt+Space (any app)  opens a panel next to the face, with your selected text in it
   Click the face .......... opens it too
-  Type what you want, Enter sends. Holding Right Ctrl while the bar is open (or holding/clicking
-  its Mic button) types your instruction by voice. Answers are written into the bar, ready to
+  Hold its "Hold to talk" button (or Right Ctrl) and say what you want; letting go sends it. Its
+  keyboard icon shows a text box for typing instead. Answers are written into the bar, ready to
   copy; "Speak it" reads one out, and "Stop speaking", Esc or a tap of Right Ctrl stops it.
   The bar keeps a small conversation (a scrolling log): the last 10 exchanges go to the model
   with each request, so follow-ups work, along with the memory notes the request touches and
@@ -100,8 +103,8 @@ import requests
 import sounddevice as sd
 from pynput import keyboard
 
-from audio import (MIC_RATE, SENTENCE_END, PushToTalk, Speaker, WhisperSTT, beep, listen_for_followup,
-                   missed_tone, transcribe_with_ollama)
+from audio import (MIC_RATE, SENTENCE_END, PushToTalk, Speaker, WhisperSTT, beep, joined,
+                   listen_for_followup, missed_tone, transcribe_with_ollama)
 from checkins import Checkins
 from conversation import Conversation
 from desktop import grab_screen_under_mouse, idle_seconds
@@ -141,7 +144,7 @@ REMIND_AGAIN_MINUTES = 2      # ... but a reminder is tied to its time, so it tr
 ONE_YES_MINUTES = 5           # after a yes, what else was waiting may follow this long without another call
 CALL_ANSWER_SECONDS = 180     # a yes by Right Ctrl or the wake word still counts this long after the call
 FOLLOWUP_SECONDS = 6          # how long the mic stays open for a reply after the assistant speaks
-LIVE_DICTATION_EVERY = 1.0    # seconds between live transcriptions while you talk into the quick bar
+LIVE_WORDS_EVERY = 1.0        # seconds between live transcriptions while you talk (the words you see)
 
 DEFAULT_NAME = "Jarvis"       # the assistant's name until you pick one with --name
 IDLE_BEFORE_BACKGROUND = 20   # seconds of quiet before memory learning/summaries run
@@ -328,6 +331,7 @@ class Assistant:
         self.abort_followup = threading.Event()
         self.bg_cancel = threading.Event()     # set = background memory work must stop now
         self.stt_lock = threading.Lock()       # one transcription at a time (live + final)
+        self.hearing = None                    # the recording whose words are being shown live (see show_words)
         self.say_gen = 0                       # bumped when you stop the voice: queued read-alouds are skipped
         self._vision = None                    # can the model read pictures? (asked once, see model_sees_pictures)
 
@@ -384,23 +388,27 @@ class Assistant:
         self.presence.refresh_menu()  # shows the tray's "Listen for ..." item
 
     # ---------------------------------------------------------- the wake word
-    def on_wake(self):
-        """The wake word was heard (called from the wake word thread): listen for the request."""
+    def on_wake(self, frames):
+        """The wake word was heard (called from the wake word thread): listen for the request.
+        frames: the list it's being recorded into."""
         self.bg_cancel.set()  # free the model now, while you're still talking
         self.last_activity = time.time()
         self.presence.react("wake")
         self._bubble_clear()  # the last reply's bubble goes before the screenshot is taken
         beep(880, 60)
         self.presence.set("listening", "Listening (just talk; a pause ends it)")
+        self.show_words(frames)
 
     def on_wake_end(self, audio):
         """What was said after the wake word (None: nothing)."""
         self.last_activity = time.time()
         if audio is None or len(audio) < MIC_RATE * 0.3:
             self.presence.note("[wake] didn't hear a request after the wake word")
+            self.drop_words()
             self.presence.set("idle")
             missed_tone()
             return
+        self.hearing = None
         beep(660, 60)
         self.presence.set("thinking", "Transcribing")
         self.jobs.put(("speech", audio))
@@ -425,14 +433,11 @@ class Assistant:
         self._bubble_clear()  # the last reply's bubble goes before the screenshot is taken
         beep(880, 60)
         self.presence.set("listening", "Listening (release Right Ctrl when done)")
-        if self.bar_is_open():
-            # the quick bar is open: show your words in its box while you're still talking
-            self.presence.face.bar_listening(True)
-            threading.Thread(target=self._live_dictation, daemon=True).start()
+        self.show_words(self.ptt.frames)
 
     def on_talk_cancel(self):
         self.talking.clear()
-        self._end_dictation()
+        self.drop_words()
         if not self.busy.is_set():
             self.presence.set("idle")
 
@@ -445,9 +450,10 @@ class Assistant:
         self.talking.clear()
         self.speaker.interrupt()
         if audio is None or len(audio) < MIC_RATE * 0.3:
-            self._end_dictation()
+            self.drop_words()
             self.presence.set("idle")
             return
+        self.hearing = None
         self.presence.set("thinking", "Transcribing")
         self.jobs.put(("speech", audio))
 
@@ -605,7 +611,7 @@ class Assistant:
         self.ask_cancel.set()
 
     def on_bar_mic(self, on):
-        """The quick bar's Mic button (from the face window's thread): start or stop recording."""
+        """The quick bar's "Hold to talk" button (from the face window's thread): pressed or let go."""
         ptt = getattr(self, "ptt", None)
         if ptt is None:
             return
@@ -634,31 +640,61 @@ class Assistant:
     def bar_is_open(self):
         return bool(self.presence.face and self.presence.face.bar_open.is_set())
 
-    def _live_dictation(self):
-        """While Right Ctrl is held with the quick bar open, transcribe what's been said so far
-        about once a second and show it in the bar's box. The final transcription replaces it."""
-        heard = 0
-        while self.talking.is_set():
-            time.sleep(LIVE_DICTATION_EVERY)
-            audio = self.ptt.snapshot()
-            if (not self.talking.is_set() or audio is None or len(audio) < MIC_RATE * 0.5
-                    or len(audio) - heard < MIC_RATE * 0.4):
+    # ---------------------------------------------------------- your words, while you talk
+    def _words_in_bubble(self):
+        """Can what you say be shown in the bubble? Not when it would end up in the screenshot
+        that goes along with it (Windows can't always leave the bubble out of captures)."""
+        face = self.presence.face
+        return bool(face and self.bubble_on and (not self.screen_on or face.capture_hidden))
+
+    def show_words(self, frames, at_once=True):
+        """You're being recorded into frames: show your words while you talk, in the quick bar if
+        it's open, else in the speech bubble. at_once=False: only once there are words, so that a
+        reply still being read stays up."""
+        self.hearing = frames
+        if self.presence.face is None:
+            return
+        if at_once:
+            self._show_heard("")
+        threading.Thread(target=self._live_words, args=(frames,), daemon=True).start()
+
+    def _show_heard(self, text):
+        face = self.presence.face
+        if self.bar_is_open():
+            face.bar_listening(True)
+            face.bar_partial(text)
+        elif self._words_in_bubble():
+            face.bubble_heard(text)
+
+    def _live_words(self, frames):
+        """About once a second, transcribe what's been said so far and show it. The final
+        transcription replaces it."""
+        shown = 0
+        while self.hearing is frames and self.running:
+            time.sleep(LIVE_WORDS_EVERY)
+            if not (self.bar_is_open() or self._words_in_bubble()):
                 continue
-            heard = len(audio)
+            audio = joined(frames)
+            if (self.hearing is not frames or audio is None or len(audio) < MIC_RATE * 0.5
+                    or len(audio) - shown < MIC_RATE * 0.4):
+                continue
+            shown = len(audio)
             try:
                 with self.stt_lock:
-                    if not self.talking.is_set():
-                        break  # released: the final transcription takes over
+                    if self.hearing is not frames:
+                        break  # you're done talking: the final transcription takes over
                     text = self.transcribe(audio, self.args.model)
             except Exception:
                 continue
-            if self.talking.is_set() and text and re.search(r"\w", text):
-                self.presence.face.bar_partial(text)
+            if self.hearing is frames and text and re.search(r"\w", text):
+                self._show_heard(text)
 
-    def _end_dictation(self):
-        """Nothing usable was said: put the bar's box back the way it was."""
+    def drop_words(self):
+        """Nothing usable was said: take the live words away again."""
+        self.hearing = None
         if self.presence.face:
             self.presence.face.bar_listening(False)
+            self.presence.face.bubble_unheard()
 
     # ---------------------------------------------------------- pictures
     def model_sees_pictures(self):
@@ -1249,13 +1285,13 @@ class Assistant:
             self.t_transcribed = time.time()
         except Exception as e:
             self.presence.note(f"[error] {e}")
-            self._end_dictation()
+            self.drop_words()
             self.presence.set("idle")
             self.presence.react("confused")
             missed_tone()
             return False
         if not text or not re.search(r"\w", text):
-            self._end_dictation()
+            self.drop_words()
             self.presence.note("[didn't catch that]")
             self.presence.set("idle")
             self.presence.react("confused")
@@ -1268,7 +1304,8 @@ class Assistant:
             self.presence.set("idle")
             self.presence.face.bar_spoken(text)
             return False  # (a screenshot already being taken is simply not used)
-
+        if self._words_in_bubble():
+            self.presence.face.bubble_heard(text, final=True)  # stays until the reply starts
         return self.handle_text(text, screen)
 
     def _seed_care(self):
@@ -1601,9 +1638,13 @@ class Assistant:
                 while spoke and self.running and self.jobs.empty() and not self.talking.is_set():
                     self.abort_followup.clear()
                     self.presence.set("listening", "Listening for your reply")
+                    frames = []
+                    self.show_words(frames, at_once=False)
                     audio = listen_for_followup(FOLLOWUP_SECONDS, self.abort_followup, self.args.mic,
                                                 chime=not self.args.no_ready_beep,
-                                                level_cb=self.presence.mic_level)
+                                                level_cb=self.presence.mic_level, frames=frames)
+                    if self.hearing is frames:  # (not if Right Ctrl has taken over)
+                        self.hearing = None
                     if audio is None:
                         if not self.talking.is_set():
                             self.presence.set("idle")
