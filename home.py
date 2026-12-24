@@ -96,6 +96,8 @@ class Home:
         self.tasks_path = self.root / "tasks.json"
         self.goals_path = self.root / "goals.md"
         self.evidence_path = self.root / "evidence.json"
+        self.plans_path = self.root / "plans.json"
+        self.reviews_path = self.root / "reviews.json"
         self.results_path = self.root / "goal-results.md"
         self.checkins_path = self.root / "checkins.json"
         self.routines_path = self.root / "routines.json"
