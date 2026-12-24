@@ -32,6 +32,7 @@ URGENT_AGAIN = timedelta(hours=3)         # an urgent task due today may be rais
 SCAN_AGAIN = timedelta(hours=3)           # new notes are looked through at most this often
 KEEP_DAYS = 14                            # how long the log of what you did is kept
 BRIEF_ITEMS = 3                           # most things in the first check-in of the day
+AHEAD_DAYS = 7                            # with room left in it, tasks for a goal that are due this soon
 SCAN_NOTES = 30                           # most notes the model looks through
 FRESH_DAYS = 7                            # a note without a day in it can matter for this long
 MOST_IMPORTANT = 5                        # most notes kept as important for one day
@@ -121,11 +122,11 @@ def note_day(text, noted, today):
 
 class Checkins:
     def __init__(self, path, tasks, reminders=None, care=None, notes=None, personalize=None, spoken_today=None,
-                 goals=None, evidence=None):
+                 goals=None, evidence=None, reviews=None):
         """notes() gives the memory notes as (day noted 'YYYY-MM-DD' or '', text), newest last.
         personalize(text) turns 'Kapil's' into 'your'. spoken_today() gives (time, name, text) for
         what the scheduled jobs said today."""
-        self.path, self.goals, self.evidence = Path(path), goals, evidence
+        self.path, self.goals, self.evidence, self.reviews = Path(path), goals, evidence, reviews
         self.tasks, self.reminders, self.care = tasks, reminders, care
         self.notes = notes or (lambda: [])
         self.personalize = personalize or (lambda text: text)
@@ -272,10 +273,25 @@ class Checkins:
         return bool(until) and (until == "always" or until >= f"{now:%Y-%m-%d}")
 
     def _due_tasks(self, today):
-        """Open tasks that are overdue or due today, the most pressing first."""
+        """Open tasks that are overdue or due today, the most pressing first. Between tasks with the same
+        priority, the weightage of their goal decides."""
         order = {"high": 0, "normal": 1, "low": 2}
         due = [t for t in self.tasks.store.load() if t["status"] != "done" and t["due"] and t["due"] <= today.isoformat()]
-        return sorted(due, key=lambda t: (order[t["priority"]], t["due"]))
+        return sorted(due, key=lambda t: (order[t["priority"]], -self._weight(t), t["due"]))
+
+    def _weight(self, task):
+        """The weightage of the goal that a task counts towards, or 0."""
+        goal = self.goals and self.goals.ready and self.goals.get(self.goals.objective_of(task["goal"] or "") or "")
+        return (goal["final_weight"] or goal["weight"] or 0) if goal else 0
+
+    def _coming_up(self, today):
+        """Open tasks for a goal that are due within a week: the ones to do on a day with room for them."""
+        if not (self.goals and self.goals.ready):
+            return []
+        last = (today + timedelta(days=AHEAD_DAYS)).isoformat()
+        coming = [t for t in self.tasks.store.load() if t["status"] not in ("done", "blocked") and self.goals.get(t["goal"] or "")
+                  and t["due"] and today.isoformat() < t["due"] <= last]
+        return sorted(coming, key=lambda t: (t["due"], -self._weight(t)))
 
     def _last_activity(self, data, now):
         """What you last said you're doing today, or None."""
@@ -293,6 +309,8 @@ class Checkins:
             out.append(Topic("goals", f"goals:{self.goals.fingerprint()[:8]}", 85, ""))
         if self.evidence and self.goals.ready and now.hour >= EVIDENCE_FROM_HOUR and today.weekday() < 5:
             out.append(Topic("evidence", "evidence", 78, self.evidence.check_in()))
+        if self.reviews and self.reviews.due(now):  # worded in pick()
+            out.append(Topic("review", "review", 82, ""))
         for t in self.tasks.store.load():
             if t["status"] == "done":
                 continue
@@ -362,6 +380,10 @@ class Checkins:
                 items.append(f"{t['title']}, which {'was' if late else 'is'} due "
                              + spoken_day(date.fromisoformat(t["due"]), today))
         left = len(items) - BRIEF_ITEMS
+        for t in self._coming_up(today):
+            if len(items) < BRIEF_ITEMS and not self._quiet(data, f"task:{t['title']}", now):
+                day = spoken_day(date.fromisoformat(t["due"]), today)
+                items.append(f"{t['title']}, for {self.goals.name(t['goal'])}, due {day}")
         said = []
         if items:
             said.append(f"Here's what matters today: {'; '.join(items[:BRIEF_ITEMS])}"
@@ -392,6 +414,8 @@ class Checkins:
         best = max(topics, key=lambda t: t.score, default=None)
         if best and best.kind == "goals":
             best.text = "I've read your goals file. " + self.goals.propose()
+        if best and best.kind == "review":
+            best.text = "It's time for a look at your week. " + self.reviews.weekly_review()
         return best
 
     def raised(self, topic, said, now=None):
@@ -411,7 +435,9 @@ class Checkins:
                     if f"follow:{entry['at']}" == topic.key:
                         entry["followed"] = True
         self._change(change)
-        if topic.kind not in ("mention", "goals"):  # goals.py waits for the answer itself
+        if self.reviews and topic.kind != "review":
+            self.reviews.planner.open = None  # 'yes' is now about this
+        if topic.kind not in ("mention", "goals", "review"):  # goals.py and planning.py wait for the answer themselves
             self.asked = (topic, said, now)
         if topic.kind == "evidence":
             self.evidence.expect()

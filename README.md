@@ -32,6 +32,8 @@ The project is a handful of Python files plus whatever you download:
 | `tasks.py` | The task list (keep it next to the others) |
 | `goals.py` | Your goals: reads `goals.md`, gives each goal an ID, and knows which one is meant (keep it next to the others) |
 | `evidence.py` | Evidence for your goals: what you did, the result and where the proof is (keep it next to the others) |
+| `planning.py` | Plans for your goals: steps with dates, checked against your hours (keep it next to the others) |
+| `reviews.py` | The weekly review of your goals (keep it next to the others) |
 | `results.py` | The goal results file, for your appraisal form (keep it next to the others) |
 | `checkins.py` | What it raises on its own during the day, and what you answer (keep it next to the others) |
 | `toolbox.py` | Function calling: how reminders and other features offer the model things it can do |
@@ -436,7 +438,7 @@ A larger context uses more GPU memory, so on a 4 GB card go up a step at a time.
 It helps you run your day: it looks at your tasks, reminders and memory, asks about what matters, and keeps track of what you answer.
 
 - **It asks first.** It only says *"Hey Kapil?"* and listens for about six seconds. It goes on when you say yes (*"yes"*, *"yeah, go ahead"*, *"what's up?"*). If you don't answer, say no, or it hears other talk, such as a meeting, it stays quiet and tries again 10 to 15 minutes later. You can also answer within three minutes with Right Ctrl or the wake word. [Reminders](#reminders) and [routines](#routines-scheduled-jobs) ask first too, and one yes is enough for everything that's waiting.
-- **The first one of the day** comes about ten minutes after the greeting. It says what matters today (tasks that are overdue or due, the next two reminders, something for today from memory) and asks what you'll start with.
+- **The first one of the day** comes about ten minutes after the greeting. It says what matters today (tasks that are overdue or due, then [goal](#goals) tasks for this week, the next two reminders, something for today from memory) and asks what you'll start with.
 - **After that**, each one is about a single thing, the most pressing first: a task that's due or overdue, what you said you were doing (*"Earlier you were working on the budget slides. How did that go?"*), something from memory, someone who's unwell, a task that's in progress or blocked, or what you're working on. It doesn't raise the same thing twice in a day, except a high-priority task that's due (every three hours). When there's nothing to ask, it's a short friendly check-in as before.
 - **Answer in your own words**, right away or within three minutes: *"yes, done"*, *"not yet, move it to Friday"*, *"I'm stuck on it"*, *"remind me about it at 4"*. It updates the task and tells you exactly what it changed. What you say you're doing is noted, and it asks later how it went.
 - **To stop it:** *"not today"* leaves something alone until tomorrow, and *"stop asking me about that"* for good.
@@ -504,6 +506,19 @@ What the assistant is for: helping you reach your goals, such as the objectives 
 - **Ask or change:** *"What evidence do I have?"* (it also names the goals with none), *"what evidence do I have for goal 2?"*, *"the proof for the design review is on SharePoint"*, *"remove the last evidence"*, or *"undo that"* right after logging.
 - Only words you said are stored. It's all in `evidence.json`, which you can edit.
 - Like tasks, this works when you speak to it, not in the quick bar.
+
+**Planning.** Say *"let's plan goal 2"*, or type it in the quick bar:
+
+1. It asks what it doesn't know: how many hours a week you can give the goal, what's done already or has to be in it, and a date if the goal has none.
+2. The model breaks the goal into steps and guesses the hours for each. The items under the goal in `goals.md` are the milestones. The app then gives each step a date, with some time to spare before the due date.
+3. You hear a summary, and `goal-plans.md` shows every step. If it doesn't fit, it says so: *"But that isn't realistic: with 1 hour a week, it's done on …. It would take 3 hours a week."*
+4. Change it in your own words: *"make it three hours a week"*, *"leave out the workshop"*, *"the runbook takes ten hours"*, *"add a training session"*, *"move it to December"*. Nothing is saved until you say yes. *"Undo that"* right after takes the whole plan out again.
+
+The steps become normal tasks that count towards the goal, so finishing one also logs evidence. *"What's next in my plan for goal 1?"* tells how it's going, *"reschedule my plan"* gives what's left new dates, and planning the goal again adds steps. The hours are a small model's guess, so correct them where you know better.
+
+**The morning.** The first [check-in](#check-ins) of the day names up to three tasks that matter most: first what's due or overdue, by priority and then by the weightage of the goal. If there's room, it adds goal tasks due within a week. *"What matters today?"* gives the same list.
+
+**Weekly review.** On Friday from 3 pm, or on Monday morning if that didn't happen, a check-in goes over your week. You can also ask: *"let's do my weekly review"*. It says what you did for which goal, which goal has had nothing for four weeks (the one with the highest weightage), what's late and what's coming up. If a plan slipped, it works out new dates and sets them after your yes. Otherwise it offers to plan a goal that has no plan.
 
 **Results for your appraisal.** Say *"create my goal results"* at the end of the year, or any time before to see where you stand. Typing it in the quick bar works too. It writes `goal-results.md` in its folder:
 
@@ -611,6 +626,9 @@ Assistant/
   goals-outline.md      how it read your goals, to check (written again each time)
   goals.json            the same for the app, including goals you removed and their IDs
   evidence.json         what you did for your goals, and where the proof is
+  goal-plans.md         the plans for your goals, with dates (written by the assistant)
+  plans.json            the hours a week you gave each plan, and new due dates
+  reviews.json          the day of the last weekly review
   goal-results.md       everything you did for your goals, for your appraisal form (made when you ask)
   tasks.json            your task list
   checkins.json         what it asked you about, and what you said you were doing

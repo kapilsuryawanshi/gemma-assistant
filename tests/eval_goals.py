@@ -1,7 +1,8 @@
 """Scores how well a model handles goals, with real calls to Ollama. Not part of the test run.
 
     python tests/eval_goals.py                       everything, with the default model
-    python tests/eval_goals.py read say              only these parts: read, say, fix, evidence, results, suggest, talk
+    python tests/eval_goals.py read say              only these parts: read, say, fix, evidence, results, suggest,
+                                                     talk, choose, plan
     python tests/eval_goals.py --model other:tag say
 
 It uses invented appraisal forms in a temporary folder, never your own goals.
@@ -144,6 +145,25 @@ RESULTS = [("Create my goal results", True), ("Can you prepare the summary for m
            ("Put everything I did for my objectives into a report", True), ("What evidence do I have for goal 1?", False),
            ("Write an email about the results of the football match", False), ("What are my goals?", False)]
 
+# Planning and reviews: what's said when goal 1 has a plan and nothing is being asked
+CHOOSE = [
+    ("Help me plan goal 2", "plan_goal"), ("Can you break my learning goal down into steps?", "plan_goal"),
+    ("I want to work out how to get the innovation objective done by June, make me a plan", "plan_goal"),
+    ("What are the milestones for goal 1?", "show_plan"), ("What's next in my plan for goal 1?", "show_plan"),
+    ("I'm behind on goal 1, can you reschedule the plan?", "replan"), ("My plan for goal 1 has slipped, can we set other dates?", "replan"),
+    ("Let's do my weekly review", "weekly_review"), ("How was my week?", "weekly_review"),
+    ("Can you go over the week with me?", "weekly_review"), ("What's the plan for dinner?", None),
+    ("How do I write a good project plan?", None), ("Which objectives do I have?", "list_goals"),
+    ("Add plan the offsite to my tasks", "add_task")]
+
+# Changes to a proposal: what's said, and what must be true of the steps after it: {title: hours}
+CHANGE = [
+    ("Leave out the rehearsal", lambda s: "run the rehearsal" not in s and len(s) == 2),
+    ("I don't need the checklist, that already exists", lambda s: "agree a review checklist" not in s and len(s) == 2),
+    ("The cutover plan will take more like ten hours", lambda s: s["write the cutover plan"] == 10),
+    ("Can you also put in a training session for the operations team?", lambda s: len(s) == 4 and "train" in str(s)),
+    ("Add buy milk to my shopping list", lambda s: len(s) == 3), ("How long does a rehearsal usually take?", lambda s: len(s) == 3)]
+
 DONE = [  # (what's said, one line after the other; the evidence there must be then, or None)
     (["I presented the migration design to the retail customer today, that's for goal 1",
       "They signed it off, and the proof is the email from Priya"],
@@ -186,6 +206,76 @@ def goals_in(folder, text, ask, tags=True):
     return g
 
 
+def planning_modules(folder, g, t, ask):
+    e = assistant.Evidence(Path(folder) / "evidence.json", g, t, today=lambda: TODAY)
+    p = assistant.Planner(Path(folder) / "plans.json", g, t, e, ask, today=lambda: TODAY)
+    return p, assistant.Reviews(Path(folder) / "reviews.json", g, t, e, p, today=lambda: TODAY), e, g, t
+
+
+def planned(folder, model, ask):
+    """Goal 1 with a proposal of three steps."""
+    steps = {"G1.1": [{"step": "write the cutover plan", "hours": 6}, {"step": "run the rehearsal", "hours": 8}],
+             "G1.2": [{"step": "agree a review checklist", "hours": 4}]}
+    g = goals_in(folder, GOALS, None)
+    t = assistant.Tasks(Path(folder) / "tasks.json", today=lambda: TODAY, goals=g)
+    modules = planning_modules(folder, g, t, lambda *_: steps)
+    called = []
+
+    def call(messages, schemas):
+        called[:] = assistant.ollama_tools(model, messages, schemas)
+        return called
+
+    box = assistant.Toolbox(call)
+    for module in modules:
+        box.register(module)
+    modules[0].command("")
+    modules[0]._begin("G1")
+    box.command("three hours a week")
+    box.command("no")
+    return modules[0], box, called
+
+
+def choose(model, ask):
+    good = 0  # an answer that shows the plan is right too, whichever function gave it
+    for said, function in CHOOSE:
+        with tempfile.TemporaryDirectory() as folder:
+            _, box, called = planned(folder, model, ask)
+            box.command("yes")
+            answer = box.command(said, NOW) or box.use_tools(said, NOW)
+            ok = answer is None if function is None else bool(called) and (called[0][0] == function or function == "show_plan" and "planned steps done" in str(answer)) and answer is not None
+            good += ok
+            print(f"{'ok  ' if ok else 'MISS'} {said}\n       {called or 'no function'} -> {answer}")
+    return good, len(CHOOSE)
+
+
+def plan(model, ask):
+    """Changes to a proposal, and then whole plans to read. Only how many steps they have is scored."""
+    good = 0
+    for said, right in CHANGE:
+        with tempfile.TemporaryDirectory() as folder:
+            p, box, called = planned(folder, model, ask)
+            answer = box.command(said, NOW) or box.use_tools(said, NOW)
+            ok = right({s["title"]: s["hours"] for s in p.draft["new"]})
+            good += ok
+            print(f"{'ok  ' if ok else 'MISS'} {said}\n       {called or 'no function'} -> {answer}")
+    cases = [("G1", "The migration assessment is done already, but I still have to train the operations team"), ("G2", "no"),
+             ("G4", "I want to take a course first")]
+    for id, wishes in cases:
+        with tempfile.TemporaryDirectory() as folder:
+            g = goals_in(folder, GOALS, None)
+            t = assistant.Tasks(Path(folder) / "tasks.json", today=lambda: TODAY, goals=g)
+            p = planning_modules(folder, g, t, ask)[0]
+            p.command("")
+            p._begin(id)
+            p.command("three hours a week")
+            started = time.time()
+            answer = p.command(wishes)
+            ok = 2 <= len(p.draft["new"]) <= 16
+            good += ok
+            print(f"{'ok  ' if ok else 'MISS'} {id}, {time.time() - started:.0f}s: {answer}\n{p._list(p._lay_out()[0])}")
+    return good, len(CHANGE) + len(cases)
+
+
 def read(model, ask):
     good = total = 0
     for name, form in FORMS.items():
@@ -226,7 +316,7 @@ def say(model, ask):
                 return called
 
             box = assistant.Toolbox(call)
-            for module in (assistant.Evidence(Path(folder) / "evidence.json", g, t, today=lambda: TODAY), g, t):
+            for module in planning_modules(folder, g, t, None):
                 box.register(module)
             answer = box.command(said, NOW) or box.use_tools(said, NOW)
             name = called[0][0] if called else None
@@ -343,7 +433,7 @@ if __name__ == "__main__":
     ap.add_argument("--model", default="gemma4:e2b")
     ap.add_argument("--first", type=int, default=0, help="skip this many of the evidence cases")
     args = ap.parse_args()
-    for part in args.parts or ["read", "say", "fix", "evidence", "results", "suggest", "talk"]:
+    for part in args.parts or ["read", "say", "fix", "evidence", "results", "suggest", "talk", "choose", "plan"]:
         print(f"=== {part}")
         good, total = globals()[part](args.model, lambda p, s: assistant.ollama_json(args.model, p, s))
         print(f"{part}: {good} of {total} right")

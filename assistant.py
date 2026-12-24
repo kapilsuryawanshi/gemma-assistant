@@ -71,6 +71,7 @@ Everything it knows lives in one folder (default: "Assistant" next to this scrip
     goals.md             your goals: paste them in, and it gives each one an ID once you confirm
     goals-outline.md     how it read them, to check (goals.json is the same for the app)
     evidence.json        what you did for your goals, and where the proof is
+    goal-plans.md        the plans for your goals, with dates (plans.json has the hours a week)
     goal-results.md      everything you did for your goals, for your appraisal form (made when you ask)
     tasks.json           your task list
     routines.json        what it does regularly on a schedule
@@ -110,10 +111,12 @@ from home import HOME_FOLDER, Home, default_home
 from journal import journal_window
 from memory import Memory, fact_text, for_prompt, forget_words, split_fact, stamp_now
 from ollama_client import OLLAMA, Interrupted, ollama_chat, ollama_json, ollama_tools, stream_chat
+from planning import Planner
 from presence import Presence
 from reminders import (CHANGE_REMINDER, REMIND, Reminders, answers_call, heard_reminder, reminder_time,
                        said_yes, spoken_when)
 from results import Results
+from reviews import Reviews
 from routines import REPEATS, REPORT_SCHEMA, Routines, is_reminder, report_messages, task_facts, tidy_report, watched
 from tasks import Tasks
 from toolbox import Toolbox
@@ -276,6 +279,9 @@ class Assistant:
         self.goals.create()
         self.tasks = Tasks(self.home.tasks_path, goals=self.goals)
         self.evidence = Evidence(self.home.evidence_path, self.goals, self.tasks)
+        self.planner = Planner(self.home.plans_path, self.goals, self.tasks, self.evidence,
+                               lambda prompt, schema: ollama_json(args.model, prompt, schema))
+        self.reviews = Reviews(self.home.reviews_path, self.goals, self.tasks, self.evidence, self.planner)
         self.results = Results(self.home.results_path, self.goals, self.evidence, self.tasks,
                                later=lambda: self.background.put(("results",)))
         self.routines = Routines(self.home.routines_path, run=lambda i: self.jobs.put(("proactive", "routine", (i, True))))
@@ -283,8 +289,8 @@ class Assistant:
                                  notes=self._notes_for_checkins,
                                  personalize=lambda text: personalize(text, self.home.user_name()),
                                  spoken_today=lambda: self.routines.spoken_today() if self.routines else [],
-                                 goals=self.goals, evidence=self.evidence)
-        for module in (self.checkins, self.results, self.evidence, self.goals, self.reminders, self.tasks, self.routines):  # an answer to a check-in comes first
+                                 goals=self.goals, evidence=self.evidence, reviews=self.reviews)
+        for module in (self.planner, self.checkins, self.reviews, self.results, self.evidence, self.goals, self.reminders, self.tasks, self.routines):  # an answer to a check-in comes first
             self.toolbox.register(module)
         self.reminders_queued = set()          # due reminders on their way (when, what)
         self.reminders_called = set()          # the ones it already called your name for
@@ -890,16 +896,20 @@ class Assistant:
             return False
         face = self.presence.face
         self.presence.set("thinking", "Looking at your goals")
-        self.goals.typed = True
+        planner = [self.planner] if self.planner else []
+        modules = [m for m in (*planner, self.reviews, self.results, self.goals) if m]
+        for m in (self.goals, *planner):
+            m.typed = True
         try:
-            answer = self.goals.command(text)
-            if not answer and len(text) < 300 and (self.goals.about(text) or self.results and self.results.about(text)):
-                answer = self.toolbox.use_tools(text, only=[m for m in (self.results, self.goals) if m])
+            answer = next(filter(None, (m.command(text) for m in (*planner, self.goals))), None)
+            if not answer and len(text) < 300 and any(m.about(text) for m in modules):
+                answer = self.toolbox.use_tools(text, only=modules)
         except Exception as e:
             self.presence.note(f"[goals] {e}")
             answer = None  # then it's answered like any other request
         finally:
-            self.goals.typed = False
+            for m in (self.goals, *planner):
+                m.typed = False
             self.presence.set("idle")
         if not answer:
             return False
@@ -1071,6 +1081,8 @@ class Assistant:
     yes_until = 0.0  # you said yes: no need to call again before this
     checkin_waiting = False  # a check-in got no yes and is still to come
     goals = None  # your goals (goals.py)
+    planner = None  # plans for them (planning.py)
+    reviews = None  # the weekly review (reviews.py)
     results = None  # the results file about them (results.py)
     checkins = None  # what it asks you about on its own (checkins.py)
     routines = None  # the scheduled jobs, if there are any
