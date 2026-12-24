@@ -71,6 +71,7 @@ Everything it knows lives in one folder (default: "Assistant" next to this scrip
     goals.md             your goals: paste them in, and it gives each one an ID once you confirm
     goals-outline.md     how it read them, to check (goals.json is the same for the app)
     evidence.json        what you did for your goals, and where the proof is
+    goal-results.md      everything you did for your goals, for your appraisal form (made when you ask)
     tasks.json           your task list
     routines.json        what it does regularly on a schedule
     face.json            the face window's size, frame, keep-on-top and position
@@ -111,6 +112,7 @@ from pynput import keyboard
 from checkins import Checkins
 from evidence import Evidence
 from goals import Goals
+from results import Results
 from routines import REPEATS, REPORT_SCHEMA, Routines, is_reminder, report_messages, task_facts, tidy_report, watched
 from tasks import Tasks
 from toolbox import Tool, Toolbox
@@ -935,6 +937,7 @@ class Home:
         self.tasks_path = self.root / "tasks.json"
         self.goals_path = self.root / "goals.md"
         self.evidence_path = self.root / "evidence.json"
+        self.results_path = self.root / "goal-results.md"
         self.checkins_path = self.root / "checkins.json"
         self.routines_path = self.root / "routines.json"
         self.face_settings_path = self.root / "face.json"
@@ -2923,13 +2926,15 @@ class Assistant:
         self.goals.create()
         self.tasks = Tasks(self.home.tasks_path, goals=self.goals)
         self.evidence = Evidence(self.home.evidence_path, self.goals, self.tasks)
+        self.results = Results(self.home.results_path, self.goals, self.evidence, self.tasks,
+                               later=lambda: self.background.put(("results",)))
         self.routines = Routines(self.home.routines_path, run=lambda i: self.jobs.put(("proactive", "routine", (i, True))))
         self.checkins = Checkins(self.home.checkins_path, self.tasks, self.reminders, self.memory.care,
                                  notes=self._notes_for_checkins,
                                  personalize=lambda text: personalize(text, self.home.user_name()),
                                  spoken_today=lambda: self.routines.spoken_today() if self.routines else [],
                                  goals=self.goals, evidence=self.evidence)
-        for module in (self.checkins, self.evidence, self.goals, self.reminders, self.tasks, self.routines):  # an answer to a check-in comes first
+        for module in (self.checkins, self.results, self.evidence, self.goals, self.reminders, self.tasks, self.routines):  # an answer to a check-in comes first
             self.toolbox.register(module)
         self.reminders_queued = set()          # due reminders on their way (when, what)
         self.reminders_called = set()          # the ones it already called your name for
@@ -3538,8 +3543,8 @@ class Assistant:
         self.goals.typed = True
         try:
             answer = self.goals.command(text)
-            if not answer and len(text) < 300 and self.goals.about(text):
-                answer = self.toolbox.use_tools(text, only=(self.goals,))
+            if not answer and len(text) < 300 and (self.goals.about(text) or self.results and self.results.about(text)):
+                answer = self.toolbox.use_tools(text, only=[m for m in (self.results, self.goals) if m])
         except Exception as e:
             self.presence.note(f"[goals] {e}")
             answer = None  # then it's answered like any other request
@@ -3716,6 +3721,7 @@ class Assistant:
     yes_until = 0.0  # you said yes: no need to call again before this
     checkin_waiting = False  # a check-in got no yes and is still to come
     goals = None  # your goals (goals.py)
+    results = None  # the results file about them (results.py)
     checkins = None  # what it asks you about on its own (checkins.py)
     routines = None  # the scheduled jobs, if there are any
     offered = None  # what you said, the reply that offered to do something, and when
@@ -4267,7 +4273,7 @@ class Assistant:
     def _background_loop(self):
         """Memory learning and summaries wait until you've been quiet for a bit, so they never
         compete with a conversation for the GPU. Exchanges are learned in one batch."""
-        pending, compact_due, journals = [], False, []
+        pending, compact_due, journals, results = [], False, [], False
         while True:
             try:
                 job = self.background.get(timeout=1)
@@ -4277,6 +4283,8 @@ class Assistant:
                     compact_due = True
                 elif job[0] == "journal":
                     journals.append(job[1])
+                elif job[0] == "results":
+                    results = True
             except queue.Empty:
                 pass
             house = self.running and time.time() >= self.housekeeping_at  # the weekly tidy is due
@@ -4288,7 +4296,7 @@ class Assistant:
             if self.running and self.goals and time.time() >= self.next_goals:
                 self.next_goals = time.time() + 30
                 sort = self.goals.settled() and self.goals.needs_sorting()
-            if not pending and not compact_due and not journals and not house and not scan and not sort:
+            if not pending and not compact_due and not journals and not house and not scan and not sort and not results:
                 self.bg_idle.set()
                 continue
             # Cleared before the quiet check: if you start talking a moment later, the event
@@ -4319,6 +4327,16 @@ class Assistant:
                 while journals and (not self.running or self._quiet_for_background()):
                     self.write_conversation_journal(journals[0], cancel)
                     journals.pop(0)  # only once it's written (an interruption keeps it for later)
+                if results and self.running and not pending and self._quiet_for_background():
+                    results = False
+                    try:
+                        if self.results.write_drafts(lambda prompt, schema: ollama_json(self.args.model, prompt, schema, cancel)):
+                            self.presence.note(f"[results] the drafts are in {self.home.results_path.name}")
+                    except Interrupted:
+                        results = True
+                        raise
+                if results and not self.running:
+                    results = False  # quitting: the file is there, with plain drafts
                 if sort and not pending and self._quiet_for_background():
                     self.next_goals = time.time() + 600  # if it fails, not again every minute
                     self.goals.sort_lines(lambda prompt, schema: ollama_json(self.args.model, prompt, schema, cancel))

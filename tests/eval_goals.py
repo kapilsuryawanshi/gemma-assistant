@@ -1,7 +1,7 @@
 """Scores how well a model handles goals, with real calls to Ollama. Not part of the test run.
 
     python tests/eval_goals.py                       everything, with the default model
-    python tests/eval_goals.py read say              only these parts: read, say, fix, evidence, suggest, talk
+    python tests/eval_goals.py read say              only these parts: read, say, fix, evidence, results, suggest, talk
     python tests/eval_goals.py --model other:tag say
 
 It uses invented appraisal forms in a temporary folder, never your own goals.
@@ -140,6 +140,10 @@ FIXES = [
     ("No, remove G4, that's just a greeting", _ALL[:3]),
 ]
 
+RESULTS = [("Create my goal results", True), ("Can you prepare the summary for my appraisal?", True),
+           ("Put everything I did for my objectives into a report", True), ("What evidence do I have for goal 1?", False),
+           ("Write an email about the results of the football match", False), ("What are my goals?", False)]
+
 DONE = [  # (what's said, one line after the other; the evidence there must be then, or None)
     (["I presented the migration design to the retail customer today, that's for goal 1",
       "They signed it off, and the proof is the email from Priya"],
@@ -275,6 +279,35 @@ def evidence(model, ask):
     return good, len(DONE[args.first:])
 
 
+def results(model, ask):
+    """Asking for the results file, and the drafts in it. Read the drafts: only made-up numbers and names are scored."""
+    good = 0
+    with tempfile.TemporaryDirectory() as folder:
+        g = goals_in(folder, GOALS, ask)
+        e = assistant.Evidence(Path(folder) / "evidence.json", g, today=lambda: TODAY)
+        e._add(what="presented the migration design to the customer", goals=["G1.1"], result="they signed it off")
+        e._add(what="moved 14 of 20 servers", goals=["G1.1"])
+        e._add(what="held design reviews for the March and June releases", goals=["G1.2"], result="found two security gaps before go-live")
+        e._add(what="coached Asha on architecture reviews", goals=["G2.2"])
+        e._add(what="passed the Azure practice exam", goals=["G4.1"])
+        r = assistant.Results(Path(folder) / "goal-results.md", g, e, today=lambda: TODAY)
+        box = assistant.Toolbox(lambda messages, schemas: assistant.ollama_tools(model, messages, schemas))
+        for module in (r, e, g):
+            box.register(module)
+        for said, wanted in RESULTS:
+            r.path.unlink(missing_ok=True)
+            answer = box.command(said, NOW) or box.use_tools(said, NOW)
+            good += r.path.exists() == wanted
+            print(f"{'ok  ' if r.path.exists() == wanted else 'MISS'} {said}\n       {answer}")
+        r._write()
+        r.write_drafts(ask)
+        for id, (_, draft) in r.drafts.items():
+            own = not draft.startswith("What I did: ")
+            good += own
+            print(f"{'ok  ' if own else 'MISS'} {id}: {draft}")
+    return good, len(RESULTS) + 3
+
+
 def suggest(model, ask):
     good = 0
     with tempfile.TemporaryDirectory() as folder:
@@ -310,7 +343,7 @@ if __name__ == "__main__":
     ap.add_argument("--model", default="gemma4:e2b")
     ap.add_argument("--first", type=int, default=0, help="skip this many of the evidence cases")
     args = ap.parse_args()
-    for part in args.parts or ["read", "say", "fix", "evidence", "suggest", "talk"]:
+    for part in args.parts or ["read", "say", "fix", "evidence", "results", "suggest", "talk"]:
         print(f"=== {part}")
         good, total = globals()[part](args.model, lambda p, s: assistant.ollama_json(args.model, p, s))
         print(f"{part}: {good} of {total} right")

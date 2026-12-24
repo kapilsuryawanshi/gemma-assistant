@@ -21,6 +21,7 @@ The project is a handful of Python files plus whatever you download:
 | `tasks.py` | The task list (keep it next to the others) |
 | `goals.py` | Your goals: reads `goals.md`, gives each goal an ID, and knows which one is meant (keep it next to the others) |
 | `evidence.py` | Evidence for your goals: what you did, the result and where the proof is (keep it next to the others) |
+| `results.py` | The goal results file, for your appraisal form (keep it next to the others) |
 | `checkins.py` | What it raises on its own during the day, and what you answer (keep it next to the others) |
 | `toolbox.py` | Function calling: how reminders and other features offer the model things it can do |
 | `routines.py` | Scheduled jobs: what it does regularly on its own (keep it next to the others) |
@@ -493,6 +494,13 @@ What the assistant is for: helping you reach your goals, such as the objectives 
 - Only words you said are stored. It's all in `evidence.json`, which you can edit.
 - Like tasks, this works when you speak to it, not in the quick bar.
 
+**Results for your appraisal.** Say *"create my goal results"* at the end of the year, or any time before to see where you stand. Typing it in the quick bar works too. It writes `goal-results.md` in its folder:
+
+- **What's missing** comes first: goals and items without evidence, and evidence without a place for the proof.
+- **Then each goal:** its weightage and measures, a draft response, all evidence with dates, results and proof, and linked tasks that are still open.
+- **The drafts:** the file is ready at once with plain ones. When it's quiet, the model writes better ones from the evidence. A draft with a number or name that isn't in your evidence is thrown away, but read them before you use them: the model can still word something too strongly.
+- **Your changes are safe.** Before a new results file is written, the one that's there is kept as `goal-results-until-….md`.
+
 The model only sorts the lines of `goals.md` into objectives, items, measures and the rest. Titles, weightages and dates are copied from your text. A date that isn't certain (*Q3*, *5/6/2027*) is kept in your words. Everything stays on your computer.
 
 ### Tasks
@@ -592,6 +600,7 @@ Assistant/
   goals-outline.md      how it read your goals, to check (written again each time)
   goals.json            the same for the app, including goals you removed and their IDs
   evidence.json         what you did for your goals, and where the proof is
+  goal-results.md       everything you did for your goals, for your appraisal form (made when you ask)
   tasks.json            your task list
   checkins.json         what it asked you about, and what you said you were doing
   routines.json         what it does regularly on a schedule
