@@ -5,14 +5,50 @@ This file imports nothing from the other parts, so they can all import it freely
 """
 
 import json
+import re
 
 import requests
 
 OLLAMA = "http://localhost:11434"
+context_sizes = {}  # {model: tokens}, picked in the tray menu. A model that isn't here gets Ollama's own setting
+
+_TOO_LONG = re.compile(r"\((\d+) tokens\) exceeds the available context size \((\d+) tokens\)")
 
 
 class Interrupted(Exception):
     """A background model call was stopped because you started talking to the assistant."""
+
+
+class TooLong(RuntimeError):
+    """The request doesn't fit in the model's context window."""
+
+    def __init__(self, needed, room):
+        super().__init__(f"This needs {needed:,} tokens, and the context window has room for {room:,}.")
+        self.needed, self.room = needed, room
+
+
+def full_name(name):
+    """Ollama lists 'llama3.2' as 'llama3.2:latest'."""
+    return name if ":" in name.rsplit("/", 1)[-1] else name + ":latest"
+
+
+def options(model, **more):
+    """The options for a call. Every call has to go through this: when two of them ask for a different
+    context size, Ollama loads the whole model again in between."""
+    size = context_sizes.get(full_name(model).lower())
+    return {**({"num_ctx": size} if size else {}), **more}
+
+
+def failure(text, status=""):
+    """The error for what Ollama answered."""
+    if m := _TOO_LONG.search(text):
+        return TooLong(int(m[1]), int(m[2]))
+    return RuntimeError(f"Ollama error{f' {status}' if status else ''}: {text.strip()[:300]}")
+
+
+def _check(r):
+    if r.status_code >= 400:
+        raise failure(r.text, r.status_code)
 
 
 def ollama_chat(model, messages, schema=None, temperature=None, cancel=None):
@@ -23,9 +59,7 @@ def ollama_chat(model, messages, schema=None, temperature=None, cancel=None):
     so the GPU is free for you at once instead of finishing a memory update first.
     """
     body = {"model": model, "messages": messages, "stream": cancel is not None, "think": False,
-            "keep_alive": -1, "options": {}}
-    # No num_ctx here on purpose: every call (including transcription, which can't set it)
-    # must use the same context size, or Ollama reloads the whole model between calls.
+            "keep_alive": -1, "options": options(model)}
     if schema is not None:
         body["format"] = schema
         body["options"]["temperature"] = 0
@@ -33,14 +67,14 @@ def ollama_chat(model, messages, schema=None, temperature=None, cancel=None):
         body["options"]["temperature"] = temperature
     if cancel is None:
         r = requests.post(f"{OLLAMA}/api/chat", json=body, timeout=180)
-        r.raise_for_status()
+        _check(r)
         content = r.json()["message"]["content"]
     else:
         if cancel.is_set():
             raise Interrupted()
         content = ""
         with requests.post(f"{OLLAMA}/api/chat", json=body, stream=True, timeout=180) as r:
-            r.raise_for_status()
+            _check(r)
             for line in r.iter_lines():
                 if cancel.is_set():
                     raise Interrupted()  # leaving the 'with' closes the connection
@@ -48,7 +82,7 @@ def ollama_chat(model, messages, schema=None, temperature=None, cancel=None):
                     continue
                 data = json.loads(line)
                 if "error" in data:
-                    raise RuntimeError(f"Ollama error: {data['error']}")
+                    raise failure(str(data["error"]))
                 content += data.get("message", {}).get("content", "")
                 if data.get("done"):
                     break
@@ -68,17 +102,16 @@ def ollama_tools(model, messages, tools, think=False):
     (the real answer comes from the conversation), so the call is stopped at its first words."""
     body = {"model": model, "messages": messages, "tools": tools, "stream": True, "think": think,
             # a call is short; without a limit, a confused model can go on for minutes
-            "keep_alive": -1, "options": {"temperature": 0, "num_predict": 1000 if think else 300}}
+            "keep_alive": -1, "options": options(model, temperature=0, num_predict=1000 if think else 300)}
     calls = []
     with requests.post(f"{OLLAMA}/api/chat", json=body, stream=True, timeout=180) as r:
-        if r.status_code >= 400:
-            raise RuntimeError(f"Ollama error {r.status_code}: {r.text.strip()[:300]}")
+        _check(r)
         for line in r.iter_lines():
             if not line:
                 continue
             data = json.loads(line)
             if "error" in data:
-                raise RuntimeError(f"Ollama error: {data['error']}")
+                raise failure(str(data["error"]))
             message = data.get("message", {})
             calls += [c.get("function", {}) for c in message.get("tool_calls") or []]
             if data.get("done") or message.get("content", "").strip():
@@ -95,11 +128,10 @@ def stream_chat(model, messages, cancel=None, think=False):
     thoughts aren't passed on. If they use up all the room and no answer comes, it's asked again
     without thinking."""
     body = {"model": model, "messages": messages, "stream": True, "think": think,
-            "keep_alive": -1}
+            "keep_alive": -1, "options": options(model)}
     answered = False
     with requests.post(f"{OLLAMA}/api/chat", json=body, stream=True, timeout=300) as r:
-        if r.status_code >= 400:
-            raise RuntimeError(f"Ollama error {r.status_code}: {r.text.strip()[:300]}")
+        _check(r)
         for line in r.iter_lines():
             if cancel is not None and cancel.is_set():
                 return
@@ -107,7 +139,7 @@ def stream_chat(model, messages, cancel=None, think=False):
                 continue
             data = json.loads(line)
             if "error" in data:
-                raise RuntimeError(f"Ollama error: {data['error']}")
+                raise failure(str(data["error"]))
             content = data.get("message", {}).get("content", "")
             answered = answered or bool(content.strip())
             yield content

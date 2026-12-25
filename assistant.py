@@ -121,8 +121,9 @@ from goals import Goals
 from home import HOME_FOLDER, Home, default_home
 from journal import journal_window
 from memory import Memory, fact_text, for_prompt, forget_words, split_fact, stamp_now
-from models import DEFAULT_MODEL, Models, load, same_model, spoken_name, starting_model, unload
-from ollama_client import OLLAMA, Interrupted, ollama_chat, ollama_json, ollama_tools, stream_chat
+from models import (DEFAULT_MODEL, Models, context_label, context_size, load, load_context_sizes, room_for, same_model,
+                    set_context_size, spoken_name, starting_model, unload)
+from ollama_client import OLLAMA, Interrupted, TooLong, context_sizes, ollama_chat, ollama_json, ollama_tools, stream_chat
 from planning import Planner
 from presence import Presence
 from reminders import (CHANGE_REMINDER, REMIND, Reminders, answers_call, heard_reminder, reminder_time,
@@ -301,6 +302,8 @@ class Assistant:
         self.bar_reads = bool(saved.get("read_quick_bar", True))  # read the quick bar's answers aloud
         self.bubble_now = False                # the reply being spoken goes into the bubble
         args.model = starting_model(args.model, saved.get("model"))
+        # --stt ollama can't pass a size on, and then Ollama would load the model again for each thing you say
+        load_context_sizes(saved.get("context") if args.stt != "ollama" else None)
         self.models = Models(on_change=lambda: self.presence.refresh_menu())  # for the tray menu's list
         self.presence = Presence(self, face=not args.no_face, face_scale=args.face_size,
                                  face_settings=self.home.face_settings_path)
@@ -574,6 +577,42 @@ class Assistant:
                 if self.models.able(name, ability) is False and not (ability == "tools" and self.args.tool_model)]
         lacks = ", ".join(cant[:-1]) + " or " + cant[-1] if len(cant) > 1 else "".join(cant)
         self._say_unless_talking(f"I'm on {spoken_name(name)} now." + (f" It can't {lacks}, though." if lacks else ""))
+
+    def pick_context(self, size):
+        """A context window was picked in the tray menu (None: Ollama's own setting), for the model in use."""
+        self.jobs.put(("context", self.args.model, size))
+
+    def switch_context(self, model, size):
+        before = context_size(model)
+        if size == before:
+            return
+        set_context_size(model, size)
+        if same_model(model, self.args.model):  # (not if another model was picked meanwhile)
+            self.presence.note(f"[context] {model}: from {context_label(before)} to {context_label(size)}...")
+            self.presence.set("thinking", f"Loading {model}")
+            try:
+                seconds = load(model)
+            except Exception as e:
+                set_context_size(model, before)
+                self.presence.note(f"[context] couldn't load {model} with {context_label(size)}: {e}")
+                self.presence.refresh_menu()
+                self._say_unless_talking(f"That didn't work, so I'm keeping the context window at {context_label(before)}.")
+                return
+            self.presence.note(f"[context] {model} is ready (loaded in {seconds:.1f}s)")
+        self._save_setting("context", dict(context_sizes))
+        self.presence.refresh_menu()
+        self._say_unless_talking(f"Done. The context window is {context_label(size)} now." if size else
+                                 "Done. The context window is back to Ollama's default.")
+
+    def too_long_help(self, e):
+        """What to do when a request didn't fit in the context window."""
+        if self.args.stt == "ollama":
+            return "That's more than this model can take in at once. Raise the context length in Ollama's settings."
+        size = room_for(e.needed, (self.models.get(self.args.model) or {}).get("most"))
+        if not size or size <= e.room:
+            return "That's more than this model can take in at once. Try a shorter question, or one without a picture."
+        return ("That's more than this model can take in at once. In the tray menu, under Context window, "
+                f"pick {context_label(size)}, and ask me again.")
 
     def _say_unless_talking(self, text):
         """Loading can take a while: if you've started talking or asked something, that goes first."""
@@ -1013,9 +1052,10 @@ class Assistant:
             messages = self._web_messages(found, written=True)
         pictures = sum(len(m.get("images") or []) for m in messages)
         approx = sum(len(m["content"]) for m in messages) // 4 + 300 * pictures
-        if approx > self.args.ask_tokens:
+        size = context_size(self.args.model)
+        if approx > (size * 85 // 100 if size else self.args.ask_tokens):
             face.bar_warn(f"That's a lot of text (about {approx:,} tokens). If the answer ignores part of "
-                          "it, raise Ollama's context length (see the README, 'Long texts').")
+                          "it, pick a larger context window in the tray menu.")
         if req.get("images") and self.model_sees_pictures() is False:
             face.bar_warn(self.picture_warning())
         think = self._think(req.get("instruction") or "")
@@ -1031,7 +1071,7 @@ class Assistant:
         except Exception as e:
             self.presence.note(f"[quick bar] {e}")
             hint = (" This model may not be able to read pictures." if req.get("images") else "")
-            face.bar_error(f"{e}{hint}")
+            face.bar_error(self.too_long_help(e) if isinstance(e, TooLong) else f"{e}{hint}")
             self.speaker.interrupt()
             self._end_reading()
             self.presence.set("idle")
@@ -1174,6 +1214,7 @@ class Assistant:
         person ('Kapil's project') reaches you as 'your project'."""
         self.speaker.reset()
         self._bubble_begin()
+        self.did_not_fit = False
         reply, buffer = "", ""
         user = self.home.user_name()
         spoken = []
@@ -1216,6 +1257,11 @@ class Assistant:
                 buffer = parts[-1]
         except Exception as e:
             self.presence.note(f"\n[error] {e}")
+            self.did_not_fit = isinstance(e, TooLong) and not reply
+            if self.did_not_fit:
+                self._bubble_end()
+                self.say_fixed(self.too_long_help(e))
+                return ""  # it isn't an answer, so it isn't copied or remembered
         say(buffer)
         if reply:
             self.presence.note("")
@@ -1352,7 +1398,7 @@ class Assistant:
     def _answer_from_web(self, text, found):
         reply = self.speak_reply(self._web_messages(found), copy=True, think=self._think(text))
         if not reply:
-            if not self.speaker.cancelled.is_set():
+            if not self.speaker.cancelled.is_set() and not self.did_not_fit:  # (it said so already)
                 self.say_fixed("I found something, but I couldn't put an answer together. Please ask me again.")
             return
         self.presence.note(f"[web] {found.source_list()}")
@@ -1840,6 +1886,9 @@ class Assistant:
                     spoke = False
                 elif job[0] == "model":
                     self.switch_model(job[1])
+                    spoke = False
+                elif job[0] == "context":
+                    self.switch_context(job[1], job[2])
                     spoke = False
                 elif job[0] == "speech":
                     spoke = self.handle_speech(job[1])
