@@ -12,6 +12,8 @@ import requests
 # Not "localhost": Windows tries its IPv6 address first, where Ollama doesn't listen, and that can cost
 # two seconds per call.
 OLLAMA = "http://127.0.0.1:11434"
+last_answer = {}     # what Ollama said about the last streamed answer: how much it read and wrote, and how fast
+chars_per_token = {}  # {model: measured on that answer}. A token is a word or a piece of one
 context_sizes = {}  # {model: tokens}, picked in the tray menu. A model that isn't here gets Ollama's own setting
 
 _TOO_LONG = re.compile(r"\((\d+) tokens\) exceeds the available context size \((\d+) tokens\)")
@@ -27,6 +29,10 @@ class TooLong(RuntimeError):
     def __init__(self, needed, room):
         super().__init__(f"This needs {needed:,} tokens, and the context window has room for {room:,}.")
         self.needed, self.room = needed, room
+
+
+class CutOff(RuntimeError):
+    """The reply stopped before it was finished, because the context window was full."""
 
 
 def full_name(name):
@@ -128,10 +134,12 @@ def stream_chat(model, messages, cancel=None, think=False):
     Ollama drop the request).
     think: let the model think first (only for one that can; Ollama refuses it for others). The
     thoughts aren't passed on. If they use up all the room and no answer comes, it's asked again
-    without thinking."""
+    without thinking.
+
+    Raises CutOff after the last fragment if the context window was full before the answer was done."""
     body = {"model": model, "messages": messages, "stream": True, "think": think,
             "keep_alive": -1, "options": options(model)}
-    answered = False
+    answered, end = False, {}
     with requests.post(f"{OLLAMA}/api/chat", json=body, stream=True, timeout=300) as r:
         _check(r)
         for line in r.iter_lines():
@@ -146,9 +154,43 @@ def stream_chat(model, messages, cancel=None, think=False):
             answered = answered or bool(content.strip())
             yield content
             if data.get("done"):
+                end = data
                 break
     if think and not answered:
         yield from stream_chat(model, messages, cancel)
+        return
+    last_answer.clear()
+    last_answer.update({k: v for k, v in end.items() if k != "message"})
+    if end.get("prompt_eval_count") and not any(m.get("images") for m in messages):
+        chars_per_token[model] = sum(len(m["content"]) for m in messages) / end["prompt_eval_count"]
+    if end.get("done_reason") == "length":
+        raise CutOff("the context window is full")
+
+
+def read_ahead(model, messages):
+    """Lets the model read these messages now. Ollama remembers that, so an answer to messages that start
+    the same way comes sooner."""
+    r = requests.post(f"{OLLAMA}/api/chat", timeout=180, json={
+        "model": model, "messages": messages, "stream": False, "think": False, "keep_alive": -1,
+        "options": options(model, num_predict=1)})
+    _check(r)
+
+
+def tokens(model, messages):
+    """About how many tokens the words in these messages are."""
+    return int(sum(len(m["content"]) for m in messages) / chars_per_token.get(model, 3.8))
+
+
+def context_room(model):
+    """The context window this model is loaded with, in tokens, or None if it isn't loaded or Ollama
+    doesn't say."""
+    try:
+        r = requests.get(f"{OLLAMA}/api/ps", timeout=5)
+        r.raise_for_status()
+        loaded = r.json().get("models") or []
+    except (requests.RequestException, ValueError):
+        return None
+    return next((m.get("context_length") for m in loaded if m["name"].lower() == full_name(model).lower()), None)
 
 
 def ollama_embed(model, texts, timeout):

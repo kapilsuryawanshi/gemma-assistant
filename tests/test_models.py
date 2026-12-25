@@ -75,6 +75,7 @@ def jarvis(home, monkeypatch):
     a.models.found = [{"name": "gemma3:4b", "can": ["completion", "vision"], "cloud": False}]
     a.jobs, a.talking, a.wake_listening = queue.Queue(), threading.Event(), threading.Event()
     a._vision = True
+    a._read_ahead = lambda even_if_busy=False: None
     a.said, a.calls = [], []
     a.say_fixed = a.said.append
     monkeypatch.setattr(assistant, "unload", lambda m: a.calls.append(("unload", m)))

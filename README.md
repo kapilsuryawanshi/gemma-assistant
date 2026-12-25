@@ -349,6 +349,7 @@ A model can only read so much at once: your words, its instructions, your goals 
 - Right-click the tray icon and open **Context window**: **Ollama's default**, **4k**, **8k**, **16k** or **32k**. Sizes that are too large for the model aren't listed.
 - It's for the model in use, and it's remembered for each model in `settings.json`. The model is loaded again, so it takes a moment.
 - **A larger one uses more graphics memory.** What doesn't fit runs on the processor, which is much slower. Go up one step at a time; `ollama ps` shows how much of the model is on the graphics card.
+- **For conversations with `gemma4:e2b`, 8k is a good start.** The instructions, your goals, notes and the conversation nearly fill 4k. When they don't fit, the oldest messages are left out, so there's room to finish the answer, and the console says so once. If an answer still stops halfway, it tells you.
 - With `--stt ollama` this is turned off, because Ollama would load the model again for everything you say. Set the context length in Ollama instead. (The launchers use Whisper.)
 
 ### Thinking before it answers
@@ -668,6 +669,7 @@ The assistant remembers you across sessions:
   - Topic files (`family.md`, `work.md`, …) are loaded only when the conversation touches them.
   - **They're found by meaning.** A small extra model, `embeddinggemma`, compares what you just said with every topic's description and notes, and opens the topics that come close, or none. It understands indirect references: *"what should I get her for her birthday?"* opens `family.md` even though no topic is named. A follow-up like *"and what about her sister?"* is compared together with what you said before it. The console shows `[memory] using …` with its choice.
   - This takes a few hundredths of a second, on the processor, so it uses no graphics memory. It's skipped for short reactions like *"thank you"* or *"haha, that's funny"*, which need no notes. With `--timings`, the console splits the wait: `[timing] transcribe 0.8s, memory choice 0.1s, answer 2.0s (first words 2.1s) with gemma4:e2b`.
+  - **The model reads ahead while you talk.** As soon as the wake word is heard or you press Right Ctrl, it reads its instructions and the conversation so far, so after you finish it only has to read what you said. After each answer, `--timings` also shows what the time went on: `[timing] read 3,400 tokens (2,850 of them earlier) in 1.7s, wrote 40 in 1.2s, loading 0.0s`.
   - **Without `embeddinggemma`** (or if Ollama can't keep it loaded next to the chat model), the chat model picks the topics itself. That works too, but takes seconds per question. The console says so when it starts.
   - Good topic descriptions help it choose. They're the lines under **## Topics** in `memory.md`; edit them if a topic keeps being missed.
   - At most 3 topic files (about 3,000 characters of notes) go with one message, so the prompt stays small however much it learns.
