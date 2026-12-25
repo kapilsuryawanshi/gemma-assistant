@@ -41,7 +41,7 @@ Written answers: the quick bar (quickbar.py)
   Click the tray icon ..... opens or closes it; so does clicking the face
   Hold its mic icon (or Right Ctrl) and say what you want; letting go sends it. Its
   keyboard icon shows a text box for typing instead. Answers are written into the bar, ready to
-  copy, and read aloud as they're written (its speaker icon turns that off); "Speak it" reads one again.
+  copy, and read aloud as they're written (its speaker icon turns that off).
   Esc or a tap of Right Ctrl stops the voice.
   The bar keeps a small conversation (a scrolling log): the last 10 exchanges go to the model
   with each request, so follow-ups work, along with the memory notes the request touches and
@@ -341,7 +341,6 @@ class Assistant:
         self.bg_cancel = threading.Event()     # set = background memory work must stop now
         self.stt_lock = threading.Lock()       # one transcription at a time (live + final)
         self.hearing = None                    # the recording whose words are being shown live (see show_words)
-        self.say_gen = 0                       # bumped when you stop the voice: queued read-alouds are skipped
         self._vision = None                    # can the model read pictures? (asked once, see model_sees_pictures)
 
         now = time.time()
@@ -452,7 +451,6 @@ class Assistant:
             self.presence.set("idle")
 
     def stop_speaking(self):
-        self.say_gen += 1  # read-alouds still waiting in the queue are dropped too
         self.speaker.interrupt()
         self.abort_followup.set()
 
@@ -682,13 +680,6 @@ class Assistant:
         else:
             ptt.ui_stop()
 
-    def on_bar_speak(self, text):
-        """Read text aloud; text=None stops (Esc in the bar, or closing it)."""
-        if text is None:
-            self.stop_speaking()
-            return
-        self.jobs.put(("say", text, self.say_gen))
-
     def _read(self, sentences):
         """Say parts of the quick bar's answer, while the rest is still being written."""
         if not self.bar_reads or self.speaker.cancelled.is_set():
@@ -706,16 +697,6 @@ class Assistant:
             self.speaker.wait()
             self.reading = False
             self.presence.face.bar_speaking(False)
-
-    def _say_aloud(self, text):
-        face = self.presence.face
-        if face:
-            face.bar_speaking(True)
-        try:
-            self.say_fixed(text)
-        finally:
-            if face:
-                face.bar_speaking(False)
 
     def bar_is_open(self):
         return bool(self.presence.face and self.presence.face.bar_open.is_set())
@@ -1050,6 +1031,7 @@ class Assistant:
                                + (" (stopped)" if stopped else ""))
             if not stopped:
                 self.presence.react("happy")
+                self.copy_reply(reply)
 
     def _goals_in_bar(self, req):
         """Reading, confirming and showing your goals also works by typing. True if this was about that."""
@@ -1747,10 +1729,6 @@ class Assistant:
                     self.ask_end_queued = False
                     if self.ask_history and time.time() - self.ask_last > ASK_JOURNAL_AFTER:
                         self._end_ask_conversation()
-                    spoke = False
-                elif job[0] == "say":
-                    if len(job) < 3 or job[2] == self.say_gen:  # skip it if you stopped it meanwhile
-                        self._say_aloud(job[1])
                     spoke = False
                 elif job[0] == "model":
                     self.switch_model(job[1])

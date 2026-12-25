@@ -36,7 +36,7 @@ def speaker(monkeypatch):
     monkeypatch.setattr(audio, "sd", SimpleNamespace(OutputStream=FakeOut))
     voice = SimpleNamespace(config=SimpleNamespace(sample_rate=1000), synthesize=lambda _s: [
         SimpleNamespace(audio_int16_array=np.zeros(1000, np.int16))])
-    monkeypatch.setattr(audio.PiperVoice, "load", lambda *_a, **_k: voice)
+    monkeypatch.setattr(audio, "PiperVoice", SimpleNamespace(load=lambda *_a, **_k: voice))
     s = audio.Speaker("voice.onnx")
     s.heard = []
     s.on_speech = lambda words, _seconds: s.heard.append(words)

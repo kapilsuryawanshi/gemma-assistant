@@ -313,7 +313,7 @@ Other details:
 - **Where:** at the bottom right of the screen, just above the taskbar. While the face is showing, the bubble sits next to the face instead.
 - **Speech bubble:** while it speaks, the bubble types out the words in step with the voice, sentence by sentence. It goes away by itself 3 seconds after the voice stops, whatever the length of the reply (`BUBBLE_HOLD` at the top of `face.py` sets this). Hover over it to keep it up; click it to close it. A long answer shows its newest part. It never takes the keyboard focus from what you're typing in, and like the face it's left out of screenshots.
 - It shows every spoken reply: answers, greetings, check-ins and reminders. Tap Right Ctrl to stop the voice, and the bubble keeps what was said so far, then closes after the same 3 seconds. As soon as you start talking, your own words take its place. It isn't shown while the quick bar is open, because the bar already shows the conversation.
-- **Copied to the clipboard:** each spoken answer to a question you asked is put on the clipboard as soon as it's finished, ready to paste. The console shows `[clipboard] reply copied`. Its own greetings, check-ins and reminders are *not* copied, so they never overwrite something you copied yourself. Neither are short confirmations like "Got it, I'll remember that."
+- **Copied to the clipboard:** each answer to a question you asked, spoken or in the quick bar, is put on the clipboard as soon as it's finished, ready to paste. The console shows `[clipboard] reply copied`. Its own greetings, check-ins and reminders are *not* copied, so they never overwrite something you copied yourself. Neither are short confirmations like "Got it, I'll remember that."
 - **Turning them off:** untick **Show what you both say (speech bubble)** or **Copy replies to the clipboard** in the tray menu. Both are on by default, and your choice is remembered in `settings.json`.
 
 ### Switching models
@@ -395,7 +395,7 @@ You talk to it like you do to the face, and it answers in writing as well as out
 - **Attachments** (selected text, a file, a picture) are sent once and stay part of the conversation. The text is sent again just before it would drop out of the last 10 exchanges. Only the newest picture is sent again with follow-ups, to keep answers quick.
 - **New** clears the log and starts a fresh conversation. Coming back after more than **30 minutes** also starts fresh. Pressing Ctrl+Alt+Space with new text selected adds that text to the current conversation; press **New** first if you want a clean start.
 
-- **Your last spoken question** and its answer are in the log when you open the bar, so you can read, **Copy** or shorten the answer, or go on from it ("make that an email"). A "thanks" in between doesn't replace it. It isn't added when you open the bar with selected text, to keep that request on its own.
+- **Your last spoken question** and its answer are in the log when you open the bar, so you can read the answer, or go on from it ("make that an email"). A "thanks" in between doesn't replace it. It isn't added when you open the bar with selected text, to keep that request on its own.
 
 **The answer**
 
@@ -403,7 +403,8 @@ You talk to it like you do to the face, and it answers in writing as well as out
 - **Speaker icon** (left, under the conversation): click it to only have answers written, and again to have them read aloud. Your choice is remembered.
 - **As long as it needs to be:** a quick question gets a short answer, a request to explain or plan gets a fuller one. When you ask it to write, fix, rewrite, summarize or translate something, you get just the finished result, ready to copy, with no "Sure, here is…" in front.
 - **Formatting:** answers can use **bold**, `code`, lists, short headings and code blocks, shown once the answer is complete. Drafts meant to be pasted and sent (an email, a message) stay plain text.
-- **Copy** (your last message and its answer, as written), **Speak it** (reads the last answer out again), **Shorter** (asks for a shorter version of the last answer), and **Stop** while it's writing.
+- **Copying it:** the finished answer is on the clipboard, ready to paste, unless you untick **Copy replies to the clipboard** in the tray menu. To copy part of it, select it with the mouse and press **Ctrl+C**.
+- **Stop** (only there while it's writing) stops the answer.
 - The face shows that it's thinking, then smiles when the answer is done.
 
 **What it knows here.** Its personality (`soul.md`) and core facts about you apply, so replies are written as you. Like the spoken conversation, each request also brings along the memory notes it touches (family, work, …) and your pending reminders; the console shows `[memory] using …` when it does. Of the spoken conversation, only your last question and its answer come along, if they're in the log: the quick bar has its own conversation, and nothing from it is added to the spoken conversation or to memory.

@@ -45,7 +45,9 @@ def app(monkeypatch):
     a.ask_message, a.text_system_prompt = lambda *_: {"role": "user", "content": "q"}, lambda: "s"
     a._checkin_gap, a._save_setting = lambda: 60, lambda *kv: log.append(kv)
     a.ask_history, a.ask_cancel, a.abort_followup = [], threading.Event(), threading.Event()
-    a.bar_reads, a.say_gen = True, 0
+    a.bar_reads, a.copy_on = True, True
+    a.copied = []
+    a.copy_reply = a.copied.append
     a.stream = ["Hi Sam. ", "Thursday works."]
     monkeypatch.setattr(assistant, "stream_chat", lambda *_a, **_k: iter(a.stream))
     monkeypatch.setattr(assistant, "strip_context_echo", lambda parts: parts)
@@ -56,6 +58,11 @@ def test_an_answer_is_read_while_it_is_written(app):
     app.handle_ask({"instruction": "q"})
     assert app.log == [("write", "Hi Sam. "), ("speaking", True), ("say", "Hi Sam."), ("write", "Thursday works."),
                        "written", ("say", "Thursday works."), "waited", ("speaking", False)]
+
+
+def test_the_answer_is_copied_ready_to_paste(app):
+    app.handle_ask({"instruction": "q"})
+    assert app.copied == ["Hi Sam. Thursday works."]
 
 
 def test_turned_off_it_is_only_written(app):

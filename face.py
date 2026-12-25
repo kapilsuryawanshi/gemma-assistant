@@ -1339,7 +1339,7 @@ class Face:
     """The window. Every method is safe to call from any thread."""
 
     def __init__(self, scale=1.0, on_error=print, round_frame=True,
-                 on_ask=None, on_bar_speak=None, on_bar_cancel=None, camera_index=0,
+                 on_ask=None, on_bar_quiet=None, on_bar_cancel=None, camera_index=0,
                  settings_path=SETTINGS_FILE, on_bar_mic=None, name="Assistant",
                  ask_key_label="Ctrl+Alt+Space", hide_from_capture=False, on_visible=None,
                  on_bar_reads=None, bar_reads=True):
@@ -1364,7 +1364,7 @@ class Face:
         self.visible = bool(self.saved.get("visible", False))  # hidden until you ask for it
         self.on_visible = on_visible        # called after the face was shown or hidden
         # the quick bar (only when the assistant passes on_ask): see quickbar.py
-        self.on_ask, self.on_bar_speak, self.on_bar_cancel = on_ask, on_bar_speak, on_bar_cancel
+        self.on_ask, self.on_bar_quiet, self.on_bar_cancel = on_ask, on_bar_quiet, on_bar_cancel
         self.on_bar_reads, self.bar_reads = on_bar_reads, bar_reads  # its speaker icon: read answers aloud?
         self.on_bar_mic = on_bar_mic        # the bar's mic icon: on_bar_mic(True/False)
         self.bar_open = threading.Event()   # set while the quick bar is showing
@@ -1651,7 +1651,7 @@ class Face:
                 size_file = os.path.join(os.path.dirname(self.settings_path), "quickbar.json") \
                     if self.settings_path else None
                 bar = QuickBar(root, root, on_submit=self.on_ask, on_cancel=self.on_bar_cancel,
-                               on_speak=self.on_bar_speak, open_flag=self.bar_open,
+                               on_quiet=self.on_bar_quiet, open_flag=self.bar_open,
                                on_reads=self.on_bar_reads, reads=self.bar_reads,
                                on_mic=self.on_bar_mic, camera=camera, name=self.name,
                                settings_path=size_file)

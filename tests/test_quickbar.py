@@ -250,13 +250,11 @@ def test_opening_the_bar_shows_the_last_spoken_exchange(bar):
     bar.close()
     bar.open()
     assert log(bar).count("A long story.") == 1
-    bar.copy()
-    assert "A long story." in bar.win.clipboard_get()
-    bar.followup("Shorter.")
+    bar.spoken("Shorter.")
     assert requests[0]["spoken"] == [("What's a monad?", "A long story.")]
     bar.stream("Short.")
     bar.done()
-    bar.followup("Shorter still.")
+    bar.spoken("Shorter still.")
     assert requests[1]["spoken"] == []
 
 
@@ -292,24 +290,42 @@ def test_the_speaker_icon_turns_reading_off_and_on(root):
 
 def test_closing_the_bar_stops_the_reading(bar):
     said = []
-    bar.on_speak = said.append
+    bar.on_quiet = lambda: said.append("quiet")
     bar.spoken("Explain.")
     bar.stream("Because.")
     bar.speaking(True)
     bar.done()
     assert "Esc" in bar.res_status.cget("text")  # how to stop it stays in view
-    assert not showing(bar.speak_button)
     bar.close()
-    assert said == [None]
-    assert showing(bar.speak_button)
+    assert said == ["quiet"]
 
 
 def test_esc_stops_only_the_voice(bar):
     said, cancelled = [], []
-    bar.on_speak, bar.on_cancel = said.append, lambda: cancelled.append(1)
+    bar.on_quiet, bar.on_cancel = lambda: said.append("quiet"), lambda: cancelled.append(1)
     bar.spoken("Explain.")
     bar.stream("Because. ")
     bar.speaking(True)
     bar._escape()
     bar.stream("And so on.")
-    assert said == [None] and not cancelled and bar.shown and "And so on." in log(bar)
+    assert said == ["quiet"] and not cancelled and bar.shown and "And so on." in log(bar)
+
+
+def test_only_a_stop_button_and_only_while_it_writes(bar):
+    bar.spoken("Explain.")
+    assert showing(bar.res_buttons)
+    bar.stream("Because.")
+    bar.done()
+    assert not showing(bar.res_buttons)
+    bar.spoken("Go on.")
+    assert showing(bar.res_buttons)
+
+
+def test_part_of_an_answer_can_be_selected_and_copied(bar):
+    bar.spoken("Explain.")
+    bar.stream("Because it rained.")
+    bar.done()
+    at = bar.out.search("it rained", "1.0")
+    bar.out.tag_add("sel", at, f"{at}+9c")
+    bar.out.event_generate("<<Copy>>")
+    assert bar.win.clipboard_get() == "it rained"

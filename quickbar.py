@@ -29,8 +29,9 @@ conversation, and so does coming back after 30 minutes (CONTINUE_SECONDS).
 Attachments are sent once and then stay in the conversation; the attached text is sent again if
 it's about to drop out of the last 10 exchanges. Remove one with its x.
 Answers are read aloud while they're written; the speaker icon turns that off (and on again), and is
-remembered. "Speak it" reads the last one out again. Esc or
-a tap of Right Ctrl stops it. Shorter asks for a shorter version of the last answer.
+remembered. Esc or a tap of Right Ctrl stops the voice, and the text keeps coming. The finished
+answer is put on the clipboard (the tray menu can turn that off); to copy part of it, select it with
+the mouse and press Ctrl+C.
 Answers can use simple formatting (**bold**, `code`, lists, headings, ``` code blocks): it's
 shown once the answer is complete. Copy copies the text as the model wrote it.
 
@@ -557,7 +558,7 @@ class Camera:
 class QuickBar:
     """The window. Create it and call its methods only from the tkinter thread."""
 
-    def __init__(self, root, anchor, on_submit, on_cancel=None, on_speak=None, open_flag=None,
+    def __init__(self, root, anchor, on_submit, on_cancel=None, on_quiet=None, open_flag=None,
                  on_mic=None, camera=None, name="Assistant", settings_path=None, on_reads=None, reads=True):
         self.root, self.anchor = root, anchor          # anchor: the face window it sits next to
         self.name = name                               # the assistant's name, for the labels
@@ -567,7 +568,7 @@ class QuickBar:
         self.mic_on, self.mic_t = False, 0.0
         self.on_reads, self.reads = on_reads, reads    # answers are read aloud; on_reads(False) = not any more
         self.typing = on_mic is None                   # the text box is showing (always, without a mic)
-        self.on_submit, self.on_cancel, self.on_speak = on_submit, on_cancel, on_speak
+        self.on_submit, self.on_cancel, self.on_quiet = on_submit, on_cancel, on_quiet
         self.settings_path = settings_path             # where the bar's size is remembered (None: not)
         self.open_flag = open_flag                     # threading.Event, set while the bar shows
         self.context, self.source, self.images = None, None, []   # images: [[label, base64, sent]]
@@ -585,7 +586,7 @@ class QuickBar:
         self.busy = False
         self.shown = False
         self.result = ""
-        self.question = ""       # what you sent, shown above the answer (Copy copies it too)
+        self.question = ""       # what you sent, shown above the answer
         self.out_lines = 0
         self.last_used = 0.0
         self.exchanges = 0       # answered requests in this conversation
@@ -737,6 +738,7 @@ class QuickBar:
                            selectbackground="#2E5560", state="disabled", yscrollcommand=self._log_scrolled)
         self.log_bar = tk.Scrollbar(log_box, orient="vertical", command=self.out.yview)
         self.out.pack(side="left", fill="x", expand=True)
+        self.out.bind("<Button-1>", lambda _e: self.out.focus_set(), add="+")  # so Ctrl+C copies a selection
         self.out.tag_configure("who", foreground=ACCENT, font=self.font(8, "bold"))
         self.out.tag_configure("q", foreground=SOFT, font=self.font(10, "italic"))
         self.out.tag_configure("note", foreground=MUTED, font=self.font(9, "italic"))
@@ -748,15 +750,10 @@ class QuickBar:
         self.out.tag_configure("code", font=mono, background=PANEL)
         self.out.tag_configure("bullet", lmargin1=10, lmargin2=26)
         self.res_buttons = tk.Frame(self.res, bg=BG)
-        self.res_buttons.pack(fill="x", pady=(8, 0))
+        self.log_box = log_box
         tk.Frame(self.res, bg=BORDER, height=1).pack(fill="x", pady=(12, 4))  # divides it from the box
-        self.speak_button = self._button(self.res_buttons, "Speak it", self.speak)
-        self.done_buttons = [
-            self._button(self.res_buttons, "Copy", self.copy, primary=True),
-            self.speak_button,
-            self._button(self.res_buttons, "Shorter", lambda: self.followup("Make that shorter, keeping the key points.")),
-        ]
-        self.stop_button = self._button(self.res_buttons, "Stop", self.stop)
+        self.stop_button = self._button(self.res_buttons, "Stop", self.stop)  # (while it's writing)
+        self.stop_button.pack(side="left")
         self._fit_width()
         self.show_typing(self.typing)
 
@@ -845,7 +842,7 @@ class QuickBar:
 
     def _escape(self, _event=None):
         if self.speaking_now:  # the first Esc stops the read-aloud; the next one closes the bar
-            self.speak()
+            self._quiet()
             return "break"
         return self.close()
 
@@ -853,7 +850,7 @@ class QuickBar:
         if self.busy:
             self.stop()
         elif self.speaking_now:
-            self.speak()  # stops reading it out
+            self._quiet()
         self._mic_stop()
         self._drop_dictation()
         if self.on_mic is not None and not self.input.get("1.0", "end").strip():
@@ -937,7 +934,7 @@ class QuickBar:
 
     def _paste_hidden(self, event):
         """Ctrl+V without the text box: whatever you paste is something to work on."""
-        if event.widget is self.win and self._paste(event) is None:
+        if event.widget in (self.win, self.out) and self._paste(event) is None:
             clip = self.win.clipboard_get()
             if clip.strip():
                 self._set_context(clip, "pasted text")
@@ -1096,7 +1093,7 @@ class QuickBar:
         first time), so they're marked as in the conversation (and unmarked if it fails)."""
         request["spoken"], self.unsent_voice = self.unsent_voice, []
         self.last_voice = None  # the conversation goes on here now
-        self.question = shown  # also copied by Copy
+        self.question = shown
         self.fresh = False
         ctx_sent, imgs = sent
         self._just_sent = (ctx_sent, list(imgs))
@@ -1109,13 +1106,6 @@ class QuickBar:
         self._refresh_attachments()
         self._begin()
         self.on_submit(request)
-
-    def followup(self, instruction):
-        """The Shorter button: a follow-up in the conversation, about the last answer."""
-        if self.busy or not self.result.strip():
-            return
-        self._send({"action": None, "instruction": instruction, "context": None, "source": None,
-                    "images": [], "new": self.fresh}, instruction)
 
     # ------------------------------------------------------------ talking into the bar
     def listening(self, on=True):
@@ -1351,9 +1341,7 @@ class QuickBar:
         o.configure(state="disabled")
         o.see("end")
         self.res_status.configure(text=status, fg=ACCENT)
-        for b in self.done_buttons:
-            b.pack_forget()
-        self.stop_button.pack(side="left")
+        self.res_buttons.pack(fill="x", pady=(8, 0), after=self.log_box)
         self._fit()
         self.place()
 
@@ -1404,7 +1392,7 @@ class QuickBar:
             self.end_status = f"{self.exchanges} exchanges \u00b7 the last {KEEP_EXCHANGES} are remembered"
         if not self.speaking_now:  # (still being read out: how to stop that is more useful)
             self.res_status.configure(text=self.end_status, fg=MUTED)
-        self._end_buttons()
+        self._written()
 
     def error(self, message):
         self.busy = False
@@ -1412,7 +1400,7 @@ class QuickBar:
         self._unsend()
         self._append(message, "err")
         self.res_status.configure(text="Something went wrong", fg=ERROR)
-        self._end_buttons()
+        self._written()
 
     def warn(self, message):
         self.note.configure(text=message)
@@ -1426,16 +1414,6 @@ class QuickBar:
     def stop(self):
         if self.busy and self.on_cancel:
             self.on_cancel()
-
-    def copy(self):
-        """Copy what you sent and the answer together."""
-        if not self.result.strip():
-            return
-        text = f"User:\n{self.question}\n\nAssistant:\n{self.result.strip()}" if self.question \
-            else self.result.strip()
-        self.win.clipboard_clear()
-        self.win.clipboard_append(text)
-        self.res_status.configure(text="Copied", fg=ACCENT)
 
     def _unsend(self):
         """No answer was kept, so the model never saw these attachments: send them again next time."""
@@ -1460,34 +1438,23 @@ class QuickBar:
                                    tip="Answers are read aloud: click to turn off" if self.reads
                                    else "Answers are only written: click to read them aloud")
 
-    def speak(self):
-        """The Speak it button: read the answer out. While it's being read (Esc, closing): stop."""
-        if self.speaking_now:
-            self.speaking(False)
-            if self.on_speak:
-                self.on_speak(None)  # None = stop
-            return
-        if self.result.strip() and self.on_speak:
-            self.speaking(True)
-            self.on_speak(self.result.strip())
+    def _quiet(self):
+        """Stop reading the answer out; the text stays, and keeps coming if it isn't finished."""
+        self.speaking(False)
+        if self.on_quiet:
+            self.on_quiet()
 
     def speaking(self, on):
         """The answer started or stopped being read out loud."""
         self.speaking_now = on
-        if not self.busy and self.result.strip():
-            self._end_buttons()  # no "Speak it" while it's speaking
         if on:
             self.res_status.configure(text="Speaking\u2026 Esc or tap Right Ctrl to stop", fg=ACCENT)
         elif not self.busy:
             self.res_status.configure(text=self.end_status, fg=MUTED)
 
-    def _end_buttons(self):
-        self.stop_button.pack_forget()
-        for b in self.done_buttons:
-            b.pack_forget()
-        for i, b in enumerate(self.done_buttons):
-            if b is not self.speak_button or not self.speaking_now:
-                b.pack(side="left", padx=(0 if i == 0 else 6, 0))
+    def _written(self):
+        """The answer is complete: nothing left to stop."""
+        self.res_buttons.pack_forget()
         self._fit()
         self.place()
 
