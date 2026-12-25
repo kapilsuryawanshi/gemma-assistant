@@ -60,4 +60,10 @@ if [ ! -f "$VOICE" ]; then
     exit 1
 fi
 
+# A small extra model that finds the memory notes a question needs (optional: it works without, slower).
+if ! ollama list | awk '{print $1}' | grep -qx "embeddinggemma:latest"; then
+    echo "Downloading embeddinggemma (first run only)..."
+    ollama pull embeddinggemma || echo "That didn't work; the assistant will be a little slower." >&2
+fi
+
 exec "$PYTHON" assistant.py --timings --stt whisper --voice "$VOICE" --wake hey_jarvis "$@"
