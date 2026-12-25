@@ -1,0 +1,124 @@
+"""The tray menu's "Model" list: which Ollama models there are, which one is in use, and switching.
+
+A switch waits its turn behind what the assistant is doing (Assistant.jobs), so no answer starts with one
+model and ends with another. The old model is taken out of memory first: models are kept loaded for good
+(keep_alive -1), and two of them often don't fit on one graphics card.
+
+Nothing in here needs the microphone, the voice or assistant.py.
+"""
+
+import threading
+import time
+
+import requests
+
+from ollama_client import OLLAMA
+
+DEFAULT_MODEL = "gemma4:e2b"
+LOOK_EVERY = 30  # seconds between looks for models you've added to or removed from Ollama
+
+
+def full_name(name):
+    """Ollama lists 'llama3.2' as 'llama3.2:latest'."""
+    return name if ":" in name.rsplit("/", 1)[-1] else name + ":latest"
+
+
+def same_model(a, b):
+    return full_name(a).lower() == full_name(b).lower()
+
+
+def spoken_name(name):
+    """'gemma4:e2b' -> 'gemma4 e2b', 'someone/llama3.2:latest' -> 'llama3.2'."""
+    return name.rsplit("/", 1)[-1].removesuffix(":latest").replace(":", " ")
+
+
+def installed_models():
+    """[{name, tools, cloud}] of the models that can hold a conversation, by name. tools: can it call
+    functions, or None if Ollama doesn't say. Raises if Ollama can't be reached."""
+    r = requests.get(f"{OLLAMA}/api/tags", timeout=10)
+    r.raise_for_status()
+    found = []
+    for m in r.json().get("models") or []:
+        can = m.get("capabilities")
+        if not isinstance(can, list):  # an older Ollama only tells per model
+            try:
+                r = requests.post(f"{OLLAMA}/api/show", json={"model": m["name"]}, timeout=10)
+                r.raise_for_status()
+                can = r.json().get("capabilities")
+            except (requests.RequestException, ValueError):
+                can = None
+        known = isinstance(can, list)
+        if known and "completion" not in can:
+            continue  # it only makes embeddings or pictures
+        found.append({"name": m["name"], "tools": "tools" in can if known else None,
+                      "cloud": bool(m.get("remote_host"))})
+    return sorted(found, key=lambda m: m["name"].lower())
+
+
+def load(model):
+    """Gets a model ready, and keeps it loaded. Returns how many seconds that took."""
+    started = time.time()
+    r = requests.post(f"{OLLAMA}/api/generate", json={"model": model, "keep_alive": -1}, timeout=300)
+    if r.status_code >= 400:
+        raise RuntimeError(f"Ollama error {r.status_code}: {r.text.strip()[:300]}")
+    return time.time() - started
+
+
+def unload(model):
+    """Takes a model out of memory. If it's still answering, Ollama does it right after that."""
+    try:
+        requests.post(f"{OLLAMA}/api/generate", json={"model": model, "keep_alive": 0}, timeout=30)
+    except requests.RequestException:
+        pass  # then it just stays loaded
+
+
+class Models:
+    def __init__(self, on_change):
+        """on_change() is called when the list is different from before."""
+        self.on_change = on_change
+        self.found = None   # see installed_models; None until Ollama has answered
+        self.wanted = None  # the model picked last: with several quick picks, only that one is loaded
+
+    def watch(self):
+        threading.Thread(target=self._watch, daemon=True).start()
+
+    def _watch(self):
+        while True:
+            self.look()
+            time.sleep(LOOK_EVERY)
+
+    def look(self):
+        try:
+            found = installed_models()
+        except Exception:
+            return  # Ollama isn't running: keep what was there
+        if found != self.found:
+            self.found = found
+            self.on_change()
+
+    def get(self, name):
+        """What's known about an installed model, or None."""
+        return next((m for m in self.found or [] if same_model(m["name"], name)), None)
+
+
+def label(model):
+    """A model's line in the menu."""
+    notes = [note for note, applies in (("runs in the cloud", model["cloud"]),
+                                        ("no reminders or tasks", model["tools"] is False)) if applies]
+    return model["name"] + (f"  ({', '.join(notes)})" if notes else "")
+
+
+def starting_model(asked, saved):
+    """The model to start with: --model, else the one picked in the tray last time (if it's still in
+    Ollama), else the default."""
+    if asked:
+        return asked
+    if not saved or same_model(saved, DEFAULT_MODEL):
+        return DEFAULT_MODEL
+    try:
+        there = any(same_model(m["name"], saved) for m in installed_models())
+    except Exception:
+        return saved  # Ollama isn't up yet, so this can't be told
+    if not there:
+        print(f"{saved} isn't in Ollama any more, so this starts with {DEFAULT_MODEL}.")
+    return saved if there else DEFAULT_MODEL

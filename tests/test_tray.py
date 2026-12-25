@@ -7,7 +7,14 @@ import presence
 
 def test_a_left_click_on_the_tray_icon_opens_the_quick_bar(monkeypatch):
     items, clicks = [], []
-    tray = SimpleNamespace(Menu=lambda *menu: items.extend(menu), Icon=lambda *_: SimpleNamespace(run_detached=lambda: None),
+
+    class Menu:
+        SEPARATOR = None
+
+        def __init__(self, *menu):
+            items.extend(menu)
+
+    tray = SimpleNamespace(Menu=Menu, Icon=lambda *_: SimpleNamespace(run_detached=lambda: None),
                            MenuItem=lambda text, action, **options: SimpleNamespace(action=action, **options))
     monkeypatch.setattr(presence, "pystray", tray)
     monkeypatch.setattr(presence.Presence, "_image", lambda *_: None)
