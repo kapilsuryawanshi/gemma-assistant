@@ -42,6 +42,7 @@ The project is a handful of Python files plus whatever you download:
 | `checkins.py` | What it raises on its own during the day, and what you answer (keep it next to the others) |
 | `toolbox.py` | Function calling: how reminders and other features offer the model things it can do |
 | `web.py` | The internet: searching, reading pages, and opening them in your browser (keep it next to the others) |
+| `single.py` | Makes sure only one assistant runs at a time (keep it next to the others) |
 | `behaviour.py` | How you've asked it to behave: the rules it adds to `soul.md` (keep it next to the others) |
 | `thinking.py` | Whether the model thinks before it answers (keep it next to the others) |
 | `routines.py` | Scheduled jobs: what it does regularly on its own (keep it next to the others) |
@@ -193,6 +194,8 @@ The script:
 
 Press **Ctrl+C** in the terminal to quit.
 
+**Only one runs at a time.** If you start it again while it's running, the second start opens the quick bar of the running one and stops. (With `--no-face` there is no quick bar, so it only stops.) If the running one is still saving after you quit it, the new one waits for that and then starts. A crash doesn't get in the way of the next start.
+
 **Directly, from any OS:**
 ```bash
 python assistant.py --stt whisper --voice en_US-lessac-medium.onnx
@@ -273,6 +276,7 @@ python assistant.py --list-mics
 - **Connection refused on port 11434**: Ollama isn't running. Start the Ollama app, or run `ollama serve`.
 - **No sound, or the wrong mic**: run `--list-mics` and pass `--mic N`.
 - **Voice file not found**: the `.onnx` and `.onnx.json` files must be in the project folder, or you must pass a full path with `--voice`.
+- **"The assistant that's already running doesn't answer"**: it hangs. Quit it from the tray icon, or end its Python process in Task Manager, and start again.
 - **The first reply is slow**: Ollama loads the model into memory on first use. After that it stays loaded (`keep_alive: -1`).
 - **Is the wake word on?** Look for `[wake] ready: say "Hey Jarvis"` near the top of the console. If you see `[wake] WAKE WORD OFF: …` instead, the rest of that line says why.
 - **"openWakeWord isn't installed"**: run `pip install openwakeword` (in the same Python or venv the launcher uses), or start with `--wake none`. Right Ctrl works either way.
