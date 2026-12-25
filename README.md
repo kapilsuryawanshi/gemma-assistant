@@ -48,7 +48,7 @@ The project is a handful of Python files plus whatever you download:
 | `routines.py` | Scheduled jobs: what it does regularly on its own (keep it next to the others) |
 | `requirements.txt` | Python dependencies |
 | `requirements-dev.txt`, `pytest.ini`, `tests/` | The automated tests (only needed if you change the code) |
-| `en_US-lessac-medium.onnx` (+ `.onnx.json`) | Piper voice, downloaded during setup |
+| `en_GB-alan-medium.onnx` (+ `.onnx.json`) | Piper voice, downloaded during setup |
 | `Assistant/` | The assistant's memory and settings folder, created on first run |
 
 > **Coming from the earlier version** (`gemma_assistant.py`, `Start Gemma.bat`)? Delete the old `gemma_*.py` files and the old launchers. On first start, the old `Gemma` memory folder is renamed to `Assistant` automatically, so memories, journal and reminders carry over. Your `soul.md` is updated so its name follows the setting (a backup is kept as `soul.md.bak`). To keep the old name, start once with `--name Gemma`.
@@ -146,7 +146,7 @@ What `requirements.txt` installs:
 | `numpy` | Audio buffers |
 | `requests` | Talking to the Ollama server (chat and transcription) |
 | `sounddevice` | Recording from the mic and playing the voice |
-| `piper-tts` | Piper text-to-speech (version 1.3 or newer) |
+| `piper-tts` | Piper text-to-speech (version 1.5 or newer) |
 | `pynput` | The global Right Ctrl push-to-talk key |
 | `openwakeword` | The "Hey Jarvis" wake word (optional; `--wake none` turns it off) |
 | `faster-whisper` | Whisper speech-to-text (`--stt whisper`) |
@@ -160,16 +160,18 @@ What `requirements.txt` installs:
 
 ### Step 5 – Download a Piper voice
 
-The assistant needs a Piper voice model: an `.onnx` file plus its matching `.onnx.json` config file, both in the project folder. The launchers use **`en_US-lessac-medium`**.
+The assistant needs a Piper voice model: an `.onnx` file plus its matching `.onnx.json` config file, both in the project folder. The launchers use **`en_GB-alan-medium`**, a British male voice that suits "Jarvis".
 
 With your virtual environment active, run this in the project folder:
 ```bash
-python -m piper.download_voices en_US-lessac-medium
+python -m piper.download_voices en_GB-alan-medium
 ```
 
-You can also download the two files by hand from the Piper voices collection on Hugging Face (<https://huggingface.co/rhasspy/piper-voices>, under `en/en_US/lessac/medium/`). Save `en_US-lessac-medium.onnx` and `en_US-lessac-medium.onnx.json` next to `assistant.py`.
+You can also download the two files by hand from the Piper voices collection on Hugging Face (<https://huggingface.co/rhasspy/piper-voices>, under `en/en_GB/alan/medium/`). Save `en_GB-alan-medium.onnx` and `en_GB-alan-medium.onnx.json` next to `assistant.py`.
 
-To use a different voice (for example a male voice such as `en_US-ryan-medium` to go with "Jarvis"), download it the same way and start with `--voice en_US-ryan-medium.onnx`.
+This voice needs Piper 1.5 or newer: older versions load it but get vowels such as those in "day" and "my" wrong. If you installed the requirements earlier, update them with `python -m pip install -r requirements.txt`. The voice's model card also says it's not licensed for commercial use.
+
+To use a different voice (for example the American `en_US-lessac-medium`, the earlier default), download it the same way and start with `--voice en_US-lessac-medium.onnx`.
 
 ### Step 6 – Whisper and wake word models (automatic)
 
@@ -198,7 +200,7 @@ Press **Ctrl+C** in the terminal to quit.
 
 **Directly, from any OS:**
 ```bash
-python assistant.py --stt whisper --voice en_US-lessac-medium.onnx
+python assistant.py --stt whisper --voice en_GB-alan-medium.onnx
 ```
 
 When you see `Jarvis is ready`, say **"Hey Jarvis"** or hold **Right Ctrl** and talk.
@@ -217,7 +219,7 @@ The wake word is a separate setting, because each wake phrase needs its own trai
 
 Both launchers start the assistant with these defaults:
 ```
---timings --stt whisper --voice en_US-lessac-medium.onnx --wake hey_jarvis
+--timings --stt whisper --voice en_GB-alan-medium.onnx --wake hey_jarvis
 ```
 Any options you add after the launcher name are passed through to the assistant. If you repeat an option, the last one wins, so the defaults can be overridden:
 
@@ -240,7 +242,7 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 | `--wake-threshold N` | `0.5` | How sure the detector must be (0–1). Raise it (e.g. `0.7`) for fewer false wake-ups, lower it if it misses you |
 | `--model NAME` | the one picked in the tray menu last time, else `gemma4:e2b` | Which Ollama model to start with |
 | `--tool-model NAME` | same as `--model` | Another Ollama model for picking which function to call (see [Adding functions](#adding-functions)) |
-| `--voice PATH` | `en_US-lessac-medium.onnx` | Path to the Piper `.onnx` voice |
+| `--voice PATH` | `en_GB-alan-medium.onnx` | Path to the Piper `.onnx` voice |
 | `--stt {ollama,whisper}` | `ollama` (launchers use `whisper`) | Speech-to-text engine: the Ollama model, or local Whisper. (`gemma` still works as the old name for `ollama`.) |
 | `--home PATH` | `Assistant` folder next to the script | Where the assistant keeps its memory, journal, reminders and settings |
 | `--mic N` | system default | Microphone device number |
