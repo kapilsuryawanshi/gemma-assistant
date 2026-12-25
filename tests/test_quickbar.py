@@ -170,7 +170,7 @@ def test_your_words_come_one_by_one_and_are_corrected_in_place(bubble, root):
                     "You: Move the review", "You: Move the review to"]
 
 
-def test_after_your_words_it_thinks_until_the_reply_speaks(bubble, root, monkeypatch):
+def test_after_your_words_it_works_on_it_until_the_reply_speaks(bubble, root, monkeypatch):
     monkeypatch.setattr(face, "HEARD_HOLD", 0.05)
     bubble.heard("")
     bubble.done(stopped=True)  # the reply you interrupted ends now: your words stay
@@ -179,8 +179,8 @@ def test_after_your_words_it_thinks_until_the_reply_speaks(bubble, root, monkeyp
     bubble.heard("What's due today?", final=True)
     bubble.begin()
     assert pump(root, lambda: bubble.last == "You: What's due today?")
-    assert pump(root, lambda: bubble.last == "Thinking.") and bubble.visible
-    assert pump(root, lambda: bubble.last == "Thinking..")
+    assert pump(root, lambda: bubble.last == "Working on it.") and bubble.visible
+    assert pump(root, lambda: bubble.last == "Working on it..")
     bubble.say("Two tasks.", 0.3)
     assert pump(root, lambda: bubble.last == "Two tasks.") and bubble.edge == face.BUBBLE_EDGE
     bubble.settled()
@@ -188,10 +188,10 @@ def test_after_your_words_it_thinks_until_the_reply_speaks(bubble, root, monkeyp
 
 
 @pytest.mark.parametrize("ending", ["done", "settled"])
-def test_without_a_reply_the_thinking_ends(bubble, root, monkeypatch, ending):
+def test_without_a_reply_the_waiting_ends(bubble, root, monkeypatch, ending):
     monkeypatch.setattr(face, "HEARD_HOLD", 0.05)
     bubble.heard("Hello?", final=True)
-    assert pump(root, lambda: bubble.words == "thinking")
+    assert pump(root, lambda: bubble.words == "waiting")
     getattr(bubble, ending)()
     assert not bubble.visible
 
@@ -202,7 +202,20 @@ def test_a_quick_end_still_shows_what_it_heard_for_a_moment(bubble, root, monkey
     bubble.settled()
     assert bubble.visible
     assert pump(root, lambda: not bubble.visible)
-    assert bubble.last != "Thinking."
+    assert not bubble.last.startswith("Working")
+
+
+def test_it_says_thinking_only_for_the_request_the_model_thinks_about(bubble, root, monkeypatch):
+    monkeypatch.setattr(face, "HEARD_HOLD", 0.05)
+    bubble.heard("Think carefully, is it worth it?", final=True)
+    assert pump(root, lambda: bubble.last == "Working on it.")
+    bubble.thinking()  # known a moment later, once it's clear what kind of request it is
+    assert pump(root, lambda: bubble.last.startswith("Thinking"))
+    bubble.say("Yes.", 0.1)
+    bubble.heard("")
+    bubble.heard("Thanks, and when is it due?", final=True)
+    assert pump(root, lambda: bubble.last.startswith(("Thinking", "Working")))
+    assert bubble.last == "Working on it."
 
 
 def test_with_the_face_hidden_the_bubble_sits_above_the_taskbar(root, monkeypatch):

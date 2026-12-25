@@ -312,7 +312,7 @@ Other details:
 
 ### Seeing what you both say
 
-- **Your words, while you talk:** the bubble also shows what you're saying, word by word as it's understood, with an amber edge and in grey. Words it got wrong at first are corrected in place. When you're done, it shows the clean final text for a moment, then **Thinking...** until the reply's first words. This works for Right Ctrl, the wake word and hands-free replies. With the quick bar open, your words show there instead. (Your answer to "Hey …?" before a check-in isn't shown.)
+- **Your words, while you talk:** the bubble also shows what you're saying, word by word as it's understood, with an amber edge and in grey. Words it got wrong at first are corrected in place. When you're done, it shows the clean final text for a moment, then **Working on it...** until the reply's first words, or **Thinking...** when the model really [thinks before it answers](#thinking-before-it-answers). This works for Right Ctrl, the wake word and hands-free replies. With the quick bar open, your words show there instead. (Your answer to "Hey …?" before a check-in isn't shown.)
   - If **Send my screen when I talk** is on and Windows can't leave the bubble out of screenshots, your words aren't shown in it, so they don't end up in the picture.
 - **Where:** at the bottom right of the screen, just above the taskbar. While the face is showing, the bubble sits next to the face instead.
 - **Speech bubble:** while it speaks, the bubble types out the words in step with the voice, sentence by sentence. It goes away by itself 3 seconds after the voice stops, whatever the length of the reply (`BUBBLE_HOLD` at the top of `face.py` sets this). Hover over it to keep it up; click it to close it. A long answer shows its newest part. It never takes the keyboard focus from what you're typing in, and like the face it's left out of screenshots.
@@ -358,6 +358,7 @@ Some models, `gemma4:e2b` among them, can think silently before they answer. Tha
 | "Is thinking on?" | It tells you |
 
 - It's only for answers in conversation. Reminders, tasks, check-ins and memory work never wait for it, and neither does a "thank you".
+- While it does, the speech bubble, the quick bar and the console say **Thinking**. For any other request they say **Working on it**.
 - What it thinks isn't spoken, shown or saved. Tap Right Ctrl to stop it while it's thinking.
 - With `--timings`, the `[timing]` line ends with `thinking first`, so you can compare.
 
@@ -451,14 +452,14 @@ You talk to it like you do to the face, and it answers in writing as well as out
 
 ### Status display
 
-- **Console:** an animated status line ("Listening…", "Transcribing…", "Thinking…", "Speaking…") with a timer, plus a running transcript of the conversation. Wake-ups are logged with their score.
+- **Console:** an animated status line ("Listening…", "Transcribing…", "Working on it…", "Speaking…") with a timer, plus a running transcript of the conversation. Wake-ups are logged with their score.
 - **Tray icon** (Windows):
 
   | Color | Meaning |
   |---|---|
   | Grey | Idle |
   | Red | Listening |
-  | Amber | Thinking |
+  | Amber | Working on it, or thinking |
   | Green | Speaking |
   | Purple | Do not disturb |
 
@@ -475,7 +476,7 @@ You talk to it like you do to the face, and it answers in writing as well as out
   |---|---|
   | Idle | Blinks and glances around. After 45 s it looks bored and yawns; after 3 min it dozes off with floating z's |
   | Listening | Wide mint eyes that pulse with your voice |
-  | Thinking | Amber eyes rolled up and wandering, three "thinking" dots |
+  | Working on it | Amber eyes rolled up and wandering, three "thinking" dots |
   | Speaking | The mouth opens and closes with the actual voice |
   | Done answering | A quick happy squint and smile |
   | Didn't catch you | Confused: one eye squints, it glances around |

@@ -38,7 +38,8 @@ def app(monkeypatch):
     a.speaker = SimpleNamespace(cancelled=cancelled, say=lambda s: log.append(("say", s)), interrupt=cancelled.set,
                                 reset=cancelled.clear, wait=lambda: log.append("waited"))
     face = SimpleNamespace(bar_stream=lambda f: log.append(("write", f)), bar_done=lambda stopped: log.append("written"),
-                           bar_speaking=lambda on: log.append(("speaking", on)), bar_error=lambda _m: log.append("error"))
+                           bar_speaking=lambda on: log.append(("speaking", on)), bar_error=lambda _m: log.append("error"),
+                           bar_status=lambda s: a.statuses.append(s), bubble_thinking=lambda: a.statuses.append("bubble"))
     a.presence = SimpleNamespace(face=face, set=lambda *_: None, note=lambda *_: None, react=lambda *_: None)
     a.args, a.name = SimpleNamespace(model="m", ask_tokens=9999, checkin=30), "Jarvis"
     a.memory = SimpleNamespace(select_topics=lambda *_: [])
@@ -46,7 +47,7 @@ def app(monkeypatch):
     a._checkin_gap, a._save_setting = lambda: 60, lambda *kv: log.append(kv)
     a.ask_history, a.ask_cancel, a.abort_followup = [], threading.Event(), threading.Event()
     a.bar_reads, a.copy_on = True, True
-    a.copied = []
+    a.copied, a.statuses = [], []
     a.copy_reply = a.copied.append
     a.stream = ["Hi Sam. ", "Thursday works."]
     monkeypatch.setattr(assistant, "stream_chat", lambda *_a, **_k: iter(a.stream))
@@ -104,3 +105,13 @@ def test_the_model_thinks_first_when_you_ask_for_it(app, monkeypatch):
     for text in ("Is it worth it?", "Think carefully: is it worth it?", "Turn thinking on", "Is it worth it?"):
         app.handle_ask({"instruction": text})
     assert asked == [False, True, True] and app.thinking.on
+    assert app.statuses == ["Working on it\u2026", "Thinking\u2026", "Thinking\u2026"]
+
+
+@pytest.mark.parametrize("think, shown", [(False, []), (True, ["bubble"])])
+def test_the_bubble_says_thinking_only_when_the_model_thinks(app, think, shown):
+    app._bubble_begin = app._bubble_end = lambda: None
+    app.home = SimpleNamespace(user_name=lambda: "Kapil")
+    app.stream = iter(())
+    app.speak_reply([], think=think)
+    assert app.statuses == shown

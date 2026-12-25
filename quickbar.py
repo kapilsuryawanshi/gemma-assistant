@@ -54,7 +54,7 @@ from datetime import datetime
 from tkinter import filedialog
 from tkinter import font as tkfont
 
-from onscreen import WordByWord, work_area
+from onscreen import WORKING, WordByWord, work_area
 
 try:
     from PIL import Image, ImageGrab
@@ -1320,7 +1320,7 @@ class QuickBar:
             self.place()
 
     # ------------------------------------------------------------ the answer (calls from the assistant)
-    def _begin(self, status="Thinking\u2026"):
+    def _begin(self, status=WORKING + "\u2026"):
         """A request went out: add it to the log; the answer is written in under it."""
         self.busy = True
         self.result = ""
