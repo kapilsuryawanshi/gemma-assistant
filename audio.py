@@ -196,13 +196,13 @@ class PushToTalk:
             self.events.put(("up", time.time() - self.t_down, self.combo))
 
     def ui_start(self):
-        """The quick bar's "Hold to talk" button: start recording, as if Right Ctrl went down."""
+        """The quick bar's mic icon: start recording, as if Right Ctrl went down."""
         if not self.down:
             self.down, self.combo, self.t_down = True, False, time.time()
             self.events.put("down")
 
     def ui_stop(self):
-        """The button was let go: stop and transcribe, as if Right Ctrl came up.
+        """The mic icon was let go: stop and transcribe, as if Right Ctrl came up.
         Never counts as a tap, so it can't stop the voice or toggle do not disturb."""
         if self.down:
             self.down = False
