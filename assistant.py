@@ -1098,9 +1098,9 @@ class Assistant:
         # memory notes on the topics this request (and the conversation so far) touches
         before = next((m["content"][-300:] for m in reversed(self.ask_history) if m["role"] == "user"), "")
         about = " ".join(filter(None, [req.get("instruction"), (req.get("context") or "")[:2000]]))
-        topics = [] if found else self.memory.select_topics(about, before)
+        topics = {} if found else self.memory.select_topics(about, before)
         if topics:
-            self.presence.note(f"[memory] using {', '.join(t[:-3] for t in topics)}")
+            self.presence.note(f"[memory] using {self.memory.describe(topics)}")
         msg = {"role": "user", "content": found.question} if found else self.ask_message(req, topics)
         shown = req.get("instruction") or ASK_LABELS.get(req.get("action"), "help with this")
         extra = (f", {len(req['context'].split())} words of text" if req.get("context") else "") + \
@@ -1581,10 +1581,10 @@ class Assistant:
             # conversation the answer is sent with, so Ollama reads them once for both calls
             topics = self.memory.select_topics(text, before, prefix=[{"role": "system", "content": system}] + history)
         else:
-            topics = []  # "thank you", "haha": no memory needed, and one model call saved
+            topics = {}  # "thank you", "haha": no memory needed, and one model call saved
         self.t_topics = time.time()
         if topics:
-            self.presence.note(f"[memory] using {', '.join(t[:-3] for t in topics)}")
+            self.presence.note(f"[memory] using {self.memory.describe(topics)}")
         shot = self._screen_result(screen)
         reply = self.speak_reply(self.messages_for(text, topics, history=history, screen=shot,
                                                    system=system), copy=True,

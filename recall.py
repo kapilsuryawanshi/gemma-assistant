@@ -1,4 +1,4 @@
-"""Finds the memory topics a question needs, by meaning, without asking the chat model.
+"""Finds the memory notes a question needs, by meaning and by exact words, without asking the chat model.
 
 A small embedding model turns every note, and what you say, into a list of numbers (a vector) that are
 close together when the meaning is. Comparing them takes a few hundredths of a second, where the chat
@@ -10,6 +10,7 @@ Nothing in here needs the microphone, the voice or assistant.py.
 
 import re
 import threading
+from collections import Counter
 from contextlib import contextmanager
 
 import numpy as np
@@ -20,16 +21,39 @@ EMBED_MODEL = "embeddinggemma"
 # How this model wants a question and a note to be written (from its model card)
 QUESTION, NOTE = "task: search result | query: ", "title: none | text: "
 MIN_SCORE = 0.2      # below this, a note has nothing to do with what was said
-MARGIN = 0.12        # a second or third topic must come this close to the best one
+MARGIN = 0.2         # the other notes must come this close to the best one
+WORD_BONUS = 0.2     # for a note with the same words, most for words that few notes have ("PAY-417")
+MOST_NOTES = 10      # notes per question
+MOST_NAMED = 15      # more of them when a topic itself is named: "how is my health?"
 BATCH = 32           # notes embedded per call
 # "And what about hers?", "how long until it?": only clear together with what was said before
 LEANS_BACK = re.compile(r"^\W*(?:and|but|so|also|what about|how about)\b|"
                         r"\b(?:it|its|that|those|these|they|them|their|he|him|his|she|her|hers|one|ones|there|then)\b", re.I)
 
 
-class TopicSearch:
+# Words that say nothing about the subject
+COMMON = set("a an and are about am any as at be been but by can could did do does for from had has have he her his how "
+             "i if in into is it its just know like me mine my need of on or our she should so tell that the their them "
+             "they this to us was we were what what's when where which who who's whose why will with would you your".split())
+
+
+def words(text):
+    """The words that matter in a text, without endings like 's' (so 'plan' and 'plans' are the same)."""
+    out = set()
+    for w in re.findall(r"\w+(?:[-'\u2019]\w+)*", text.lower()):
+        w = re.sub(r"['\u2019]s$", "", w)
+        if w not in COMMON:
+            out.add(w if len(w) < 4 or w[0].isdigit() else re.sub(r"(?:es|s)$", "", w))
+    return out
+
+
+def _name(topic):
+    return topic[:-3].replace("-", " ")
+
+
+class NoteSearch:
     def __init__(self, notes, chat_model, presence, model=EMBED_MODEL):
-        """notes(): {topic file: [its description, *its notes]}. chat_model(): the one in use now."""
+        """notes(): {topic file: its notes, without their dates}. chat_model(): the one in use now."""
         self.notes, self.chat_model, self.presence, self.model = notes, chat_model, presence, model
         self.lock = threading.Lock()  # held while notes are being embedded
         self.vectors = {}             # note text -> its vector
@@ -48,7 +72,7 @@ class TopicSearch:
 
     def _turn_off(self, why):
         self.ready = False
-        self.presence.note(f"[memory] the chat model picks the topics, which is slower ({why})")
+        self.presence.note(f"[memory] the chat model picks whole topics, which is slower ({why})")
 
     @contextmanager
     def _keeping_chat_model(self):
@@ -66,42 +90,56 @@ class TopicSearch:
             self._turn_off(f"Ollama doesn't keep {self.model} loaded next to {chat}")
 
     def _texts(self):
-        """[(topic file, text to embed)]"""
-        return [(t, f"{NOTE}{t[:-3].replace('-', ' ')}: {text}")
-                for t, texts in self.notes().items() for text in texts]
+        """[(topic file, note, the text to embed)]"""
+        return [(t, note, f"{NOTE}{_name(t)}: {note}") for t, notes in self.notes().items() for note in notes]
 
     def _embed(self, texts, timeout):
         return np.array(ollama_embed(self.model, texts, timeout), dtype=np.float32)
 
     def _embed_notes(self, texts, timeout):
         """Embeds the notes that are new since last time, and drops the ones that are gone."""
-        wanted = {text for _, text in texts}
+        wanted = {text for *_, text in texts}
         self.vectors = {t: v for t, v in self.vectors.items() if t in wanted}
         new = sorted(wanted - self.vectors.keys())
         for i in range(0, len(new), BATCH):
             self.vectors.update(zip(new[i:i + BATCH], self._embed(new[i:i + BATCH], timeout)))
 
-    def find(self, said, before="", most=3):
-        """The topic files that fit what was said, best first, or None if this can't tell right now (then
-        the chat model has to pick). before: what you said just before it, for follow-up questions."""
+    def find(self, said, before=""):
+        """{topic file: [notes]} for the notes that fit what was said, the best topic first, or None if this
+        can't tell right now (then the chat model has to pick). before: what you said just before it, for
+        follow-up questions."""
         if not self.ready or not self.lock.acquire(blocking=False):
             return None  # not there, or still reading the notes
         try:
             texts = self._texts()
             if not texts:
-                return []
-            questions = [QUESTION + said[:1500]]
+                return {}
+            questions = [said[:1500]]
             if before and LEANS_BACK.search(said):
-                questions.append(QUESTION + before[-500:] + " " + said[:1500])
+                questions.append(before[-500:] + " " + said[:1500])
             with self._keeping_chat_model():
                 self._embed_notes(texts, timeout=15)
-                asked = self._embed(questions, timeout=15)
-            scores = (np.stack([self.vectors[text] for _, text in texts]) @ asked.T).max(axis=1)
+                asked = self._embed([QUESTION + q for q in questions], timeout=15)
+            meaning = (np.stack([self.vectors[text] for *_, text in texts]) @ asked.T).max(axis=1)
         finally:
             self.lock.release()
-        best = {}
-        for (topic, _), score in zip(texts, scores):
-            best[topic] = max(best.get(topic, -1.0), float(score))
-        ranked = sorted(best.items(), key=lambda x: -x[1])
-        floor = max(MIN_SCORE, ranked[0][1] - MARGIN)
-        return [t for t, score in ranked if score >= floor][:most]
+        scores = meaning + WORD_BONUS * self._same_words(texts, words(" ".join(questions)))
+        # measured from the best meaning: one shared word must not shut out what fits better
+        floor = max(MIN_SCORE, float(meaning.max()) - MARGIN)
+        picked = [i for i in np.argsort(-scores) if scores[i] >= floor][:MOST_NOTES]
+        spoken = words(said)
+        for topic in dict.fromkeys(t for t, *_ in texts):
+            if words(_name(topic)) & spoken:  # its newest notes come last
+                more = [i for i, (t, *_) in enumerate(texts) if t == topic and i not in picked]
+                picked += more[-MOST_NAMED:]
+        found = {}
+        for i in picked:
+            found.setdefault(texts[i][0], []).append(int(i))
+        return {t: [texts[i][1] for i in sorted(which)] for t, which in found.items()}
+
+    @staticmethod
+    def _same_words(texts, asked):
+        """0 to 1 for each note: how many of the words asked for it has, where a rare one counts most."""
+        has = [words(note) for _, note, _ in texts]
+        count = Counter(w for ws in has for w in ws)
+        return np.array([min(1.0, sum(1 / count[w] for w in asked & ws)) for ws in has])
