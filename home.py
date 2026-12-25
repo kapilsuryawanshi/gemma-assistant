@@ -292,13 +292,21 @@ class Home:
         return [ln[2:].strip() for ln in p.read_text(encoding="utf-8").splitlines()
                 if ln.startswith("- ") and ln[2:].strip()]
 
-    def add_journal(self, entry):
-        """One line in today's journal file."""
-        day = self.journal / f"{datetime.now():%Y-%m-%d}.md"
+    def add_journal(self, entry, when=None):
+        """One line in the journal of the day it happened (when: now if not given), in order of time."""
+        when = when or datetime.now()
+        day = self.journal / f"{when:%Y-%m-%d}.md"
         if not day.exists():
-            day.write_text(f"# {datetime.now():%A, %B %d, %Y}\n\n", encoding="utf-8")
-        with day.open("a", encoding="utf-8") as fh:
-            fh.write(f"- {datetime.now():%H:%M} {entry}\n")
+            day.write_text(f"# {when:%A, %B %d, %Y}\n\n", encoding="utf-8")
+        line = f"- {when:%H:%M} {entry}\n"
+        lines = day.read_text(encoding="utf-8").splitlines(keepends=True)
+        later = next((i for i, ln in enumerate(lines)
+                      if (m := re.match(r"- (\d\d:\d\d) ", ln)) and m[1] > f"{when:%H:%M}"), None)
+        if later is None:
+            with day.open("a", encoding="utf-8") as fh:
+                fh.write(line if not lines or lines[-1].endswith("\n") else "\n" + line)
+        else:  # the quick bar's conversation ended before this one was written down
+            day.write_text("".join(lines[:later] + [line] + lines[later:]), encoding="utf-8")
 
     def read_journal(self, day):
         """The lines of one day's journal ('HH:MM what it was about'), oldest first."""
