@@ -1361,7 +1361,7 @@ class Face:
         self.on_visible = on_visible        # called after the face was shown or hidden
         # the quick bar (only when the assistant passes on_ask): see quickbar.py
         self.on_ask, self.on_bar_speak, self.on_bar_cancel = on_ask, on_bar_speak, on_bar_cancel
-        self.on_bar_mic = on_bar_mic        # the bar's "Hold to talk" button: on_bar_mic(True/False)
+        self.on_bar_mic = on_bar_mic        # the bar's mic icon: on_bar_mic(True/False)
         self.bar_open = threading.Event()   # set while the quick bar is showing
         self.camera_index = camera_index    # the webcam the quick bar uses (--camera)
         # screenshots: leave the face out of them (see the module docstring)

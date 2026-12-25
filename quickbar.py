@@ -5,7 +5,7 @@ quickbar.py - the quick bar: a small panel next to the assistant's face, for wri
     Text you had selected comes along ("From Outlook: ..."), so you only say what to do with it.
 
     Say what you want done ("reply saying Thursday works", "summarize this").
-    Hold to talk .... hold the button while you speak: your words appear above it as you talk, and
+    Mic icon ........ hold it while you speak: your words appear one by one as you talk, and
                       letting go sends them. Holding Right Ctrl, or the wake word, does the same.
     Keyboard icon ... shows a text box, for when you'd rather type (Enter sends, Shift+Enter is a
                       new line). While it's showing, what you say goes into it, ready to edit and
@@ -86,7 +86,7 @@ TEXT_FILES = (".txt", ".md", ".csv", ".log", ".json", ".py", ".xml", ".html", ".
               ".yaml", ".yml", ".eml")
 IMAGE_FILES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")
 SEND_WHEN_SPOKEN = False    # with the text box showing. True: what you say is sent without a look first
-MIC_HOLD = 0.35             # letting go of "Hold to talk" sooner than this was a click: explain it
+MIC_HOLD = 0.35             # letting go of the mic sooner than this was a click: explain it
 
 
 # ================================================================ Windows helpers
@@ -554,7 +554,7 @@ class QuickBar:
         self.camera = camera                           # a shared Camera, or None for no camera
         self.cam_photo, self.cam_ticking = None, False
         self.on_mic = on_mic                           # on_mic(True) starts recording, (False) stops
-        self.talk_parts, self.mic_on, self.mic_t = (), False, 0.0
+        self.mic_on, self.mic_t = False, 0.0
         self.typing = on_mic is None                   # the text box is showing (always, without a mic)
         self.on_submit, self.on_cancel, self.on_speak = on_submit, on_cancel, on_speak
         self.settings_path = settings_path             # where the bar's size is remembered (None: not)
@@ -674,23 +674,11 @@ class QuickBar:
                  bg=BG, fg=MUTED, font=self.font(8)).pack(anchor="w", pady=(4, 0))
         w.bind("<<Paste>>", self._paste_hidden)
 
-        # talking: your words as they're understood, and the button to hold
-        self.heard = tk.Label(body, bg=BG, fg=MUTED, font=self.font(11), justify="left", anchor="w")
-        self.talk_box = tk.Frame(body, bg=PANEL, cursor="hand2")
-        if self.on_mic is not None:
-            inner = tk.Frame(self.talk_box, bg=PANEL)
-            inner.pack(pady=5)
-            self.talk_icon = IconButton(inner, icon_mic, "", None, self.font(9), scale=self.k)
-            self.talk_icon.tip.show = lambda: None   # the button says what it does itself
-            self.talk_icon.pack(side="left")
-            self.talk_label = tk.Label(inner, bg=PANEL, font=self.font(11, "bold"))
-            self.talk_label.pack(side="left", padx=(4, 8))
-            self.talk_parts = (self.talk_box, inner, self.talk_icon, self.talk_label)
-            for part in self.talk_parts:
-                part.bind("<ButtonPress-1>", self._mic_press)
-                part.bind("<ButtonRelease-1>", self._mic_release)
-            self.talk_box.pack(fill="x", pady=(10, 0))
-            self._mic_paint()
+        # your words while you talk, looking like the speech bubble (see _show_heard)
+        self.heard_box = tk.Frame(body, bg=WARN)
+        self.heard = tk.Label(self.heard_box, bg=PANEL, fg=SOFT, font=self.font(11), justify="left",
+                              anchor="w", padx=10, pady=7)
+        self.heard.pack(padx=1, pady=1, fill="x")
 
         self.tools = tools = tk.Frame(body, bg=BG)
         tools.pack(fill="x", pady=(8, 0))
@@ -701,11 +689,16 @@ class QuickBar:
             self.cam_button = self._icon_button(tools, icon_camera, "Camera", self._camera_toggle)
             self.cam_button.pack(side="left", padx=(4, 0))
         self.send_button = self._button(tools, "Send", self.submit, primary=True)
-        self.type_button = None
+        self.type_button = self.mic_button = None
         if self.on_mic is not None:
+            self.mic_button = self._icon_button(tools, icon_mic, "Hold to talk", None)
+            self.mic_button.bind("<ButtonPress-1>", self._mic_press, add="+")
+            self.mic_button.bind("<ButtonRelease-1>", self._mic_release, add="+")
+            self.mic_button.pack(side="right")
+            self._mic_paint()
             self.type_button = self._icon_button(tools, icon_keyboard, "Type instead",
                                                  lambda: self.show_typing(not self.typing))
-            self.type_button.pack(side="right")
+            self.type_button.pack(side="right", padx=(0, 4))
 
         self.note_box = tk.Frame(body, bg=BG)
         self.note_box.pack(fill="x")
@@ -773,16 +766,16 @@ class QuickBar:
         (self.input if self.typing else self.win).focus_set()
 
     def _show_heard(self, text):
-        """Your words so far, above the button you're holding (the text box is hidden)."""
+        """Your words so far, above the icons (the text box is hidden)."""
         self.heard.configure(text=text)
-        if not self.heard.winfo_manager():
-            self.heard.pack(fill="x", pady=(8, 0), after=self.width_box)
+        if not self.heard_box.winfo_manager():
+            self.heard_box.pack(fill="x", pady=(8, 0), after=self.width_box)
         if self.shown:
             self.place()
 
     def _hide_heard(self):
-        if self.heard.winfo_manager():
-            self.heard.pack_forget()
+        if self.heard_box.winfo_manager():
+            self.heard_box.pack_forget()
             if self.shown:
                 self.place()
 
@@ -797,9 +790,9 @@ class QuickBar:
         elif not self.busy and time.time() - self.last_used > CONTINUE_SECONDS:
             self.new(keep_attachments=True)  # it's been a while: a fresh conversation, same attachments
             self.voice_shown = False
-        if not text:
-            self._show_voice()
         self._show()
+        if not text:
+            self._show_voice()  # after _show: the log needs its real width to size itself
 
     def voice(self, question, answer):
         """Your last spoken question and the answer to it, to look at (and go on from) in the bar."""
@@ -828,6 +821,7 @@ class QuickBar:
         self.shown = True
         if self.open_flag is not None:
             self.open_flag.set()
+        self.place()  # before it appears, so it never shows up somewhere else first
         self.win.deiconify()
         self.place()
         bring_to_front(self.win)
@@ -1148,7 +1142,7 @@ class QuickBar:
         self.input.see("end")
 
     def spoken(self, text):
-        """What you said (the button, Right Ctrl or the wake word) with the bar open: it's sent. With
+        """What you said (the mic icon, Right Ctrl or the wake word) with the bar open: it's sent. With
         the text box showing, it's added to the box instead, to check first (see SEND_WHEN_SPOKEN)."""
         if not self.shown:
             self._show()
@@ -1164,7 +1158,7 @@ class QuickBar:
         if (SEND_WHEN_SPOKEN or not self.typing) and not self.busy:
             self.submit()
 
-    # push to talk: it records only while the button is held down
+    # push to talk: it records only while the mic icon is held down
     def _mic_press(self, _event=None):
         if self.mic_on:  # its release got lost (another window took the mouse): stop
             self._mic_stop()
@@ -1173,6 +1167,7 @@ class QuickBar:
         self.mic_on, self.mic_t = True, time.time()
         self._mic_paint()
         self.on_mic(True)
+        self.listening(True)  # "Listening..." right away, then your words
         return "break"
 
     def _mic_release(self, _event=None):
@@ -1180,7 +1175,8 @@ class QuickBar:
             quick = time.time() - self.mic_t < MIC_HOLD
             self._mic_stop()
             if quick:
-                self.warn("Keep the button held down while you talk, then let go.")
+                self._drop_dictation()
+                self.warn("Keep the mic held down while you talk, then let go.")
         return "break"
 
     def _mic_stop(self):
@@ -1196,14 +1192,12 @@ class QuickBar:
             self._mic_paint()
 
     def _mic_paint(self):
-        if not self.talk_parts:
+        if self.mic_button is None:
             return
-        fg, bg = (ON_ACCENT, ERROR) if self.mic_on else (ACCENT, ACCENT_SOFT)
-        box, inner, icon, label = self.talk_parts
-        box.configure(bg=bg)
-        inner.configure(bg=bg)
-        icon.set_look(fg=fg, bg=bg, hover_bg=bg)
-        label.configure(fg=fg, bg=bg, text="Listening\u2026 let go when you're done" if self.mic_on else "Hold to talk")
+        if self.mic_on:
+            self.mic_button.set_look(fg=ON_ACCENT, bg=ERROR, hover_bg=ERROR)
+        else:
+            self.mic_button.set_look(fg=ACCENT, bg=ACCENT_SOFT, hover_bg=ACCENT_SOFT)
 
     def _set_input(self, text):
         self.input.delete("1.0", "end")
@@ -1288,7 +1282,7 @@ class QuickBar:
         width = self.input.winfo_reqwidth() + 2
         self.width_box.configure(width=width)
         for label in (self.note, self.heard):
-            label.configure(wraplength=max(300, width - 12))
+            label.configure(wraplength=max(300, width - 24))
 
     def new(self, keep_attachments=False):
         """Start over: forget the last answer and the little conversation, and (unless
@@ -1325,6 +1319,9 @@ class QuickBar:
         self.clear_note()
         q = self.question if len(self.question) <= 400 else self.question[:399].rstrip() + "\u2026"
         o = self.out
+        if not self.res.winfo_manager():
+            self.res.pack(fill="x", before=self.attach_box)  # above the attachments and the box
+            self.win.update_idletasks()  # the log needs its real width before _fit counts its lines
         o.configure(state="normal")
         if o.get("1.0", "end-1c"):
             o.insert("end", "\n\n")
@@ -1339,8 +1336,6 @@ class QuickBar:
         for b in self.done_buttons:
             b.pack_forget()
         self.stop_button.pack(side="left")
-        if not self.res.winfo_ismapped():
-            self.res.pack(fill="x", before=self.attach_box)  # above the attachments and the box
         self._fit()
         self.place()
 
@@ -1370,6 +1365,8 @@ class QuickBar:
         """The log's scroll position changed: show the scroll bar once there's more than fits.
         (It stays until New, so the text doesn't jump back and forth as it rewraps.)"""
         self.log_bar.set(first, last)
+        if self.out_lines < self.max_lines:
+            return  # the log is still growing with the text (see _fit), so it all fits
         if (float(first) > 0.0 or float(last) < 1.0) and not self.log_bar.winfo_ismapped():
             self.log_bar.pack(side="right", fill="y", before=self.out)
             if self.shown:
