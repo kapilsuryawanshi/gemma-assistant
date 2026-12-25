@@ -1,6 +1,6 @@
 # A local voice assistant
 
-A voice assistant that runs on your own computer. Say **"Hey Jarvis"** (or hold **Right Ctrl** in any app), speak, and it answers out loud. For text work and longer back-and-forth (reply to an email, summarize, fix grammar, work through a problem) there's also a **quick bar**: a chat panel next to the face, with pictures and the camera. Nothing is sent to the cloud:
+A voice assistant that runs on your own computer. Say **"Hey Jarvis"** (or hold **Right Ctrl** in any app), speak, and it answers out loud. For text work and longer back-and-forth (reply to an email, summarize, fix grammar, work through a problem) there's also a **quick bar**: a chat panel next to the face, with pictures and the camera. The model and your voice stay on your computer; it only goes online when you ask it to [search the web or read a page](#the-internet):
 
 - **Ollama** runs the `gemma4:e2b` model, which does the thinking and can also transcribe your speech.
 - **Whisper** (via `faster-whisper`) can transcribe your speech instead.
@@ -40,6 +40,7 @@ The project is a handful of Python files plus whatever you download:
 | `results.py` | The goal results file, for your appraisal form (keep it next to the others) |
 | `checkins.py` | What it raises on its own during the day, and what you answer (keep it next to the others) |
 | `toolbox.py` | Function calling: how reminders and other features offer the model things it can do |
+| `web.py` | The internet: searching, reading pages, and opening them in your browser (keep it next to the others) |
 | `behaviour.py` | How you've asked it to behave: the rules it adds to `soul.md` (keep it next to the others) |
 | `routines.py` | Scheduled jobs: what it does regularly on its own (keep it next to the others) |
 | `requirements.txt` | Python dependencies |
@@ -240,6 +241,8 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 | `--no-proactive` | off | Never speak up on its own (reminders and the routines you set up still do) |
 | `--no-learn` | off | Don't learn memories from conversations automatically |
 
+| `--no-web` | off | Never use the internet: no searching, no reading of pages |
+| `--searxng URL` | – | Search with your own [SearXNG](https://docs.searxng.org/) instead, e.g. `http://localhost:8888`. `ddgs` stays the backup. |
 | `--timings` | off (launchers turn it on) | Print how long transcription and the first words took |
 | `--piper-cuda` | off | Run Piper on the GPU (needs `onnxruntime-gpu`) |
 | `--no-ready-beep` | off | Don't chime when it's finished and listening for your reply |
@@ -570,6 +573,27 @@ A light to-do list, by voice. Say it any way you like: the model picks what to d
 - A due date doesn't make it speak up. For that, set a reminder.
 - Like reminders, this works when you speak to it, not in the quick bar. Finished tasks stay in `tasks.json`: ask *"what have I finished?"*.
 
+### The internet
+
+It can look things up and answer from what it finds. That's free: no account, subscription or API key.
+
+- **Search:** *"Search the web for the best LLM for edge devices"*, *"what's the weather in Pune tomorrow?"*, *"any news about Ollama?"*. It searches, opens the first three results, and answers in a few sentences, naming the site.
+- **Read a page:** *"Read example.org and tell me what it costs"*, or type or paste the address in the quick bar. Then keep asking for ten minutes: *"what does it say about the free plan?"*, *"read the second result"*.
+- **Google it:** *"Google flights to Goa"* opens the results in your own browser. *"Open the first one"* or *"open example.org"* opens a page there. The assistant doesn't see your browser.
+
+Where the answer came from is listed under it in the quick bar, also for the last question you asked by voice. A tap of **Right Ctrl** (or **Stop** in the bar) stops a search.
+
+**What it can't do**
+
+- Read pages that need a login or show their text only through JavaScript, or PDF files. It says so. It can't click, fill in forms or buy anything.
+- Read all of a long page: it picks the parts that fit your question, because the model can take in only about 2,000 tokens of web text at once.
+- Be right every time. A small model can misread a page, tables above all, so check what matters at the source.
+- Work in [routines](#routines-scheduled-jobs).
+
+**Where searches go.** The free [`ddgs`](https://pypi.org/project/ddgs/) library asks public search engines such as DuckDuckGo and Brave. It's unofficial, so a search sometimes fails; the assistant then offers Google in your browser. For something steadier, run your own SearXNG, add `json` to `search: formats:` in its `settings.yml`, and start with `--searxng`. Another search engine is one function in `web.py`.
+
+**Pages are strangers' text.** The model answers from them in a separate call that has no functions and none of your notes, so a page can't make it change your tasks or tell it anything about you. Addresses on your own computer or network are never read, and nothing from a page is saved to memory as a fact about you.
+
 ### Routines (scheduled jobs)
 
 Give the assistant a role, or something to keep an eye on, and it does that regularly on its own. Say what to do and how often:
@@ -584,7 +608,7 @@ It tells you what it set up and when it runs first. If you gave no time, it pick
 
 - **Manage them:** *"What are my routines?"*, *"move the evening journal to 9 pm"*, *"pause the morning review"*, *"resume it"*, *"do the morning review now"*, *"remove the water break"* (it asks first).
 - **Schedules it knows:** every day, weekday, weekend or named days; every other Friday, every 3 days; the 1st, the last day or the first Monday of every month; every so many minutes or hours (15 minutes at least), all day or between two times. You can say *"starting Monday"*. It can't end one by itself on a given day.
-- **What it can look at:** your tasks, your reminders, the journal of what you talked about, and its memory notes. It has no access to the internet, email, your calendar, files or other apps, so for *"tell me the weather every morning"* it says it can't, and sets nothing up.
+- **What it can look at:** your tasks, your reminders, the journal of what you talked about, and its memory notes. It has no access there to the internet, email, your calendar, files or other apps, so for *"tell me the weather every morning"* it says it can't, and sets nothing up.
 - **It never changes anything by itself.** If something should change, it asks (*"Shall I mark the invoice as done?"*), and your *"yes"* does it.
 - **It asks first**, like a [check-in](#check-ins): *"Hey Kapil?"*, and it goes on only after a yes. Otherwise it tries again 10 to 15 minutes later. It doesn't call you when there's nothing to say. A repeating reminder (*"remind me every day…"*) tries again after 2 minutes, like any other [reminder](#reminders), and is never skipped. A routine you start by hand doesn't ask.
 - **When it speaks:** one thing at a time. Reminders come first, then the daily greeting or welcome back, then routines, then check-ins. A routine waits until nobody has spoken for a minute, and a check-in waits its full time after a routine that spoke. Do-not-disturb and being away hold routines back. Quiet hours hold back only those without a set time, such as *"every hour"*.
@@ -685,7 +709,7 @@ If an older `Gemma` folder sits next to the script from an earlier version, it i
 
 ### Privacy and performance
 
-- **Fully local:** the only network traffic is to Ollama on `localhost`, plus one-time model downloads.
+- **Local, except for the web:** your voice, notes, tasks and the model stay on your computer. When you ask for something from [the internet](#the-internet), the search words go to public search engines, and the sites it opens see an ordinary visit. `--no-web` turns that off; then the only network traffic is to Ollama on `localhost`, plus one-time model downloads.
 - **Screenshots** sent with voice questions go only to Ollama on your computer. They aren't saved anywhere (unless you use `--screen-debug`), and they aren't kept in the conversation or in memory.
 - **Quick replies:**
   - The model stays loaded in memory.
@@ -720,5 +744,6 @@ python tests/eval_checkins.py gemma4:e2b                # check-ins
 python tests/eval_routines.py gemma4:e2b                # routines: setting them up, and doing them
 python tests/eval_personality.py                         # personality: read for yourself whether it is funny
 python tests/eval_behaviour.py gemma4:e2b               # rules for how it behaves
+python tests/eval_web.py                                 # the internet; add --live to really search
 python tests/eval_goals.py                               # goals: reading a form, correcting it, linking tasks, talking
 ```

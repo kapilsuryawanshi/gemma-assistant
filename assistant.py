@@ -4,7 +4,7 @@ assistant.py - an always-available local voice assistant for Windows.
     Say "Hey Jarvis" (the wake word), or hold Right Ctrl (from any app) -> talk -> it answers out loud.
 
 Everything runs locally: Ollama (gemma4:e2b by default) for listening and thinking, Piper for the
-voice, openWakeWord for the wake word.
+voice, openWakeWord for the wake word. It goes online only to search the web or read a page for you.
 
 The assistant's name
   It's set with --name (e.g. --name Jarvis) and remembered in settings.json in its folder, so
@@ -62,6 +62,10 @@ It speaks up on its own
     "cancel my reminder to stretch", "move the vendor reminder to 4 pm".
   - Routines: "every weekday at 9, go through my tasks and tell me what matters most".
   - Tasks: "add fix the login page to my tasks", "I finished the login page", "what's due today?".
+
+It can use the internet when you ask (web.py; --no-web turns that off)
+  "Search the web for ...", "what's the weather in Pune?", "read example.com and tell me ...",
+  "google ..." and "open the first one" (in your own browser).
 
 Everything it knows lives in one folder (default: "Assistant" next to this script):
   Assistant/
@@ -129,6 +133,7 @@ from routines import REPEATS, REPORT_SCHEMA, Routines, is_reminder, report_messa
 from tasks import Tasks
 from toolbox import Toolbox
 from wakeword import WakeWord
+from web import Web, answer_messages
 from wording import (GREETING_WORDS, PART_PHRASE, ReadAloud, ago, clean_for_speech, is_question, is_serious, opening_line,
                      part_of_day, personalize, strip_address, strip_context_echo)
 
@@ -169,6 +174,12 @@ VOICE_RULES = (
     "happened, ask them to say it in one sentence, like 'move the reminder to eat fruit to 10 PM', "
     "'cancel the reminder to eat fruit', 'add buy milk to my tasks' or 'every weekday at 9, go "
     "through my tasks'."
+)
+
+WEB_RULES = (
+    " The app can search the web and read web pages, but only when they ask for it. So when an answer needs "
+    "today's news, prices or other recent facts, don't guess and don't say that you have no internet: "
+    "suggest they say 'search the web for' and the subject."
 )
 
 # How it talks to you: like a personal assistant who knows you and is on your side.
@@ -319,8 +330,10 @@ class Assistant:
                                  witty=self.home.has_humor,
                                  goals=self.goals, evidence=self.evidence, reviews=self.reviews)
         self.behaviour = Behaviour(self.home)  # how you ask it to behave, in soul.md
-        for module in (self.planner, self.checkins, self.reviews, self.results, self.evidence, self.goals, self.reminders, self.tasks, self.routines, self.behaviour):  # an answer to a check-in comes first
-            self.toolbox.register(module)
+        self.web = None if args.no_web else Web(args.searxng, note=self.presence.note, on_start=self._web_started)
+        for module in (self.planner, self.checkins, self.reviews, self.results, self.evidence, self.goals, self.reminders, self.tasks, self.routines, self.behaviour, self.web):  # an answer to a check-in comes first
+            if module:
+                self.toolbox.register(module)
         self.reminders_queued = set()          # due reminders on their way (when, what)
         self.reminders_called = set()          # the ones it already called your name for
         self.next_goals = 0.0                  # when to see if goals.md has new lines
@@ -784,7 +797,7 @@ class Assistant:
             parts.append(index)
         if self.convo.summary:
             parts.append(f"# Earlier in your ongoing conversation with {name}\n{self.convo.summary}")
-        parts.append(VOICE_RULES)
+        parts.append(VOICE_RULES + (WEB_RULES if self.web else ""))
         parts.append(CARE_RULES.format(user=name))
         parts.append(f"A message may end with a bracketed background note from the app (the time, "
                      f"notes about {name}, reminders, journal entries). It's for you only: never read "
@@ -841,9 +854,11 @@ class Assistant:
         """Whether and how to joke, or KIND when this or what you said just before is serious. '' when the
         sense of humor isn't in soul.md. own: it speaks up by itself. Your own rules come last, because
         that's what a small model follows best."""
+        return "\n".join(filter(None, [self._joking(said, own, serious), self._own_rules()]))
+
+    def _own_rules(self):
         rules = " ".join(self.home.rules())
-        rules = f"(How they asked you to behave, which goes before anything else: {rules})" if rules else ""
-        return "\n".join(filter(None, [self._joking(said, own, serious), rules]))
+        return f"(How they asked you to behave, which goes before anything else: {rules})" if rules else ""
 
     def _joking(self, said, own, serious):
         if not self.home.has_humor():
@@ -908,7 +923,7 @@ class Assistant:
         name = self.home.user_name()
         return "\n\n".join([
             self.home.soul(self.name), self.memory.core_block(), *filter(None, [self.goals and self.goals.index(name)]),
-            TEXT_RULES.format(name=name),
+            TEXT_RULES.format(name=name) + (WEB_RULES if self.web else ""),
             CARE_RULES.format(user=name) + f" (Drafts you write as {name}, such as an email or a "
             "message to send, are the exception: those are in their voice, without your jokes.)",
             "Earlier requests and answers in this quick-bar conversation may come before the newest "
@@ -970,13 +985,16 @@ class Assistant:
         self.ask_last = time.time()
         if self._goals_in_bar(req):
             return
+        found = self._web_in_bar(req)
+        if found is True:
+            return
         # memory notes on the topics this request (and the conversation so far) touches
         recent = "\n".join(m["content"][-300:] for m in self.ask_history[-4:])
         about = " ".join(filter(None, [req.get("instruction"), (req.get("context") or "")[:2000]]))
-        topics = self.memory.select_topics(about, recent)
+        topics = [] if found else self.memory.select_topics(about, recent)
         if topics:
             self.presence.note(f"[memory] using {', '.join(t[:-3] for t in topics)}")
-        msg = self.ask_message(req, topics)
+        msg = {"role": "user", "content": found.question} if found else self.ask_message(req, topics)
         shown = req.get("instruction") or ASK_LABELS.get(req.get("action"), "help with this")
         extra = (f", {len(req['context'].split())} words of text" if req.get("context") else "") + \
                 (f", {len(req['images'])} picture(s)" if req.get("images") else "")
@@ -987,6 +1005,8 @@ class Assistant:
         # The bar's own little conversation: the last ASK_KEEP messages go along (New resets it).
         messages = [{"role": "system", "content": self.text_system_prompt()}] + \
             self.ask_history[-ASK_KEEP:] + [msg]
+        if found:
+            messages = self._web_messages(found, written=True)
         pictures = sum(len(m.get("images") or []) for m in messages)
         approx = sum(len(m["content"]) for m in messages) // 4 + 300 * pictures
         if approx > self.args.ask_tokens:
@@ -1013,6 +1033,8 @@ class Assistant:
             self.presence.react("confused")
             return
         stopped = self.ask_cancel.is_set()
+        if found and reply.strip() and not stopped:
+            face.bar_stream("\n\n" + found.source_list())  # only to look at: not read aloud or copied
         face.bar_done(stopped)
         if not stopped:
             self._read(aloud.finish())
@@ -1038,7 +1060,6 @@ class Assistant:
         text = (req.get("instruction") or "").strip()
         if not self.goals or not text or req.get("context") or req.get("images") or req.get("action"):
             return False
-        face = self.presence.face
         self.presence.set("thinking", "Looking at your goals")
         planner = [self.planner] if self.planner else []
         modules = [m for m in (*planner, self.reviews, self.results, self.goals) if m]
@@ -1057,6 +1078,35 @@ class Assistant:
             self.presence.set("idle")
         if not answer:
             return False
+        self._fixed_in_bar(text, answer)
+        return True
+
+    def _web_in_bar(self, req):
+        """The internet, for a request in the quick bar: what was found, True if it's done already (a page
+        was opened, or it didn't work), or None if this isn't for the internet."""
+        text = (req.get("instruction") or "").strip()
+        if (not self.web or not text or len(text) > 500 or req.get("context") or req.get("images") or req.get("action")
+                or not self.web.about(text)):
+            return None
+        self.web.stopped = self.ask_cancel.is_set
+        self.presence.set("thinking", "Working out what to do")
+        try:
+            answer = self._pick_tool(text, only=[self.web])
+        except Interrupted:
+            self.presence.face.bar_done(True)
+            self.presence.set("idle")
+            return True
+        except Exception as e:
+            self.presence.note(f"[web] {e}")
+            return None  # then it's answered like any other request
+        if not answer:
+            return self.web.take()
+        self._fixed_in_bar(text, answer)
+        return True
+
+    def _fixed_in_bar(self, text, answer):
+        """An answer in the quick bar that the model didn't write."""
+        face = self.presence.face
         self.presence.note(f"You (quick bar): {text[:120]}")
         face.bar_stream(answer)
         face.bar_done(False)
@@ -1068,7 +1118,6 @@ class Assistant:
                                                 {"role": "assistant", "content": answer}])[-ASK_KEEP:]
         self.ask_last = self.last_interaction = time.time()
         self.next_checkin = time.time() + self._checkin_gap()
-        return True
 
     def _end_ask_conversation(self):
         """A quick-bar conversation is over (New, a long break, or quitting): queue a journal
@@ -1238,6 +1287,7 @@ class Assistant:
     results = None  # the results file about them (results.py)
     checkins = None  # what it asks you about on its own (checkins.py)
     routines = None  # the scheduled jobs, if there are any
+    web = None  # searching the web and reading pages (web.py)
     offered = None  # what you said, the reply that offered to do something, and when
 
     def _set_reminder(self, text, when, what):
@@ -1246,20 +1296,64 @@ class Assistant:
         self.say_fixed(answer)
         self.convo.add(text, answer)
 
+    def _pick_tool(self, text, **options):
+        answer = self.toolbox.use_tools(text, **options)
+        if not answer and self.web and not self.web.found:
+            answer = self.web.follow_up(text)
+        return answer
+
     def _use_tools(self, text, history=()):
         """Function calling (see toolbox.py). True if that took care of what was said."""
         self.presence.set("thinking", "Working out what to do")
         started = time.time()
+        if self.web:
+            self.speaker.reset()  # from here on, a tap of Right Ctrl means: stop looking
+            self.web.stopped = lambda: self.speaker.cancelled.is_set() or self.talking.is_set()
         try:
-            answer = self.toolbox.use_tools(text, history=history)
+            answer = self._pick_tool(text, history=history)
+        except Interrupted:
+            self.presence.note("[web] stopped")
+            self.presence.set("idle")
+            return True
         except Exception as e:
             self.presence.note(f"[tools] function calling failed: {e}")
             return False
         self.presence.note(f"[tools] function calling took {time.time() - started:.1f}s")
+        if not answer and self.web and (found := self.web.take()):
+            self._answer_from_web(text, found)
+            return True
         if answer:
             self.say_fixed(answer)
             self.convo.add(text, answer)
         return bool(answer)
+
+    # ---------------------------------------------------------- answers from the internet (see web.py)
+    def _web_started(self, what):
+        """It's about to search or read, which takes a few seconds: say so."""
+        self.presence.set("thinking", "Searching the web" if what == "search" else "Reading the page")
+        if self.bar_is_open():
+            self.presence.face.bar_status("Searching the web\u2026" if what == "search" else "Reading the page\u2026")
+        else:
+            self.speaker.say("Let me look that up." if what == "search" else "Let me read that.")
+
+    def _web_messages(self, found, written=False):
+        """The question and what was found, for the model. Without a joke: the model made up facts for those."""
+        return answer_messages(found, self.name, self.home.user_name(), self._own_rules(), written)
+
+    def _answer_from_web(self, text, found):
+        reply = self.speak_reply(self._web_messages(found), copy=True)
+        if not reply:
+            if not self.speaker.cancelled.is_set():
+                self.say_fixed("I found something, but I couldn't put an answer together. Please ask me again.")
+            return
+        self.presence.note(f"[web] {found.source_list()}")
+        self.answers.append("\n\n" + found.source_list())  # for the quick bar, which shows this answer when it's opened
+        self.convo.add(text, reply)
+        if not self.args.no_learn:
+            # what a page says isn't something to remember about you
+            self.background.put(("learn", text, "(answered from the internet)"))
+        if self.convo.needs_compaction():
+            self.background.put(("compact",))
 
     def handle_text(self, text, screen=None):
         """Respond to something the user said. Returns True if the assistant spoke.
@@ -1982,6 +2076,9 @@ def main():
     ap.add_argument("--no-proactive", action="store_true", help="Never speak up unprompted (except reminders)")
     ap.add_argument("--no-learn", action="store_true", help="Don't learn memories automatically")
 
+    ap.add_argument("--no-web", action="store_true", help="Never use the internet: no searching and no reading of web pages")
+    ap.add_argument("--searxng", default="", help="Address of your own SearXNG to search with, e.g. http://localhost:8888 "
+                    "(default: the free ddgs library, which is also the backup)")
     ap.add_argument("--timings", action="store_true", help="Print how long each step takes")
     ap.add_argument("--piper-cuda", action="store_true", help="Run Piper on the GPU (needs onnxruntime-gpu)")
     ap.add_argument("--no-ready-beep", action="store_true",
