@@ -100,6 +100,7 @@ import os
 import queue
 import random
 import re
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -119,7 +120,7 @@ from desktop import grab_screen_under_mouse, idle_seconds
 from evidence import Evidence
 from goals import Goals
 from home import HOME_FOLDER, Home, default_home
-from journal import journal_window
+from journal import journal_window, write_entries
 from memory import Memory, fact_text, for_prompt, forget_words, split_fact, stamp_now
 from models import (DEFAULT_MODEL, Models, context_label, context_size, load, load_context_sizes, room_for, same_model,
                     set_context_size, spoken_name, starting_model, unload)
@@ -133,6 +134,7 @@ from reminders import (CHANGE_REMINDER, REMIND, Reminders, answers_call, heard_r
 from results import Results
 from reviews import Reviews
 from routines import REPEATS, REPORT_SCHEMA, Routines, is_reminder, report_messages, task_facts, tidy_report, watched
+from single import SingleInstance
 from tasks import Tasks
 from thinking import Thinking
 from toolbox import Toolbox
@@ -772,6 +774,11 @@ class Assistant:
                 self.presence.note(f"[quick bar] couldn't copy the selection: {e}")
         face.open_bar(text, source)
 
+    def on_second_start(self):
+        """It was started again while it's running: open the chat, so you see that it's here."""
+        self.presence.note("[start] already running, so the second start opened the chat")
+        self.open_quickbar()
+
     def on_ask(self, request):
         """The quick bar sent a request (called from the face window's thread)."""
         self.stop_speaking()  # a new question: stop reading out the old answer
@@ -1124,7 +1131,8 @@ class Assistant:
         if req.get("new"):
             self._end_ask_conversation()  # the previous conversation gets its journal line
         for question, answer in req.get("spoken") or ():  # said out loud before, now in the bar's log
-            self.ask_history += [{"role": "user", "content": question}, {"role": "assistant", "content": answer}]
+            self.ask_history += [{"role": "user", "content": question, "spoken": True},
+                                 {"role": "assistant", "content": answer, "spoken": True}]
         self.ask_last = time.time()
         if self._goals_in_bar(req):
             return
@@ -1270,35 +1278,36 @@ class Assistant:
 
     def _end_ask_conversation(self):
         """A quick-bar conversation is over (New, a long break, or quitting): queue a journal
-        line about it. Called only from the main job thread."""
+        line about it. What was said out loud is left out: that's journaled with the spoken
+        conversation. Called only from the main job thread."""
         history, self.ask_history = self.ask_history, []
         lines = []
         for m in history:
+            if m.get("spoken"):
+                continue
             text = m["content"]
             if m["role"] == "user" and text.startswith("[") and "\n\n" in text:
                 text = text.split("\n\n", 1)[1]  # without the app's bracketed note
-            who = "User" if m["role"] == "user" else self.name
-            lines.append(f"{who}: {text[:600]}")
+            who = self.home.user_name() if m["role"] == "user" else self.name
+            lines.append((who, text[:600]))
+        while sum(len(text) for _, text in lines) > 6000:
+            lines.pop(0)
         if lines:
-            self.background.put(("journal", "\n".join(lines)[-6000:]))
+            self.background.put(("journal", lines, datetime.fromtimestamp(self.ask_last)))
 
-    def write_conversation_journal(self, transcript, cancel=None):
-        """One or two sentences about a finished quick-bar conversation, for today's journal."""
-        name = self.home.user_name()
-        prompt = (f"Here is a conversation between {name} and their assistant {self.name} in the quick "
-                  f"bar, a chat panel on {name}'s screen.\n\n{transcript}\n\n"
-                  f"Write 'journal': one or two sentences for {name}'s daily journal saying what the "
-                  "conversation was about and anything decided or produced.")
-        schema = {"type": "object", "required": ["journal"], "properties": {"journal": {"type": "string"}}}
+    def write_conversation_journal(self, said, when, cancel=None):
+        """What's worth keeping of a finished quick-bar conversation, for the journal of that day."""
+        already = [ln[6:] for ln in self.home.read_journal(when)]
         try:
-            entry = ollama_json(self.args.model, prompt, schema, cancel).get("journal", "").strip()
+            entries = write_entries(lambda prompt, schema: ollama_json(self.args.model, prompt, schema, cancel),
+                                    [(f"{when:%H:%M}", who, text) for who, text in said], already, self.home.user_name(), self.name)
         except Interrupted:
             raise
         except Exception as e:
-            self.presence.note(f"[journal] quick-bar summary skipped: {e}")
+            self.presence.note(f"[journal] quick-bar entry skipped: {e}")
             return
-        if entry:
-            self.home.add_journal(f"(quick bar) {entry}")
+        for _, entry in entries:
+            self.home.add_journal(f"(quick bar) {entry}", when)
             self.presence.note(f"[journal] + {entry}")
 
     def messages_for(self, said, topic_files, history=None, screen=None, system=None, serious=False):
@@ -2104,7 +2113,7 @@ class Assistant:
                 elif job[0] == "compact":
                     compact_due = True
                 elif job[0] == "journal":
-                    journals.append(job[1])
+                    journals.append(job[1:])
                 elif job[0] == "results":
                     results = True
             except queue.Empty:
@@ -2147,7 +2156,7 @@ class Assistant:
                     if self.convo.needs_compaction():
                         compact_due = True
                 while journals and (not self.running or self._quiet_for_background()):
-                    self.write_conversation_journal(journals[0], cancel)
+                    self.write_conversation_journal(*journals[0], cancel)
                     journals.pop(0)  # only once it's written (an interruption keeps it for later)
                 if results and self.running and not pending and self._quiet_for_background():
                     results = False
@@ -2254,7 +2263,7 @@ def main():
                     f"last time, or {DEFAULT_MODEL})")
     ap.add_argument("--tool-model", default="", help="Another Ollama model to pick functions with, such as "
                     "functiongemma (default: the same as --model)")
-    ap.add_argument("--voice", default="en_US-lessac-medium.onnx", help="Path to a Piper .onnx voice")
+    ap.add_argument("--voice", default="en_GB-alan-medium.onnx", help="Path to a Piper .onnx voice")
     ap.add_argument("--stt", default="ollama", choices=["ollama", "whisper", "gemma"],
                     help="Speech-to-text engine: the Ollama model itself, or local Whisper "
                          "('gemma' is the old name for 'ollama')")
@@ -2300,7 +2309,13 @@ def main():
         print(sd.query_devices())
         return
 
+    single = SingleInstance()
+    code = single.start()
+    if code is not None:
+        sys.exit(code)
+
     assistant = Assistant(args)
+    single.watch(assistant.on_second_start, lambda: assistant.running)
     try:
         assistant.run()
     except KeyboardInterrupt:

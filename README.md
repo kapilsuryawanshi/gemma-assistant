@@ -20,7 +20,7 @@ The project is a handful of Python files plus whatever you download:
 | `care.py` | What's going on in your life that it asks about, and keeping closed things closed |
 | `recall.py` | Finds the notes a question needs, and which notes are about the same thing, by meaning, with a small embedding model |
 | `conversation.py` | The ongoing conversation and its summary |
-| `journal.py` | Works out which past days a question is about |
+| `journal.py` | What goes in the daily journal, and which past days a question is about |
 | `audio.py` | Beeps, speech-to-text, the voice, and holding Right Ctrl to talk |
 | `wakeword.py` | The wake word |
 | `desktop.py` | How long you've been away from the keyboard, and screenshots |
@@ -43,12 +43,13 @@ The project is a handful of Python files plus whatever you download:
 | `checkins.py` | What it raises on its own during the day, and what you answer (keep it next to the others) |
 | `toolbox.py` | Function calling: how reminders and other features offer the model things it can do |
 | `web.py` | The internet: searching, reading pages, and opening them in your browser (keep it next to the others) |
+| `single.py` | Makes sure only one assistant runs at a time (keep it next to the others) |
 | `behaviour.py` | How you've asked it to behave: the rules it adds to `soul.md` (keep it next to the others) |
 | `thinking.py` | Whether the model thinks before it answers (keep it next to the others) |
 | `routines.py` | Scheduled jobs: what it does regularly on its own (keep it next to the others) |
 | `requirements.txt` | Python dependencies |
 | `requirements-dev.txt`, `pytest.ini`, `tests/` | The automated tests (only needed if you change the code) |
-| `en_US-lessac-medium.onnx` (+ `.onnx.json`) | Piper voice, downloaded during setup |
+| `en_GB-alan-medium.onnx` (+ `.onnx.json`) | Piper voice, downloaded during setup |
 | `Assistant/` | The assistant's memory and settings folder, created on first run |
 
 > **Coming from the earlier version** (`gemma_assistant.py`, `Start Gemma.bat`)? Delete the old `gemma_*.py` files and the old launchers. On first start, the old `Gemma` memory folder is renamed to `Assistant` automatically, so memories, journal and reminders carry over. Your `soul.md` is updated so its name follows the setting (a backup is kept as `soul.md.bak`). To keep the old name, start once with `--name Gemma`.
@@ -146,7 +147,7 @@ What `requirements.txt` installs:
 | `numpy` | Audio buffers |
 | `requests` | Talking to the Ollama server (chat and transcription) |
 | `sounddevice` | Recording from the mic and playing the voice |
-| `piper-tts` | Piper text-to-speech (version 1.3 or newer) |
+| `piper-tts` | Piper text-to-speech (version 1.5 or newer) |
 | `pynput` | The global Right Ctrl push-to-talk key |
 | `openwakeword` | The "Hey Jarvis" wake word (optional; `--wake none` turns it off) |
 | `faster-whisper` | Whisper speech-to-text (`--stt whisper`) |
@@ -160,16 +161,18 @@ What `requirements.txt` installs:
 
 ### Step 5 – Download a Piper voice
 
-The assistant needs a Piper voice model: an `.onnx` file plus its matching `.onnx.json` config file, both in the project folder. The launchers use **`en_US-lessac-medium`**.
+The assistant needs a Piper voice model: an `.onnx` file plus its matching `.onnx.json` config file, both in the project folder. The launchers use **`en_GB-alan-medium`**, a British male voice that suits "Jarvis".
 
 With your virtual environment active, run this in the project folder:
 ```bash
-python -m piper.download_voices en_US-lessac-medium
+python -m piper.download_voices en_GB-alan-medium
 ```
 
-You can also download the two files by hand from the Piper voices collection on Hugging Face (<https://huggingface.co/rhasspy/piper-voices>, under `en/en_US/lessac/medium/`). Save `en_US-lessac-medium.onnx` and `en_US-lessac-medium.onnx.json` next to `assistant.py`.
+You can also download the two files by hand from the Piper voices collection on Hugging Face (<https://huggingface.co/rhasspy/piper-voices>, under `en/en_GB/alan/medium/`). Save `en_GB-alan-medium.onnx` and `en_GB-alan-medium.onnx.json` next to `assistant.py`.
 
-To use a different voice (for example a male voice such as `en_US-ryan-medium` to go with "Jarvis"), download it the same way and start with `--voice en_US-ryan-medium.onnx`.
+This voice needs Piper 1.5 or newer: older versions load it but get vowels such as those in "day" and "my" wrong. If you installed the requirements earlier, update them with `python -m pip install -r requirements.txt`. The voice's model card also says it's not licensed for commercial use.
+
+To use a different voice (for example the American `en_US-lessac-medium`, the earlier default), download it the same way and start with `--voice en_US-lessac-medium.onnx`.
 
 ### Step 6 – Whisper and wake word models (automatic)
 
@@ -194,9 +197,11 @@ The script:
 
 Press **Ctrl+C** in the terminal to quit.
 
+**Only one runs at a time.** If you start it again while it's running, the second start opens the quick bar of the running one and stops. (With `--no-face` there is no quick bar, so it only stops.) If the running one is still saving after you quit it, the new one waits for that and then starts. A crash doesn't get in the way of the next start.
+
 **Directly, from any OS:**
 ```bash
-python assistant.py --stt whisper --voice en_US-lessac-medium.onnx
+python assistant.py --stt whisper --voice en_GB-alan-medium.onnx
 ```
 
 When you see `Jarvis is ready`, say **"Hey Jarvis"** or hold **Right Ctrl** and talk.
@@ -215,7 +220,7 @@ The wake word is a separate setting, because each wake phrase needs its own trai
 
 Both launchers start the assistant with these defaults:
 ```
---timings --stt whisper --voice en_US-lessac-medium.onnx --wake hey_jarvis
+--timings --stt whisper --voice en_GB-alan-medium.onnx --wake hey_jarvis
 ```
 Any options you add after the launcher name are passed through to the assistant. If you repeat an option, the last one wins, so the defaults can be overridden:
 
@@ -238,7 +243,7 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 | `--wake-threshold N` | `0.5` | How sure the detector must be (0–1). Raise it (e.g. `0.7`) for fewer false wake-ups, lower it if it misses you |
 | `--model NAME` | the one picked in the tray menu last time, else `gemma4:e2b` | Which Ollama model to start with |
 | `--tool-model NAME` | same as `--model` | Another Ollama model for picking which function to call (see [Adding functions](#adding-functions)) |
-| `--voice PATH` | `en_US-lessac-medium.onnx` | Path to the Piper `.onnx` voice |
+| `--voice PATH` | `en_GB-alan-medium.onnx` | Path to the Piper `.onnx` voice |
 | `--stt {ollama,whisper}` | `ollama` (launchers use `whisper`) | Speech-to-text engine: the Ollama model, or local Whisper. (`gemma` still works as the old name for `ollama`.) |
 | `--home PATH` | `Assistant` folder next to the script | Where the assistant keeps its memory, journal, reminders and settings |
 | `--mic N` | system default | Microphone device number |
@@ -274,6 +279,7 @@ python assistant.py --list-mics
 - **Connection refused on port 11434**: Ollama isn't running. Start the Ollama app, or run `ollama serve`.
 - **No sound, or the wrong mic**: run `--list-mics` and pass `--mic N`.
 - **Voice file not found**: the `.onnx` and `.onnx.json` files must be in the project folder, or you must pass a full path with `--voice`.
+- **"The assistant that's already running doesn't answer"**: it hangs. Quit it from the tray icon, or end its Python process in Task Manager, and start again.
 - **The first reply is slow**: Ollama loads the model into memory on first use. After that it stays loaded (`keep_alive: -1`).
 - **Is the wake word on?** Look for `[wake] ready: say "Hey Jarvis"` near the top of the console. If you see `[wake] WAKE WORD OFF: …` instead, the rest of that line says why.
 - **"openWakeWord isn't installed"**: run `pip install openwakeword` (in the same Python or venv the launcher uses), or start with `--wake none`. Right Ctrl works either way.
@@ -690,15 +696,17 @@ The assistant remembers you across sessions:
 - **What goes to the model with each spoken question:** the system prompt (personality, core facts, the rolling summary), the recent messages word for word (normally the last 12 to 18, never more than 24), and your new message. Only that new message can carry a screenshot; earlier screenshots are never sent again, because the saved conversation keeps just the words. The quick bar works the same way with its own conversation: the last 10 exchanges, and only the newest picture.
 - Older messages are folded into a short rolling summary while you're quiet, so the conversation can go on forever without the prompt growing.
 - The recent messages are sent from a fixed starting point until the next summary, rather than as a window that slides forward each turn. That lets Ollama reuse the part of the conversation it has already read, so answers start sooner.
-- Each summary step also adds a line to a **daily journal** (below).
+- The same messages are also looked through for anything that belongs in the **daily journal** (below).
 
 ### The journal
 
-A short, dated record of what you talked about, one file per day in `journal/`. It's plain text you can read and edit, and the assistant reads it back when it's useful.
+A short, dated record of what happened, one file per day in `journal/`. It's plain text you can read and edit, and the assistant reads it back when it's useful.
 
 **What goes in:**
-- **Spoken conversation:** when older messages are folded into the rolling summary, a sentence about them is added.
-- **Quick bar conversations:** when one ends, a sentence or two about it is added, marked *(quick bar)*. A conversation ends when you press **New**, when it has been left alone for 30 minutes with the bar closed, or when you quit. The summary is written in the background while you're quiet, so it never slows you down.
+- **Only what's worth looking back on:** something you finished, a decision, a plan, a result, a problem, news, or something you looked up. Small talk, jokes and "working on it" are left out, so a quiet stretch adds nothing.
+- **Everything once:** the assistant sees what's already in that day's journal, and an entry that says the same as an earlier one is dropped. A change (*needs to book the flight*, then *booked the flight*) is a new entry.
+- **Spoken conversation:** entries are written when older messages are folded into the rolling summary, from those messages only. The time in front is when you said it.
+- **Quick bar conversations:** entries are written when one ends, marked *(quick bar)*. A conversation ends when you press **New**, when it has been left alone for 30 minutes with the bar closed, or when you quit. They are written in the background while you're quiet, so it never slows you down.
 
 **What it's used for:**
 - **Asking about the past.** Ask *"what did we talk about yesterday?"*, *"what was I working on last week?"*, *"remind me what we decided on Monday"* or *"what did I say on December 20th?"*, out loud or in the quick bar. The journal for those days goes along with your question, and the console shows `[journal] using …`. Recent talk that hasn't been folded into the journal yet is included too, so yesterday's chat is there even if it was short. If nothing was written down for those days, it says so instead of guessing.

@@ -8,12 +8,21 @@ import re
 import threading
 from datetime import datetime
 
+from journal import write_entries
 from ollama_client import Interrupted, ollama_json
 from wording import is_recital
 
 RECENT_TURNS = 12             # messages kept word-for-word; older ones get summarized
 MAX_HISTORY = 24              # most messages sent at once, if summarizing falls behind
 COMPACT_CHUNK = 6             # how many old messages are folded into the summary at a time
+
+
+def said_at(turn):
+    """When a message was said. Now, if it's from before the date was kept."""
+    try:
+        return datetime.strptime(f"{turn['date']} {turn['time'][-5:]}", "%Y-%m-%d %H:%M")
+    except (KeyError, ValueError):
+        return datetime.now()
 
 
 class Conversation:
@@ -88,11 +97,9 @@ class Conversation:
             f"not {self.name}'s. {self.name}'s jokes and exaggerations aren't facts: leave them out. "
             "Return 'summary': the updated running summary in at most 120 words, keeping what is "
             "still relevant (open questions, plans, ongoing topics, anything that matters in their "
-            "life such as someone unwell, a worry or good news) and dropping trivia; and "
-            "'journal': one or two sentences describing what these messages were about."
+            "life such as someone unwell, a worry or good news) and dropping trivia."
         )
-        schema = {"type": "object", "required": ["summary", "journal"],
-                  "properties": {"summary": {"type": "string"}, "journal": {"type": "string"}}}
+        schema = {"type": "object", "required": ["summary"], "properties": {"summary": {"type": "string"}}}
         try:
             out = ollama_json(self.model, prompt, schema, cancel)
         except Interrupted:
@@ -100,10 +107,33 @@ class Conversation:
         except Exception as e:
             self.presence.note(f"[memory] summary skipped: {e}")
             return
+        entries = self._journal_entries(old, cancel)  # before anything is saved: an interruption redoes it all
         with self.lock:
             self.summary = out.get("summary", self.summary).strip()
             self.turns = self.turns[len(old):]
         self.save()
-        entry = out.get("journal", "").strip()
-        if entry:
-            self.home.add_journal(entry)
+        for when, entry in entries:
+            self.home.add_journal(entry, when)
+            self.presence.note(f"[journal] + {entry}")
+
+    def _journal_entries(self, turns, cancel):
+        """[(when it was said, entry)] for these messages, one model call for each day they're from.
+        None for the assistant speaking up without an answer: it brings up what's already known."""
+        user, days, out = self.home.user_name(), {}, []
+        for t in turns:
+            if not t["content"].startswith(f"({self.name} spoke up on its own"):  # (a note, not your words)
+                days.setdefault(said_at(t).date(), []).append(t)
+        for day, said in days.items():
+            if not any(t["role"] == "user" for t in said):
+                continue
+            words = [(f"{said_at(t):%H:%M}", user if t["role"] == "user" else self.name, t["content"]) for t in said]
+            try:
+                entries = write_entries(lambda prompt, schema: ollama_json(self.model, prompt, schema, cancel),
+                                        words, [ln[6:] for ln in self.home.read_journal(day)], user, self.name)
+            except Interrupted:
+                raise
+            except Exception as e:
+                self.presence.note(f"[journal] skipped: {e}")
+                continue
+            out += [(datetime.combine(day, datetime.strptime(at, "%H:%M").time()), entry) for at, entry in entries]
+        return out
