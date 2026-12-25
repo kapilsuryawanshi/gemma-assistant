@@ -106,7 +106,8 @@ def test_the_final_words_are_shown_before_the_answer(app):
     app.handle_text = lambda text, screen: app.presence.face.calls.append(("answer", text))
     app.transcribe = lambda *_: "Jarvis, what's due today?"
     app.handle_speech(SECOND.flatten())
-    assert app.presence.face.calls == [("bubble_heard", "what's due today?", True), ("answer", "what's due today?")]
+    assert app.presence.face.calls == [
+        ("bubble_heard", "what's due today?", True), ("answer", "what's due today?"), ("bubble_settled",)]
 
 
 def test_a_recording_can_be_read_while_it_grows():
@@ -116,3 +117,26 @@ def test_a_recording_can_be_read_while_it_grows():
     frames = []
     audio = capture_speech(lambda _n: (next(blocks), False), 5, threading.Event(), frames=frames)
     assert len(audio) == sum(len(f) for f in frames)
+
+
+def answer(app, said, *replies):
+    app.address_names = lambda: ["jarvis"]
+    app.transcribe = lambda *_: said
+    app.handle_text = lambda *_: app.answers.extend(replies)
+    app.handle_speech(SECOND.flatten())
+
+
+def test_the_quick_bar_gets_your_last_question_and_its_answer(app):
+    answer(app, "What's due today?", "Two tasks.", "The slides are first.")
+    answer(app, "Thanks, that's great.", "Any time.")
+    answer(app, "Open the chat.")  # no answer of its own
+    assert app.presence.face.said("bar_voice") == [("What's due today?", "Two tasks. The slides are first.")]
+
+
+def test_the_model_is_given_the_spoken_exchange_shown_in_the_bar(app, monkeypatch):
+    app.ask_history = [{"role": "user", "content": "old"}]
+    app._end_ask_conversation = lambda: app.ask_history.clear()
+    seen = []
+    app._goals_in_bar = lambda _req: seen.extend(app.ask_history) or True
+    app.handle_ask({"new": True, "instruction": "shorter", "spoken": [("Why?", "Because.")]})
+    assert seen == [{"role": "user", "content": "Why?"}, {"role": "assistant", "content": "Because."}]

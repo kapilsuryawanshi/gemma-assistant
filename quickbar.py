@@ -52,6 +52,8 @@ from datetime import datetime
 from tkinter import filedialog
 from tkinter import font as tkfont
 
+from onscreen import WordByWord, work_area
+
 try:
     from PIL import Image, ImageGrab
 except ImportError:
@@ -561,6 +563,10 @@ class QuickBar:
         self.context_sent = False      # the attached text already went to the model in this conversation
         self._just_sent = (False, [])  # what the request now being answered sent for the first time
         self.dictating, self.dictation_base = False, ""   # Right Ctrl held: live words in the box
+        self.reveal = WordByWord(root, self._draw_partial)  # they appear one by one
+        self.last_voice = None         # your last spoken question and its answer (see voice)
+        self.voice_shown = False       # ... is in the log already
+        self.unsent_voice = []         # spoken exchanges in the log the model hasn't been given yet
         self.speaking_now = False      # "Speak it" is reading the answer out
         self.action = None
         self.fresh = True        # the next request starts a new little conversation
@@ -790,7 +796,27 @@ class QuickBar:
             self._set_context(text, source)
         elif not self.busy and time.time() - self.last_used > CONTINUE_SECONDS:
             self.new(keep_attachments=True)  # it's been a while: a fresh conversation, same attachments
+            self.voice_shown = False
+        if not text:
+            self._show_voice()
         self._show()
+
+    def voice(self, question, answer):
+        """Your last spoken question and the answer to it, to look at (and go on from) in the bar."""
+        self.last_voice, self.voice_shown = (question, answer), False
+        if self.shown:
+            self._show_voice()
+
+    def _show_voice(self):
+        if self.last_voice is None or self.voice_shown or self.busy:
+            return
+        self.voice_shown = True
+        self.unsent_voice.append(self.last_voice)
+        self.question, answer = self.last_voice
+        self._begin("Said out loud")
+        self.stream(answer)
+        self.done()
+        self.res_status.configure(text="Your last spoken question")
 
     def toggle(self):
         if self.shown:
@@ -836,8 +862,9 @@ class QuickBar:
         a = self.anchor
         if a.winfo_viewable():
             ax, ay, aw, ah = a.winfo_rootx(), a.winfo_rooty(), a.winfo_width(), a.winfo_height()
-        else:  # face hidden: use the bottom-right corner of the screen
-            ax, ay, aw, ah = sw - 24, sh - 60, 0, 0
+        else:  # face hidden: the bottom-right corner, just above the taskbar
+            _left, _top, right, bottom = work_area(self.root)
+            ax, ay, aw, ah = right - 12, bottom - 2, 0, 0
         x = min(max(8, ax + aw - bw), sw - bw - 8)
         y = ay - bh - 10
         if y < 8:
@@ -1055,6 +1082,8 @@ class QuickBar:
     def _send(self, request, shown="", sent=(False, [])):
         """sent: (whether the attached text goes with this request, the pictures sent for the
         first time), so they're marked as in the conversation (and unmarked if it fails)."""
+        request["spoken"], self.unsent_voice = self.unsent_voice, []
+        self.last_voice = None  # the conversation goes on here now
         self.question = shown  # also copied by Copy
         self.fresh = False
         ctx_sent, imgs = sent
@@ -1086,12 +1115,13 @@ class QuickBar:
                 self.dictating = True
                 self.dictation_base = self.input.get("1.0", "end-1c").rstrip()  # what you'd typed
                 self.clear_note()
-            self.partial("")
+                self.partial("")
         else:
             self._mic_reset()  # the recording ended without words (too short, or cancelled)
             self._drop_dictation()
 
     def _drop_dictation(self):
+        self.reveal.stop()
         if self.dictating:
             self.dictating = False
             self._set_input(self.dictation_base)
@@ -1101,13 +1131,20 @@ class QuickBar:
         """Your words so far, while you're still talking: grey, replaced by the final text."""
         if not self.dictating:
             return
+        if not text.strip():  # a new recording
+            self.reveal.start()
+            self._draw_partial("")
+        else:
+            self.reveal.set(text.rstrip(".\u2026 "), 1.0)
+
+    def _draw_partial(self, text):
         if not self.typing:
-            self._show_heard(f"{self.dictation_base} {text.strip()}".strip() or "Listening\u2026")
+            self._show_heard(f"{self.dictation_base} {text}".strip() or "Listening\u2026")
             return
         self.input.delete("1.0", "end")
         if self.dictation_base:
             self.input.insert("1.0", self.dictation_base + " ")
-        self.input.insert("end", text.strip() or "Listening\u2026", "partial")
+        self.input.insert("end", text or "Listening\u2026", "partial")
         self.input.see("end")
 
     def spoken(self, text):
@@ -1117,6 +1154,7 @@ class QuickBar:
             self._show()
         base = self.dictation_base if self.dictating else self.input.get("1.0", "end-1c").rstrip()
         self.dictating = False
+        self.reveal.stop()
         self._mic_reset()
         self._hide_heard()
         self._set_input(f"{base} {text.strip()}".strip())
@@ -1266,6 +1304,7 @@ class QuickBar:
         self._just_sent = (False, [])
         self.action, self.result, self.question = None, "", ""
         self.exchanges, self.context_at = 0, 0
+        self.unsent_voice = []
         self.input.delete("1.0", "end")
         self.out.configure(state="normal")
         self.out.delete("1.0", "end")
@@ -1279,7 +1318,7 @@ class QuickBar:
             self.place()
 
     # ------------------------------------------------------------ the answer (calls from the assistant)
-    def _begin(self):
+    def _begin(self, status="Thinking\u2026"):
         """A request went out: add it to the log; the answer is written in under it."""
         self.busy = True
         self.result = ""
@@ -1296,7 +1335,7 @@ class QuickBar:
         o.mark_gravity("answer", "left")
         o.configure(state="disabled")
         o.see("end")
-        self.res_status.configure(text="Thinking\u2026", fg=ACCENT)
+        self.res_status.configure(text=status, fg=ACCENT)
         for b in self.done_buttons:
             b.pack_forget()
         self.stop_button.pack(side="left")
