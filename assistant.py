@@ -114,7 +114,7 @@ from audio import (MIC_RATE, SENTENCE_END, PushToTalk, Speaker, WhisperSTT, beep
                    listen_for_followup, missed_tone, transcribe_with_ollama)
 from behaviour import Behaviour
 from checkins import Checkins
-from conversation import Conversation
+from conversation import COMPACT_CHUNK, Conversation
 from desktop import grab_screen_under_mouse, idle_seconds
 from evidence import Evidence
 from goals import Goals
@@ -123,7 +123,8 @@ from journal import journal_window
 from memory import Memory, fact_text, for_prompt, forget_words, split_fact, stamp_now
 from models import (DEFAULT_MODEL, Models, context_label, context_size, load, load_context_sizes, room_for, same_model,
                     set_context_size, spoken_name, starting_model, unload)
-from ollama_client import OLLAMA, Interrupted, TooLong, context_sizes, ollama_chat, ollama_json, ollama_tools, stream_chat
+from ollama_client import (OLLAMA, CutOff, Interrupted, TooLong, context_room, context_sizes, last_answer, ollama_chat,
+                           ollama_json, ollama_tools, read_ahead, stream_chat, tokens)
 from onscreen import THINKING, WORKING
 from planning import Planner
 from presence import Presence
@@ -284,6 +285,12 @@ REMINDER_CUE = re.compile(r"\b(?:remind\w*|today|tonight|tomorrow|schedule|plans
                           r"this (?:morning|afternoon|evening|week))\b", re.I)
 
 
+# What's kept free in the context window when choosing how much of the conversation goes along, in tokens
+REPLY_ROOM = 400
+TURN_ROOM = 1000     # what you say, with the notes and other background that go with it
+PICTURE_ROOM = 300
+
+
 class Assistant:
     def __init__(self, args):
         self.args = args
@@ -358,6 +365,8 @@ class Assistant:
         self.busy = threading.Event()
         self.talking = threading.Event()       # Right Ctrl is held
         self.abort_followup = threading.Event()
+        self.reading_ahead = threading.Lock()  # held while the model reads ahead (see _read_ahead)
+        self.told_room = None                  # the model and window size the "older messages" note was about
         self.bg_cancel = threading.Event()     # set = background memory work must stop now
         self.stt_lock = threading.Lock()       # one transcription at a time (live + final)
         self.hearing = None                    # the recording whose words are being shown live (see show_words)
@@ -422,6 +431,7 @@ class Assistant:
         """The wake word was heard (called from the wake word thread): listen for the request.
         frames: the list it's being recorded into."""
         self.bg_cancel.set()  # free the model now, while you're still talking
+        self._read_ahead()
         self.last_activity = time.time()
         self.presence.react("wake")
         self._bubble_clear()  # the last reply's bubble goes before the screenshot is taken
@@ -454,6 +464,7 @@ class Assistant:
     # ---------------------------------------------------------- Right Ctrl callbacks
     def on_talk_start(self):
         self.bg_cancel.set()  # free the model now, while you're still talking
+        self._read_ahead()
         if self.wake is not None:
             self.wake.abort.set()  # Right Ctrl wins over a wake-word recording in progress
         self.last_activity = time.time()
@@ -573,6 +584,7 @@ class Assistant:
         self._screen_warned = False
         self._save_setting("model", name)
         self.presence.note(f"[model] {name} is ready (loaded in {seconds:.1f}s)")
+        self._read_ahead(even_if_busy=True)  # (busy with this switch)
         self.presence.refresh_menu()
         cant = [what for ability, what in (("tools", "set reminders"), ("vision", "see pictures"),
                                            ("thinking", "think before it answers"))
@@ -601,6 +613,7 @@ class Assistant:
                 self._say_unless_talking(f"That didn't work, so I'm keeping the context window at {context_label(before)}.")
                 return
             self.presence.note(f"[context] {model} is ready (loaded in {seconds:.1f}s)")
+            self._read_ahead(even_if_busy=True)
         self._save_setting("context", dict(context_sizes))
         self.presence.refresh_menu()
         self._say_unless_talking(f"Done. The context window is {context_label(size)} now." if size else
@@ -615,6 +628,55 @@ class Assistant:
             return "That's more than this model can take in at once. Try a shorter question, or one without a picture."
         return ("That's more than this model can take in at once. In the tray menu, under Context window, "
                 f"pick {context_label(size)}, and ask me again.")
+
+    def cut_off_help(self):
+        """What to say after a reply that stopped because the context window was full."""
+        room = context_room(self.args.model) or 0
+        size = room_for(room, (self.models.get(self.args.model) or {}).get("most")) if self.args.stt != "ollama" else None
+        if not size:
+            return "I ran out of room there, so that's not the whole answer."
+        return ("I ran out of room there, so that's not the whole answer. In the tray menu, under Context window, "
+                f"pick {context_label(size)}.")
+
+    def _history(self, system):
+        """The conversation that goes along with what you say now. When the context window is too small for
+        all of it, the oldest messages are left out, so there's room to finish the answer."""
+        history = self.convo.messages()
+        model = self.args.model
+        room = context_room(model)
+        if not room:
+            return history
+        free = (room - REPLY_ROOM - TURN_ROOM - (PICTURE_ROOM if self.screen_on else 0)
+                - tokens(model, [{"role": "system", "content": system}]))
+        kept = history
+        while len(kept) > 2 and tokens(model, kept) > free:
+            # several at once: then the start stays the same for a few turns, and Ollama can reuse it
+            kept = kept[min(COMPACT_CHUNK, len(kept) - 2):]
+        if len(kept) < len(history) and self.told_room != (model, room):
+            self.told_room = (model, room)
+            self.presence.note(f"[context] the window ({room:,} tokens) is too small for the whole conversation, so the "
+                               "oldest messages are left out. A larger one: tray menu, Context window")
+        return kept
+
+    def _read_ahead(self, even_if_busy=False):
+        """You've started talking: meanwhile, the model reads what goes in front of whatever you say (its
+        instructions and the conversation). Otherwise that has to happen before the first words of the answer.
+        Not when the model also does the speech-to-text: that would have to wait for this."""
+        if self.args.stt == "ollama" or (self.busy.is_set() and not even_if_busy):
+            return
+
+        def read():
+            if not self.reading_ahead.acquire(blocking=False):
+                return
+            try:
+                system = self.system_prompt()
+                read_ahead(self.args.model, [{"role": "system", "content": system}] + self._history(system)
+                           + [{"role": "user", "content": "Hi"}])
+            except Exception:
+                pass  # then it's read when you're done talking
+            finally:
+                self.reading_ahead.release()
+        threading.Thread(target=read, daemon=True).start()
 
     def _say_unless_talking(self, text):
         """Loading can take a while: if you've started talking or asked something, that goes first."""
@@ -1071,6 +1133,8 @@ class Assistant:
                 reply += frag
                 face.bar_stream(frag)
                 self._read(aloud.feed(frag))
+        except CutOff:
+            face.bar_warn(self.cut_off_help())
         except Exception as e:
             self.presence.note(f"[quick bar] {e}")
             hint = (" This model may not be able to read pictures." if req.get("images") else "")
@@ -1202,8 +1266,9 @@ class Assistant:
             self.presence.note(f"[journal] + {entry}")
 
     def messages_for(self, said, topic_files, history=None, screen=None, system=None, serious=False):
-        history = self.convo.messages() if history is None else history
-        return [{"role": "system", "content": system or self.system_prompt()}] + history + \
+        system = system or self.system_prompt()
+        history = self._history(system) if history is None else history
+        return [{"role": "system", "content": system}] + history + \
                [self.turn_message(said, topic_files, screen, serious)]
 
     # ---------------------------------------------------------- speaking
@@ -1218,7 +1283,7 @@ class Assistant:
         self.speaker.reset()
         self._bubble_begin()
         self.did_not_fit = False
-        reply, buffer = "", ""
+        reply, buffer, cut_off = "", "", False
         user = self.home.user_name()
         spoken = []
 
@@ -1260,6 +1325,8 @@ class Assistant:
                 for sentence in parts[:-1]:
                     say(sentence)
                 buffer = parts[-1]
+        except CutOff:
+            cut_off, buffer = True, ""  # half a sentence isn't worth saying
         except Exception as e:
             self.presence.note(f"\n[error] {e}")
             self.did_not_fit = isinstance(e, TooLong) and not reply
@@ -1270,6 +1337,12 @@ class Assistant:
         say(buffer)
         if reply:
             self.presence.note("")
+            if self.args.timings and last_answer:
+                self._note_speed()
+        if cut_off and not self.speaker.cancelled.is_set():
+            sorry = self.cut_off_help()
+            self.presence.note(f"{self.name}: {sorry}")
+            self.speaker.say(sorry)
         self.presence.set("speaking", "Speaking")
         self.speaker.wait()
         self._bubble_end()
@@ -1281,6 +1354,14 @@ class Assistant:
         if copy and final:
             self.copy_reply(final)
         return final
+
+    def _note_speed(self):
+        """What the time of the last answer went on, as Ollama measured it."""
+        read, known = last_answer.get("prompt_eval_count", 0), last_answer.get("prompt_eval_cached_count")
+        self.presence.note(f"[timing] read {read:,} tokens" + (f" ({known:,} of them earlier)" if known is not None else "")
+                           + f" in {last_answer.get('prompt_eval_duration', 0) / 1e9:.1f}s, "
+                           f"wrote {last_answer.get('eval_count', 0):,} in {last_answer.get('eval_duration', 0) / 1e9:.1f}s, "
+                           f"loading {last_answer.get('load_duration', 0) / 1e9:.1f}s")
 
     def say_fixed(self, text, copy=False):
         self.speaker.reset()
@@ -1492,7 +1573,8 @@ class Assistant:
 
         # A normal conversational turn.
         self.presence.set("thinking", WORKING)
-        system, history = self.system_prompt(), self.convo.messages()
+        system = self.system_prompt()
+        history = self._history(system)
         if needs_memory(text):
             before = next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
             # if the chat model has to pick, it's asked right after the same system prompt and

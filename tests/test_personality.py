@@ -69,6 +69,7 @@ def test_questions():
 def app(home):
     a = object.__new__(assistant.Assistant)
     a.home, a.name, a.before, a.sent = home, "Jarvis", [], []
+    a.args = types.SimpleNamespace(model="m")
     a.convo = types.SimpleNamespace(messages=lambda: a.before, summary="", add=lambda *_: None)
     a.memory = types.SimpleNamespace(notes_block=lambda _: "", core_block=lambda: "", recent_topics=[],
                                      care=types.SimpleNamespace(seeded=True, pick=lambda: None, mark_asked=lambda _: None))

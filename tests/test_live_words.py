@@ -31,7 +31,7 @@ def app(monkeypatch):
     monkeypatch.setattr(assistant, "missed_tone", lambda: None)
     a = object.__new__(assistant.Assistant)
     a.running, a.bubble_on, a.screen_on, a.hearing = True, True, False, None
-    a.args, a.name, a.wake = SimpleNamespace(model="m"), "Jarvis", None
+    a.args, a.name, a.wake = SimpleNamespace(model="m", stt="ollama"), "Jarvis", None
     a.presence = SimpleNamespace(face=FakeFace(), set=lambda *_: None, note=lambda *_: None, react=lambda *_: None)
     a.speaker = SimpleNamespace(interrupt=lambda: None, reset=lambda: None)
     a.stt_lock, a.talking = threading.Lock(), threading.Event()
