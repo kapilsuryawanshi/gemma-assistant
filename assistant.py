@@ -64,7 +64,7 @@ It speaks up on its own
   - Tasks: "add fix the login page to my tasks", "I finished the login page", "what's due today?".
 
 It can use the internet when you ask (web.py; --no-web turns that off)
-  "Search the web for ...", "what's the weather in Pune?", "read example.com and tell me ...",
+  "Search the web for ...", "who was Ada Lovelace?" (Wikipedia), "what's the weather in Pune?", "read example.com and tell me ...",
   "google ..." and "open the first one" (in your own browser).
 
 Everything it knows lives in one folder (default: "Assistant" next to this script):

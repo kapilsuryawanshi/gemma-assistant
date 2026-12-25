@@ -578,6 +578,7 @@ A light to-do list, by voice. Say it any way you like: the model picks what to d
 It can look things up and answer from what it finds. That's free: no account, subscription or API key.
 
 - **Search:** *"Search the web for the best LLM for edge devices"*, *"what's the weather in Pune tomorrow?"*, *"any news about Ollama?"*. It searches, opens the first three results, and answers in a few sentences, naming the site.
+- **Wikipedia:** *"Who founded Infosys?"*, *"look up event sourcing on Wikipedia"*. Questions about facts go to [Wikipedia's own search](https://www.mediawiki.org/wiki/API:Search), which needs no account. It's also the last backup for a search, except for news, weather and prices.
 - **Read a page:** *"Read example.org and tell me what it costs"*, or type or paste the address in the quick bar. Then keep asking for ten minutes: *"what does it say about the free plan?"*, *"read the second result"*.
 - **Google it:** *"Google flights to Goa"* opens the results in your own browser. *"Open the first one"* or *"open example.org"* opens a page there. The assistant doesn't see your browser.
 
@@ -711,7 +712,7 @@ If an older `Gemma` folder sits next to the script from an earlier version, it i
 
 ### Privacy and performance
 
-- **Local, except for the web:** your voice, notes, tasks and the model stay on your computer. When you ask for something from [the internet](#the-internet), the search words go to Tavily (or a public search engine), and the sites it opens see an ordinary visit. `--no-web` turns that off; then the only network traffic is to Ollama on `localhost`, plus one-time model downloads.
+- **Local, except for the web:** your voice, notes, tasks and the model stay on your computer. When you ask for something from [the internet](#the-internet), the search words go to Tavily, Wikipedia or a public search engine, and the sites it opens see an ordinary visit. `--no-web` turns that off; then the only network traffic is to Ollama on `localhost`, plus one-time model downloads.
 - **Screenshots** sent with voice questions go only to Ollama on your computer. They aren't saved anywhere (unless you use `--screen-debug`), and they aren't kept in the conversation or in memory.
 - **Quick replies:**
   - The model stays loaded in memory.

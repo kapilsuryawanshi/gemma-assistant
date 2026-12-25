@@ -2,7 +2,8 @@
 
 It costs nothing and needs no account: searching goes through Tavily, a search service for programs that
 works without a key, or through your own SearXNG with --searxng. The ddgs library is the backup: it reads the
-result pages of ordinary search engines, which often block it. To see how each of them does:
+result pages of ordinary search engines, which often block it. Facts and background come from Wikipedia,
+through its own search API. To see how each of them does:
 
     python web.py weather in Pune tomorrow
 
@@ -44,6 +45,7 @@ PAGE_SECONDS = 12        # ... and seconds spent on it
 LONGEST_TEXT = 300_000   # characters of a page that are looked through
 SEARCH_SECONDS = 8
 REMEMBERED = timedelta(minutes=10)  # 'what does it say about prices?' still means the last page
+WIKIPEDIA = "https://en.wikipedia.org/w/api.php"
 TOO_SHORT = 200          # characters: with less text than this, a page is likely to need JavaScript or a login
 
 _TLD = r"(?:com|org|net|io|dev|ai|edu|gov|app|info|news|me|tv|co|in|uk|de|fr|es|it|nl|eu|us|ca|au|jp|ch|se|no|tech|cloud|blog|site|online|xyz)"
@@ -63,6 +65,10 @@ _IN_GOOGLE = re.compile(r"^\W*(?:(?:please|ok|okay|yes|just|can you|could you)\W
 # ... and a question about a page that's clearly meant, also when the model picks no function for it
 _THAT_PAGE = re.compile(r"\b(?:first|second|third|fourth|fifth|last|same|that|this|the|number \d) (?:web ?)?(?:one|page|site|result|source|article)\b|"
                         r"\b(?:does|did|do) (?:it|they) (?:say|mention)\b", re.I)
+# A question about facts, which Wikipedia may answer. Not about you or it: 'who is my manager?'
+_FACT = re.compile(r"\b(?:who (?:is|was|are|were|invented|founded|wrote|discovered|made|created)|when (?:is|was|were|did)|where (?:is|was|are|were)|tell me about|"
+                   r"how (?:old|tall|big|large|long|high|far|deep) (?:is|was|are|were)|how many people|what (?:year|country)|(?:capital|population|history|founder) of)\b(?! (?:it|that|this|he|she|they|there)\b)"
+                   r"(?!.*\b(?:my|our|me|you|your|i|we|us)\b)", re.I)
 _ORDER = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5}
 _PLACELESS = {"weather", "forecast", "temperature", "rain", "raining", "today", "tomorrow", "tonight", "now", "week", "weekend", "current",
               "outside", "like", "degrees", "hot", "cold", "local", "here", "morning", "afternoon", "evening", "report", "going",
@@ -179,6 +185,11 @@ def main_text(data, url, kind="text/html"):
     return re.sub(r"\s+", " ", (about and about.title) or "").strip()[:150], re.sub(r"\s*\n\s*", "\n", text).strip()[:LONGEST_TEXT]
 
 
+# What a site shows instead of the page when it wants to be sure there's a person
+_CHECKPOINT = re.compile(r"\bclient challenge\b|\bjust a moment\b|\bjavascript is (?:disabled|not enabled|required)|"
+                         r"\b(?:enable|turn on) javascript\b|\bverify(?:ing)? (?:that )?you are (?:a )?human\b", re.I)
+
+
 def read_page(url, stop=lambda: False):
     try:
         url, kind, data = download(url, stop)
@@ -187,6 +198,8 @@ def read_page(url, stop=lambda: False):
         raise PageError("To read web pages I need the trafilatura package. Run pip install trafilatura, then start me again.") from e
     if len(text) < TOO_SHORT and "html" in kind:
         raise PageError("I found hardly any text on that page. It may need a login, or a real browser.")
+    if len(text) < 1500 and _CHECKPOINT.search(f"{title}\n{text}"):
+        raise PageError("That site only opens in a real browser, so I can't read it. I can open it for you if you say, open it.")
     return Page(title, url, text)
 
 
@@ -238,6 +251,26 @@ def ddgs_search(query, count):
             for r in DDGS(timeout=SEARCH_SECONDS).text(query, max_results=count)]
 
 
+def _ask_wikipedia(**params):
+    for tries_left in (2, 1, 0):
+        r = requests.get(WIKIPEDIA, params={"action": "query", "format": "json", "formatversion": 2, "prop": "extracts|info", "inprop": "url",
+                                            "explaintext": 1, "redirects": 1, **params},
+                         headers={"User-Agent": "voice-assistant/1.0 (personal desktop assistant)"}, timeout=SEARCH_SECONDS)
+        wait = r.headers.get("retry-after", "") if r.status_code == 429 else ""
+        if not (tries_left and wait.isdigit() and int(wait) <= 5):
+            break
+        time.sleep(int(wait))  # it's busy, and says when to come back
+    r.raise_for_status()
+    pages = r.json().get("query", {}).get("pages", [])
+    return [Page(p["title"], p["fullurl"], (p.get("extract") or "").strip())
+            for p in sorted(pages, key=lambda p: p.get("index", 0)) if p.get("fullurl")]
+
+
+def wikipedia_search(query, count):
+    """Articles, each with its introduction."""
+    return _ask_wikipedia(generator="search", gsrsearch=query, gsrlimit=count, exintro=1, exlimit="max")
+
+
 def searxng_search(address):
     """Your own SearXNG. Its settings.yml must have json under search: formats."""
     def searxng_search(query, count):
@@ -255,7 +288,7 @@ def engine_name(engine):
 
 class Web:
     def __init__(self, searxng="", note=print, on_start=lambda what: None, open_browser=webbrowser.open):
-        self.engines = ([searxng_search(searxng)] if searxng else []) + [tavily_search, ddgs_search]  # tried in this order
+        self.engines = ([searxng_search(searxng)] if searxng else []) + [tavily_search, ddgs_search, wikipedia_search]  # tried in this order
         self.note, self.on_start, self.open_browser = note, on_start, open_browser
         self.stopped = lambda: False  # did you stop it, while it was looking? (set by assistant.py)
         self.asked = ""
@@ -281,6 +314,8 @@ class Web:
         """Results from the first search engine that has any. PageError if none answers."""
         missing = False
         for engine in self.engines:
+            if engine is wikipedia_search and _FRESH.search(f"{self.asked} {query}"):
+                continue  # an encyclopedia doesn't know tomorrow's weather
             self._check_stopped()
             try:
                 results = [p for p in engine(query, RESULTS) if p.url.startswith(("http://", "https://"))]
@@ -310,10 +345,12 @@ class Web:
         with ThreadPoolExecutor(max_workers=PAGES_READ) as pool:
             return list(pool.map(read, results[:PAGES_READ]))
 
-    def search_web(self, query=None):
+    def search_web(self, query=None, anywhere=False):
         if said_url(self.asked) and not re.search(r"\bsearch|\bup\b", self.asked, re.I):
             return self.read_web_page()  # you named the page
         query = _given(query) or self.asked
+        if not anywhere and _FACT.search(self.asked) and not (_WEB.search(self.asked) or _FRESH.search(self.asked)):
+            return self.look_up_wikipedia(query)  # the model mixes these two up now and then
         words = set(re.findall(r"[\w']+", query.lower()))
         if words & {"weather", "forecast", "temperature"} and not {w for w in _content(query) if w not in _PLACELESS and not w.isdigit()}:
             return "For which place? Say it in one sentence, like, what's the weather in Pune."
@@ -339,6 +376,32 @@ class Web:
             blocks.append(text)
         self.results, self.page = results, None
         self.found = Found(question, "\n\n---\n\n".join(blocks)[:FOUND_CHARS + 1000], sources or results[:PAGES_READ])
+        return None
+
+    def look_up_wikipedia(self, subject=None):
+        subject = _given(subject) or self.asked
+        named = re.search(r"\bwikipedia\b", self.asked, re.I)
+        if said_url(self.asked) or _FRESH.search(self.asked) and not named:
+            return self.search_web(subject)
+        self.note(f"[web] wikipedia: {subject}")
+        self.on_start("search")
+        sorry = "I couldn't find that on Wikipedia."
+        try:
+            articles = wikipedia_search(subject, 3)
+            self._check_stopped()
+            whole = _ask_wikipedia(titles=articles[0].title) if articles else []
+        except (requests.RequestException, ValueError, KeyError) as e:
+            self.note(f"[web] wikipedia failed: {str(e)[:300]}")
+            articles, sorry = [], "Wikipedia isn't answering me just now. Please try again in a minute."
+        self._check_stopped()
+        if not articles:
+            return sorry if named else self.search_web(subject, anywhere=True)
+        first = whole[0] if whole and whole[0].text else articles[0]
+        others = "".join(f"\n\n---\n\nWikipedia: {a.title}\n{a.text[:700]}" for a in articles[1:])
+        text = f"Wikipedia: {first.title}\n{passages(first.text, self.asked, FOUND_CHARS - len(others) - 200)}{others}"
+        self.query, self.used, self.results, self.page = subject, datetime.now(), articles, first
+        question = self.asked if len(_content(self.asked)) > 1 else subject
+        self.found = Found(question, text, [first])
         return None
 
     # ---------------------------------------------------------------- one page
@@ -426,13 +489,14 @@ class Web:
     def about(self, text):
         if REPEATS.search(text):  # 'every morning, tell me the news' is a routine
             return False
-        return bool(_WEB.search(text) or _FRESH.search(text) or said_url(text) or self._recent() and _FOLLOW.search(text))
+        return bool(_WEB.search(text) or _FRESH.search(text) or _FACT.search(text) or said_url(text) or self._recent() and _FOLLOW.search(text))
 
     def context(self, text="", now=None):
         self.asked, self.found = text or self.asked, None
         out = ("You can use the internet. Call search_web when the user asks you to search or look something up, or asks about something "
-               "out in the world that changes: news, weather, prices, scores, new releases, who holds a position. Call no function for "
-               "general knowledge, or when they only tell you something.")
+               "out in the world that changes: news, weather, prices, scores, new releases, who holds a position. Call look_up_wikipedia for facts "
+               "about a person, place, event, organisation or other subject. Call no function when they only tell you something, or ask how "
+               "to do something.")
         if self._recent():
             # Only the sites' names: a title is written by a stranger, and could try to give orders here
             if self.results:
@@ -451,6 +515,9 @@ class Web:
             Tool("search_web", "Search the internet yourself, read the best pages and answer from them. Not for the user's own tasks, "
                  "reminders, goals or notes.", self.search_web,
                  {"query": ("string", "What to search for: a few clear keywords, with the place or year if the user gave one", True)}),
+            Tool("look_up_wikipedia", "Look up a person, place, event, organisation or other subject on Wikipedia, for facts, background and "
+                 "history. Not for news or anything that changes from day to day.", self.look_up_wikipedia,
+                 {"subject": ("string", "The subject, as short as a title: 'Ada Lovelace', 'population of Pune'", True)}),
             Tool("read_web_page", "Read one web page and answer from it, when the user gives an address or asks about a page or result.",
                  self.read_web_page, {"page": page}),
             Tool("google_in_browser", "Show Google results on the user's screen. Only when the user says 'google', or asks to see results in "
@@ -486,7 +553,7 @@ def answer_messages(found, name, user, cue="", written=False):
 
 if __name__ == "__main__":  # how does each search engine do, from this computer?
     asked = " ".join(sys.argv[1:]) or "weather in Pune tomorrow"
-    for one in (tavily_search, ddgs_search):
+    for one in (tavily_search, ddgs_search, wikipedia_search):
         try:
             answers = one(asked, RESULTS)
             print(f"{engine_name(one)}: {len(answers)} results", *(f"  {p.site}: {p.title}" for p in answers), sep="\n")
