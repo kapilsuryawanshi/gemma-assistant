@@ -413,6 +413,7 @@ def bar(g, calls=()):
 
 def test_goals_by_typing(g):
     a, written = bar(g)
+    a.bar_reads = False  # (reading answers aloud: see test_reading.py)
     assert a._goals_in_bar({"instruction": "read my goals"}) and a._goals_in_bar({"instruction": "yes"})
     assert a._goals_in_bar({"instruction": "show my goals"})
     assert "saved 2 goals" in written[1] and "- **G1** Delivery excellence" in written[2]

@@ -1,0 +1,89 @@
+"""The quick bar's answers are read aloud while they're being written."""
+
+import threading
+from types import SimpleNamespace
+
+import pytest
+
+import assistant
+from wording import ReadAloud
+
+
+def read(*fragments):
+    r = ReadAloud()
+    return [s for f in fragments for s in r.feed(f)] + r.finish()
+
+
+def test_sentences_come_as_soon_as_they_are_complete():
+    r = ReadAloud()
+    assert r.feed("Hi Sam. Thurs") == ["Hi Sam."]
+    assert r.feed("day works") == []
+    assert r.finish() == ["Thursday works"]
+
+
+def test_headings_and_lists_are_read_without_their_marks():
+    assert read("## Plan\n\n1. Do **this**\n- Then that. Done", ".\n") == ["Plan", "Do this", "Then that.", "Done."]
+
+
+def test_code_blocks_are_not_read():
+    text = "Try this:\n```python\nx = 1. \nprint(x)\n```\nIt prints one."
+    assert read(text) == read(*text) == ["Try this:", "It prints one."]
+
+
+@pytest.fixture
+def app(monkeypatch):
+    a = object.__new__(assistant.Assistant)
+    a.log = log = []
+    cancelled = threading.Event()
+    a.speaker = SimpleNamespace(cancelled=cancelled, say=lambda s: log.append(("say", s)), interrupt=cancelled.set,
+                                reset=cancelled.clear, wait=lambda: log.append("waited"))
+    face = SimpleNamespace(bar_stream=lambda f: log.append(("write", f)), bar_done=lambda stopped: log.append("written"),
+                           bar_speaking=lambda on: log.append(("speaking", on)), bar_error=lambda _m: log.append("error"))
+    a.presence = SimpleNamespace(face=face, set=lambda *_: None, note=lambda *_: None, react=lambda *_: None)
+    a.args, a.name = SimpleNamespace(model="m", ask_tokens=9999, checkin=30), "Jarvis"
+    a.memory = SimpleNamespace(select_topics=lambda *_: [])
+    a.ask_message, a.text_system_prompt = lambda *_: {"role": "user", "content": "q"}, lambda: "s"
+    a._checkin_gap, a._save_setting = lambda: 60, lambda *kv: log.append(kv)
+    a.ask_history, a.ask_cancel, a.abort_followup = [], threading.Event(), threading.Event()
+    a.bar_reads, a.say_gen = True, 0
+    a.stream = ["Hi Sam. ", "Thursday works."]
+    monkeypatch.setattr(assistant, "stream_chat", lambda *_a, **_k: iter(a.stream))
+    monkeypatch.setattr(assistant, "strip_context_echo", lambda parts: parts)
+    return a
+
+
+def test_an_answer_is_read_while_it_is_written(app):
+    app.handle_ask({"instruction": "q"})
+    assert app.log == [("write", "Hi Sam. "), ("speaking", True), ("say", "Hi Sam."), ("write", "Thursday works."),
+                       "written", ("say", "Thursday works."), "waited", ("speaking", False)]
+
+
+def test_turned_off_it_is_only_written(app):
+    app.on_bar_reads(False)
+    app.handle_ask({"instruction": "q"})
+    assert app.log == [("read_quick_bar", False), ("write", "Hi Sam. "), ("write", "Thursday works."), "written"]
+
+
+def test_stopping_the_voice_leaves_the_writing(app):
+    def parts():
+        yield "One. "
+        app.stop_speaking()
+        yield "Two. "
+    app.stream = parts()
+    app.handle_ask({"instruction": "q"})
+    assert ("say", "One.") in app.log and ("say", "Two.") not in app.log and ("write", "Two. ") in app.log
+
+
+def test_an_error_ends_the_reading(app):
+    def parts():
+        yield "One. "
+        raise RuntimeError("Ollama went away")
+    app.stream = parts()
+    app.handle_ask({"instruction": "q"})
+    assert app.log[-3:] == ["error", "waited", ("speaking", False)]
+
+
+def test_answers_about_goals_are_read_too(app):
+    app.goals = SimpleNamespace(command=lambda _t: "**G1** Delivery. Due in March.", about=lambda _t: True)
+    app.handle_ask({"instruction": "show my goals"})
+    assert [e for e in app.log if e[0] == "say"] == [("say", "G1 Delivery."), ("say", "Due in March.")]

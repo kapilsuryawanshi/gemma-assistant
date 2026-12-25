@@ -107,6 +107,43 @@ def clean_for_speech(text):
     return text.strip()
 
 
+class ReadAloud:
+    """Turns a written answer, as it's being written, into sentences to say out loud: without the
+    marks of headings and lists, and without code blocks (they're only useful to look at)."""
+
+    MARK = re.compile(r"^\s*(?:#{1,6}|[-*\u2022]|\d+[.)])\s+")
+    END = re.compile(r"(?<=[.!?])\s+")
+
+    def __init__(self):
+        self.line, self.in_code = "", False
+
+    def feed(self, fragment):
+        """The sentences this fragment completes."""
+        *lines, self.line = (self.line + fragment).split("\n")
+        out = []
+        for line in lines:
+            out += self._whole(line)
+        if not self.in_code and not self.line.lstrip().startswith("`"):  # (that may become a code block)
+            *done, self.line = self.END.split(self.MARK.sub("", self.line))
+            out += done
+        return self._clean(out)
+
+    def finish(self):
+        """The answer is complete: what's left of it."""
+        line, self.line = self.line, ""
+        return self._clean(self._whole(line))
+
+    def _whole(self, line):
+        if line.strip().startswith("```"):
+            self.in_code = not self.in_code
+            return []
+        return [] if self.in_code else self.END.split(self.MARK.sub("", line))
+
+    @staticmethod
+    def _clean(parts):
+        return [p for p in map(clean_for_speech, parts) if re.search(r"\w", p)]
+
+
 def strip_address(text, names):
     """Drop a greeting at the start of what was said: 'Hey Jarvis, what time is it?' ->
     'what time is it?'. Only 'hey/hi/ok <name>' or '<name>,' counts, so 'Jarvis is a nice

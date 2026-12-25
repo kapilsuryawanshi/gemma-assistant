@@ -279,3 +279,37 @@ def test_selected_text_opens_without_it(bar):
     bar.voice("What's a monad?", "A long story.")
     bar.open("Could we move the review?", "Outlook")
     assert "A long story." not in log(bar)
+
+
+# ---------------------------------------------------------------- reading answers aloud
+def test_the_speaker_icon_turns_reading_off_and_on(root):
+    told = []
+    b = quickbar.QuickBar(root, root, on_submit=None, on_mic=lambda _on: None, on_reads=told.append)
+    b._toggle_reads()
+    b._toggle_reads()
+    assert told == [False, True]
+
+
+def test_closing_the_bar_stops_the_reading(bar):
+    said = []
+    bar.on_speak = said.append
+    bar.spoken("Explain.")
+    bar.stream("Because.")
+    bar.speaking(True)
+    bar.done()
+    assert "Esc" in bar.res_status.cget("text")  # how to stop it stays in view
+    assert not showing(bar.speak_button)
+    bar.close()
+    assert said == [None]
+    assert showing(bar.speak_button)
+
+
+def test_esc_stops_only_the_voice(bar):
+    said, cancelled = [], []
+    bar.on_speak, bar.on_cancel = said.append, lambda: cancelled.append(1)
+    bar.spoken("Explain.")
+    bar.stream("Because. ")
+    bar.speaking(True)
+    bar._escape()
+    bar.stream("And so on.")
+    assert said == [None] and not cancelled and bar.shown and "And so on." in log(bar)
