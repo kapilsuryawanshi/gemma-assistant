@@ -117,6 +117,7 @@ from goals import Goals
 from home import HOME_FOLDER, Home, default_home
 from journal import journal_window
 from memory import Memory, fact_text, for_prompt, forget_words, split_fact, stamp_now
+from models import DEFAULT_MODEL, Models, load, same_model, spoken_name, starting_model, unload
 from ollama_client import OLLAMA, Interrupted, ollama_chat, ollama_json, ollama_tools, stream_chat
 from planning import Planner
 from presence import Presence
@@ -287,6 +288,8 @@ class Assistant:
         self.copy_on = bool(saved.get("copy_reply", True))       # copy its answers to the clipboard
         self.bar_reads = bool(saved.get("read_quick_bar", True))  # read the quick bar's answers aloud
         self.bubble_now = False                # the reply being spoken goes into the bubble
+        args.model = starting_model(args.model, saved.get("model"))
+        self.models = Models(on_change=lambda: self.presence.refresh_menu())  # for the tray menu's list
         self.presence = Presence(self, face=not args.no_face, face_scale=args.face_size,
                                  face_settings=self.home.face_settings_path)
         self.presence.note("Loading voice...")
@@ -360,6 +363,7 @@ class Assistant:
             except ValueError as e:
                 self.presence.note(f"[quick bar] can't use --ask-key {args.ask_key!r}: {e}")
         self._start_wake_word()
+        self.models.watch()
 
     def _resolve_name(self, from_args):
         """The assistant's name: --name (which is then remembered), else settings.json, else
@@ -489,7 +493,7 @@ class Assistant:
             if not self._screen_warned:
                 self._screen_warned = True
                 self.presence.note(f"[screen] {self.args.model} can't read pictures, so voice questions "
-                                   "go without a screenshot. Use a model that can, e.g. --model gemma3:4b.")
+                                   "go without a screenshot. Pick one that can in the tray menu.")
             return None
         return self.screen_pool.submit(self._grab_screen)
 
@@ -520,6 +524,50 @@ class Assistant:
             return future.result(timeout=SCREEN_WAIT)
         except Exception:
             return None
+
+    # ---------------------------------------------------------- switching to another model
+    def pick_model(self, name):
+        """A model was picked in the tray menu. It's switched once the current answer is finished."""
+        self.models.wanted = name
+        self.jobs.put(("model", name))
+
+    def switch_model(self, name):
+        """Loads the model and uses it for everything from now on."""
+        old = self.args.model
+        if name != self.models.wanted or same_model(name, old):
+            return  # another one was picked after it, or it's in use already
+        self.presence.note(f"[model] switching from {old} to {name}...")
+        self.presence.set("thinking", f"Loading {name}")
+        if not (self.args.tool_model and same_model(old, self.args.tool_model)):
+            unload(old)
+        try:
+            seconds = load(name)
+        except Exception as e:
+            self.presence.note(f"[model] couldn't load {name}: {e}")
+            self.presence.refresh_menu()
+            self._say_unless_talking(f"I couldn't load {spoken_name(name)}, so I'm staying with {spoken_name(old)}.")
+            return
+        self.args.model = name
+        for part in (self.memory, self.convo, self.reminders):
+            part.model = name
+        self._vision = None  # whether it reads pictures is asked again
+        self._screen_warned = False
+        self._save_setting("model", name)
+        self.presence.note(f"[model] {name} is ready (loaded in {seconds:.1f}s)")
+        self.presence.refresh_menu()
+        known = self.models.get(name)
+        self._say_unless_talking(f"I'm on {spoken_name(name)} now." + (
+            " It can't set reminders or change your tasks, though."
+            if known and known["tools"] is False and not self.args.tool_model else ""))
+
+    def _say_unless_talking(self, text):
+        """Loading can take a while: if you've started talking or asked something, that goes first."""
+        if self.talking.is_set() or self.wake_listening.is_set():
+            return
+        if self.jobs.empty():
+            self.say_fixed(text)
+        else:
+            self.presence.set("idle")
 
     # ---------------------------------------------------------- the speech bubble and the clipboard
     def _save_setting(self, key, value):
@@ -744,7 +792,7 @@ class Assistant:
 
     def picture_warning(self):
         return (f"{self.args.model} can't read pictures (Ollama doesn't list 'vision' for it), so the "
-                "picture will be ignored. Start with a model that can, e.g. --model gemma3:4b.")
+                "picture will be ignored. Pick one that can in the tray menu.")
 
     # ---------------------------------------------------------- prompt building
     def system_prompt(self):
@@ -1115,7 +1163,7 @@ class Assistant:
                         self.presence.note(f"[timing] transcribe {self.t_transcribed - self.t_heard:.1f}s, "
                                            f"memory choice {t_mem - self.t_transcribed:.1f}s, "
                                            f"answer {t1 - t_mem:.1f}s "
-                                           f"(first words {t1 - self.t_transcribed:.1f}s)")
+                                           f"(first words {t1 - self.t_transcribed:.1f}s) with {self.args.model}")
                         self.t_heard = None
                     self.presence.set("speaking")
                     self.presence.note(f"{self.name}: ", end="")
@@ -1704,6 +1752,9 @@ class Assistant:
                     if len(job) < 3 or job[2] == self.say_gen:  # skip it if you stopped it meanwhile
                         self._say_aloud(job[1])
                     spoke = False
+                elif job[0] == "model":
+                    self.switch_model(job[1])
+                    spoke = False
                 elif job[0] == "speech":
                     spoke = self.handle_speech(job[1])
                 else:
@@ -1935,7 +1986,8 @@ def main():
     ap.add_argument("--wake-debug", action="store_true",
                     help="Print the wake word detector's score every second (to check it hears you "
                          "and to pick a --wake-threshold)")
-    ap.add_argument("--model", default="gemma4:e2b", help="Ollama model (default gemma4:e2b)")
+    ap.add_argument("--model", default="", help="Ollama model (default: the one picked in the tray menu "
+                    f"last time, or {DEFAULT_MODEL})")
     ap.add_argument("--tool-model", default="", help="Another Ollama model to pick functions with, such as "
                     "functiongemma (default: the same as --model)")
     ap.add_argument("--voice", default="en_US-lessac-medium.onnx", help="Path to a Piper .onnx voice")

@@ -24,6 +24,7 @@ The project is a handful of Python files plus whatever you download:
 | `desktop.py` | How long you've been away from the keyboard, and screenshots |
 | `presence.py` | The console status line and the tray icon |
 | `ollama_client.py` | Calls to the language model |
+| `models.py` | The tray menu's list of models, and switching between them |
 | `wording.py` | Greetings, and cleaning up text before it's spoken |
 | `onscreen.py` | Shared by the bubble and the quick bar: your words appearing one by one (keep it next to the others) |
 | `face.py` | The animated face window (keep it next to `assistant.py`) |
@@ -75,7 +76,7 @@ ollama --version
 ollama pull gemma4:e2b
 ```
 
-This is the default model. You can try another Ollama model with `--model <name>`. Test it on its own:
+This is the default model. You can try another one from the tray menu (see [Switching models](#switching-models)) or with `--model <name>`. Test it on its own:
 ```bash
 ollama run gemma4:e2b "Say hello in one sentence."
 ```
@@ -225,7 +226,7 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 | `--wake MODEL` | `hey_jarvis` | Wake word: an openWakeWord model name (`hey_jarvis`, `alexa`, `hey_mycroft`, …), the path to your own `.onnx` model, or `none` to turn it off |
 | `--wake-debug` | off | Print the wake word detector's score every second, to check that it hears you and to pick a threshold |
 | `--wake-threshold N` | `0.5` | How sure the detector must be (0–1). Raise it (e.g. `0.7`) for fewer false wake-ups, lower it if it misses you |
-| `--model NAME` | `gemma4:e2b` | Which Ollama model to use |
+| `--model NAME` | the one picked in the tray menu last time, else `gemma4:e2b` | Which Ollama model to start with |
 | `--tool-model NAME` | same as `--model` | Another Ollama model for picking which function to call (see [Adding functions](#adding-functions)) |
 | `--voice PATH` | `en_US-lessac-medium.onnx` | Path to the Piper `.onnx` voice |
 | `--stt {ollama,whisper}` | `ollama` (launchers use `whisper`) | Speech-to-text engine: the Ollama model, or local Whisper. (`gemma` still works as the old name for `ollama`.) |
@@ -313,6 +314,17 @@ Other details:
 - It shows every spoken reply: answers, greetings, check-ins and reminders. Tap Right Ctrl to stop the voice, and the bubble keeps what was said so far, then closes after the same 3 seconds. As soon as you start talking, your own words take its place. It isn't shown while the quick bar is open, because the bar already shows the conversation.
 - **Copied to the clipboard:** each spoken answer to a question you asked is put on the clipboard as soon as it's finished, ready to paste. The console shows `[clipboard] reply copied`. Its own greetings, check-ins and reminders are *not* copied, so they never overwrite something you copied yourself. Neither are short confirmations like "Got it, I'll remember that."
 - **Turning them off:** untick **Show what you both say (speech bubble)** or **Copy replies to the clipboard** in the tray menu. Both are on by default, and your choice is remembered in `settings.json`.
+
+### Switching models
+
+Right-click the tray icon and open **Model** to pick any model you have in Ollama. The one in use is marked.
+
+- The switch happens once the current answer is finished. The old model is taken out of memory, the new one is loaded, and it tells you when it's ready. If the new one can't be loaded, it stays with the old one.
+- **Comparing speed:** the console shows how long the model took to load, and with `--timings` (on in the launchers) each `[timing]` line ends with the model that answered.
+- **More models:** `ollama pull <name>`; it shows up in the list within about 30 seconds. Models that can't hold a conversation, such as embedding models, are left out.
+- **no reminders or tasks** behind a name means that the model can't call functions, so it can talk but not do things for you. **runs in the cloud** means that what you say, and your notes that go with it, are sent to Ollama's servers.
+- Your choice is remembered in `settings.json`. `--model` goes before it. If you remove that model from Ollama, it starts with `gemma4:e2b` again.
+- With `--stt ollama`, the model also has to understand speech. The launchers use Whisper, so there any model works.
 
 ### It can see your screen when you talk
 
@@ -418,7 +430,12 @@ A larger context uses more GPU memory, so on a 4 GB card go up a step at a time.
   | Green | Speaking |
   | Purple | Do not disturb |
 
-  Left-click the icon to open or close the quick bar. Right-click it for **Ask Jarvis** (the quick bar), **Listen for "Hey Jarvis"**, **Do not disturb**, **Send my screen when I talk**, **Show what you both say (speech bubble)**, **Copy replies to the clipboard**, **Show face**, **Open Jarvis's folder** and **Quit Jarvis**.
+  Left-click the icon to open or close the quick bar. Right-click it for the menu, in groups:
+  - **Ask Jarvis** (the quick bar)
+  - What it listens to and sees: **Listen for "Hey Jarvis"**, **Send my screen when I talk**, **Do not disturb**
+  - What you see of it: **Show face**, **Show what you both say (speech bubble)**, **Copy replies to the clipboard**
+  - **Model** (see [Switching models](#switching-models)) and **Open Jarvis's folder**
+  - **Quit Jarvis**
 - **Beeps** (Windows): when recording starts (Right Ctrl or the wake word) and stops, and when do-not-disturb or the wake word is toggled.
 - **Animated face:** hidden until you tick **Show face** in the tray menu; your choice is remembered. It's a small always-on-top round window (bottom-right) with two eyes and a dot of a mouth, like the screen on a desk robot. A faint ring around it takes on the mood color. Drag it to move it; click it to open or close the quick bar; right-click it for Ask Jarvis, Do something silly, Sounds, Random antics, Bigger, Smaller, Round frame (untick for a rectangle), Keep on top and Hide. Its size, frame shape, keep-on-top setting and position are remembered across restarts, in `face.json` in the assistant's folder (delete it to go back to the defaults). While it's hidden, the quick bar and the speech bubble open just above the taskbar. The quick bar needs the face window: with `--no-face` it isn't available.
 
@@ -587,7 +604,7 @@ The assistant remembers you across sessions:
   - Core facts (name, where you live, job, close family) are always in its context.
   - Topic files (`family.md`, `work.md`, …) are loaded only when the conversation touches them.
   - **The model decides which ones.** Before each answer, it reads the memory index (each topic's name, its one-line description and two of its newest notes), the recent conversation and what you just said, and picks the topics that would help, or none. It understands indirect references: *"what should I get her for her birthday?"* opens `family.md` even though no topic is named. Because it sees the recent conversation, follow-ups like *"and what about her sister?"* keep the right notes. The console shows `[memory] using …` with its choice.
-  - This is one small extra model call per turn. It's asked right after the same system prompt and conversation the answer is sent with, so Ollama reads them once and reuses that work for the answer. It's skipped for short reactions like *"thank you"* or *"haha, that's funny"*, which need no notes. If it fails, the topics from last time are used. With `--timings`, the console splits the wait: `[timing] transcribe 0.8s, memory choice 1.2s, answer 2.0s (first words 3.2s)`.
+  - This is one small extra model call per turn. It's asked right after the same system prompt and conversation the answer is sent with, so Ollama reads them once and reuses that work for the answer. It's skipped for short reactions like *"thank you"* or *"haha, that's funny"*, which need no notes. If it fails, the topics from last time are used. With `--timings`, the console splits the wait: `[timing] transcribe 0.8s, memory choice 1.2s, answer 2.0s (first words 3.2s) with gemma4:e2b`.
   - Good topic descriptions help it choose. They're the lines under **## Topics** in `memory.md`; edit them if a topic keeps being missed.
   - At most 3 topic files (about 3,000 characters of notes) go with one message, so the prompt stays small however much it learns.
   - This works the same in the quick bar: each request brings only the topics it touches.
@@ -624,7 +641,8 @@ A short, dated record of what you talked about, one file per day in `journal/`. 
 ```
 Assistant/
   settings.json         the assistant's name ({"name": "Jarvis"}), the speech bubble and clipboard
-                        choices ("speech_bubble", "copy_reply", "read_quick_bar") and when memory was last tidied
+                        choices ("speech_bubble", "copy_reply", "read_quick_bar"), the model you picked ("model")
+                        and when memory was last tidied
   soul.md               its mission, who it is and how it talks ({name} = its name; edit to change its personality)
   soul-backups/         soul.md as it was before each rule you added by voice
   memory.md             index: core facts + one line per topic file

@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 
+from models import label, same_model
 from wording import pretty_key
 
 try:
@@ -47,32 +48,49 @@ class Presence:
                          hide_from_capture=app.args.screen) if (face and Face is not None) else None
         threading.Thread(target=self._spin, daemon=True).start()
         if pystray is not None:
+            line = pystray.Menu.SEPARATOR
             menu = pystray.Menu(
                 # not in the menu: what a left click on the icon does, the same as clicking the face
                 pystray.MenuItem("Open / close the quick bar", lambda: self.face and self.face.toggle_bar(),
                                  default=True, visible=False),
                 pystray.MenuItem(f"Ask {name}" + (f" ({key})" if key else ""), lambda: app.open_quickbar(),
                                  visible=self.face is not None),
-
+                line,  # what it listens to and gets to see
                 pystray.MenuItem(lambda _: f'Listen for "{app.wake.phrase}"' if app.wake else "Wake word",
                                  lambda: app.toggle_wake(),
                                  checked=lambda _: bool(app.wake and app.wake.enabled),
                                  visible=lambda _: app.wake is not None),
-                pystray.MenuItem("Do not disturb", lambda: app.toggle_dnd(), checked=lambda _: app.dnd),
                 pystray.MenuItem("Send my screen when I talk", lambda: app.toggle_screen(),
                                  checked=lambda _: app.screen_on),
+                pystray.MenuItem("Do not disturb", lambda: app.toggle_dnd(), checked=lambda _: app.dnd),
+                line,  # what you see of it
+                pystray.MenuItem("Show face", lambda: self.face.toggle(),
+                                 checked=lambda _: bool(self.face and self.face.visible),
+                                 visible=self.face is not None),
                 pystray.MenuItem("Show what you both say (speech bubble)", lambda: app.toggle_bubble(),
                                  checked=lambda _: app.bubble_on, visible=self.face is not None),
                 pystray.MenuItem("Copy replies to the clipboard", lambda: app.toggle_copy(),
                                  checked=lambda _: app.copy_on),
-                pystray.MenuItem("Show face", lambda: self.face.toggle(),
-                                 checked=lambda _: bool(self.face and self.face.visible),
-                                 visible=self.face is not None),
+                line,
+                pystray.MenuItem(lambda _: f"Model: {app.args.model}", pystray.Menu(self._model_items)),
                 pystray.MenuItem(f"Open {name}'s folder", lambda: os.startfile(app.home.root)),
+                line,
                 pystray.MenuItem(f"Quit {name}", lambda: app.quit()),
             )
             self.icon = pystray.Icon("assistant", self._image("idle"), name, menu)
             self.icon.run_detached()
+
+    def _model_items(self):
+        """The tray's list of models, made again each time the menu is refreshed."""
+        def item(model):
+            name = model["name"]
+            return pystray.MenuItem(label(model), lambda: self.app.pick_model(name), radio=True,
+                                    checked=lambda _: same_model(name, self.app.args.model))
+        models = self.app.models.found
+        if not models:
+            return [pystray.MenuItem("Ollama has no models yet" if models == [] else "Waiting for Ollama...",
+                                     None, enabled=False)]
+        return [item(m) for m in models]
 
     def refresh_menu(self):
         """Re-read the tray menu's labels, ticks and hidden items (after something changed)."""
