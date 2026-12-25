@@ -47,6 +47,9 @@ class Presence:
         threading.Thread(target=self._spin, daemon=True).start()
         if pystray is not None:
             menu = pystray.Menu(
+                # not in the menu: what a left click on the icon does, the same as clicking the face
+                pystray.MenuItem("Open / close the quick bar", lambda: self.face and self.face.toggle_bar(),
+                                 default=True, visible=False),
                 pystray.MenuItem(f"Ask {name}" + (f" ({key})" if key else ""), lambda: app.open_quickbar(),
                                  visible=self.face is not None),
 

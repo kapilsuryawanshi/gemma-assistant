@@ -356,6 +356,7 @@ You talk to it like you do to the face, but it answers in writing. It's for text
 | How | What happens |
 |---|---|
 | **Ctrl+Alt+Space** in any app | Copies the text you have selected (an email in Outlook, a paragraph in a browser) and opens the bar next to the face with that text in it: *From Outlook: "Could we move the…" · 48 words*. Your clipboard is put back the way it was afterwards. |
+| **Left-click the tray icon** | Opens or closes the bar |
 | **Click the face** (when it's showing) | Opens or closes the bar. (Dragging still moves the face.) |
 | **Right-click the face** or the **tray icon** → *Ask Jarvis* | Opens the bar |
 | **Say** *"open the chat"* | Opens the bar |
@@ -416,7 +417,7 @@ A larger context uses more GPU memory, so on a 4 GB card go up a step at a time.
   | Green | Speaking |
   | Purple | Do not disturb |
 
-  Right-click the icon for **Ask Jarvis** (the quick bar), **Listen for "Hey Jarvis"**, **Do not disturb**, **Send my screen when I talk**, **Show what you both say (speech bubble)**, **Copy replies to the clipboard**, **Show face**, **Open Jarvis's folder** and **Quit Jarvis**.
+  Left-click the icon to open or close the quick bar. Right-click it for **Ask Jarvis** (the quick bar), **Listen for "Hey Jarvis"**, **Do not disturb**, **Send my screen when I talk**, **Show what you both say (speech bubble)**, **Copy replies to the clipboard**, **Show face**, **Open Jarvis's folder** and **Quit Jarvis**.
 - **Beeps** (Windows): when recording starts (Right Ctrl or the wake word) and stops, and when do-not-disturb or the wake word is toggled.
 - **Animated face:** hidden until you tick **Show face** in the tray menu; your choice is remembered. It's a small always-on-top round window (bottom-right) with two eyes and a dot of a mouth, like the screen on a desk robot. A faint ring around it takes on the mood color. Drag it to move it; click it to open or close the quick bar; right-click it for Ask Jarvis, Do something silly, Sounds, Random antics, Bigger, Smaller, Round frame (untick for a rectangle), Keep on top and Hide. Its size, frame shape, keep-on-top setting and position are remembered across restarts, in `face.json` in the assistant's folder (delete it to go back to the defaults). While it's hidden, the quick bar and the speech bubble open just above the taskbar. The quick bar needs the face window: with `--no-face` it isn't available.
 

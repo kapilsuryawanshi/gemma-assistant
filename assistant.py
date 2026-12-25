@@ -38,7 +38,7 @@ It can see your screen when you talk (off unless you turn it on)
 
 Written answers: the quick bar (quickbar.py)
   Ctrl+Alt+Space (any app)  opens a panel next to the face, with your selected text in it
-  Click the face .......... opens it too
+  Click the tray icon ..... opens or closes it; so does clicking the face
   Hold its "Hold to talk" button (or Right Ctrl) and say what you want; letting go sends it. Its
   keyboard icon shows a text box for typing instead. Answers are written into the bar, ready to
   copy; "Speak it" reads one out, and "Stop speaking", Esc or a tap of Right Ctrl stops it.

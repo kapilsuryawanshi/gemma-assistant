@@ -1435,6 +1435,10 @@ class Face:
         """Open the bar; with text (a selection), start over with that text to work on."""
         self.cmds.put(("bar", "open", (text, source)))
 
+    def toggle_bar(self):
+        """Open or close the bar, like clicking the face."""
+        self.cmds.put(("bar", "toggle", ()))
+
     def bar_stream(self, fragment):
         self.cmds.put(("bar", "stream", (fragment,)))
 
