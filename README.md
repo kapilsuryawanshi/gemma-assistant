@@ -242,7 +242,7 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 | `--no-learn` | off | Don't learn memories from conversations automatically |
 
 | `--no-web` | off | Never use the internet: no searching, no reading of pages |
-| `--searxng URL` | – | Search with your own [SearXNG](https://docs.searxng.org/) instead, e.g. `http://localhost:8888`. `ddgs` stays the backup. |
+| `--searxng URL` | – | Search with your own [SearXNG](https://docs.searxng.org/) instead, e.g. `http://localhost:8888`. Tavily and `ddgs` stay the backup. |
 | `--timings` | off (launchers turn it on) | Print how long transcription and the first words took |
 | `--piper-cuda` | off | Run Piper on the GPU (needs `onnxruntime-gpu`) |
 | `--no-ready-beep` | off | Don't chime when it's finished and listening for your reply |
@@ -590,7 +590,9 @@ Where the answer came from is listed under it in the quick bar, also for the las
 - Be right every time. A small model can misread a page, tables above all, so check what matters at the source.
 - Work in [routines](#routines-scheduled-jobs).
 
-**Where searches go.** The free [`ddgs`](https://pypi.org/project/ddgs/) library asks public search engines such as DuckDuckGo and Brave. It's unofficial, so a search sometimes fails; the assistant then offers Google in your browser. For something steadier, run your own SearXNG, add `json` to `search: formats:` in its `settings.yml`, and start with `--searxng`. Another search engine is one function in `web.py`.
+**Where searches go.** To [Tavily](https://docs.tavily.com/documentation/keyless), a search service made for programs. It works without an account, up to a limit. If you reach it, create a free key (1,000 searches a month, no credit card), run `setx TAVILY_API_KEY tvly-...` and start the assistant from a new window. When Tavily doesn't answer, the free [`ddgs`](https://pypi.org/project/ddgs/) library tries public search engines such as DuckDuckGo and Brave, which often block programs. If that fails too, the assistant offers Google in your browser. `python web.py weather in Pune` shows how each does from your computer.
+
+To keep searches off Tavily, run your own SearXNG, add `json` to `search: formats:` in its `settings.yml`, and start with `--searxng`. The other two are then only used when it fails. Another search engine is one function in `web.py`.
 
 **Pages are strangers' text.** The model answers from them in a separate call that has no functions and none of your notes, so a page can't make it change your tasks or tell it anything about you. Addresses on your own computer or network are never read, and nothing from a page is saved to memory as a fact about you.
 
@@ -709,7 +711,7 @@ If an older `Gemma` folder sits next to the script from an earlier version, it i
 
 ### Privacy and performance
 
-- **Local, except for the web:** your voice, notes, tasks and the model stay on your computer. When you ask for something from [the internet](#the-internet), the search words go to public search engines, and the sites it opens see an ordinary visit. `--no-web` turns that off; then the only network traffic is to Ollama on `localhost`, plus one-time model downloads.
+- **Local, except for the web:** your voice, notes, tasks and the model stay on your computer. When you ask for something from [the internet](#the-internet), the search words go to Tavily (or a public search engine), and the sites it opens see an ordinary visit. `--no-web` turns that off; then the only network traffic is to Ollama on `localhost`, plus one-time model downloads.
 - **Screenshots** sent with voice questions go only to Ollama on your computer. They aren't saved anywhere (unless you use `--screen-debug`), and they aren't kept in the conversation or in memory.
 - **Quick replies:**
   - The model stays loaded in memory.

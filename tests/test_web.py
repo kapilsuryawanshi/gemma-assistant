@@ -167,10 +167,34 @@ def test_the_next_search_engine_takes_over(net):
     assert "open it in Google" in net.search_web("tea") and net.take()  # (the first search's, not taken yet)
 
 
-def test_a_missing_package_says_what_to_install(net, monkeypatch):
+def test_the_console_says_which_engine_failed_and_what_is_missing(net, monkeypatch):
+    def tavily_search(query, count):
+        raise RuntimeError("error 429")
     monkeypatch.setitem(sys.modules, "ddgs", None)
-    net.engines = [web.ddgs_search]
-    assert "pip install ddgs" in ask(net, "search for tea").search_web("tea")
+    notes = []
+    net.note, net.engines = notes.append, [tavily_search, web.ddgs_search]
+    assert "Google" in ask(net, "search for tea").search_web("tea")
+    assert "[web] tavily failed: error 429" in notes and any("pip install ddgs" in n for n in notes)
+
+
+@pytest.mark.parametrize("key, header", [("", ("X-Tavily-Access-Mode", "keyless")), ("tvly-1", ("Authorization", "Bearer tvly-1"))])
+def test_tavily_with_and_without_a_key(monkeypatch, key, header):
+    seen = {}
+
+    def post(url, json, headers, timeout):
+        seen.update(url=url, json=json, headers=headers)
+        return SimpleNamespace(status_code=200, json=lambda: {"results": [{"title": "T", "url": "https://t.example", "content": "C"}]})
+    monkeypatch.setenv("TAVILY_API_KEY", key)
+    monkeypatch.setattr(web.requests, "post", post)
+    assert web.tavily_search("tea", 6) == [Page("T", "https://t.example", "C")]
+    assert seen == {"url": "https://api.tavily.com/search", "json": {"query": "tea", "max_results": 6}, "headers": dict([header])}
+    monkeypatch.setattr(web.requests, "post", lambda *_, **__: SimpleNamespace(status_code=429, text="slow down"))
+    with pytest.raises(RuntimeError, match="429: slow down"):
+        web.tavily_search("tea", 6)
+
+
+def test_tavily_comes_before_ddgs_and_your_own_before_both():
+    assert [web.engine_name(e) for e in Web(searxng="http://localhost:1").engines] == ["searxng", "tavily", "ddgs"]
 
 
 def test_weather_needs_a_place(net):

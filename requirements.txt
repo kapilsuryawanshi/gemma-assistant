@@ -22,8 +22,8 @@ Pillow>=10.0           # draws the tray icon
 # --- Camera in the quick bar (optional; everything else works without it) ---
 opencv-python>=4.8     # reads frames from the webcam (--camera N picks which one)
 
-# --- The internet (optional; without these it says what to install when you ask it to search) ---
-ddgs>=9.10             # searches the web through several search engines, no account or key needed
+# --- The internet (optional; pages cannot be read without trafilatura) ---
+ddgs>=9.10             # the backup for searching, when Tavily (which needs no package) does not answer
 trafilatura>=2.0       # takes the main text out of a web page
 
 # --- Optional: run Piper on an NVIDIA GPU (only with --piper-cuda) ---

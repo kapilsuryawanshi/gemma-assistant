@@ -2078,7 +2078,7 @@ def main():
 
     ap.add_argument("--no-web", action="store_true", help="Never use the internet: no searching and no reading of web pages")
     ap.add_argument("--searxng", default="", help="Address of your own SearXNG to search with, e.g. http://localhost:8888 "
-                    "(default: the free ddgs library, which is also the backup)")
+                    "(default: Tavily, which needs no account; it stays the backup)")
     ap.add_argument("--timings", action="store_true", help="Print how long each step takes")
     ap.add_argument("--piper-cuda", action="store_true", help="Run Piper on the GPU (needs onnxruntime-gpu)")
     ap.add_argument("--no-ready-beep", action="store_true",

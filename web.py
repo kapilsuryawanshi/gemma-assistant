@@ -1,7 +1,12 @@
 """The internet: searching the web, reading a page, and opening one in your own browser.
 
-It costs nothing and needs no account: searching goes through the free ddgs library (which asks several
-search engines), or through your own SearXNG with --searxng. Python downloads the pages and keeps their main
+It costs nothing and needs no account: searching goes through Tavily, a search service for programs that
+works without a key, or through your own SearXNG with --searxng. The ddgs library is the backup: it reads the
+result pages of ordinary search engines, which often block it. To see how each of them does:
+
+    python web.py weather in Pune tomorrow
+
+Python downloads the pages and keeps their main
 text; the model never sees HTML and has no browser. Pages that need a login, or JavaScript to show their
 text, can't be read.
 
@@ -12,8 +17,10 @@ tasks" has nothing to get hold of.
 """
 
 import ipaddress
+import os
 import re
 import socket
+import sys
 import time
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
@@ -215,6 +222,16 @@ def passages(text, question, limit):
 
 # ================================================================ searching: each takes (query, how many) and returns [Page]
 
+def tavily_search(query, count):
+    """Tavily without a key has a limit on how much you search. A free key raises that: set TAVILY_API_KEY."""
+    key = os.environ.get("TAVILY_API_KEY", "").strip()
+    access = {"Authorization": f"Bearer {key}"} if key else {"X-Tavily-Access-Mode": "keyless"}
+    r = requests.post("https://api.tavily.com/search", json={"query": query, "max_results": count}, headers=access, timeout=SEARCH_SECONDS)
+    if r.status_code != 200:
+        raise RuntimeError(f"error {r.status_code}: {r.text.strip()[:300]}")
+    return [Page(x.get("title") or "", x.get("url") or "", x.get("content") or "") for x in r.json().get("results") or []]
+
+
 def ddgs_search(query, count):
     from ddgs import DDGS
     return [Page(r.get("title", ""), r.get("href", ""), r.get("body", ""))
@@ -223,18 +240,22 @@ def ddgs_search(query, count):
 
 def searxng_search(address):
     """Your own SearXNG. Its settings.yml must have json under search: formats."""
-    def search(query, count):
+    def searxng_search(query, count):
         r = requests.get(address.rstrip("/") + "/search", params={"q": query, "format": "json"}, timeout=SEARCH_SECONDS)
         r.raise_for_status()
         return [Page(x.get("title") or "", x.get("url") or "", x.get("content") or "") for x in r.json()["results"][:count]]
-    return search
+    return searxng_search
+
+
+def engine_name(engine):
+    return engine.__name__.removesuffix("_search")
 
 
 # ================================================================ what the model can call
 
 class Web:
     def __init__(self, searxng="", note=print, on_start=lambda what: None, open_browser=webbrowser.open):
-        self.engines = ([searxng_search(searxng)] if searxng else []) + [ddgs_search]  # tried in this order
+        self.engines = ([searxng_search(searxng)] if searxng else []) + [tavily_search, ddgs_search]  # tried in this order
         self.note, self.on_start, self.open_browser = note, on_start, open_browser
         self.stopped = lambda: False  # did you stop it, while it was looking? (set by assistant.py)
         self.asked = ""
@@ -267,12 +288,14 @@ class Web:
                 missing = True
                 continue
             except Exception as e:  # these break in many ways: blocked, too many requests, a changed page
-                self.note(f"[web] search failed: {str(e)[:200]}")
+                self.note(f"[web] {engine_name(engine)} failed: {str(e)[:300]}")
                 continue
             if results:
                 return results
-        raise PageError("To search the web I need the ddgs package. Run pip install ddgs, then start me again." if missing else
-                        "I couldn't get any search results just now. Say, open it in Google, and I'll show you the results in your browser.")
+            self.note(f"[web] {engine_name(engine)} found nothing")
+        if missing:
+            self.note("[web] the backup needs the ddgs package: pip install ddgs")
+        raise PageError("I couldn't get any search results just now. Say, open it in Google, and I'll show you the results in your browser.")
 
     def _read_all(self, results):
         """Opens the first pages at the same time. One that can't be read is left with its search extract."""
@@ -459,3 +482,13 @@ def answer_messages(found, name, user, cue="", written=False):
     user_message = (f"Text from the web:\n<<<\n{found.text.replace('<<<', '').replace('>>>', '')}\n>>>\n\nThe question: {found.question}"
                     + (f"\n\n{cue}" if cue else ""))
     return [{"role": "system", "content": system}, {"role": "user", "content": user_message}]
+
+
+if __name__ == "__main__":  # how does each search engine do, from this computer?
+    asked = " ".join(sys.argv[1:]) or "weather in Pune tomorrow"
+    for one in (tavily_search, ddgs_search):
+        try:
+            answers = one(asked, RESULTS)
+            print(f"{engine_name(one)}: {len(answers)} results", *(f"  {p.site}: {p.title}" for p in answers), sep="\n")
+        except Exception as e:
+            print(f"{engine_name(one)}: failed: {str(e)[:300]}")
