@@ -19,7 +19,7 @@ The project is a handful of Python files plus whatever you download:
 | `memory.py` | What it remembers about you: learning, finding, tidying and forgetting notes |
 | `recall.py` | Finds the notes a question needs, by meaning, with a small embedding model |
 | `conversation.py` | The ongoing conversation and its summary |
-| `journal.py` | Works out which past days a question is about |
+| `journal.py` | What goes in the daily journal, and which past days a question is about |
 | `audio.py` | Beeps, speech-to-text, the voice, and holding Right Ctrl to talk |
 | `wakeword.py` | The wake word |
 | `desktop.py` | How long you've been away from the keyboard, and screenshots |
@@ -686,15 +686,17 @@ The assistant remembers you across sessions:
 - **What goes to the model with each spoken question:** the system prompt (personality, core facts, the rolling summary), the recent messages word for word (normally the last 12 to 18, never more than 24), and your new message. Only that new message can carry a screenshot; earlier screenshots are never sent again, because the saved conversation keeps just the words. The quick bar works the same way with its own conversation: the last 10 exchanges, and only the newest picture.
 - Older messages are folded into a short rolling summary while you're quiet, so the conversation can go on forever without the prompt growing.
 - The recent messages are sent from a fixed starting point until the next summary, rather than as a window that slides forward each turn. That lets Ollama reuse the part of the conversation it has already read, so answers start sooner.
-- Each summary step also adds a line to a **daily journal** (below).
+- The same messages are also looked through for anything that belongs in the **daily journal** (below).
 
 ### The journal
 
-A short, dated record of what you talked about, one file per day in `journal/`. It's plain text you can read and edit, and the assistant reads it back when it's useful.
+A short, dated record of what happened, one file per day in `journal/`. It's plain text you can read and edit, and the assistant reads it back when it's useful.
 
 **What goes in:**
-- **Spoken conversation:** when older messages are folded into the rolling summary, a sentence about them is added.
-- **Quick bar conversations:** when one ends, a sentence or two about it is added, marked *(quick bar)*. A conversation ends when you press **New**, when it has been left alone for 30 minutes with the bar closed, or when you quit. The summary is written in the background while you're quiet, so it never slows you down.
+- **Only what's worth looking back on:** something you finished, a decision, a plan, a result, a problem, news, or something you looked up. Small talk, jokes and "working on it" are left out, so a quiet stretch adds nothing.
+- **Everything once:** the assistant sees what's already in that day's journal, and an entry that says the same as an earlier one is dropped. A change (*needs to book the flight*, then *booked the flight*) is a new entry.
+- **Spoken conversation:** entries are written when older messages are folded into the rolling summary, from those messages only. The time in front is when you said it.
+- **Quick bar conversations:** entries are written when one ends, marked *(quick bar)*. A conversation ends when you press **New**, when it has been left alone for 30 minutes with the bar closed, or when you quit. They are written in the background while you're quiet, so it never slows you down.
 
 **What it's used for:**
 - **Asking about the past.** Ask *"what did we talk about yesterday?"*, *"what was I working on last week?"*, *"remind me what we decided on Monday"* or *"what did I say on December 20th?"*, out loud or in the quick bar. The journal for those days goes along with your question, and the console shows `[journal] using …`. Recent talk that hasn't been folded into the journal yet is included too, so yesterday's chat is there even if it was short. If nothing was written down for those days, it says so instead of guessing.
