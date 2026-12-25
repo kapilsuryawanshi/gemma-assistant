@@ -10,6 +10,7 @@ import threading
 import time
 
 from models import label, missing, same_model
+from onscreen import THINKING
 from wording import pretty_key
 
 try:
@@ -108,7 +109,8 @@ class Presence:
         return img
 
     def set(self, state, label=None):
-        """state: idle/listening/thinking/speaking. label: text for the spinner (None = no spinner)."""
+        """state: idle/listening/thinking/speaking. label: text for the spinner (None = no spinner).
+        "thinking" is any kind of being busy; the label THINKING says that the model really thinks."""
         with self.lock:
             if self.label:
                 self._clear()
@@ -121,7 +123,9 @@ class Presence:
             self.face.set_state(shown)
         if self.icon:
             self.icon.icon = self._image(shown)
-            self.icon.title = f"{self.app.name} - " + ("do not disturb" if shown == "dnd" else shown)
+            self.icon.title = f"{self.app.name} - " + (
+                "do not disturb" if shown == "dnd" else
+                "working" if shown == "thinking" and self.label != THINKING else shown)
 
     def react(self, name):
         """A short facial expression: 'happy', 'confused' or 'wake'."""

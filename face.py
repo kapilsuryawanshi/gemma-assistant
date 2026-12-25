@@ -74,7 +74,7 @@ import wave
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from onscreen import WordByWord, work_area
+from onscreen import THINKING, WORKING, WordByWord, work_area
 from streams import close_stream, open_stream
 
 W, H = 320, 200          # logical size of the face; the window is this times `scale`
@@ -121,7 +121,7 @@ BUBBLE_FILL, BUBBLE_EDGE, BUBBLE_TEXT = "#101820", "#6ee1ff", "#e6f7ff"
 HEARD_EDGE, HEARD_LIVE = "#ffc864", "#a9b6c2"   # your own words: amber edge, grey until they're final
 HEARD_LIVE_SECONDS = 1.0   # the words of one live transcription appear within this long (until the next)
 HEARD_FINAL_SECONDS = 0.4  # ... and what's still missing when you're done, within this long
-HEARD_HOLD = 1.5           # seconds your final words stay before it shows that it's thinking
+HEARD_HOLD = 1.5           # seconds your final words stay before it shows that it's working on them
 
 
 def _smooth(x):
@@ -1006,7 +1006,8 @@ class SpeechBubble:
     to keep it, click it to close it. A long reply shows its newest part.
 
     While you talk it shows your words instead (heard), one by one and with an amber edge, so you
-    can see what's being understood. Then it shows "Thinking" until the reply's first words.
+    can see what's being understood. Then it shows "Working on it" until the reply's first words, or
+    "Thinking" if the model thinks before it answers.
 
     With the face hidden it sits at the bottom right of the screen, just above the taskbar.
 
@@ -1023,10 +1024,11 @@ class SpeechBubble:
         self.finished = self.stopped = self.dismissed = False
         self.done_text, self.cur, self.last = "", None, ""   # cur: (sentence, start, seconds)
         # what the bubble shows before a reply: your words "live" while you talk, then "final", then
-        # "thinking". None: a reply (or nothing).
+        # "waiting" for the reply. None: a reply (or nothing).
         self.words = None
-        self.think_next = False       # show "thinking" after your final words
-        self.think_job = None
+        self.wait_next = False        # show that it's working on it after your final words
+        self.wait_job = None
+        self.wait_label = WORKING     # what it shows then
         self.room = None              # the bubble keeps the width of this text (see _show)
         self.reveal = WordByWord(root, self._draw_heard)
         self.edge, self.fg = BUBBLE_EDGE, BUBBLE_TEXT
@@ -1069,8 +1071,8 @@ class SpeechBubble:
 
     # ------------------------------------------------------------ called from the face's tick
     def begin(self):
-        """A new reply is starting: the old bubble goes away. (Your words and "Thinking" stay until
-        the reply's first words.)"""
+        """A new reply is starting: the old bubble goes away. (Your words and "Working on it" stay
+        until the reply's first words.)"""
         if self.words is not None:
             return
         self._reset()
@@ -1095,7 +1097,7 @@ class SpeechBubble:
             self.last = "Listening\u2026"
             self._show(self.last)
         elif final:
-            self.think_next = True
+            self.wait_next, self.wait_label = True, WORKING
             self.reveal.set(text, HEARD_FINAL_SECONDS, then=self._heard_all)
         else:
             self.reveal.set(text.rstrip(".\u2026 "), HEARD_LIVE_SECONDS)
@@ -1105,27 +1107,31 @@ class SpeechBubble:
         self._show(self.last)
 
     def _heard_all(self):
-        """Your final words are all there: a moment to read them, then it's thinking."""
+        """Your final words are all there: a moment to read them, then it's working on it."""
         self.fg = BUBBLE_TEXT
         self._show(self.last)
-        self.think_job = self.root.after(int(HEARD_HOLD * 1000), self._think)
+        self.wait_job = self.root.after(int(HEARD_HOLD * 1000), self._wait)
 
-    def _think(self, dots=1):
-        self.think_job = None
-        if not self.think_next:  # it's done already, without a reply
+    def thinking(self):
+        """The model thinks before it answers this one: say so while you wait."""
+        self.wait_label = THINKING
+
+    def _wait(self, dots=1):
+        self.wait_job = None
+        if not self.wait_next:  # it's done already, without a reply
             self.unheard()
             return
-        self.words = "thinking"
+        self.words = "waiting"
         self.edge, self.fg = BUBBLE_EDGE, HEARD_LIVE
-        self.last, self.room = "Thinking" + "." * dots, "Thinking..."
+        self.last, self.room = self.wait_label + "." * dots, self.wait_label + "..."
         self._show(self.last)
-        self.think_job = self.root.after(400, lambda: self._think(dots % 3 + 1))
+        self.wait_job = self.root.after(400, lambda: self._wait(dots % 3 + 1))
 
     def settled(self):
-        """What you said has been dealt with. If there was no reply, "Thinking" goes away (your final
-        words still get their moment)."""
-        self.think_next = False
-        if self.words == "thinking":
+        """What you said has been dealt with. If there was no reply, "Working on it" goes away (your
+        final words still get their moment)."""
+        self.wait_next = False
+        if self.words == "waiting":
             self.unheard()
 
     def unheard(self):
@@ -1142,7 +1148,7 @@ class SpeechBubble:
             return
         if self.words == "live":
             return  # you're talking: your words have the bubble
-        if self.words is not None:  # the reply's first words take over from "Thinking"
+        if self.words is not None:  # the reply's first words take over from "Working on it"
             self._cancel_jobs()
             self.words, self.done_text, self.cur, self.last = None, "", None, ""
             self.finished = self.stopped = self.dismissed = False
@@ -1213,10 +1219,10 @@ class SpeechBubble:
         return int(len(text) * min(1.0, (time.monotonic() - t0) / dur))
 
     def _cancel_jobs(self):
-        for job in (self.tick_job, self.hide_job, self.think_job):
+        for job in (self.tick_job, self.hide_job, self.wait_job):
             if job is not None:
                 self.root.after_cancel(job)
-        self.tick_job = self.hide_job = self.think_job = None
+        self.tick_job = self.hide_job = self.wait_job = None
         self.reveal.stop()
 
     def _tick(self):
@@ -1500,12 +1506,16 @@ class Face:
         """What you're saying, as understood so far. final: you're done, this is what it heard."""
         self.cmds.put(("bubble", "heard", (text, final)))
 
+    def bubble_thinking(self):
+        """The model thinks before it answers this one: show "Thinking" instead of "Working on it"."""
+        self.cmds.put(("bubble", "thinking", ()))
+
     def bubble_unheard(self):
         """Nothing usable was said: take your words out of the bubble again."""
         self.cmds.put(("bubble", "unheard", ()))
 
     def bubble_settled(self):
-        """What you said has been dealt with: stop showing "Thinking" if there was no reply."""
+        """What you said has been dealt with: stop showing "Working on it" if there was no reply."""
         self.cmds.put(("bubble", "settled", ()))
 
     def bubble_hide(self):

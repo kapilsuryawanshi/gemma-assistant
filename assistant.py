@@ -23,7 +23,7 @@ Controls
 
 What you both say, on screen
   While you talk, a speech bubble next to the face shows your words as they're understood, so you
-  can see what it heard, and then that it's thinking. (With the quick bar open, they show there instead.)
+  can see what it heard, and then that it's working on it. (With the quick bar open, they show there instead.)
   The bubble then types out each reply in step with the voice (for when you have no headphones
   on) and goes away by itself a few seconds after the voice stops (hover over it to keep it,
   click to close it).
@@ -123,6 +123,7 @@ from journal import journal_window
 from memory import Memory, fact_text, for_prompt, forget_words, split_fact, stamp_now
 from models import DEFAULT_MODEL, Models, load, same_model, spoken_name, starting_model, unload
 from ollama_client import OLLAMA, Interrupted, ollama_chat, ollama_json, ollama_tools, stream_chat
+from onscreen import THINKING, WORKING
 from planning import Planner
 from presence import Presence
 from reminders import (CHANGE_REMINDER, REMIND, Reminders, answers_call, heard_reminder, reminder_time,
@@ -1019,7 +1020,8 @@ class Assistant:
         if req.get("images") and self.model_sees_pictures() is False:
             face.bar_warn(self.picture_warning())
         think = self._think(req.get("instruction") or "")
-        self.presence.set("thinking", "Thinking it through" if think else "Writing in the quick bar")
+        self.presence.set("thinking", THINKING if think else "Writing in the quick bar")
+        face.bar_status((THINKING if think else WORKING) + "\u2026")
         reply, aloud = "", ReadAloud()
         try:
             for frag in strip_context_echo(stream_chat(self.args.model, messages, cancel=self.ask_cancel, think=think)):
@@ -1187,7 +1189,9 @@ class Assistant:
                 self.speaker.say(opening)
             spoken.append(sentence)
             self.speaker.say(sentence)
-        self.presence.set("thinking", "Thinking it through" if think else "Thinking")
+        self.presence.set("thinking", THINKING if think else WORKING)
+        if think and self.presence.face:
+            self.presence.face.bubble_thinking()
         try:
             for frag in strip_context_echo(stream_chat(self.args.model, messages, cancel=self.speaker.cancelled, think=think)):
                 if self.speaker.cancelled.is_set():
@@ -1440,7 +1444,7 @@ class Assistant:
             return True
 
         # A normal conversational turn.
-        self.presence.set("thinking", "Thinking")
+        self.presence.set("thinking", WORKING)
         system, history = self.system_prompt(), self.convo.messages()
         if needs_memory(text):
             # asked right after the same system prompt and conversation the answer is sent with,
@@ -1501,7 +1505,7 @@ class Assistant:
             self.presence.face.bar_spoken(text)
             return False  # (a screenshot already being taken is simply not used)
         if self._words_in_bubble():
-            self.presence.face.bubble_heard(text, final=True)  # then "Thinking" until the reply starts
+            self.presence.face.bubble_heard(text, final=True)  # then "Working on it" until the reply starts
         elif self.presence.face:
             self.presence.face.bubble_unheard()  # (in case it was turned off while you talked)
         self.answers = []

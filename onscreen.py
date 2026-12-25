@@ -1,8 +1,10 @@
-"""Shared by the face's speech bubble (face.py) and the quick bar (quickbar.py): showing your words
-one by one while you talk, and finding the part of the screen above the taskbar."""
+"""Shared by the face's speech bubble (face.py) and the quick bar (quickbar.py): what they say while you
+wait, showing your words one by one while you talk, and finding the part of the screen above the taskbar."""
 
 import os
 
+# While you wait for an answer. THINKING is only for when the model really thinks first (thinking.py).
+WORKING, THINKING = "Working on it", "Thinking"
 WORD_GAP = 0.25       # longest pause between two words appearing, in seconds
 
 
