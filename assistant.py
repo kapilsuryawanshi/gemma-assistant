@@ -39,7 +39,7 @@ It can see your screen when you talk (off unless you turn it on)
 Written answers: the quick bar (quickbar.py)
   Ctrl+Alt+Space (any app)  opens a panel next to the face, with your selected text in it
   Click the tray icon ..... opens or closes it; so does clicking the face
-  Hold its "Hold to talk" button (or Right Ctrl) and say what you want; letting go sends it. Its
+  Hold its mic icon (or Right Ctrl) and say what you want; letting go sends it. Its
   keyboard icon shows a text box for typing instead. Answers are written into the bar, ready to
   copy; "Speak it" reads one out, and "Stop speaking", Esc or a tap of Right Ctrl stops it.
   The bar keeps a small conversation (a scrolling log): the last 10 exchanges go to the model
@@ -615,7 +615,7 @@ class Assistant:
         self.ask_cancel.set()
 
     def on_bar_mic(self, on):
-        """The quick bar's "Hold to talk" button (from the face window's thread): pressed or let go."""
+        """The quick bar's mic icon (from the face window's thread): pressed or let go."""
         ptt = getattr(self, "ptt", None)
         if ptt is None:
             return

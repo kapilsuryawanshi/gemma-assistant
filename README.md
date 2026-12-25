@@ -363,9 +363,9 @@ You talk to it like you do to the face, but it answers in writing. It's for text
 
 **Using it**
 
-- **Hold to talk:** hold the button while you speak and let go when you're done. It turns red while recording, your words appear above it as you talk, and letting go sends them. A quick click doesn't record. Holding **Right Ctrl** or saying the wake word does the same.
+- **Hold to talk:** hold the **microphone** icon while you speak and let go when you're done. It turns red and a bubble above the icons shows "Listening…", then your words one by one as you talk; letting go sends them. A quick click doesn't record. Holding **Right Ctrl** or saying the wake word does the same.
 - **Just say what you want,** for example "reply saying Thursday 2 pm works, Friday doesn't", "summarize this" or "fix the grammar".
-- **Icons under the box** (hover over one to see its name): paper clip = **Attach**, corner brackets = **Capture screen area**, camera = **Camera**, keyboard = **Type instead**.
+- **Icons under the box** (hover over one to see its name): paper clip = **Attach**, corner brackets = **Capture screen area**, camera = **Camera**, keyboard = **Type instead**, microphone = **Hold to talk**.
 - **Typing** (keyboard icon): the text box is hidden until you click this. **Enter** or **Send** sends, **Shift+Enter** starts a new line. While the box is showing, what you say goes into it, ready to edit and send. The next time you open the bar the box is hidden again, unless you left a draft in it.
 - **Esc** closes the bar.
 - **Paste a long text** (more than a few lines) and it becomes the text to work on. **Paste a picture** and it's attached.

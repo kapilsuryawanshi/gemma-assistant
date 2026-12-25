@@ -49,7 +49,7 @@ def showing(widget):
 
 def test_the_text_box_is_hidden_until_asked_for(bar):
     assert not showing(bar.type_box) and not showing(bar.send_button)
-    assert showing(bar.talk_box)
+    assert showing(bar.mic_button)
     bar.show_typing()
     assert showing(bar.type_box) and showing(bar.send_button)
     bar.close()
@@ -71,7 +71,7 @@ def test_without_a_mic_the_box_is_there(root):
 
 def test_it_records_only_while_the_button_is_held(bar):
     bar._mic_press()
-    assert bar.mic == [True]
+    assert bar.mic == [True] and bar.heard.cget("text") == "Listening\u2026" and showing(bar.heard_box)
     bar.now[0] += 2
     bar._mic_release()
     assert bar.mic == [True, False]
@@ -83,19 +83,19 @@ def test_a_click_does_not_keep_recording(bar):
     bar.now[0] += 0.1
     bar._mic_release()
     assert bar.mic == [True, False]
-    assert "held down" in bar.note.cget("text")
+    assert "held down" in bar.note.cget("text") and not showing(bar.heard_box)
 
 
 def test_your_words_show_while_you_talk_then_are_sent(bar):
     bar.listening(True)
     assert bar.heard.cget("text") == "Listening\u2026"
     bar.partial("summarize the")
-    assert bar.heard.cget("text") == "summarize" and showing(bar.heard)  # one word at a time
+    assert bar.heard.cget("text") == "summarize" and showing(bar.heard_box)  # one word at a time
     bar.listening(True)  # (comes along with every live transcription)
     assert pump(bar.win, lambda: bar.heard.cget("text") == "summarize the")
     bar.spoken("Summarize this.")
     assert bar.sent == ["Summarize this."]
-    assert not showing(bar.heard)
+    assert not showing(bar.heard_box)
 
 
 def test_with_the_box_showing_your_words_wait_in_it(bar):
@@ -117,7 +117,39 @@ def test_words_said_while_it_is_answering_are_kept(bar):
 def test_nothing_heard_leaves_nothing_behind(bar):
     bar.listening(True)
     bar.listening(False)
-    assert not showing(bar.heard) and not bar.input.get("1.0", "end").strip()
+    assert not showing(bar.heard_box) and not bar.input.get("1.0", "end").strip()
+
+
+def test_it_opens_above_the_taskbar_when_the_face_is_hidden(root, monkeypatch):
+    monkeypatch.setattr(quickbar, "bring_to_front", lambda _win: None)
+    monkeypatch.setattr(quickbar, "work_area", lambda _root: (0, 0, 1000, 700))
+    b = quickbar.QuickBar(root, root, on_submit=None, on_mic=lambda _on: None)
+    b.open()
+    pump(root, lambda: b.win.winfo_rooty() > 0, 1)
+    assert b.win.winfo_rootx() + b.win.winfo_width() == 1000 - 12
+    assert b.win.winfo_rooty() + b.win.winfo_height() == 700 - 12
+
+
+def test_the_first_request_does_not_open_a_tall_empty_log(bar):
+    bar.spoken("Write a short note to Sam that the review moves to Thursday.")
+    bar.win.update()
+    assert int(bar.out.cget("height")) <= 4 and not showing(bar.log_bar)
+
+
+def test_opening_on_a_short_spoken_answer_has_no_scroll_bar(bar):
+    bar.close()
+    bar.voice("Move the review to Thursday and tell Sam.", "Done. I'll remind you to tell Sam.")
+    bar.open()
+    bar.win.update()
+    assert int(bar.out.cget("height")) <= 4 and not showing(bar.log_bar)
+
+
+def test_a_long_answer_gets_a_scroll_bar(bar):
+    bar.spoken("Explain.")
+    bar.stream("line\n" * 60)
+    bar.done()
+    bar.win.update()
+    assert int(bar.out.cget("height")) == bar.max_lines and showing(bar.log_bar)
 
 
 # ---------------------------------------------------------------- the speech bubble
