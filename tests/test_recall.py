@@ -1,4 +1,4 @@
-"""Finding memory topics by meaning, with a stand-in for the embedding model: each text becomes a vector
+"""Finding memory notes by meaning and by exact words, with a stand-in for the embedding model: each text becomes a vector
 of which subjects it mentions."""
 import math
 from unittest import mock
@@ -47,8 +47,8 @@ def mem(home, ollama):
 
 def test_finds_the_topic_without_asking_the_chat_model(mem, ollama):
     mem.search.prepare()
-    assert mem.select_topics("When is Priya's birthday?") == ["family.md"]
-    assert mem.recent_topics == ["family.md"]
+    assert list(mem.select_topics("When is Priya's birthday?")) == ["family.md"]
+    assert mem.recent_topics == {"family.md": ["Has a sister named Priya."]}
     assert not ollama.chat.called
 
 
@@ -60,12 +60,12 @@ def test_opens_every_topic_that_comes_close(mem):
 def test_opens_nothing_when_no_note_fits(mem, monkeypatch):
     mem.search.prepare()
     monkeypatch.setattr(recall, "ollama_embed", lambda model, texts, timeout: [[0.0] * 4 for _ in texts])
-    assert mem.select_topics("Who wrote Hamlet?") == []
+    assert mem.select_topics("Who wrote Hamlet?") == {}
 
 
 def test_a_follow_up_is_read_with_what_came_before_it(mem, ollama):
     mem.search.prepare()
-    assert mem.select_topics("And when is it?", "Priya has a party.") == ["family.md"]
+    assert list(mem.select_topics("And when is it?", "Priya has a party.")) == ["family.md"]
     ollama.texts.clear()
     mem.select_topics("How does Kafka store messages?", "Priya has a party.")  # a new subject
     assert not any("Priya" in t for t in ollama.texts)
@@ -87,7 +87,7 @@ def test_a_forgotten_note_is_no_longer_found(mem, home):
 
 
 def test_the_chat_model_picks_until_the_notes_are_read(mem, ollama):
-    assert mem.select_topics("When is Priya's birthday?") == ["money.md"]
+    assert list(mem.select_topics("When is Priya's birthday?")) == ["money.md"]
     assert ollama.chat.called
 
 
@@ -95,15 +95,15 @@ def test_without_the_embedding_model_the_chat_model_picks(mem, ollama):
     ollama.error = 'Ollama error 404: {"error":"model \\"embeddinggemma\\" not found, try pulling it first"}'
     mem.search.prepare()
     assert "ollama pull embeddinggemma" in mem.presence.note.call_args[0][0]
-    assert mem.select_topics("When is Priya's birthday?") == ["money.md"]
+    assert list(mem.select_topics("When is Priya's birthday?")) == ["money.md"]
 
 
 def test_a_failure_later_on_falls_back_to_the_chat_model(mem, ollama):
     mem.search.prepare()
     ollama.error = "timed out"
-    assert mem.select_topics("When is Priya's birthday?") == ["money.md"]
+    assert list(mem.select_topics("When is Priya's birthday?")) == ["money.md"]
     ollama.error = None
-    assert mem.select_topics("When is Priya's birthday?") == ["family.md"]
+    assert list(mem.select_topics("When is Priya's birthday?")) == ["family.md"]
 
 
 def test_it_steps_aside_if_the_chat_model_gets_pushed_out(mem, ollama):
@@ -114,4 +114,55 @@ def test_it_steps_aside_if_the_chat_model_gets_pushed_out(mem, ollama):
     ollama.pushes_out = {"chat"}
     mem.select_topics("When is Priya's birthday?")
     assert not mem.search.ready
-    assert mem.select_topics("When is Priya's birthday?") == ["money.md"]  # the chat model again
+    assert list(mem.select_topics("When is Priya's birthday?")) == ["money.md"]  # the chat model again
+
+
+def test_only_the_notes_that_fit_go_along(mem, home):
+    home.write_topic("family.md", ["[2026-12-01 10:00] Has a sister named Priya.", "[2026-12-02 10:00] An uncle likes golf."])
+    mem.search.prepare()
+    assert mem.notes_block(mem.select_topics("What is Priya up to?")) == (
+        "Notes on family: (noted 2026-12-01) Has a sister named Priya.")
+
+
+def test_an_exact_word_finds_a_note_that_its_meaning_does_not(mem, home, monkeypatch):
+    home.write_topic("work.md", [f"[2026-12-01 10:00] The review of PAY-{n} is planned." for n in range(400, 420)])
+    monkeypatch.setattr(recall, "ollama_embed", lambda model, texts, timeout: [[0.5] for _ in texts])  # all alike
+    mem.search.prepare()
+    picked = mem.select_topics("What's the status of pay-417?")
+    assert "The review of PAY-417 is planned." in picked["work.md"]
+    assert next(iter(picked)) == "work.md"
+
+
+def test_naming_a_topic_brings_its_newest_notes(mem, home):
+    home.write_topic("money.md", [f"[2026-12-01 10:00] Bought item {n}." for n in range(20)])
+    mem.search.prepare()
+    picked = mem.select_topics("How is my money?")["money.md"]
+    assert len(picked) >= recall.MOST_NAMED and picked[-1] == "Bought item 19."
+
+
+CORE = [f"[2026-12-01 10:00] Fact {n}." for n in range(memory.CORE_KEPT)] + ["[2026-12-01 10:00] Sister Priya calls daily."]
+
+
+def test_only_the_first_core_facts_always_go_along(mem, home):
+    home.write_index(CORE, home.read_index()[1])
+    assert "Priya" in mem.core_block()  # nothing can be searched yet, so all of them do
+    mem.search.prepare()
+    assert "Fact 7." in mem.core_block() and "Priya" not in mem.core_block()
+    assert "More about them: (noted 2026-12-01) Sister Priya calls daily." in mem.notes_block(
+        mem.select_topics("How is Priya?"))
+
+
+def test_a_note_forgotten_since_it_was_picked_is_not_used(mem, home):
+    mem.search.prepare()
+    mem.select_topics("How is Priya?")
+    home.write_topic("family.md", ["[2026-12-01 10:00] Has a garden."])
+    assert mem.notes_block(mem.recent_topics) == ""
+
+
+def test_the_console_says_what_is_used(mem):
+    assert mem.describe({"work.md": ["a", "b"], "money.md": ["c"]}) == "3 notes (work 2, money 1)"
+
+
+def test_words():
+    assert recall.words("What are my plans for Priya's bikes?") == {"plan", "priya", "bik"}
+    assert "pay-417" in recall.words("PAY-417, please")

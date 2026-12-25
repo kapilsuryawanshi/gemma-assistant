@@ -15,7 +15,7 @@ set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 
 MODEL="gemma4:e2b"
-VOICE="en_US-lessac-medium.onnx"
+VOICE="en_GB-alan-medium.onnx"
 OLLAMA_URL="http://localhost:11434"
 
 # Use a virtual environment if one exists next to the script.

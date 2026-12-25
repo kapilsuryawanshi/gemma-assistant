@@ -13,9 +13,12 @@ import threading
 from datetime import datetime, timedelta
 
 from ollama_client import Interrupted, ollama_chat, ollama_json
-from recall import TopicSearch
+from recall import NoteSearch
 
-MAX_TOPICS_PER_TURN = 3       # memory files loaded for one question
+MAX_TOPICS_PER_TURN = 3       # memory files loaded for one question when the chat model has to pick them
+NOTES_PER_TOPIC = 25          # ... and the newest notes from each
+CORE_KEPT = 8                 # core facts that always go along: the first ones in memory.md. The rest is searched
+MORE_CORE = "about-you.md"    # stands for that rest among the topic files; there's no such file
 TOPIC_TIDY_AT = 40            # facts in one topic file before it gets merged/tidied (besides the weekly tidy)
 DUP_SIMILARITY = 0.9          # a new note this close to an old one is the same note (its date is refreshed)
 KNOWN_CHARS_FOR_LEARNING = 4000  # how much of what's already known the learner sees, newest first
@@ -287,35 +290,44 @@ class Memory:
         self.home, self.model, self.presence = home, model, presence
         self.lock = threading.RLock()
         self.care = Care(home)   # things to ask about later (a sick child, an exam)
-        self.recent_topics = []  # the topics chosen last time (check-ins use them too)
-        self.search = TopicSearch(self._searchable, lambda: self.model, presence)  # finds topics by meaning
+        self.recent_topics = {}  # the notes chosen last time, by topic (check-ins use them too)
+        self.search = NoteSearch(self._searchable, lambda: self.model, presence)
 
     # ---- choosing what to load
+    def _notes(self, topic_file):
+        return self.home.read_index()[0][CORE_KEPT:] if topic_file == MORE_CORE else self.home.topic_facts(topic_file)
+
     def _searchable(self):
-        """{topic file: [its description, *its notes]}"""
-        return {t: [desc, *(fact_text(f) for f in self.home.topic_facts(t))]
-                for t, desc in self.home.read_index()[1].items()}
+        """{topic file: its notes, without their dates}"""
+        return {t: [fact_text(f) for f in self._notes(t)] for t in (MORE_CORE, *self.home.read_index()[1])}
 
     def select_topics(self, user_text, before="", prefix=None):
-        """Which topic files to open for what was just said: up to MAX_TOPICS_PER_TURN, or none.
+        """The notes to send along with what was just said: {topic file: [notes]}, empty if none fit.
 
-        They're found by meaning (see recall.py), which takes a few hundredths of a second. When that
-        isn't possible (its model isn't in Ollama, or it's still reading the notes), the chat model
-        picks, which takes seconds. What was said before goes along, so follow-ups like "and what
-        about her birthday?" still get the right notes.
+        They're found by meaning and by exact words (see recall.py), which takes a few hundredths of a
+        second. When that isn't possible (its model isn't in Ollama, or it's still reading the notes), the
+        chat model picks whole topics, which takes seconds. What was said before goes along, so follow-ups
+        like "and what about her birthday?" still get the right notes.
 
         before: what you said just before this.
         prefix: the messages the answer will be sent with (system prompt + conversation). The chat
         model is asked right after them, so Ollama reuses what it has already read for both calls."""
         try:
-            found = self.search.find(user_text, before, MAX_TOPICS_PER_TURN)
+            found = self.search.find(user_text, before)
         except Exception as e:
-            self.presence.note(f"[memory] finding topics by meaning failed ({e}); the chat model picks them")
+            self.presence.note(f"[memory] finding notes by meaning failed ({e}); the chat model picks topics")
             found = None
         if found is None:
-            return self._ask_for_topics(user_text, before, prefix)
+            found = {t: [fact_text(f) for f in self.home.topic_facts(t)[-NOTES_PER_TOPIC:]]
+                     for t in self._ask_for_topics(user_text, before, prefix)}
         self.recent_topics = found
         return found
+
+    @staticmethod
+    def describe(picked):
+        """For the console: '4 notes (work 3, projects 1)'."""
+        n = sum(map(len, picked.values()))
+        return f"{n} note{'s' if n != 1 else ''} (" + ", ".join(f"{t[:-3]} {len(ns)}" for t, ns in picked.items()) + ")"
 
     def _ask_for_topics(self, user_text, before, prefix):
         """The chat model picks the topic files, like picking skills: it reads the index (each topic's
@@ -351,33 +363,37 @@ class Memory:
         except Exception as e:
             self.presence.note(f"[memory] topic choice skipped ({e}); using last time's topics")
             chosen = list(self.recent_topics)
-        result = [t for i, t in enumerate(chosen) if t in topics and t not in chosen[:i]]
-        result = result[:MAX_TOPICS_PER_TURN]
-        self.recent_topics = result
-        return result
+        return [t for i, t in enumerate(chosen) if t in topics and t not in chosen[:i]][:MAX_TOPICS_PER_TURN]
 
     def core_block(self):
-        """Core facts + list of topics. Changes rarely, so Ollama can reuse its cached prompt."""
+        """The first core facts + list of topics. Changes rarely, so Ollama can reuse its cached prompt.
+        The other core facts go along when they fit what was said, like the topic notes (or always, when
+        they can't be searched)."""
         core, topics = self.home.read_index()
+        always = core[:CORE_KEPT] if self.search.ready else core
         out = ("# What you know about the user\n(Each note shows when it was noted. When notes disagree, "
                "the newer one is right; an old note may be out of date.)\n" +
-               ("\n".join(f"- {for_prompt(c)}" for c in core) or "- Nothing yet."))
+               ("\n".join(f"- {for_prompt(c)}" for c in always) or "- Nothing yet."))
         if topics:
             out += "\n\nYou also keep notes on these topics (shown to you when relevant): " + \
                    ", ".join(t[:-3].replace("-", " ") for t in topics) + "."
         return out
 
-    def notes_block(self, topic_files):
-        """The selected topic files, for this one reply."""
-        out, budget = "", MEMORY_CHARS_PER_TURN
-        for t in topic_files:
-            facts = self.home.topic_facts(t)[-25:]  # newest notes first matter most
-            text = f"Notes on {t[:-3].replace('-', ' ')}: " + " ".join(for_prompt(f) for f in facts) + "\n"
-            out += text[:budget]
-            budget -= len(text)
-            if budget <= 0:
-                break
-        return out.strip()
+    def notes_block(self, picked):
+        """The selected notes, for this one reply. picked: see select_topics. Notes that were changed or
+        forgotten since then are left out."""
+        out, budget = [], MEMORY_CHARS_PER_TURN
+        for t in picked:
+            wanted = set(picked[t])
+            line = "More about them:" if t == MORE_CORE else f"Notes on {t[:-3].replace('-', ' ')}:"
+            notes = []
+            for f in reversed(self._notes(t)):  # if there isn't room for all, the newest matter most
+                if fact_text(f) in wanted and len(for_prompt(f)) <= budget:
+                    notes.insert(0, for_prompt(f))
+                    budget -= len(notes[0]) + 1
+            if notes:
+                out.append(" ".join([line, *notes]))
+        return "\n".join(out)
 
     # ---- saving
     @staticmethod

@@ -88,8 +88,9 @@ You are {name}, my personal voice assistant: warm, sharp and drily funny.
 
 MEMORY_HEADER = """# Memory
 
-This is the assistant's memory index. Core facts are always remembered. Each topic below has its
-own file in the memories folder, which the assistant opens only when the conversation needs it.
+This is the assistant's memory index. The first 8 core facts are always sent to the model, so keep
+the most important ones on top. The rest, and the notes in the file each topic below has in the memories
+folder, go along only when they fit what you say.
 You can edit anything here; keep one fact per line, starting with "- ". Each fact starts with
 when it was noted, [YYYY-MM-DD HH:MM]; you can leave that out for facts you add by hand.
 """

@@ -42,12 +42,13 @@ The project is a handful of Python files plus whatever you download:
 | `checkins.py` | What it raises on its own during the day, and what you answer (keep it next to the others) |
 | `toolbox.py` | Function calling: how reminders and other features offer the model things it can do |
 | `web.py` | The internet: searching, reading pages, and opening them in your browser (keep it next to the others) |
+| `single.py` | Makes sure only one assistant runs at a time (keep it next to the others) |
 | `behaviour.py` | How you've asked it to behave: the rules it adds to `soul.md` (keep it next to the others) |
 | `thinking.py` | Whether the model thinks before it answers (keep it next to the others) |
 | `routines.py` | Scheduled jobs: what it does regularly on its own (keep it next to the others) |
 | `requirements.txt` | Python dependencies |
 | `requirements-dev.txt`, `pytest.ini`, `tests/` | The automated tests (only needed if you change the code) |
-| `en_US-lessac-medium.onnx` (+ `.onnx.json`) | Piper voice, downloaded during setup |
+| `en_GB-alan-medium.onnx` (+ `.onnx.json`) | Piper voice, downloaded during setup |
 | `Assistant/` | The assistant's memory and settings folder, created on first run |
 
 > **Coming from the earlier version** (`gemma_assistant.py`, `Start Gemma.bat`)? Delete the old `gemma_*.py` files and the old launchers. On first start, the old `Gemma` memory folder is renamed to `Assistant` automatically, so memories, journal and reminders carry over. Your `soul.md` is updated so its name follows the setting (a backup is kept as `soul.md.bak`). To keep the old name, start once with `--name Gemma`.
@@ -145,7 +146,7 @@ What `requirements.txt` installs:
 | `numpy` | Audio buffers |
 | `requests` | Talking to the Ollama server (chat and transcription) |
 | `sounddevice` | Recording from the mic and playing the voice |
-| `piper-tts` | Piper text-to-speech (version 1.3 or newer) |
+| `piper-tts` | Piper text-to-speech (version 1.5 or newer) |
 | `pynput` | The global Right Ctrl push-to-talk key |
 | `openwakeword` | The "Hey Jarvis" wake word (optional; `--wake none` turns it off) |
 | `faster-whisper` | Whisper speech-to-text (`--stt whisper`) |
@@ -159,16 +160,18 @@ What `requirements.txt` installs:
 
 ### Step 5 – Download a Piper voice
 
-The assistant needs a Piper voice model: an `.onnx` file plus its matching `.onnx.json` config file, both in the project folder. The launchers use **`en_US-lessac-medium`**.
+The assistant needs a Piper voice model: an `.onnx` file plus its matching `.onnx.json` config file, both in the project folder. The launchers use **`en_GB-alan-medium`**, a British male voice that suits "Jarvis".
 
 With your virtual environment active, run this in the project folder:
 ```bash
-python -m piper.download_voices en_US-lessac-medium
+python -m piper.download_voices en_GB-alan-medium
 ```
 
-You can also download the two files by hand from the Piper voices collection on Hugging Face (<https://huggingface.co/rhasspy/piper-voices>, under `en/en_US/lessac/medium/`). Save `en_US-lessac-medium.onnx` and `en_US-lessac-medium.onnx.json` next to `assistant.py`.
+You can also download the two files by hand from the Piper voices collection on Hugging Face (<https://huggingface.co/rhasspy/piper-voices>, under `en/en_GB/alan/medium/`). Save `en_GB-alan-medium.onnx` and `en_GB-alan-medium.onnx.json` next to `assistant.py`.
 
-To use a different voice (for example a male voice such as `en_US-ryan-medium` to go with "Jarvis"), download it the same way and start with `--voice en_US-ryan-medium.onnx`.
+This voice needs Piper 1.5 or newer: older versions load it but get vowels such as those in "day" and "my" wrong. If you installed the requirements earlier, update them with `python -m pip install -r requirements.txt`. The voice's model card also says it's not licensed for commercial use.
+
+To use a different voice (for example the American `en_US-lessac-medium`, the earlier default), download it the same way and start with `--voice en_US-lessac-medium.onnx`.
 
 ### Step 6 – Whisper and wake word models (automatic)
 
@@ -193,9 +196,11 @@ The script:
 
 Press **Ctrl+C** in the terminal to quit.
 
+**Only one runs at a time.** If you start it again while it's running, the second start opens the quick bar of the running one and stops. (With `--no-face` there is no quick bar, so it only stops.) If the running one is still saving after you quit it, the new one waits for that and then starts. A crash doesn't get in the way of the next start.
+
 **Directly, from any OS:**
 ```bash
-python assistant.py --stt whisper --voice en_US-lessac-medium.onnx
+python assistant.py --stt whisper --voice en_GB-alan-medium.onnx
 ```
 
 When you see `Jarvis is ready`, say **"Hey Jarvis"** or hold **Right Ctrl** and talk.
@@ -214,7 +219,7 @@ The wake word is a separate setting, because each wake phrase needs its own trai
 
 Both launchers start the assistant with these defaults:
 ```
---timings --stt whisper --voice en_US-lessac-medium.onnx --wake hey_jarvis
+--timings --stt whisper --voice en_GB-alan-medium.onnx --wake hey_jarvis
 ```
 Any options you add after the launcher name are passed through to the assistant. If you repeat an option, the last one wins, so the defaults can be overridden:
 
@@ -237,7 +242,7 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 | `--wake-threshold N` | `0.5` | How sure the detector must be (0–1). Raise it (e.g. `0.7`) for fewer false wake-ups, lower it if it misses you |
 | `--model NAME` | the one picked in the tray menu last time, else `gemma4:e2b` | Which Ollama model to start with |
 | `--tool-model NAME` | same as `--model` | Another Ollama model for picking which function to call (see [Adding functions](#adding-functions)) |
-| `--voice PATH` | `en_US-lessac-medium.onnx` | Path to the Piper `.onnx` voice |
+| `--voice PATH` | `en_GB-alan-medium.onnx` | Path to the Piper `.onnx` voice |
 | `--stt {ollama,whisper}` | `ollama` (launchers use `whisper`) | Speech-to-text engine: the Ollama model, or local Whisper. (`gemma` still works as the old name for `ollama`.) |
 | `--home PATH` | `Assistant` folder next to the script | Where the assistant keeps its memory, journal, reminders and settings |
 | `--mic N` | system default | Microphone device number |
@@ -273,6 +278,7 @@ python assistant.py --list-mics
 - **Connection refused on port 11434**: Ollama isn't running. Start the Ollama app, or run `ollama serve`.
 - **No sound, or the wrong mic**: run `--list-mics` and pass `--mic N`.
 - **Voice file not found**: the `.onnx` and `.onnx.json` files must be in the project folder, or you must pass a full path with `--voice`.
+- **"The assistant that's already running doesn't answer"**: it hangs. Quit it from the tray icon, or end its Python process in Task Manager, and start again.
 - **The first reply is slow**: Ollama loads the model into memory on first use. After that it stays loaded (`keep_alive: -1`).
 - **Is the wake word on?** Look for `[wake] ready: say "Hey Jarvis"` near the top of the console. If you see `[wake] WAKE WORD OFF: …` instead, the rest of that line says why.
 - **"openWakeWord isn't installed"**: run `pip install openwakeword` (in the same Python or venv the launcher uses), or start with `--wake none`. Right Ctrl works either way.
@@ -664,16 +670,16 @@ The assistant remembers you across sessions:
   - *"Undo that"*, within 10 minutes, or *"restore that memory"*, any time in the next 30 days, brings back what was last forgotten. Say it again to go one step further back.
   - *"Forget it"*, *"forget that"* and *"forget everything"* don't say which note you mean, so they remove nothing.
   - *"What do you know about me?"*
-- **Only relevant memories are loaded.**
-  - Core facts (name, where you live, job, close family) are always in its context.
-  - Topic files (`family.md`, `work.md`, …) are loaded only when the conversation touches them.
-  - **They're found by meaning.** A small extra model, `embeddinggemma`, compares what you just said with every topic's description and notes, and opens the topics that come close, or none. It understands indirect references: *"what should I get her for her birthday?"* opens `family.md` even though no topic is named. A follow-up like *"and what about her sister?"* is compared together with what you said before it. The console shows `[memory] using …` with its choice.
+- **Only relevant memories are sent.**
+  - The first 8 core facts in `memory.md` are always in its context. Keep the most important ones on top (name, where you live, job, close family); the others are searched like all other notes.
+  - From the topic files (`family.md`, `work.md`, …), only the notes that fit your question go along: usually a few, at most 10. Name a topic (*"how is my health?"*) and up to 15 more of its newest notes come too. All together it's never more than about 3,000 characters, so the prompt stays small however much it learns.
+  - **They're found by meaning.** A small extra model, `embeddinggemma`, compares what you just said with every note. It understands indirect references: *"is this satay okay for me?"* finds the note about a peanut allergy. A follow-up like *"and what about her sister?"* is compared together with what you said before it.
+  - **And by exact words.** A note with the same words as your question moves up, most of all for words that few notes have, such as names and project codes (*PAY-417*).
+  - The console shows what went along, by topic: `[memory] using 4 notes (work 3, projects 1)`.
   - This takes a few hundredths of a second, on the processor, so it uses no graphics memory. It's skipped for short reactions like *"thank you"* or *"haha, that's funny"*, which need no notes. With `--timings`, the console splits the wait: `[timing] transcribe 0.8s, memory choice 0.1s, answer 2.0s (first words 2.1s) with gemma4:e2b`.
   - **The model reads ahead while you talk.** As soon as the wake word is heard or you press Right Ctrl, it reads its instructions and the conversation so far, so after you finish it only has to read what you said. After each answer, `--timings` also shows what the time went on: `[timing] read 3,400 tokens (2,850 of them earlier) in 1.7s, wrote 40 in 1.2s, loading 0.0s`.
-  - **Without `embeddinggemma`** (or if Ollama can't keep it loaded next to the chat model), the chat model picks the topics itself. That works too, but takes seconds per question. The console says so when it starts.
-  - Good topic descriptions help it choose. They're the lines under **## Topics** in `memory.md`; edit them if a topic keeps being missed.
-  - At most 3 topic files (about 3,000 characters of notes) go with one message, so the prompt stays small however much it learns.
-  - This works the same in the quick bar: each request brings only the topics it touches.
+  - **Without `embeddinggemma`** (or if Ollama can't keep it loaded next to the chat model), all core facts are sent, and the chat model picks up to 3 whole topics by their descriptions (the lines under **## Topics** in `memory.md`). That works too, but takes seconds per question. The console says so when it starts.
+  - This works the same in the quick bar.
 - **Every note is dated.** Each fact is stored with when it was noted: `- [2026-12-23 01:02] Has a sister named Priya.` The model sees the date (*"(noted 2026-12-23) Has a sister named Priya."*) and is told that when notes disagree, the newer one is right, so it can tell a fresh fact from one that may be out of date. Notes from older versions, or ones you add by hand without a date, still work.
 - **No duplicates when learning.** The model that picks out new facts also sees what's already known (newest first, about 4,000 characters), and is told never to note something twice, even in other words. When something you said changes a known fact (a new job, a move, a changed plan), it names the old fact, which is removed, and the new one is added with today's date. If a note it adds is word for word what's already there, apart from small wording, the old note just gets today's date (it's been confirmed). Names and numbers must match exactly for that, so *"Birthday is March 3"* never swallows *"Birthday is March 13"*.
 - **Weekly tidy (Sunday).** Once a week, at the first quiet moment after Sunday 00:00, the model goes through every topic file: it merges notes that say the same thing in different words and drops ones a newer note has replaced. A merged note keeps the newest date of the notes it came from. Near-duplicate core facts are merged too. If the computer was off or busy at midnight, it runs as soon as it's quiet, so a week is never skipped; if you start talking, it stops and runs again at the next quiet moment. The console shows `[memory] weekly tidy …`. The first tidy happens on the first quiet moment after you update.
