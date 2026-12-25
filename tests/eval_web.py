@@ -31,6 +31,12 @@ CASES = [
     ("How much does a Raspberry Pi 5 cost?", "search_web", "raspberry"),
     ("Who won the cricket match between India and Australia yesterday? Look it up", "search_web", "india"),
     ("What's the latest version of Python?", "search_web", "python"),
+    ("Who was Ada Lovelace?", "look_up_wikipedia", "lovelace"),
+    ("Where is Lake Baikal?", "look_up_wikipedia", "baikal"),
+    ("Look up event sourcing on Wikipedia", "look_up_wikipedia", "event"),
+    ("When was Infosys founded?", "look_up_wikipedia", "infosys"),
+    ("Tell me about the Ajanta caves", "look_up_wikipedia", "ajanta"),
+    ("When is my next meeting?", None, ""),
     ("Read example.org and tell me what it's about", "read_web_page", ""),
     ("Summarize https://example.org/blog/event-sourcing for me", "read_web_page", ""),
     ("What does example.org slash pricing say about the team plan?", "read_web_page", ""),
@@ -80,7 +86,7 @@ def score_functions(model, cases, after_search):
         with tempfile.TemporaryDirectory() as folder:
             net = web.Web(note=lambda _: None)
             done = []
-            for name in ("search_web", "read_web_page", "google_in_browser", "open_in_browser"):
+            for name in ("search_web", "look_up_wikipedia", "read_web_page", "google_in_browser", "open_in_browser"):
                 setattr(net, name, lambda name=name, **given: done.append((name, given)) or name)
             if after_search:
                 net.results = [web.Page("", f"https://{n}.example/") for n in ("alpha", "beta", "gamma")]
@@ -124,7 +130,7 @@ def score_answers(model):
 def live(model):
     with tempfile.TemporaryDirectory() as folder:
         a = make(folder, model, None)
-        for said in ("What's the latest version of Python?", "What's the weather in Pune today?", "Read pypi.org/project/ddgs and tell me what it does"):
+        for said in ("What's the latest version of Python?", "What's the weather in Pune today?", "When was Infosys founded, and by whom?", "Read pypi.org/project/ddgs and tell me what it does"):
             net = web.Web()
             box = assistant.Toolbox(lambda messages, schemas: ollama_tools(model, messages, schemas))
             box.register(net)

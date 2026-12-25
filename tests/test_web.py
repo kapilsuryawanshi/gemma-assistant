@@ -114,6 +114,14 @@ def test_a_page_without_text_says_so(replies):
         web.read_page("https://a.example/")
 
 
+def test_a_check_for_people_is_not_the_page(replies):
+    pytest.importorskip("trafilatura")
+    text = "JavaScript is disabled in your browser. Please enable JavaScript to proceed. " * 5
+    replies["https://a.example/"] = Reply(body=f"<html><head><title>Client Challenge</title></head><body><p>{text}</p></body></html>".encode())
+    with pytest.raises(PageError, match="real browser"):
+        web.read_page("https://a.example/")
+
+
 def test_a_huge_page_is_cut_and_a_stop_ends_it(replies, monkeypatch):
     monkeypatch.setattr(web, "LONGEST_PAGE", 200_000)
     replies["https://a.example/"] = Reply(body=b"x" * 1_000_000, kind="text/plain")
@@ -145,7 +153,7 @@ def test_a_search_reads_the_first_pages(net):
 
 def test_what_goes_to_the_model_fits(net, monkeypatch):
     monkeypatch.setattr(web, "read_page", lambda url, stop=None: Page("", url, "word " * 50_000))
-    ask(net, "Tell me about words").search_web("words")
+    ask(net, "Search for words").search_web("words")
     assert len(net.take().text) <= web.FOUND_CHARS + 1000
 
 
@@ -167,10 +175,34 @@ def test_the_next_search_engine_takes_over(net):
     assert "open it in Google" in net.search_web("tea") and net.take()  # (the first search's, not taken yet)
 
 
-def test_a_missing_package_says_what_to_install(net, monkeypatch):
+def test_the_console_says_which_engine_failed_and_what_is_missing(net, monkeypatch):
+    def tavily_search(query, count):
+        raise RuntimeError("error 429")
     monkeypatch.setitem(sys.modules, "ddgs", None)
-    net.engines = [web.ddgs_search]
-    assert "pip install ddgs" in ask(net, "search for tea").search_web("tea")
+    notes = []
+    net.note, net.engines = notes.append, [tavily_search, web.ddgs_search]
+    assert "Google" in ask(net, "search for tea").search_web("tea")
+    assert "[web] tavily failed: error 429" in notes and any("pip install ddgs" in n for n in notes)
+
+
+@pytest.mark.parametrize("key, header", [("", ("X-Tavily-Access-Mode", "keyless")), ("tvly-1", ("Authorization", "Bearer tvly-1"))])
+def test_tavily_with_and_without_a_key(monkeypatch, key, header):
+    seen = {}
+
+    def post(url, json, headers, timeout):
+        seen.update(url=url, json=json, headers=headers)
+        return SimpleNamespace(status_code=200, json=lambda: {"results": [{"title": "T", "url": "https://t.example", "content": "C"}]})
+    monkeypatch.setenv("TAVILY_API_KEY", key)
+    monkeypatch.setattr(web.requests, "post", post)
+    assert web.tavily_search("tea", 6) == [Page("T", "https://t.example", "C")]
+    assert seen == {"url": "https://api.tavily.com/search", "json": {"query": "tea", "max_results": 6}, "headers": dict([header])}
+    monkeypatch.setattr(web.requests, "post", lambda *_, **__: SimpleNamespace(status_code=429, text="slow down"))
+    with pytest.raises(RuntimeError, match="429: slow down"):
+        web.tavily_search("tea", 6)
+
+
+def test_tavily_comes_before_ddgs_and_your_own_before_both():
+    assert [web.engine_name(e) for e in Web(searxng="http://localhost:1").engines] == ["searxng", "tavily", "ddgs", "wikipedia"]
 
 
 def test_weather_needs_a_place(net):
@@ -187,6 +219,61 @@ def test_searxng(monkeypatch):
     monkeypatch.setattr(web.requests, "get", get)
     assert web.searxng_search("http://localhost:8888/")("tea", 2) == [Page("T", "https://t.example", "C")] * 2
     assert seen == {"url": "http://localhost:8888/search", "q": "tea", "format": "json"}
+
+
+# ---------------------------------------------------------------- Wikipedia
+@pytest.fixture
+def wikipedia(monkeypatch):
+    """Answers like Wikipedia's API: three articles for a search, and the whole text for one title."""
+    asked = []
+
+    def get(url, params, headers, timeout):
+        asked.append(params)
+        many = [{"index": n, "title": t, "fullurl": f"https://en.wikipedia.org/wiki/{t}", "extract": f"Intro of {t}"}
+                for n, t in ((2, "Tea_house"), (1, "Tea"), (3, "Teapot"))]
+        pages = [{"title": "Tea", "fullurl": "https://en.wikipedia.org/wiki/Tea", "extract": "All about tea, from China."}] if "titles" in params else many
+        return SimpleNamespace(status_code=200, headers={}, raise_for_status=lambda: None, json=lambda: {"query": {"pages": pages}})
+    monkeypatch.setattr(web.requests, "get", get)
+    return asked
+
+
+def test_wikipedia_gives_the_best_article_in_full(net, wikipedia):
+    assert ask(net, "Where was tea first grown?").look_up_wikipedia("tea") is None
+    found = net.take()
+    assert wikipedia[0]["gsrsearch"] == "tea" and wikipedia[1]["titles"] == "Tea"
+    assert "from China" in found.text and "Intro of Teapot" in found.text and not net.searched
+    ask(net, "What does it say about China?").read_web_page()  # the article is still at hand
+    assert not net.read and "from China" in net.take().text
+
+
+def test_a_busy_wikipedia_is_asked_again_when_it_says_so(net, wikipedia, monkeypatch):
+    get, waited, busy = web.requests.get, [], [SimpleNamespace(status_code=429, headers={"retry-after": "2"})]
+    monkeypatch.setattr(web.requests, "get", lambda *a, **k: busy.pop() if busy else get(*a, **k))
+    monkeypatch.setattr(web.time, "sleep", waited.append)
+    assert web.wikipedia_search("tea", 3)[0].title == "Tea" and waited == [2]
+
+
+def test_wikipedia_is_not_asked_about_today(net, wikipedia):
+    ask(net, "What's the weather in Pune?").look_up_wikipedia("Pune weather")
+    assert net.searched == ["Pune weather"] and not wikipedia
+    net.engines = [web.wikipedia_search]
+    assert "couldn't" in ask(net, "Any news about Pune?").search_web("Pune news") and not wikipedia
+
+
+def test_wikipedia_that_finds_nothing(net, monkeypatch):
+    monkeypatch.setattr(web, "wikipedia_search", lambda subject, count: [])
+    assert "Wikipedia" in ask(net, "Look up blorptang on Wikipedia").look_up_wikipedia("blorptang")
+    def busy(subject, count):
+        raise web.requests.HTTPError("429")
+    monkeypatch.setattr(web, "wikipedia_search", busy)
+    assert "isn't answering" in ask(net, "Look up tea on Wikipedia").look_up_wikipedia("tea")
+    ask(net, "Who was Blorp Tang?").look_up_wikipedia("Blorp Tang")
+    assert net.searched == ["Blorp Tang"]
+
+
+def test_a_fact_goes_to_wikipedia_whatever_the_model_picks(net, wikipedia):
+    ask(net, "Where is Lake Baikal?").search_web("where is Lake Baikal")
+    assert wikipedia and not net.searched
 
 
 # ---------------------------------------------------------------- which page
@@ -256,7 +343,8 @@ def test_a_browser_that_does_not_open(net):
     ("Search the web for a good NAS", True), ("Look up the Kubernetes release date", True), ("What's the weather in Pune?", True),
     ("summarize example.com", True), ("Google flights to Goa", True), ("Any news about Ollama?", True),
     ("Every morning at 8, tell me the news", False),  # a routine
-    ("What are my current tasks?", False), ("I feel great today", False), ("Thank you", False)])
+    ("Who was Ada Lovelace?", True), ("Where is Lake Baikal and how deep is it?", True), ("Tell me about the history of Pune", True), ("Who is my manager?", False),
+    ("When was that?", False), ("Tell me about your day", False), ("What are my current tasks?", False), ("I feel great today", False), ("Thank you", False)])
 def test_when_it_is_about_the_internet(net, said, yes):
     assert net.about(said) is yes
 
