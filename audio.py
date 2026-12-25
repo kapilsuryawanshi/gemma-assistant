@@ -20,6 +20,7 @@ from piper import PiperVoice
 from pynput import keyboard
 
 from ollama_client import OLLAMA
+from streams import close_stream, open_stream
 from wording import clean_for_speech
 
 try:
@@ -30,6 +31,7 @@ except ImportError:
 MIC_RATE = 16000              # the speech models expect 16 kHz mono
 BLOCK_MS = 30
 MAX_SECONDS = 28              # Ollama's audio input takes at most 30 s per clip
+PLAY_PIECE = 0.05             # seconds of voice handed over at a time: how fast it can stop
 MIN_HOLD = 0.3                # shorter Right Ctrl presses count as taps
 DOUBLE_TAP = 0.6              # two taps within this many seconds = do not disturb
 SILENCE_TO_STOP = 1.5         # pause that ends a hands-free reply (follow-up or after the wake word)
@@ -102,13 +104,15 @@ class WhisperSTT:
 
 
 class Speaker:
-    """Piper voice with a play queue that can be interrupted instantly."""
+    """Piper voice with a play queue that can be interrupted instantly, from any thread: only the
+    playing thread touches the sound stream (see streams.py), interrupt() just tells it to stop."""
 
     def __init__(self, voice_path, use_cuda=False):
         self.voice = PiperVoice.load(voice_path, use_cuda=use_cuda)
         self.rate = self.voice.config.sample_rate
         self.q = queue.Queue()
         self.cancelled = threading.Event()
+        self.round = 0        # goes up with every interrupt: what was queued before it is dropped
         self.on_audio = None  # called with each chunk as it starts playing (moves the face's mouth)
         self.on_speech = None  # called with (sentence, seconds) as each one starts playing (the bubble)
         threading.Thread(target=self._play_loop, daemon=True).start()
@@ -116,6 +120,7 @@ class Speaker:
     def say(self, text):
         """Queue text to be spoken, one sentence at a time (each with its words, for the bubble)."""
         text = clean_for_speech(text)
+        this_round = self.round
         if not text or self.cancelled.is_set():
             return
         for sentence in SENTENCE_END.split(text):
@@ -123,17 +128,17 @@ class Speaker:
                 continue
             pieces = []
             for chunk in self.voice.synthesize(sentence):
-                if self.cancelled.is_set():
+                if self.round != this_round:
                     return
                 pieces.append(chunk.audio_int16_array)
             if pieces:
-                self.q.put((np.concatenate(pieces), sentence.strip()))
+                self.q.put((this_round, np.concatenate(pieces), sentence.strip()))
 
     def _play_loop(self):
         while True:
-            audio, words = self.q.get()
+            this_round, audio, words = self.q.get()
             try:
-                if not self.cancelled.is_set():
+                if this_round == self.round:
                     if self.on_audio:
                         self.on_audio(audio, self.rate)
                     if self.on_speech:
@@ -141,12 +146,28 @@ class Speaker:
                             self.on_speech(words, len(audio) / self.rate)
                         except Exception:
                             pass
-                    sd.play(audio, self.rate)
-                    sd.wait()
+                    self._play(audio, this_round)
+                    if self.on_audio and this_round != self.round:
+                        self.on_audio(None, self.rate)
+            except Exception as e:  # e.g. the headphones were unplugged: the next sentence tries again
+                print(f"[voice] couldn't play the sound: {e}")
             finally:
                 self.q.task_done()
 
+    def _play(self, audio, this_round):
+        """Play in small pieces, checking in between whether it was interrupted."""
+        stream = open_stream(sd.OutputStream, samplerate=self.rate, channels=1, dtype="int16")
+        piece = max(1, int(self.rate * PLAY_PIECE))
+        try:
+            for i in range(0, len(audio), piece):
+                if this_round != self.round:
+                    break
+                stream.write(audio[i:i + piece].reshape(-1, 1))
+        finally:
+            close_stream(stream, now=this_round != self.round)
+
     def interrupt(self):
+        self.round += 1
         self.cancelled.set()
         while True:
             try:
@@ -154,7 +175,6 @@ class Speaker:
                 self.q.task_done()
             except queue.Empty:
                 break
-        sd.stop()
         if self.on_audio:
             self.on_audio(None, self.rate)
 
@@ -229,9 +249,8 @@ class PushToTalk:
                 frames.clear()
                 count[0] = 0
                 try:  # start recording at once so the first word isn't clipped
-                    stream = sd.InputStream(samplerate=MIC_RATE, channels=1, dtype="int16",
-                                            callback=callback, device=self.mic)
-                    stream.start()
+                    stream = open_stream(sd.InputStream, samplerate=MIC_RATE, channels=1, dtype="int16",
+                                         callback=callback, device=self.mic)
                 except Exception as e:
                     self.app.presence.note(f"[mic] couldn't open microphone: {e}")
                     stream = None
@@ -240,8 +259,7 @@ class PushToTalk:
                 continue
             _, held, combo = ev
             if stream is not None:
-                stream.stop()
-                stream.close()
+                close_stream(stream)
                 stream = None
             if combo:
                 self.app.on_talk_cancel()
@@ -322,7 +340,10 @@ def listen_for_followup(seconds, abort, mic=None, chime=True, level_cb=None, fra
         ready_chime()  # finishes before the mic opens, so the chime isn't heard as speech
     block = int(MIC_RATE * BLOCK_MS / 1000)
     try:
-        with sd.InputStream(samplerate=MIC_RATE, channels=1, dtype="int16", blocksize=block, device=mic) as s:
+        s = open_stream(sd.InputStream, samplerate=MIC_RATE, channels=1, dtype="int16", blocksize=block, device=mic)
+        try:
             return capture_speech(s.read, seconds, abort, level_cb, frames)
+        finally:
+            close_stream(s, now=True)
     except Exception:
         return None

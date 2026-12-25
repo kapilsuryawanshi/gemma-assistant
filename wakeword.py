@@ -14,6 +14,7 @@ import requests
 import sounddevice as sd
 
 from audio import MIC_RATE, capture_speech
+from streams import close_stream, open_stream
 
 WAKE_FRAME = 1280             # openWakeWord listens in 80 ms pieces of 16 kHz audio
 WAKE_LISTEN_SECONDS = 5       # after the wake word, how long it waits for you to start talking
@@ -109,29 +110,20 @@ class WakeWord:
         return (not self.enabled or not a.running or a.busy.is_set() or a.talking.is_set()
                 or not a.jobs.empty() or (ptt is not None and ptt.down))
 
-    @staticmethod
-    def _close(stream):
-        try:
-            stream.stop()
-            stream.close()
-        except Exception:
-            pass
-
     def _loop(self):
         stream, failed_at = None, 0.0
         peak, shown_at = 0.0, 0.0          # for --wake-debug
         while self.app.running:
             if self._paused() or time.time() - failed_at < 10:
                 if stream is not None:
-                    self._close(stream)  # the mic is free for push-to-talk and follow-ups
+                    close_stream(stream, now=True)  # the mic is free for push-to-talk and follow-ups
                     stream = None
                 time.sleep(0.1)
                 continue
             if stream is None:
                 try:
-                    stream = sd.InputStream(samplerate=MIC_RATE, channels=1, dtype="int16",
-                                            blocksize=WAKE_FRAME, device=self.mic)
-                    stream.start()
+                    stream = open_stream(sd.InputStream, samplerate=MIC_RATE, channels=1, dtype="int16",
+                                         blocksize=WAKE_FRAME, device=self.mic)
                 except Exception as e:
                     self.app.presence.note(f"[wake] couldn't open the microphone: {e}")
                     stream, failed_at = None, time.time()
@@ -144,7 +136,7 @@ class WakeWord:
                 scores = self.model.predict(data[:, 0])
             except Exception as e:
                 self.app.presence.note(f"[wake] {e}")
-                self._close(stream)
+                close_stream(stream, now=True)
                 stream, failed_at = None, time.time()
                 continue
             score = max(scores.values(), default=0.0)
@@ -166,7 +158,7 @@ class WakeWord:
             self.model.reset()
             self.quiet_until = time.time() + WAKE_COOLDOWN
         if stream is not None:
-            self._close(stream)
+            close_stream(stream, now=True)
 
     def _capture(self, stream):
         a = self.app
