@@ -347,9 +347,9 @@ Each phrase needs its own small model. Training one takes about an hour, once:
 2. Put the file in the `wakewords` folder (or next to `assistant.py`), e.g. `hey_friday.onnx`.
 3. Start with `--wake hey_friday.onnx --name Friday`, or change `--wake` in the launcher.
 
-### Written answers: the quick bar
+### Written and spoken answers: the quick bar
 
-You talk to it like you do to the face, but it answers in writing. It's for text too long to read out: drafting an email reply, summarizing, fixing grammar, rewriting, translating, reading the text off a picture, or a longer back-and-forth about a document, a problem or what the camera sees.
+You talk to it like you do to the face, and it answers in writing as well as out loud. It's for text you want to see or use: drafting an email reply, summarizing, fixing grammar, rewriting, translating, reading the text off a picture, or a longer back-and-forth about a document, a problem or what the camera sees.
 
 **Opening it**
 
@@ -386,10 +386,11 @@ You talk to it like you do to the face, but it answers in writing. It's for text
 
 **The answer**
 
-- It's written into the log as it's generated. Requests in the bar get written answers; they aren't read out.
+- It's written into the log as it's generated, and **read aloud** sentence by sentence at the same time. Code blocks are only shown. **Esc**, a tap of **Right Ctrl**, **Stop speaking** or closing the bar stops the voice.
+- **Speaker icon** (left, under the conversation): click it to only have answers written, and again to have them read aloud. Your choice is remembered.
 - **As long as it needs to be:** a quick question gets a short answer, a request to explain or plan gets a fuller one. When you ask it to write, fix, rewrite, summarize or translate something, you get just the finished result, ready to copy, with no "Sure, here is…" in front.
 - **Formatting:** answers can use **bold**, `code`, lists, short headings and code blocks, shown once the answer is complete. Drafts meant to be pasted and sent (an email, a message) stay plain text.
-- **Copy** (your last message and its answer, as written), **Speak it** (reads the last answer out after all), **Shorter** (asks for a shorter version of the last answer), and **Stop** while it's writing.
+- **Copy** (your last message and its answer, as written), **Speak it** (reads the last answer out again), **Shorter** (asks for a shorter version of the last answer), and **Stop** while it's writing.
 - The face shows that it's thinking, then smiles when the answer is done.
 
 **What it knows here.** Its personality (`soul.md`) and core facts about you apply, so replies are written as you. Like the spoken conversation, each request also brings along the memory notes it touches (family, work, …) and your pending reminders; the console shows `[memory] using …` when it does. Of the spoken conversation, only your last question and its answer come along, if they're in the log: the quick bar has its own conversation, and nothing from it is added to the spoken conversation or to memory.
@@ -623,7 +624,7 @@ A short, dated record of what you talked about, one file per day in `journal/`. 
 ```
 Assistant/
   settings.json         the assistant's name ({"name": "Jarvis"}), the speech bubble and clipboard
-                        choices ("speech_bubble", "copy_reply") and when memory was last tidied
+                        choices ("speech_bubble", "copy_reply", "read_quick_bar") and when memory was last tidied
   soul.md               its mission, who it is and how it talks ({name} = its name; edit to change its personality)
   soul-backups/         soul.md as it was before each rule you added by voice
   memory.md             index: core facts + one line per topic file

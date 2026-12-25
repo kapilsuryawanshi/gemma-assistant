@@ -1338,7 +1338,8 @@ class Face:
     def __init__(self, scale=1.0, on_error=print, round_frame=True,
                  on_ask=None, on_bar_speak=None, on_bar_cancel=None, camera_index=0,
                  settings_path=SETTINGS_FILE, on_bar_mic=None, name="Assistant",
-                 ask_key_label="Ctrl+Alt+Space", hide_from_capture=False, on_visible=None):
+                 ask_key_label="Ctrl+Alt+Space", hide_from_capture=False, on_visible=None,
+                 on_bar_reads=None, bar_reads=True):
         self.model = FaceModel()
         self.on_error = on_error
         self.name = name                    # the assistant's name: window titles and menu labels
@@ -1361,6 +1362,7 @@ class Face:
         self.on_visible = on_visible        # called after the face was shown or hidden
         # the quick bar (only when the assistant passes on_ask): see quickbar.py
         self.on_ask, self.on_bar_speak, self.on_bar_cancel = on_ask, on_bar_speak, on_bar_cancel
+        self.on_bar_reads, self.bar_reads = on_bar_reads, bar_reads  # its speaker icon: read answers aloud?
         self.on_bar_mic = on_bar_mic        # the bar's mic icon: on_bar_mic(True/False)
         self.bar_open = threading.Event()   # set while the quick bar is showing
         self.camera_index = camera_index    # the webcam the quick bar uses (--camera)
@@ -1647,6 +1649,7 @@ class Face:
                     if self.settings_path else None
                 bar = QuickBar(root, root, on_submit=self.on_ask, on_cancel=self.on_bar_cancel,
                                on_speak=self.on_bar_speak, open_flag=self.bar_open,
+                               on_reads=self.on_bar_reads, reads=self.bar_reads,
                                on_mic=self.on_bar_mic, camera=camera, name=self.name,
                                settings_path=size_file)
             except Exception as e:

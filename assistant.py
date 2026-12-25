@@ -41,7 +41,7 @@ Written answers: the quick bar (quickbar.py)
   Click the tray icon ..... opens or closes it; so does clicking the face
   Hold its mic icon (or Right Ctrl) and say what you want; letting go sends it. Its
   keyboard icon shows a text box for typing instead. Answers are written into the bar, ready to
-  copy; "Speak it" reads one out, and "Stop speaking", Esc or a tap of Right Ctrl stops it.
+  copy, and read aloud as they're written (its speaker icon turns that off); "Speak it" reads one again, and "Stop speaking", Esc or a tap of Right Ctrl stops it.
   The bar keeps a small conversation (a scrolling log): the last 10 exchanges go to the model
   with each request, so follow-ups work, along with the memory notes the request touches and
   your reminders. New starts over. Drag its top-left corner to make it bigger; answers can use
@@ -127,7 +127,7 @@ from routines import REPEATS, REPORT_SCHEMA, Routines, is_reminder, report_messa
 from tasks import Tasks
 from toolbox import Toolbox
 from wakeword import WakeWord
-from wording import (GREETING_WORDS, PART_PHRASE, ago, clean_for_speech, is_question, is_serious, opening_line,
+from wording import (GREETING_WORDS, PART_PHRASE, ReadAloud, ago, clean_for_speech, is_question, is_serious, opening_line,
                      part_of_day, personalize, strip_address, strip_context_echo)
 
 try:
@@ -202,7 +202,7 @@ KIND = "(This is no moment for jokes: be warm, calm and sincere.)"
 # ---- the quick bar (typed requests, answered as text)
 TEXT_RULES = (
     "This conversation happens in the quick bar, a chat panel on {name}'s screen. Your answers "
-    "are shown as text, not read aloud. Answer as briefly or as thoroughly as the request needs. "
+    "are shown as text there, and usually read aloud too. Answer as briefly or as thoroughly as the request needs. "
     "When {name} asks you to write, fix, rewrite, summarize or translate something, give exactly "
     "the finished result, ready to use: no preamble such as 'Sure, here is', and no notes "
     "afterwards unless asked. Simple formatting works here: **bold**, `code`, lists starting "
@@ -284,6 +284,7 @@ class Assistant:
         saved = self.home.load_settings()      # the tray menu's choices from last time
         self.bubble_on = bool(saved.get("speech_bubble", True))  # show what it says in a bubble
         self.copy_on = bool(saved.get("copy_reply", True))       # copy its answers to the clipboard
+        self.bar_reads = bool(saved.get("read_quick_bar", True))  # read the quick bar's answers aloud
         self.bubble_now = False                # the reply being spoken goes into the bubble
         self.presence = Presence(self, face=not args.no_face, face_scale=args.face_size,
                                  face_settings=self.home.face_settings_path)
@@ -613,6 +614,14 @@ class Assistant:
 
     def on_bar_cancel(self):
         self.ask_cancel.set()
+        self.stop_speaking()  # it's read out while it's being written
+
+    def on_bar_reads(self, on):
+        """The quick bar's speaker icon: read its answers aloud, or only write them."""
+        self.bar_reads = on
+        if not on:
+            self.stop_speaking()
+        self._save_setting("read_quick_bar", on)
 
     def on_bar_mic(self, on):
         """The quick bar's mic icon (from the face window's thread): pressed or let go."""
@@ -630,6 +639,24 @@ class Assistant:
             self.stop_speaking()
             return
         self.jobs.put(("say", text, self.say_gen))
+
+    def _read(self, sentences):
+        """Say parts of the quick bar's answer, while the rest is still being written."""
+        if not self.bar_reads or self.speaker.cancelled.is_set():
+            return
+        for sentence in sentences:
+            if not self.reading:
+                self.reading = True
+                self.presence.set("speaking", "Reading the quick bar's answer")
+                self.presence.face.bar_speaking(True)
+            self.speaker.say(sentence)
+
+    def _end_reading(self):
+        """The answer is written: wait until it's been read out too."""
+        if self.reading:
+            self.speaker.wait()
+            self.reading = False
+            self.presence.face.bar_speaking(False)
 
     def _say_aloud(self, text):
         face = self.presence.face
@@ -900,10 +927,12 @@ class Assistant:
         return msg
 
     def handle_ask(self, req):
-        """A typed request from the quick bar: the answer is written into the bar, not spoken."""
+        """A request from the quick bar: the answer is written into the bar, and read aloud as it's
+        written (unless that's off)."""
         face = self.presence.face
         if face is None:
             return
+        self.speaker.reset()
         if req.get("new"):
             self._end_ask_conversation()  # the previous conversation gets its journal line
         for question, answer in req.get("spoken") or ():  # said out loud before, now in the bar's log
@@ -936,22 +965,28 @@ class Assistant:
         if req.get("images") and self.model_sees_pictures() is False:
             face.bar_warn(self.picture_warning())
         self.presence.set("thinking", "Writing in the quick bar")
-        reply = ""
+        reply, aloud = "", ReadAloud()
         try:
             for frag in strip_context_echo(stream_chat(self.args.model, messages, cancel=self.ask_cancel)):
                 if not reply and not frag.strip():
                     continue
                 reply += frag
                 face.bar_stream(frag)
+                self._read(aloud.feed(frag))
         except Exception as e:
             self.presence.note(f"[quick bar] {e}")
             hint = (" This model may not be able to read pictures." if req.get("images") else "")
             face.bar_error(f"{e}{hint}")
+            self.speaker.interrupt()
+            self._end_reading()
             self.presence.set("idle")
             self.presence.react("confused")
             return
         stopped = self.ask_cancel.is_set()
         face.bar_done(stopped)
+        if not stopped:
+            self._read(aloud.finish())
+        self._end_reading()
         self.presence.set("idle")
         if reply.strip():
             # The bar's conversation.
@@ -994,6 +1029,10 @@ class Assistant:
         self.presence.note(f"You (quick bar): {text[:120]}")
         face.bar_stream(answer)
         face.bar_done(False)
+        aloud = ReadAloud()
+        self._read(aloud.feed(answer) + aloud.finish())
+        self._end_reading()
+        self.presence.set("idle")
         self.ask_history = (self.ask_history + [{"role": "user", "content": text},
                                                 {"role": "assistant", "content": answer}])[-ASK_KEEP:]
         self.ask_last = self.last_interaction = time.time()
@@ -1156,6 +1195,7 @@ class Assistant:
         return f"Okay, I've forgotten {self._count_notes(removed)}{what}. Say undo that to bring it back."
 
     answers = collections.deque(maxlen=20)  # what was said in reply to you (a new list each time)
+    reading = False  # the quick bar's answer is being read aloud
     called = None    # (when, kind, detail): it called your name for this and got no yes
     hold_until = 0.0  # no calling your name again before this
     reminder_hold = 0.0  # the same for reminders, which try again sooner

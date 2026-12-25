@@ -28,7 +28,8 @@ model with every request, so follow-ups like "make it friendlier" just work. New
 conversation, and so does coming back after 30 minutes (CONTINUE_SECONDS).
 Attachments are sent once and then stay in the conversation; the attached text is sent again if
 it's about to drop out of the last 10 exchanges. Remove one with its x.
-Answers are written, not spoken: "Speak it" reads the last one out, and "Stop speaking", Esc or
+Answers are read aloud while they're written; the speaker icon turns that off (and on again), and is
+remembered. "Speak it" reads the last one out again, and "Stop speaking", Esc or
 a tap of Right Ctrl stops it. Shorter asks for a shorter version of the last answer.
 Answers can use simple formatting (**bold**, `code`, lists, headings, ``` code blocks): it's
 shown once the answer is complete. Copy copies the text as the model wrote it.
@@ -363,6 +364,15 @@ def icon_mic():
             [(12, 17.5), (12, 20.5)], [(8.5, 20.5), (15.5, 20.5)]]
 
 
+def icon_speaker():
+    return [[(4, 9.5), (7.5, 9.5), (12, 5.5), (12, 18.5), (7.5, 14.5), (4, 14.5), (4, 9.5)],
+            _arc(12.5, 12, 4, -45, 45, 6), _arc(12.5, 12, 7.5, -45, 45, 8)]
+
+
+def icon_speaker_off():
+    return icon_speaker()[:1] + [[(15.5, 9.5), (20.5, 14.5)], [(20.5, 9.5), (15.5, 14.5)]]
+
+
 def icon_keyboard():
     keys = [[(x, 10.5), (x + 0.2, 10.5)] for x in (7, 10.3, 13.6, 17)]
     return [_rounded_rect(2.5, 6, 21.5, 18.5, 2.5), [(8, 14.8), (16, 14.8)]] + keys
@@ -548,13 +558,14 @@ class QuickBar:
     """The window. Create it and call its methods only from the tkinter thread."""
 
     def __init__(self, root, anchor, on_submit, on_cancel=None, on_speak=None, open_flag=None,
-                 on_mic=None, camera=None, name="Assistant", settings_path=None):
+                 on_mic=None, camera=None, name="Assistant", settings_path=None, on_reads=None, reads=True):
         self.root, self.anchor = root, anchor          # anchor: the face window it sits next to
         self.name = name                               # the assistant's name, for the labels
         self.camera = camera                           # a shared Camera, or None for no camera
         self.cam_photo, self.cam_ticking = None, False
         self.on_mic = on_mic                           # on_mic(True) starts recording, (False) stops
         self.mic_on, self.mic_t = False, 0.0
+        self.on_reads, self.reads = on_reads, reads    # answers are read aloud; on_reads(False) = not any more
         self.typing = on_mic is None                   # the text box is showing (always, without a mic)
         self.on_submit, self.on_cancel, self.on_speak = on_submit, on_cancel, on_speak
         self.settings_path = settings_path             # where the bar's size is remembered (None: not)
@@ -567,7 +578,8 @@ class QuickBar:
         self.last_voice = None         # your last spoken question and its answer (see voice)
         self.voice_shown = False       # ... is in the log already
         self.unsent_voice = []         # spoken exchanges in the log the model hasn't been given yet
-        self.speaking_now = False      # "Speak it" is reading the answer out
+        self.speaking_now = False      # the answer is being read out
+        self.end_status = ""           # shown once it's written and read
         self.action = None
         self.fresh = True        # the next request starts a new little conversation
         self.busy = False
@@ -688,6 +700,10 @@ class QuickBar:
         if self.camera is not None:
             self.cam_button = self._icon_button(tools, icon_camera, "Camera", self._camera_toggle)
             self.cam_button.pack(side="left", padx=(4, 0))
+        if self.on_reads is not None:
+            self.reads_button = self._icon_button(tools, icon_speaker, "", self._toggle_reads)
+            self.reads_button.pack(side="left", padx=(4, 0))
+            self._reads_paint()
         self.send_button = self._button(tools, "Send", self.submit, primary=True)
         self.type_button = self.mic_button = None
         if self.on_mic is not None:
@@ -836,6 +852,8 @@ class QuickBar:
     def close(self, _event=None):
         if self.busy:
             self.stop()
+        elif self.speaking_now:
+            self.speak()  # stops reading it out
         self._mic_stop()
         self._drop_dictation()
         if self.on_mic is not None and not self.input.get("1.0", "end").strip():
@@ -1381,13 +1399,11 @@ class QuickBar:
         else:
             self._append("(stopped)" if stopped else "(no answer)", "note")
             self._unsend()
-        if stopped:
-            status = "Stopped"
-        elif self.exchanges > KEEP_EXCHANGES:
-            status = f"{self.exchanges} exchanges \u00b7 the last {KEEP_EXCHANGES} are remembered"
-        else:
-            status = "Written, not spoken"
-        self.res_status.configure(text=status, fg=MUTED)
+        self.end_status = "Stopped" if stopped else ""
+        if self.exchanges > KEEP_EXCHANGES and not stopped:
+            self.end_status = f"{self.exchanges} exchanges \u00b7 the last {KEEP_EXCHANGES} are remembered"
+        if not self.speaking_now:  # (still being read out: how to stop that is more useful)
+            self.res_status.configure(text=self.end_status, fg=MUTED)
         self._end_buttons()
 
     def error(self, message):
@@ -1433,6 +1449,17 @@ class QuickBar:
             self.fresh = True  # nothing was kept yet: the next request still starts the conversation
         self._refresh_attachments()
 
+    def _toggle_reads(self):
+        self.reads = not self.reads
+        self._reads_paint()
+        self.on_reads(self.reads)
+
+    def _reads_paint(self):
+        self.reads_button.icon = icon_speaker if self.reads else icon_speaker_off
+        self.reads_button.set_look(fg=SOFT if self.reads else MUTED,
+                                   tip="Answers are read aloud: click to turn off" if self.reads
+                                   else "Answers are only written: click to read them aloud")
+
     def speak(self):
         """Speak it / Stop speaking."""
         if self.speaking_now:
@@ -1451,7 +1478,7 @@ class QuickBar:
         if on:
             self.res_status.configure(text="Speaking\u2026 Esc or tap Right Ctrl to stop", fg=ACCENT)
         elif not self.busy:
-            self.res_status.configure(text="", fg=MUTED)
+            self.res_status.configure(text=self.end_status, fg=MUTED)
 
     def _end_buttons(self):
         self.stop_button.pack_forget()
