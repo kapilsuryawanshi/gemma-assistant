@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 
-from models import label, same_model
+from models import label, missing, same_model
 from wording import pretty_key
 
 try:
@@ -90,7 +90,9 @@ class Presence:
         if not models:
             return [pystray.MenuItem("Ollama has no models yet" if models == [] else "Waiting for Ollama...",
                                      None, enabled=False)]
-        return [item(m) for m in models]
+        # the ones that can do all the assistant needs come first
+        return [*(item(m) for m in models if not missing(m)), pystray.Menu.SEPARATOR,
+                *(item(m) for m in models if missing(m))]
 
     def refresh_menu(self):
         """Re-read the tray menu's labels, ticks and hidden items (after something changed)."""
