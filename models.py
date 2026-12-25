@@ -13,16 +13,12 @@ import time
 
 import requests
 
-from ollama_client import OLLAMA
+from ollama_client import OLLAMA, context_sizes, failure, full_name, options
 
 DEFAULT_MODEL = "gemma4:e2b"
 NEEDED = ("vision", "tools", "thinking")  # what the assistant can make use of
+CONTEXT_CHOICES = (4096, 8192, 16384, 32768)  # tokens
 LOOK_EVERY = 30  # seconds between looks for models you've added to or removed from Ollama
-
-
-def full_name(name):
-    """Ollama lists 'llama3.2' as 'llama3.2:latest'."""
-    return name if ":" in name.rsplit("/", 1)[-1] else name + ":latest"
 
 
 def same_model(a, b):
@@ -35,9 +31,9 @@ def spoken_name(name):
 
 
 def installed_models():
-    """[{name, can, cloud}] of the models that can hold a conversation, by name. can: what Ollama says it
-    can do ("vision", "tools", "thinking", "audio"), or None if it doesn't say. Raises if Ollama can't be
-    reached."""
+    """[{name, can, cloud, most}] of the models that can hold a conversation, by name. can: what Ollama says it
+    can do ("vision", "tools", "thinking", "audio"), or None if it doesn't say. most: the largest
+    context window it can have, or None. Raises if Ollama can't be reached."""
     r = requests.get(f"{OLLAMA}/api/tags", timeout=10)
     r.raise_for_status()
     found = []
@@ -54,16 +50,18 @@ def installed_models():
             can = None
         elif "completion" not in can:
             continue  # it only makes embeddings or pictures
-        found.append({"name": m["name"], "can": can, "cloud": bool(m.get("remote_host"))})
+        found.append({"name": m["name"], "can": can, "cloud": bool(m.get("remote_host")),
+                      "most": (m.get("details") or {}).get("context_length")})
     return sorted(found, key=lambda m: m["name"].lower())
 
 
 def load(model):
     """Gets a model ready, and keeps it loaded. Returns how many seconds that took."""
     started = time.time()
-    r = requests.post(f"{OLLAMA}/api/generate", json={"model": model, "keep_alive": -1}, timeout=300)
+    r = requests.post(f"{OLLAMA}/api/generate", json={"model": model, "keep_alive": -1, "options": options(model)},
+                      timeout=300)
     if r.status_code >= 400:
-        raise RuntimeError(f"Ollama error {r.status_code}: {r.text.strip()[:300]}")
+        raise failure(r.text, r.status_code)
     return time.time() - started
 
 
@@ -110,6 +108,36 @@ class Models:
             self.look()
         model = self.get(name)
         return None if model is None or model["can"] is None else ability in model["can"]
+
+
+# ---- the context window: how much a model can read at once (your words, notes, the conversation, a picture)
+def context_size(name):
+    """The size picked for this model, or None for Ollama's own setting."""
+    return context_sizes.get(full_name(name).lower())
+
+
+def set_context_size(name, size):
+    if size:
+        context_sizes[full_name(name).lower()] = size
+    else:
+        context_sizes.pop(full_name(name).lower(), None)
+
+
+def load_context_sizes(saved):
+    """The sizes from settings.json, without anything in there that isn't one."""
+    context_sizes.clear()
+    for name, size in (saved.items() if isinstance(saved, dict) else ()):
+        if isinstance(size, int) and not isinstance(size, bool) and size >= 1024:
+            set_context_size(name, size)
+
+
+def context_label(size):
+    return f"{size // 1024}k" if size else "Ollama's default"
+
+
+def room_for(tokens, most=None):
+    """The smallest choice that has room for this many tokens and an answer, or None."""
+    return next((c for c in CONTEXT_CHOICES if c >= tokens + 500 and (not most or c <= most)), None)
 
 
 def missing(model):
