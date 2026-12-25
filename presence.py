@@ -9,7 +9,8 @@ import sys
 import threading
 import time
 
-from models import label, missing, same_model
+from models import CONTEXT_CHOICES, context_label, context_size, label, missing, same_model
+from onscreen import THINKING
 from wording import pretty_key
 
 try:
@@ -73,6 +74,8 @@ class Presence:
                                  checked=lambda _: app.copy_on),
                 line,
                 pystray.MenuItem(lambda _: f"Model: {app.args.model}", pystray.Menu(self._model_items)),
+                pystray.MenuItem(lambda _: f"Context window: {context_label(context_size(app.args.model))}",
+                                 pystray.Menu(self._context_items), enabled=app.args.stt != "ollama"),
                 pystray.MenuItem(f"Open {name}'s folder", lambda: os.startfile(app.home.root)),
                 line,
                 pystray.MenuItem(f"Quit {name}", lambda: app.quit()),
@@ -94,6 +97,14 @@ class Presence:
         return [*(item(m) for m in models if not missing(m)), pystray.Menu.SEPARATOR,
                 *(item(m) for m in models if missing(m))]
 
+    def _context_items(self):
+        """How much the model in use can read at once; not more than it was made for."""
+        def item(size):
+            return pystray.MenuItem(context_label(size), lambda: self.app.pick_context(size), radio=True,
+                                    checked=lambda _: context_size(self.app.args.model) == size)
+        most = (self.app.models.get(self.app.args.model) or {}).get("most")
+        return [item(size) for size in (None, *CONTEXT_CHOICES) if not size or not most or size <= most]
+
     def refresh_menu(self):
         """Re-read the tray menu's labels, ticks and hidden items (after something changed)."""
         if self.icon is not None:
@@ -108,7 +119,8 @@ class Presence:
         return img
 
     def set(self, state, label=None):
-        """state: idle/listening/thinking/speaking. label: text for the spinner (None = no spinner)."""
+        """state: idle/listening/thinking/speaking. label: text for the spinner (None = no spinner).
+        "thinking" is any kind of being busy; the label THINKING says that the model really thinks."""
         with self.lock:
             if self.label:
                 self._clear()
@@ -121,7 +133,9 @@ class Presence:
             self.face.set_state(shown)
         if self.icon:
             self.icon.icon = self._image(shown)
-            self.icon.title = f"{self.app.name} - " + ("do not disturb" if shown == "dnd" else shown)
+            self.icon.title = f"{self.app.name} - " + (
+                "do not disturb" if shown == "dnd" else
+                "working" if shown == "thinking" and self.label != THINKING else shown)
 
     def react(self, name):
         """A short facial expression: 'happy', 'confused' or 'wake'."""

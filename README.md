@@ -318,7 +318,7 @@ Other details:
 
 ### Seeing what you both say
 
-- **Your words, while you talk:** the bubble also shows what you're saying, word by word as it's understood, with an amber edge and in grey. Words it got wrong at first are corrected in place. When you're done, it shows the clean final text for a moment, then **Thinking...** until the reply's first words. This works for Right Ctrl, the wake word and hands-free replies. With the quick bar open, your words show there instead. (Your answer to "Hey …?" before a check-in isn't shown.)
+- **Your words, while you talk:** the bubble also shows what you're saying, word by word as it's understood, with an amber edge and in grey. Words it got wrong at first are corrected in place. When you're done, it shows the clean final text for a moment, then **Working on it...** until the reply's first words, or **Thinking...** when the model really [thinks before it answers](#thinking-before-it-answers). This works for Right Ctrl, the wake word and hands-free replies. With the quick bar open, your words show there instead. (Your answer to "Hey …?" before a check-in isn't shown.)
   - If **Send my screen when I talk** is on and Windows can't leave the bubble out of screenshots, your words aren't shown in it, so they don't end up in the picture.
 - **Where:** at the bottom right of the screen, just above the taskbar. While the face is showing, the bubble sits next to the face instead.
 - **Speech bubble:** while it speaks, the bubble types out the words in step with the voice, sentence by sentence. It goes away by itself 3 seconds after the voice stops, whatever the length of the reply (`BUBBLE_HOLD` at the top of `face.py` sets this). Hover over it to keep it up; click it to close it. A long answer shows its newest part. It never takes the keyboard focus from what you're typing in, and like the face it's left out of screenshots.
@@ -342,6 +342,15 @@ Right-click the tray icon and open **Model** to pick any model you have in Ollam
 - Your choice is remembered in `settings.json`. `--model` goes before it. If you remove that model from Ollama, it starts with `gemma4:e2b` again.
 - With `--stt ollama`, the model also has to understand speech. The launchers use Whisper, so there any model works.
 
+### The context window
+
+A model can only read so much at once: your words, its instructions, your goals and notes, the conversation, and a screenshot if there is one. Ollama's own setting is often 4k (4,096 tokens), and with a screenshot some models need more than that. Then it tells you, and names the size to pick.
+
+- Right-click the tray icon and open **Context window**: **Ollama's default**, **4k**, **8k**, **16k** or **32k**. Sizes that are too large for the model aren't listed.
+- It's for the model in use, and it's remembered for each model in `settings.json`. The model is loaded again, so it takes a moment.
+- **A larger one uses more graphics memory.** What doesn't fit runs on the processor, which is much slower. Go up one step at a time; `ollama ps` shows how much of the model is on the graphics card.
+- With `--stt ollama` this is turned off, because Ollama would load the model again for everything you say. Set the context length in Ollama instead. (The launchers use Whisper.)
+
 ### Thinking before it answers
 
 Some models, `gemma4:e2b` among them, can think silently before they answer. That can help with hard questions, but you wait longer, so it's **off** until you ask for it, out loud or in the quick bar:
@@ -355,6 +364,7 @@ Some models, `gemma4:e2b` among them, can think silently before they answer. Tha
 | "Is thinking on?" | It tells you |
 
 - It's only for answers in conversation. Reminders, tasks, check-ins and memory work never wait for it, and neither does a "thank you".
+- While it does, the speech bubble, the quick bar and the console say **Thinking**. For any other request they say **Working on it**.
 - What it thinks isn't spoken, shown or saved. Tap Right Ctrl to stop it while it's thinking.
 - With `--timings`, the `[timing]` line ends with `thinking first`, so you can compare.
 
@@ -442,24 +452,20 @@ You talk to it like you do to the face, and it answers in writing as well as out
 
 **Pictures** (a captured area, a pasted screenshot, the camera) only work if the model can read images. If it can't, the bar shows Ollama's error message.
 
-**Long texts.** Ollama only gives the model a limited amount of text at once (its *context length*). If you paste something long, the bar warns you, and the model may ignore part of it. To allow more, set `OLLAMA_CONTEXT_LENGTH` before Ollama starts, then restart Ollama:
-```bat
-setx OLLAMA_CONTEXT_LENGTH 8192
-```
-A larger context uses more GPU memory, so on a 4 GB card go up a step at a time. It's set in Ollama rather than in the assistant on purpose: if different requests asked for different sizes, Ollama would reload the model between them.
+**Long texts.** Ollama only gives the model a limited amount of text at once (its *context length*). If you paste something long, the bar warns you, and the model may ignore part of it. To allow more, pick a larger size under **Context window** in the tray menu (see [The context window](#the-context-window)).
 
 **The camera** needs `opencv-python` (`pip install opencv-python`); use `--camera 1` if the wrong camera opens. Frames never leave your computer. No check-ins happen while the bar is open.
 
 ### Status display
 
-- **Console:** an animated status line ("Listening…", "Transcribing…", "Thinking…", "Speaking…") with a timer, plus a running transcript of the conversation. Wake-ups are logged with their score.
+- **Console:** an animated status line ("Listening…", "Transcribing…", "Working on it…", "Speaking…") with a timer, plus a running transcript of the conversation. Wake-ups are logged with their score.
 - **Tray icon** (Windows):
 
   | Color | Meaning |
   |---|---|
   | Grey | Idle |
   | Red | Listening |
-  | Amber | Thinking |
+  | Amber | Working on it, or thinking |
   | Green | Speaking |
   | Purple | Do not disturb |
 
@@ -467,7 +473,7 @@ A larger context uses more GPU memory, so on a 4 GB card go up a step at a time.
   - **Ask Jarvis** (the quick bar)
   - What it listens to and sees: **Listen for "Hey Jarvis"**, **Send my screen when I talk**, **Do not disturb**
   - What you see of it: **Show face**, **Show what you both say (speech bubble)**, **Copy replies to the clipboard**
-  - **Model** (see [Switching models](#switching-models)) and **Open Jarvis's folder**
+  - **Model** (see [Switching models](#switching-models)), **Context window** (see [The context window](#the-context-window)) and **Open Jarvis's folder**
   - **Quit Jarvis**
 - **Beeps** (Windows): when recording starts (Right Ctrl or the wake word) and stops, and when do-not-disturb or the wake word is toggled.
 - **Animated face:** hidden until you tick **Show face** in the tray menu; your choice is remembered. It's a small always-on-top round window (bottom-right) with two eyes and a dot of a mouth, like the screen on a desk robot. A faint ring around it takes on the mood color. Drag it to move it; click it to open or close the quick bar; right-click it for Ask Jarvis, Do something silly, Sounds, Random antics, Bigger, Smaller, Round frame (untick for a rectangle), Keep on top and Hide. Its size, frame shape, keep-on-top setting and position are remembered across restarts, in `face.json` in the assistant's folder (delete it to go back to the defaults). While it's hidden, the quick bar and the speech bubble open just above the taskbar. The quick bar needs the face window: with `--no-face` it isn't available.
@@ -476,7 +482,7 @@ A larger context uses more GPU memory, so on a 4 GB card go up a step at a time.
   |---|---|
   | Idle | Blinks and glances around. After 45 s it looks bored and yawns; after 3 min it dozes off with floating z's |
   | Listening | Wide mint eyes that pulse with your voice |
-  | Thinking | Amber eyes rolled up and wandering, three "thinking" dots |
+  | Working on it | Amber eyes rolled up and wandering, three "thinking" dots |
   | Speaking | The mouth opens and closes with the actual voice |
   | Done answering | A quick happy squint and smile |
   | Didn't catch you | Confused: one eye squints, it glances around |
@@ -699,7 +705,7 @@ A short, dated record of what you talked about, one file per day in `journal/`. 
 ```
 Assistant/
   settings.json         the assistant's name ({"name": "Jarvis"}), the speech bubble and clipboard
-                        choices ("speech_bubble", "copy_reply", "read_quick_bar"), the model you picked ("model"), "thinking"
+                        choices ("speech_bubble", "copy_reply", "read_quick_bar"), the model you picked ("model"), its context window ("context"), "thinking"
                         and when memory was last tidied
   soul.md               its mission, who it is and how it talks ({name} = its name; edit to change its personality)
   soul-backups/         soul.md as it was before each rule you added by voice
