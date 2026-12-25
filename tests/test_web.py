@@ -293,7 +293,7 @@ def jarvis(net, home, monkeypatch):
     a.toolbox = Toolbox(lambda messages, tools: a.calls)
     a.toolbox.register(net)
     a.sent = []
-    monkeypatch.setattr(assistant, "stream_chat", lambda model, messages, cancel=None: a.sent.append(messages) or iter(["It's sunny, ", "says weather.example."]))
+    monkeypatch.setattr(assistant, "stream_chat", lambda model, messages, cancel=None, **_: a.sent.append(messages) or iter(["It's sunny, ", "says weather.example."]))
     return a
 
 

@@ -10,7 +10,7 @@ import assistant
 import models
 
 TAGS = {"models": [
-    {"name": "llama3.2:latest", "capabilities": ["completion", "tools"]},
+    {"name": "full:2b", "capabilities": ["completion", "vision", "audio", "tools", "thinking"]},
     {"name": "all-minilm:latest", "capabilities": ["embedding"]},
     {"name": "Gemma3:4b", "capabilities": ["completion", "vision"]},
     {"name": "big:cloud", "capabilities": ["completion", "tools"], "remote_host": "https://ollama.com:443"},
@@ -28,10 +28,12 @@ def ollama(monkeypatch):
     monkeypatch.setattr(models.requests, "post", lambda *_, **__: answer({"capabilities": ["completion"]}))
 
 
-def test_the_list_has_the_models_you_can_talk_to(ollama):
+def test_the_list_has_the_models_you_can_talk_to(ollama, monkeypatch):
+    monkeypatch.setattr(models.os, "name", "posix")
     assert [models.label(m) for m in models.installed_models()] == [
-        "big:cloud  (runs in the cloud)", "Gemma3:4b  (no reminders or tasks)", "llama3.2:latest",
-        "old-ollama:1b  (no reminders or tasks)"]
+        "big:cloud  -  tools | no vision, no thinking | runs in the cloud",
+        "full:2b  -  vision, tools, thinking, audio",
+        "Gemma3:4b  -  vision | no tools, no thinking", "old-ollama:1b  -  no vision, no tools, no thinking"]
 
 
 def test_the_menu_is_only_refreshed_when_the_list_changed(ollama, monkeypatch):
@@ -45,12 +47,12 @@ def test_the_menu_is_only_refreshed_when_the_list_changed(ollama, monkeypatch):
         raise models.requests.ConnectionError
     monkeypatch.setattr(models.requests, "get", down)
     m.look()
-    assert changes == [1] and m.get("llama3.2")["tools"]  # Ollama is restarting: the list stays
+    assert changes == [1] and m.able("full:2b", "thinking") and m.able("gemma3:4b", "tools") is False  # Ollama is restarting: the list stays
 
 
 @pytest.mark.parametrize("asked, saved, starts", [
-    ("", None, "gemma4:e2b"), ("", "llama3.2", "llama3.2"), ("", "removed:7b", "gemma4:e2b"),
-    ("mistral", "llama3.2", "mistral")])
+    ("", None, "gemma4:e2b"), ("", "full:2b", "full:2b"), ("", "removed:7b", "gemma4:e2b"),
+    ("mistral", "full:2b", "mistral")])
 def test_which_model_it_starts_with(ollama, asked, saved, starts):
     assert models.starting_model(asked, saved) == starts
 
@@ -59,7 +61,7 @@ def test_the_saved_model_is_kept_when_ollama_is_not_up_yet(monkeypatch):
     def down(*_, **__):
         raise models.requests.ConnectionError
     monkeypatch.setattr(models.requests, "get", down)
-    assert models.starting_model("", "llama3.2") == "llama3.2"
+    assert models.starting_model("", "full:2b") == "full:2b"
 
 
 @pytest.fixture
@@ -69,7 +71,7 @@ def jarvis(home, monkeypatch):
     a.presence = SimpleNamespace(note=lambda *_: None, set=lambda *_: None, refresh_menu=lambda: None)
     a.memory, a.convo, a.reminders = (SimpleNamespace(model="gemma4:e2b") for _ in range(3))
     a.models = models.Models(on_change=lambda: None)
-    a.models.found = [{"name": "gemma3:4b", "tools": False, "cloud": False}]
+    a.models.found = [{"name": "gemma3:4b", "can": ["completion", "vision"], "cloud": False}]
     a.jobs, a.talking, a.wake_listening = queue.Queue(), threading.Event(), threading.Event()
     a._vision = True
     a.said, a.calls = [], []
@@ -93,7 +95,7 @@ def test_switching_changes_the_model_everywhere_and_is_remembered(jarvis):
     assert jarvis.calls == [("unload", "gemma4:e2b"), ("load", "gemma3:4b")]
     assert {jarvis.args.model, jarvis.memory.model, jarvis.convo.model, jarvis.reminders.model} == {"gemma3:4b"}
     assert jarvis._vision is None and jarvis.home.load_settings()["model"] == "gemma3:4b"
-    assert jarvis.said == ["I'm on gemma3 4b now. It can't set reminders or change your tasks, though."]
+    assert jarvis.said == ["I'm on gemma3 4b now. It can't set reminders or think before it answers, though."]
 
 
 def test_only_the_last_of_several_picks_is_loaded(jarvis):
