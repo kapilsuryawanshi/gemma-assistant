@@ -41,7 +41,8 @@ Written answers: the quick bar (quickbar.py)
   Click the tray icon ..... opens or closes it; so does clicking the face
   Hold its mic icon (or Right Ctrl) and say what you want; letting go sends it. Its
   keyboard icon shows a text box for typing instead. Answers are written into the bar, ready to
-  copy, and read aloud as they're written (its speaker icon turns that off); "Speak it" reads one again, and "Stop speaking", Esc or a tap of Right Ctrl stops it.
+  copy, and read aloud as they're written (its speaker icon turns that off); "Speak it" reads one again.
+  Esc or a tap of Right Ctrl stops the voice.
   The bar keeps a small conversation (a scrolling log): the last 10 exchanges go to the model
   with each request, so follow-ups work, along with the memory notes the request touches and
   your reminders. New starts over. Drag its top-left corner to make it bigger; answers can use
@@ -634,7 +635,7 @@ class Assistant:
             ptt.ui_stop()
 
     def on_bar_speak(self, text):
-        """Read text aloud; text=None stops (the bar's Stop speaking button)."""
+        """Read text aloud; text=None stops (Esc in the bar, or closing it)."""
         if text is None:
             self.stop_speaking()
             return

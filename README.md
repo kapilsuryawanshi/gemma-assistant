@@ -386,7 +386,7 @@ You talk to it like you do to the face, and it answers in writing as well as out
 
 **The answer**
 
-- It's written into the log as it's generated, and **read aloud** sentence by sentence at the same time. Code blocks are only shown. **Esc**, a tap of **Right Ctrl**, **Stop speaking** or closing the bar stops the voice.
+- It's written into the log as it's generated, and **read aloud** sentence by sentence at the same time. Code blocks are only shown. **Esc**, a tap of **Right Ctrl** or closing the bar stops the voice; the text stays, and keeps coming if it wasn't finished.
 - **Speaker icon** (left, under the conversation): click it to only have answers written, and again to have them read aloud. Your choice is remembered.
 - **As long as it needs to be:** a quick question gets a short answer, a request to explain or plan gets a fuller one. When you ask it to write, fix, rewrite, summarize or translate something, you get just the finished result, ready to copy, with no "Sure, here is…" in front.
 - **Formatting:** answers can use **bold**, `code`, lists, short headings and code blocks, shown once the answer is complete. Drafts meant to be pasted and sent (an email, a message) stay plain text.

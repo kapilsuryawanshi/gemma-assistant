@@ -1473,7 +1473,7 @@ class Face:
         self.cmds.put(("bar", "partial", (text,)))
 
     def bar_speaking(self, on):
-        """Reading aloud started or stopped (the bar's Speak it / Stop speaking button)."""
+        """Reading aloud started or stopped (the bar says how to stop it)."""
         self.cmds.put(("bar", "speaking", (on,)))
 
     def set_capture_hidden(self, on):

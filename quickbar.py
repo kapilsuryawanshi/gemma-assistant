@@ -29,7 +29,7 @@ conversation, and so does coming back after 30 minutes (CONTINUE_SECONDS).
 Attachments are sent once and then stay in the conversation; the attached text is sent again if
 it's about to drop out of the last 10 exchanges. Remove one with its x.
 Answers are read aloud while they're written; the speaker icon turns that off (and on again), and is
-remembered. "Speak it" reads the last one out again, and "Stop speaking", Esc or
+remembered. "Speak it" reads the last one out again. Esc or
 a tap of Right Ctrl stops it. Shorter asks for a shorter version of the last answer.
 Answers can use simple formatting (**bold**, `code`, lists, headings, ``` code blocks): it's
 shown once the answer is complete. Copy copies the text as the model wrote it.
@@ -1461,7 +1461,7 @@ class QuickBar:
                                    else "Answers are only written: click to read them aloud")
 
     def speak(self):
-        """Speak it / Stop speaking."""
+        """The Speak it button: read the answer out. While it's being read (Esc, closing): stop."""
         if self.speaking_now:
             self.speaking(False)
             if self.on_speak:
@@ -1474,7 +1474,8 @@ class QuickBar:
     def speaking(self, on):
         """The answer started or stopped being read out loud."""
         self.speaking_now = on
-        self.speak_button.configure(text="Stop speaking" if on else "Speak it")
+        if not self.busy and self.result.strip():
+            self._end_buttons()  # no "Speak it" while it's speaking
         if on:
             self.res_status.configure(text="Speaking\u2026 Esc or tap Right Ctrl to stop", fg=ACCENT)
         elif not self.busy:
@@ -1482,8 +1483,11 @@ class QuickBar:
 
     def _end_buttons(self):
         self.stop_button.pack_forget()
+        for b in self.done_buttons:
+            b.pack_forget()
         for i, b in enumerate(self.done_buttons):
-            b.pack(side="left", padx=(0 if i == 0 else 6, 0))
+            if b is not self.speak_button or not self.speaking_now:
+                b.pack(side="left", padx=(0 if i == 0 else 6, 0))
         self._fit()
         self.place()
 

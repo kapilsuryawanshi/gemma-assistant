@@ -298,5 +298,18 @@ def test_closing_the_bar_stops_the_reading(bar):
     bar.speaking(True)
     bar.done()
     assert "Esc" in bar.res_status.cget("text")  # how to stop it stays in view
+    assert not showing(bar.speak_button)
     bar.close()
     assert said == [None]
+    assert showing(bar.speak_button)
+
+
+def test_esc_stops_only_the_voice(bar):
+    said, cancelled = [], []
+    bar.on_speak, bar.on_cancel = said.append, lambda: cancelled.append(1)
+    bar.spoken("Explain.")
+    bar.stream("Because. ")
+    bar.speaking(True)
+    bar._escape()
+    bar.stream("And so on.")
+    assert said == [None] and not cancelled and bar.shown and "And so on." in log(bar)
