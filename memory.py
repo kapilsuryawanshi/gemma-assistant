@@ -13,6 +13,7 @@ import threading
 from datetime import datetime, timedelta
 
 from ollama_client import Interrupted, ollama_chat, ollama_json
+from recall import TopicSearch
 
 MAX_TOPICS_PER_TURN = 3       # memory files loaded for one question
 TOPIC_TIDY_AT = 40            # facts in one topic file before it gets merged/tidied (besides the weekly tidy)
@@ -287,21 +288,39 @@ class Memory:
         self.lock = threading.RLock()
         self.care = Care(home)   # things to ask about later (a sick child, an exam)
         self.recent_topics = []  # the topics chosen last time (check-ins use them too)
+        self.search = TopicSearch(self._searchable, lambda: self.model, presence)  # finds topics by meaning
 
     # ---- choosing what to load
-    def select_topics(self, user_text, context_text="", prefix=None):
-        """The model picks which topic files to open, like picking skills: it reads the index
-        (each topic's name, description and two of its newest notes), the recent conversation
-        and what was just said, and chooses up to MAX_TOPICS_PER_TURN files, or none.
+    def _searchable(self):
+        """{topic file: [its description, *its notes]}"""
+        return {t: [desc, *(fact_text(f) for f in self.home.topic_facts(t))]
+                for t, desc in self.home.read_index()[1].items()}
 
-        One small, structured model call per turn. The recent conversation is part of what it
-        reads, so follow-ups like "and what about her birthday?" still get the right notes.
-        If the call fails, the topics from last time are used.
+    def select_topics(self, user_text, before="", prefix=None):
+        """Which topic files to open for what was just said: up to MAX_TOPICS_PER_TURN, or none.
 
-        prefix: the messages the answer will be sent with (system prompt + conversation). The
-        question is then asked right after them, so Ollama reuses what it has already read for
-        both this call and the answer, instead of re-reading the whole conversation for the
-        answer (on one GPU, any different prompt in between throws that work away)."""
+        They're found by meaning (see recall.py), which takes a few hundredths of a second. When that
+        isn't possible (its model isn't in Ollama, or it's still reading the notes), the chat model
+        picks, which takes seconds. What was said before goes along, so follow-ups like "and what
+        about her birthday?" still get the right notes.
+
+        before: what you said just before this.
+        prefix: the messages the answer will be sent with (system prompt + conversation). The chat
+        model is asked right after them, so Ollama reuses what it has already read for both calls."""
+        try:
+            found = self.search.find(user_text, before, MAX_TOPICS_PER_TURN)
+        except Exception as e:
+            self.presence.note(f"[memory] finding topics by meaning failed ({e}); the chat model picks them")
+            found = None
+        if found is None:
+            return self._ask_for_topics(user_text, before, prefix)
+        self.recent_topics = found
+        return found
+
+    def _ask_for_topics(self, user_text, before, prefix):
+        """The chat model picks the topic files, like picking skills: it reads the index (each topic's
+        name, description and two of its newest notes), the recent conversation and what was just said.
+        If the call fails, the topics from last time are used."""
         core, topics = self.home.read_index()
         if not topics:
             return []
@@ -314,7 +333,7 @@ class Memory:
             "notes about the user on one topic.\n\n"
             "Memory files:\n" + "\n".join(listing) + "\n\n"
             + ("The recent conversation is above.\n\n" if prefix else
-               f"Recent conversation:\n{context_text[-600:] or '(none)'}\n\n") +
+               f"Recent conversation:\n{before[-600:] or '(none)'}\n\n") +
             f"The user just said: {user_text[:1500]}\n\n"
             f"Pick at most {MAX_TOPICS_PER_TURN} files whose notes could help answer or personalize "
             "the reply, most useful first. Include a file when the message or the recent "

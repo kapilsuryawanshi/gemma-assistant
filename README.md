@@ -17,6 +17,7 @@ The project is a handful of Python files plus whatever you download:
 | `reminders.py` | Reminders (keep this file and the ones below next to `assistant.py`) |
 | `home.py` | The `Assistant` folder: settings, `soul.md`, the memory files and the journal |
 | `memory.py` | What it remembers about you: learning, finding, tidying and forgetting notes |
+| `recall.py` | Finds the notes a question needs, by meaning, with a small embedding model |
 | `conversation.py` | The ongoing conversation and its summary |
 | `journal.py` | Works out which past days a question is about |
 | `audio.py` | Beeps, speech-to-text, the voice, and holding Right Ctrl to talk |
@@ -82,6 +83,11 @@ ollama pull gemma4:e2b
 This is the default model. You can try another one from the tray menu (see [Switching models](#switching-models)) or with `--model <name>`. Test it on its own:
 ```bash
 ollama run gemma4:e2b "Say hello in one sentence."
+```
+
+Also download the small model that finds the memory notes a question needs (about 620 MB). It's optional, but without it every answer starts seconds later:
+```bash
+ollama pull embeddinggemma
 ```
 
 ### Step 3 – Install Python
@@ -660,8 +666,9 @@ The assistant remembers you across sessions:
 - **Only relevant memories are loaded.**
   - Core facts (name, where you live, job, close family) are always in its context.
   - Topic files (`family.md`, `work.md`, …) are loaded only when the conversation touches them.
-  - **The model decides which ones.** Before each answer, it reads the memory index (each topic's name, its one-line description and two of its newest notes), the recent conversation and what you just said, and picks the topics that would help, or none. It understands indirect references: *"what should I get her for her birthday?"* opens `family.md` even though no topic is named. Because it sees the recent conversation, follow-ups like *"and what about her sister?"* keep the right notes. The console shows `[memory] using …` with its choice.
-  - This is one small extra model call per turn. It's asked right after the same system prompt and conversation the answer is sent with, so Ollama reads them once and reuses that work for the answer. It's skipped for short reactions like *"thank you"* or *"haha, that's funny"*, which need no notes. If it fails, the topics from last time are used. With `--timings`, the console splits the wait: `[timing] transcribe 0.8s, memory choice 1.2s, answer 2.0s (first words 3.2s) with gemma4:e2b`.
+  - **They're found by meaning.** A small extra model, `embeddinggemma`, compares what you just said with every topic's description and notes, and opens the topics that come close, or none. It understands indirect references: *"what should I get her for her birthday?"* opens `family.md` even though no topic is named. A follow-up like *"and what about her sister?"* is compared together with what you said before it. The console shows `[memory] using …` with its choice.
+  - This takes a few hundredths of a second, on the processor, so it uses no graphics memory. It's skipped for short reactions like *"thank you"* or *"haha, that's funny"*, which need no notes. With `--timings`, the console splits the wait: `[timing] transcribe 0.8s, memory choice 0.1s, answer 2.0s (first words 2.1s) with gemma4:e2b`.
+  - **Without `embeddinggemma`** (or if Ollama can't keep it loaded next to the chat model), the chat model picks the topics itself. That works too, but takes seconds per question. The console says so when it starts.
   - Good topic descriptions help it choose. They're the lines under **## Topics** in `memory.md`; edit them if a topic keeps being missed.
   - At most 3 topic files (about 3,000 characters of notes) go with one message, so the prompt stays small however much it learns.
   - This works the same in the quick bar: each request brings only the topics it touches.
@@ -777,5 +784,6 @@ python tests/eval_personality.py                         # personality: read for
 python tests/eval_behaviour.py gemma4:e2b               # rules for how it behaves
 python tests/eval_thinking.py gemma4:e2b                # turning thinking on and off
 python tests/eval_web.py                                 # the internet; add --live to really search
+python tests/eval_memory.py                              # finding the right memory notes
 python tests/eval_goals.py                               # goals: reading a form, correcting it, linking tasks, talking
 ```

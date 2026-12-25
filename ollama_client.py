@@ -9,7 +9,9 @@ import re
 
 import requests
 
-OLLAMA = "http://localhost:11434"
+# Not "localhost": Windows tries its IPv6 address first, where Ollama doesn't listen, and that can cost
+# two seconds per call.
+OLLAMA = "http://127.0.0.1:11434"
 context_sizes = {}  # {model: tokens}, picked in the tray menu. A model that isn't here gets Ollama's own setting
 
 _TOO_LONG = re.compile(r"\((\d+) tokens\) exceeds the available context size \((\d+) tokens\)")
@@ -147,3 +149,19 @@ def stream_chat(model, messages, cancel=None, think=False):
                 break
     if think and not answered:
         yield from stream_chat(model, messages, cancel)
+
+
+def ollama_embed(model, texts, timeout):
+    """One vector (of length 1) per text. On the processor, so it takes no graphics memory from the
+    chat model."""
+    r = requests.post(f"{OLLAMA}/api/embed", timeout=timeout, json={
+        "model": model, "input": texts, "keep_alive": -1, "options": {"num_gpu": 0}})
+    _check(r)
+    return r.json()["embeddings"]
+
+
+def is_loaded(model):
+    """Does Ollama have this model in memory now?"""
+    r = requests.get(f"{OLLAMA}/api/ps", timeout=10)
+    r.raise_for_status()
+    return full_name(model).lower() in [m["name"].lower() for m in r.json().get("models") or []]
