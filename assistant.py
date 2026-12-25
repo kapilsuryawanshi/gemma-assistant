@@ -131,6 +131,7 @@ from results import Results
 from reviews import Reviews
 from routines import REPEATS, REPORT_SCHEMA, Routines, is_reminder, report_messages, task_facts, tidy_report, watched
 from tasks import Tasks
+from thinking import Thinking
 from toolbox import Toolbox
 from wakeword import WakeWord
 from web import Web, answer_messages
@@ -330,8 +331,10 @@ class Assistant:
                                  witty=self.home.has_humor,
                                  goals=self.goals, evidence=self.evidence, reviews=self.reviews)
         self.behaviour = Behaviour(self.home)  # how you ask it to behave, in soul.md
+        self.thinking = Thinking(bool(saved.get("thinking", False)), save=lambda on: self._save_setting("thinking", on),
+                                 able=lambda: bool(self.models.able(args.model, "thinking")))
         self.web = None if args.no_web else Web(args.searxng, note=self.presence.note, on_start=self._web_started)
-        for module in (self.planner, self.checkins, self.reviews, self.results, self.evidence, self.goals, self.reminders, self.tasks, self.routines, self.behaviour, self.web):  # an answer to a check-in comes first
+        for module in (self.planner, self.checkins, self.reviews, self.results, self.evidence, self.goals, self.reminders, self.tasks, self.routines, self.behaviour, self.thinking, self.web):  # an answer to a check-in comes first
             if module:
                 self.toolbox.register(module)
         self.reminders_queued = set()          # due reminders on their way (when, what)
@@ -566,10 +569,11 @@ class Assistant:
         self._save_setting("model", name)
         self.presence.note(f"[model] {name} is ready (loaded in {seconds:.1f}s)")
         self.presence.refresh_menu()
-        known = self.models.get(name)
-        self._say_unless_talking(f"I'm on {spoken_name(name)} now." + (
-            " It can't set reminders or change your tasks, though."
-            if known and known["tools"] is False and not self.args.tool_model else ""))
+        cant = [what for ability, what in (("tools", "set reminders"), ("vision", "see pictures"),
+                                           ("thinking", "think before it answers"))
+                if self.models.able(name, ability) is False and not (ability == "tools" and self.args.tool_model)]
+        lacks = ", ".join(cant[:-1]) + " or " + cant[-1] if len(cant) > 1 else "".join(cant)
+        self._say_unless_talking(f"I'm on {spoken_name(name)} now." + (f" It can't {lacks}, though." if lacks else ""))
 
     def _say_unless_talking(self, text):
         """Loading can take a while: if you've started talking or asked something, that goes first."""
@@ -1014,10 +1018,11 @@ class Assistant:
                           "it, raise Ollama's context length (see the README, 'Long texts').")
         if req.get("images") and self.model_sees_pictures() is False:
             face.bar_warn(self.picture_warning())
-        self.presence.set("thinking", "Writing in the quick bar")
+        think = self._think(req.get("instruction") or "")
+        self.presence.set("thinking", "Thinking it through" if think else "Writing in the quick bar")
         reply, aloud = "", ReadAloud()
         try:
-            for frag in strip_context_echo(stream_chat(self.args.model, messages, cancel=self.ask_cancel)):
+            for frag in strip_context_echo(stream_chat(self.args.model, messages, cancel=self.ask_cancel, think=think)):
                 if not reply and not frag.strip():
                     continue
                 reply += frag
@@ -1062,11 +1067,12 @@ class Assistant:
             return False
         self.presence.set("thinking", "Looking at your goals")
         planner = [self.planner] if self.planner else []
-        modules = [m for m in (*planner, self.reviews, self.results, self.goals) if m]
+        switch = [self.thinking] if self.thinking else []  # turning thinking on or off works here too
+        modules = [m for m in (*planner, self.reviews, self.results, self.goals, *switch) if m]
         for m in (self.goals, *planner):
             m.typed = True
         try:
-            answer = next(filter(None, (m.command(text) for m in (*planner, self.goals))), None)
+            answer = next(filter(None, (m.command(text) for m in (*planner, self.goals, *switch))), None)
             if not answer and len(text) < 300 and any(m.about(text) for m in modules):
                 answer = self.toolbox.use_tools(text, only=modules)
         except Exception as e:
@@ -1158,10 +1164,11 @@ class Assistant:
                [self.turn_message(said, topic_files, screen, serious)]
 
     # ---------------------------------------------------------- speaking
-    def speak_reply(self, messages, copy=False, opening=None):
+    def speak_reply(self, messages, copy=False, opening=None, think=False):
         """Stream a reply from the model, speak it sentence by sentence. Returns the text.
         copy: put the reply on the clipboard afterwards (answers to you, not check-ins).
         opening: a greeting ('Good morning, Kapil!') said first if the reply doesn't start with one.
+        think: the model thinks before it answers (see thinking.py).
 
         Each sentence goes through personalize() before it's spoken, so a slip into the third
         person ('Kapil's project') reaches you as 'your project'."""
@@ -1180,9 +1187,9 @@ class Assistant:
                 self.speaker.say(opening)
             spoken.append(sentence)
             self.speaker.say(sentence)
-        self.presence.set("thinking", "Thinking")
+        self.presence.set("thinking", "Thinking it through" if think else "Thinking")
         try:
-            for frag in strip_context_echo(stream_chat(self.args.model, messages)):
+            for frag in strip_context_echo(stream_chat(self.args.model, messages, cancel=self.speaker.cancelled, think=think)):
                 if self.speaker.cancelled.is_set():
                     break  # Right Ctrl was pressed: stop and listen instead
                 if not reply and not frag.strip():
@@ -1194,7 +1201,8 @@ class Assistant:
                         self.presence.note(f"[timing] transcribe {self.t_transcribed - self.t_heard:.1f}s, "
                                            f"memory choice {t_mem - self.t_transcribed:.1f}s, "
                                            f"answer {t1 - t_mem:.1f}s "
-                                           f"(first words {t1 - self.t_transcribed:.1f}s) with {self.args.model}")
+                                           f"(first words {t1 - self.t_transcribed:.1f}s) with {self.args.model}"
+                                           + (", thinking first" if think else ""))
                         self.t_heard = None
                     self.presence.set("speaking")
                     self.presence.note(f"{self.name}: ", end="")
@@ -1287,6 +1295,7 @@ class Assistant:
     results = None  # the results file about them (results.py)
     checkins = None  # what it asks you about on its own (checkins.py)
     routines = None  # the scheduled jobs, if there are any
+    thinking = None  # whether the model thinks before it answers (thinking.py)
     web = None  # searching the web and reading pages (web.py)
     offered = None  # what you said, the reply that offered to do something, and when
 
@@ -1341,7 +1350,7 @@ class Assistant:
         return answer_messages(found, self.name, self.home.user_name(), self._own_rules(), written)
 
     def _answer_from_web(self, text, found):
-        reply = self.speak_reply(self._web_messages(found), copy=True)
+        reply = self.speak_reply(self._web_messages(found), copy=True, think=self._think(text))
         if not reply:
             if not self.speaker.cancelled.is_set():
                 self.say_fixed("I found something, but I couldn't put an answer together. Please ask me again.")
@@ -1444,7 +1453,8 @@ class Assistant:
             self.presence.note(f"[memory] using {', '.join(t[:-3] for t in topics)}")
         shot = self._screen_result(screen)
         reply = self.speak_reply(self.messages_for(text, topics, history=history, screen=shot,
-                                                   system=system), copy=True)
+                                                   system=system), copy=True,
+                                 think=needs_memory(text) and self._think(text))  # not for a "thank you"
         if not reply:
             return False
         self.convo.add(text, reply)
@@ -1455,6 +1465,10 @@ class Assistant:
         if self.convo.needs_compaction():
             self.background.put(("compact",))
         return not self.speaker.cancelled.is_set()
+
+    def _think(self, text):
+        """Should the model think before it answers this?"""
+        return bool(self.thinking and self.thinking.wanted(text))
 
     def handle_speech(self, audio):
         self.presence.set("thinking", "Transcribing")

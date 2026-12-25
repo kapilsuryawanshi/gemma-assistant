@@ -94,3 +94,13 @@ def test_answers_about_goals_are_read_too(app):
     app.goals = SimpleNamespace(command=lambda _t: "**G1** Delivery. Due in March.", about=lambda _t: True)
     app.handle_ask({"instruction": "show my goals"})
     assert [e for e in app.log if e[0] == "say"] == [("say", "G1 Delivery."), ("say", "Due in March.")]
+
+
+def test_the_model_thinks_first_when_you_ask_for_it(app, monkeypatch):
+    asked = []
+    monkeypatch.setattr(assistant, "stream_chat", lambda *_a, think, **_k: asked.append(think) or iter(["Yes."]))
+    app.thinking = assistant.Thinking(False, app.log.append, lambda: True)
+    app.goals = SimpleNamespace(command=lambda _t: None, about=lambda _t: False)
+    for text in ("Is it worth it?", "Think carefully: is it worth it?", "Turn thinking on", "Is it worth it?"):
+        app.handle_ask({"instruction": text})
+    assert asked == [False, True, True] and app.thinking.on

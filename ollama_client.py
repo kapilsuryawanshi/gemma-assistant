@@ -86,13 +86,17 @@ def ollama_tools(model, messages, tools, think=False):
     return [(c.get("name"), c.get("arguments") or {}) for c in calls]
 
 
-def stream_chat(model, messages, cancel=None):
+def stream_chat(model, messages, cancel=None, think=False):
     """Yield text fragments of the model's reply as they are generated.
 
     With a cancel event, generation stops as soon as it's set (closing the connection makes
-    Ollama drop the request)."""
-    body = {"model": model, "messages": messages, "stream": True, "think": False,
+    Ollama drop the request).
+    think: let the model think first (only for one that can; Ollama refuses it for others). The
+    thoughts aren't passed on. If they use up all the room and no answer comes, it's asked again
+    without thinking."""
+    body = {"model": model, "messages": messages, "stream": True, "think": think,
             "keep_alive": -1}
+    answered = False
     with requests.post(f"{OLLAMA}/api/chat", json=body, stream=True, timeout=300) as r:
         if r.status_code >= 400:
             raise RuntimeError(f"Ollama error {r.status_code}: {r.text.strip()[:300]}")
@@ -104,6 +108,10 @@ def stream_chat(model, messages, cancel=None):
             data = json.loads(line)
             if "error" in data:
                 raise RuntimeError(f"Ollama error: {data['error']}")
-            yield data.get("message", {}).get("content", "")
+            content = data.get("message", {}).get("content", "")
+            answered = answered or bool(content.strip())
+            yield content
             if data.get("done"):
                 break
+    if think and not answered:
+        yield from stream_chat(model, messages, cancel)

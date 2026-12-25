@@ -42,6 +42,7 @@ The project is a handful of Python files plus whatever you download:
 | `toolbox.py` | Function calling: how reminders and other features offer the model things it can do |
 | `web.py` | The internet: searching, reading pages, and opening them in your browser (keep it next to the others) |
 | `behaviour.py` | How you've asked it to behave: the rules it adds to `soul.md` (keep it next to the others) |
+| `thinking.py` | Whether the model thinks before it answers (keep it next to the others) |
 | `routines.py` | Scheduled jobs: what it does regularly on its own (keep it next to the others) |
 | `requirements.txt` | Python dependencies |
 | `requirements-dev.txt`, `pytest.ini`, `tests/` | The automated tests (only needed if you change the code) |
@@ -326,9 +327,30 @@ Right-click the tray icon and open **Model** to pick any model you have in Ollam
 - The switch happens once the current answer is finished. The old model is taken out of memory, the new one is loaded, and it tells you when it's ready. If the new one can't be loaded, it stays with the old one.
 - **Comparing speed:** the console shows how long the model took to load, and with `--timings` (on in the launchers) each `[timing]` line ends with the model that answered.
 - **More models:** `ollama pull <name>`; it shows up in the list within about 30 seconds. Models that can't hold a conversation, such as embedding models, are left out.
-- **no reminders or tasks** behind a name means that the model can't call functions, so it can talk but not do things for you. **runs in the cloud** means that what you say, and your notes that go with it, are sent to Ollama's servers.
+- **What each model can do** is next to its name, as Ollama reports it. The assistant makes use of three things, and the models that have all three are at the top of the list, above the line:
+  - **vision**: it can look at your screen, pictures and the camera.
+  - **tools**: it can do things for you, such as reminders, tasks and goals. Without it, it can only talk.
+  - **thinking**: it can think before it answers (see [Thinking before it answers](#thinking-before-it-answers)).
+  - **audio** is only needed with `--stt ollama`.
+- **runs in the cloud** means that what you say, and your notes that go with it, are sent to Ollama's servers.
 - Your choice is remembered in `settings.json`. `--model` goes before it. If you remove that model from Ollama, it starts with `gemma4:e2b` again.
 - With `--stt ollama`, the model also has to understand speech. The launchers use Whisper, so there any model works.
+
+### Thinking before it answers
+
+Some models, `gemma4:e2b` among them, can think silently before they answer. That can help with hard questions, but you wait longer, so it's **off** until you ask for it, out loud or in the quick bar:
+
+| Say | What happens |
+|---|---|
+| "**Think carefully:** should I take on this project?" (also "think it through", "take your time", "think step by step") | It thinks before this one answer |
+| "**Turn thinking on**", "always think before you answer" | It thinks before every answer, until you turn it off. Remembered in `settings.json`. |
+| "**Quick answer:** what's 15% of 80?" | No thinking for this one, while it's on |
+| "**Turn thinking off**", "stop thinking before you answer" | Back to answering straight away |
+| "Is thinking on?" | It tells you |
+
+- It's only for answers in conversation. Reminders, tasks, check-ins and memory work never wait for it, and neither does a "thank you".
+- What it thinks isn't spoken, shown or saved. Tap Right Ctrl to stop it while it's thinking.
+- With `--timings`, the `[timing]` line ends with `thinking first`, so you can compare.
 
 ### It can see your screen when you talk
 
@@ -667,7 +689,7 @@ A short, dated record of what you talked about, one file per day in `journal/`. 
 ```
 Assistant/
   settings.json         the assistant's name ({"name": "Jarvis"}), the speech bubble and clipboard
-                        choices ("speech_bubble", "copy_reply", "read_quick_bar"), the model you picked ("model")
+                        choices ("speech_bubble", "copy_reply", "read_quick_bar"), the model you picked ("model"), "thinking"
                         and when memory was last tidied
   soul.md               its mission, who it is and how it talks ({name} = its name; edit to change its personality)
   soul-backups/         soul.md as it was before each rule you added by voice
@@ -744,6 +766,7 @@ python tests/eval_checkins.py gemma4:e2b                # check-ins
 python tests/eval_routines.py gemma4:e2b                # routines: setting them up, and doing them
 python tests/eval_personality.py                         # personality: read for yourself whether it is funny
 python tests/eval_behaviour.py gemma4:e2b               # rules for how it behaves
+python tests/eval_thinking.py gemma4:e2b                # turning thinking on and off
 python tests/eval_web.py                                 # the internet; add --live to really search
 python tests/eval_goals.py                               # goals: reading a form, correcting it, linking tasks, talking
 ```

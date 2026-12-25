@@ -7,6 +7,7 @@ model and ends with another. The old model is taken out of memory first: models 
 Nothing in here needs the microphone, the voice or assistant.py.
 """
 
+import os
 import threading
 import time
 
@@ -15,6 +16,7 @@ import requests
 from ollama_client import OLLAMA
 
 DEFAULT_MODEL = "gemma4:e2b"
+NEEDED = ("vision", "tools", "thinking")  # what the assistant can make use of
 LOOK_EVERY = 30  # seconds between looks for models you've added to or removed from Ollama
 
 
@@ -33,8 +35,9 @@ def spoken_name(name):
 
 
 def installed_models():
-    """[{name, tools, cloud}] of the models that can hold a conversation, by name. tools: can it call
-    functions, or None if Ollama doesn't say. Raises if Ollama can't be reached."""
+    """[{name, can, cloud}] of the models that can hold a conversation, by name. can: what Ollama says it
+    can do ("vision", "tools", "thinking", "audio"), or None if it doesn't say. Raises if Ollama can't be
+    reached."""
     r = requests.get(f"{OLLAMA}/api/tags", timeout=10)
     r.raise_for_status()
     found = []
@@ -47,11 +50,11 @@ def installed_models():
                 can = r.json().get("capabilities")
             except (requests.RequestException, ValueError):
                 can = None
-        known = isinstance(can, list)
-        if known and "completion" not in can:
+        if not isinstance(can, list):
+            can = None
+        elif "completion" not in can:
             continue  # it only makes embeddings or pictures
-        found.append({"name": m["name"], "tools": "tools" in can if known else None,
-                      "cloud": bool(m.get("remote_host"))})
+        found.append({"name": m["name"], "can": can, "cloud": bool(m.get("remote_host"))})
     return sorted(found, key=lambda m: m["name"].lower())
 
 
@@ -101,11 +104,29 @@ class Models:
         return next((m for m in self.found or [] if same_model(m["name"], name)), None)
 
 
+    def able(self, name, ability):
+        """Can this model do that ("thinking", ...)? None if that isn't known."""
+        if self.found is None:
+            self.look()
+        model = self.get(name)
+        return None if model is None or model["can"] is None else ability in model["can"]
+
+
+def missing(model):
+    """What the assistant needs and this model can't do."""
+    return [] if model["can"] is None else [a for a in NEEDED if a not in model["can"]]
+
+
 def label(model):
-    """A model's line in the menu."""
-    notes = [note for note, applies in (("runs in the cloud", model["cloud"]),
-                                        ("no reminders or tasks", model["tools"] is False)) if applies]
-    return model["name"] + (f"  ({', '.join(notes)})" if notes else "")
+    """A model's line in the menu: its name, then what it can do, and what it lacks."""
+    can = [a for a in (*NEEDED, "audio") if a in (model["can"] or ())]
+    notes = [", ".join(can)] if can else []
+    if lacks := missing(model):
+        notes.append("no " + ", no ".join(lacks))
+    if model["cloud"]:
+        notes.append("runs in the cloud")
+    # Windows puts what comes after a tab in a column of its own
+    return model["name"] + (("\t" if os.name == "nt" else "  -  ") + " | ".join(notes) if notes else "")
 
 
 def starting_model(asked, saved):
