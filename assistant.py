@@ -18,11 +18,12 @@ Controls
   Double-tap Right Ctrl ... do not disturb on/off (no check-ins or welcome-backs)
   After it speaks, the mic stays open for a few seconds so you can just answer.
   Tray icon (bottom-right of the taskbar) shows what it's doing; right-click for options.
-  A little animated face (face.py) shows its mood: drag it to move it, right-click it.
+  A little animated face (face.py) shows its mood. It's hidden until you tick "Show face" in the
+  tray menu; drag it to move it, right-click it for more.
 
 What you both say, on screen
   While you talk, a speech bubble next to the face shows your words as they're understood, so you
-  can see what it heard. (With the quick bar open, they show there instead.)
+  can see what it heard, and then that it's thinking. (With the quick bar open, they show there instead.)
   The bubble then types out each reply in step with the voice (for when you have no headphones
   on) and goes away by itself a few seconds after the voice stops (hover over it to keep it,
   click to close it).
@@ -89,6 +90,7 @@ Usage
 
 import argparse
 import base64
+import collections
 import os
 import queue
 import random
@@ -145,7 +147,7 @@ REMIND_AGAIN_MINUTES = 2      # ... but a reminder is tied to its time, so it tr
 ONE_YES_MINUTES = 5           # after a yes, what else was waiting may follow this long without another call
 CALL_ANSWER_SECONDS = 180     # a yes by Right Ctrl or the wake word still counts this long after the call
 FOLLOWUP_SECONDS = 6          # how long the mic stays open for a reply after the assistant speaks
-LIVE_WORDS_EVERY = 1.0        # seconds between live transcriptions while you talk (the words you see)
+LIVE_WORDS_EVERY = 0.6        # seconds between live transcriptions while you talk (the words you see)
 
 DEFAULT_NAME = "Jarvis"       # the assistant's name until you pick one with --name
 IDLE_BEFORE_BACKGROUND = 20   # seconds of quiet before memory learning/summaries run
@@ -669,7 +671,7 @@ class Assistant:
             face.bubble_heard(text)
 
     def _live_words(self, frames):
-        """About once a second, transcribe what's been said so far and show it. The final
+        """Again and again, transcribe what's been said so far and show it. The final
         transcription replaces it."""
         shown = 0
         while self.hearing is frames and self.running:
@@ -904,6 +906,8 @@ class Assistant:
             return
         if req.get("new"):
             self._end_ask_conversation()  # the previous conversation gets its journal line
+        for question, answer in req.get("spoken") or ():  # said out loud before, now in the bar's log
+            self.ask_history += [{"role": "user", "content": question}, {"role": "assistant", "content": answer}]
         self.ask_last = time.time()
         if self._goals_in_bar(req):
             return
@@ -1095,6 +1099,7 @@ class Assistant:
         if reply and not self.speaker.cancelled.is_set():
             self.presence.react("happy")
         final = " ".join(spoken)  # what was actually said, in the second person
+        self.answers.append(final)
         if copy and final:
             self.copy_reply(final)
         return final
@@ -1110,6 +1115,7 @@ class Assistant:
         self.presence.set("idle")
         if not self.speaker.cancelled.is_set():
             self.presence.react("happy")
+        self.answers.append(text)
         if copy:
             self.copy_reply(text)
 
@@ -1149,6 +1155,7 @@ class Assistant:
         what = f": {fact_text(removed[0]).rstrip('.')}" if len(removed) == 1 else ""
         return f"Okay, I've forgotten {self._count_notes(removed)}{what}. Say undo that to bring it back."
 
+    answers = collections.deque(maxlen=20)  # what was said in reply to you (a new list each time)
     called = None    # (when, kind, detail): it called your name for this and got no yes
     hold_until = 0.0  # no calling your name again before this
     reminder_hold = 0.0  # the same for reminders, which try again sooner
@@ -1225,6 +1232,7 @@ class Assistant:
         if self.presence.face and OPEN_CHAT.search(text) and len(text.split()) <= 8:
             self.open_quickbar()
             self.say_fixed("Okay, it's open.")
+            self.answers.clear()  # the bar shows the answer before this one
             return True
         if RECALL.search(text):
             core, topics = self.home.read_index()
@@ -1309,12 +1317,28 @@ class Assistant:
         if self.bar_is_open():
             # The quick bar is open: what you said is the instruction for it, answered in writing.
             self.presence.note(f"You (said to the quick bar): {text}")
+            self.presence.face.bubble_unheard()  # (in case the bar was opened while you talked)
             self.presence.set("idle")
             self.presence.face.bar_spoken(text)
             return False  # (a screenshot already being taken is simply not used)
         if self._words_in_bubble():
-            self.presence.face.bubble_heard(text, final=True)  # stays until the reply starts
-        return self.handle_text(text, screen)
+            self.presence.face.bubble_heard(text, final=True)  # then "Thinking" until the reply starts
+        elif self.presence.face:
+            self.presence.face.bubble_unheard()  # (in case it was turned off while you talked)
+        self.answers = []
+        try:
+            return self.handle_text(text, screen)
+        finally:
+            self._answer_to_bar(text, " ".join(filter(None, self.answers)))
+            if self.presence.face:
+                self.presence.face.bubble_settled()  # done, also when there was nothing to say
+
+    def _answer_to_bar(self, text, answer):
+        """The quick bar shows your last spoken question and its answer when you open it. A 'thanks'
+        and its short reply don't take the place of the answer you were thanking for."""
+        thanks = SMALL_TALK.search(text) and "?" not in text and len(text.split()) <= 8 and len(answer) < 200
+        if answer and not thanks and self.presence.face:
+            self.presence.face.bar_voice(text, answer)
 
     def _seed_care(self):
         """The first greeting after updating: look through the last week's journal and the last

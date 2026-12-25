@@ -25,6 +25,7 @@ The project is a handful of Python files plus whatever you download:
 | `presence.py` | The console status line and the tray icon |
 | `ollama_client.py` | Calls to the language model |
 | `wording.py` | Greetings, and cleaning up text before it's spoken |
+| `onscreen.py` | Shared by the bubble and the quick bar: your words appearing one by one (keep it next to the others) |
 | `face.py` | The animated face window (keep it next to `assistant.py`) |
 | `quickbar.py` | The quick bar, the chat panel for written answers (keep it next to the others) |
 | `Start Assistant.bat` | Windows launcher (starts the assistant in a minimized window) |
@@ -305,9 +306,10 @@ Other details:
 
 ### Seeing what you both say
 
-- **Your words, while you talk:** the bubble next to the face also shows what you're saying, about once a second as it's understood, with an amber edge and in grey. When you're done, it shows the final text it understood, which stays until the reply's first words take its place. This works for Right Ctrl, the wake word and hands-free replies. With the quick bar open, your words show there instead. (Your answer to "Hey …?" before a check-in isn't shown.)
+- **Your words, while you talk:** the bubble also shows what you're saying, word by word as it's understood, with an amber edge and in grey. Words it got wrong at first are corrected in place. When you're done, it shows the clean final text for a moment, then **Thinking...** until the reply's first words. This works for Right Ctrl, the wake word and hands-free replies. With the quick bar open, your words show there instead. (Your answer to "Hey …?" before a check-in isn't shown.)
   - If **Send my screen when I talk** is on and Windows can't leave the bubble out of screenshots, your words aren't shown in it, so they don't end up in the picture.
-- **Speech bubble:** while it speaks, a bubble pops up above the face (or below it, when the face is near the top of the screen) and types out the words in step with the voice, sentence by sentence. It goes away by itself 3 seconds after the voice stops, whatever the length of the reply (`BUBBLE_HOLD` at the top of `face.py` sets this). Hover over it to keep it up; click it to close it. A long answer shows its newest part. It never takes the keyboard focus from what you're typing in, and like the face it's left out of screenshots.
+- **Where:** at the bottom right of the screen, just above the taskbar. While the face is showing, the bubble sits next to the face instead.
+- **Speech bubble:** while it speaks, the bubble types out the words in step with the voice, sentence by sentence. It goes away by itself 3 seconds after the voice stops, whatever the length of the reply (`BUBBLE_HOLD` at the top of `face.py` sets this). Hover over it to keep it up; click it to close it. A long answer shows its newest part. It never takes the keyboard focus from what you're typing in, and like the face it's left out of screenshots.
 - It shows every spoken reply: answers, greetings, check-ins and reminders. Tap Right Ctrl to stop the voice, and the bubble keeps what was said so far, then closes after the same 3 seconds. As soon as you start talking, your own words take its place. It isn't shown while the quick bar is open, because the bar already shows the conversation.
 - **Copied to the clipboard:** each spoken answer to a question you asked is put on the clipboard as soon as it's finished, ready to paste. The console shows `[clipboard] reply copied`. Its own greetings, check-ins and reminders are *not* copied, so they never overwrite something you copied yourself. Neither are short confirmations like "Got it, I'll remember that."
 - **Turning them off:** untick **Show what you both say (speech bubble)** or **Copy replies to the clipboard** in the tray menu. Both are on by default, and your choice is remembered in `settings.json`.
@@ -354,7 +356,7 @@ You talk to it like you do to the face, but it answers in writing. It's for text
 | How | What happens |
 |---|---|
 | **Ctrl+Alt+Space** in any app | Copies the text you have selected (an email in Outlook, a paragraph in a browser) and opens the bar next to the face with that text in it: *From Outlook: "Could we move the…" · 48 words*. Your clipboard is put back the way it was afterwards. |
-| **Click the face** | Opens or closes the bar. (Dragging still moves the face.) |
+| **Click the face** (when it's showing) | Opens or closes the bar. (Dragging still moves the face.) |
 | **Right-click the face** or the **tray icon** → *Ask Jarvis* | Opens the bar |
 | **Say** *"open the chat"* | Opens the bar |
 
@@ -379,6 +381,8 @@ You talk to it like you do to the face, but it answers in writing. It's for text
 - **Attachments** (selected text, a file, a picture) are sent once and stay part of the conversation. The text is sent again just before it would drop out of the last 10 exchanges. Only the newest picture is sent again with follow-ups, to keep answers quick.
 - **New** clears the log and starts a fresh conversation. Coming back after more than **30 minutes** also starts fresh. Pressing Ctrl+Alt+Space with new text selected adds that text to the current conversation; press **New** first if you want a clean start.
 
+- **Your last spoken question** and its answer are in the log when you open the bar, so you can read, **Copy** or shorten the answer, or go on from it ("make that an email"). A "thanks" in between doesn't replace it. It isn't added when you open the bar with selected text, to keep that request on its own.
+
 **The answer**
 
 - It's written into the log as it's generated. Requests in the bar get written answers; they aren't read out.
@@ -387,7 +391,7 @@ You talk to it like you do to the face, but it answers in writing. It's for text
 - **Copy** (your last message and its answer, as written), **Speak it** (reads the last answer out after all), **Shorter** (asks for a shorter version of the last answer), and **Stop** while it's writing.
 - The face shows that it's thinking, then smiles when the answer is done.
 
-**What it knows here.** Its personality (`soul.md`) and core facts about you apply, so replies are written as you. Like the spoken conversation, each request also brings along the memory notes it touches (family, work, …) and your pending reminders; the console shows `[memory] using …` when it does. The spoken conversation itself doesn't come along: the quick bar has its own conversation, and nothing from it is added to the spoken conversation or to memory.
+**What it knows here.** Its personality (`soul.md`) and core facts about you apply, so replies are written as you. Like the spoken conversation, each request also brings along the memory notes it touches (family, work, …) and your pending reminders; the console shows `[memory] using …` when it does. Of the spoken conversation, only your last question and its answer come along, if they're in the log: the quick bar has its own conversation, and nothing from it is added to the spoken conversation or to memory.
 
 **Pictures** (a captured area, a pasted screenshot, the camera) only work if the model can read images. If it can't, the bar shows Ollama's error message.
 
@@ -412,9 +416,9 @@ A larger context uses more GPU memory, so on a 4 GB card go up a step at a time.
   | Green | Speaking |
   | Purple | Do not disturb |
 
-  Right-click the icon for **Ask Jarvis** (the quick bar), **Listen for "Hey Jarvis"**, **Do not disturb**, **Send my screen when I talk**, **Show what you both say (speech bubble)**, **Copy replies to the clipboard**, **Show / hide face**, **Open Jarvis's folder** and **Quit Jarvis**.
+  Right-click the icon for **Ask Jarvis** (the quick bar), **Listen for "Hey Jarvis"**, **Do not disturb**, **Send my screen when I talk**, **Show what you both say (speech bubble)**, **Copy replies to the clipboard**, **Show face**, **Open Jarvis's folder** and **Quit Jarvis**.
 - **Beeps** (Windows): when recording starts (Right Ctrl or the wake word) and stops, and when do-not-disturb or the wake word is toggled.
-- **Animated face:** a small always-on-top round window (bottom-right) with two eyes and a dot of a mouth, like the screen on a desk robot. A faint ring around it takes on the mood color. Drag it to move it; click it to open or close the quick bar; right-click it for Ask Jarvis, Do something silly, Sounds, Random antics, Bigger, Smaller, Round frame (untick for a rectangle), Keep on top and Hide. Its size, frame shape, keep-on-top setting and position are remembered across restarts, in `face.json` in the assistant's folder (delete it to go back to the defaults). The tray menu has **Show / hide face**. The quick bar needs the face window: with `--no-face` it isn't available.
+- **Animated face:** hidden until you tick **Show face** in the tray menu; your choice is remembered. It's a small always-on-top round window (bottom-right) with two eyes and a dot of a mouth, like the screen on a desk robot. A faint ring around it takes on the mood color. Drag it to move it; click it to open or close the quick bar; right-click it for Ask Jarvis, Do something silly, Sounds, Random antics, Bigger, Smaller, Round frame (untick for a rectangle), Keep on top and Hide. Its size, frame shape, keep-on-top setting and position are remembered across restarts, in `face.json` in the assistant's folder (delete it to go back to the defaults). While it's hidden, the quick bar and the speech bubble open just above the taskbar. The quick bar needs the face window: with `--no-face` it isn't available.
 
   | The assistant is… | The face |
   |---|---|
@@ -638,7 +642,7 @@ Assistant/
   checkins.json         what it asked you about, and what you said you were doing
   routines.json         what it does regularly on a schedule
   care.json             things going on in your life it will ask about (a sick child, an exam)
-  face.json             the face window's size, frame shape, keep-on-top and position
+  face.json             whether the face is showing, and its size, frame shape, keep-on-top and position
   quickbar.json         the quick bar's size, if you've resized it
 ```
 

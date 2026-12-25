@@ -52,7 +52,9 @@ screen sharing, recordings and the Snipping Tool; you still see it on your scree
 can't do that, the assistant blacks out the face's spot in the picture instead.
 
 The window title and menu labels use the assistant's name (Face(name=...), from --name).
-The face remembers its size, round/rectangle frame, keep-on-top, position, sounds and antics
+The face is hidden until you turn it on in the tray menu ("Show face"). Then the speech bubble and the
+quick bar sit next to it; while it's hidden, they sit at the bottom right, above the taskbar.
+The face remembers whether it's showing, its size, round/rectangle frame, keep-on-top, position, sounds and antics
 across restarts, in face.json in the assistant's folder (delete that file to go back to the defaults).
 
 Run this file on its own for a demo that cycles through every mood:
@@ -71,6 +73,8 @@ import wave
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
+
+from onscreen import WordByWord, work_area
 
 W, H = 320, 200          # logical size of the face; the window is this times `scale`
 BORED_AFTER = 45         # seconds of idle before it starts looking bored
@@ -111,9 +115,12 @@ SOUND_VOLUME = 0.6       # 0..1; face.json can override it with "volume"
 BUBBLE_TEXT_W = 340      # widest the bubble's text gets, in logical pixels
 BUBBLE_MAX_CHARS = 360   # a longer reply shows its newest part, with "..." in front
 BUBBLE_HOLD = 3.0        # seconds it stays after the voice stops, however long the reply was
+BUBBLE_MARGIN = 12       # with the face hidden: its distance from the taskbar and the screen's edge
 BUBBLE_FILL, BUBBLE_EDGE, BUBBLE_TEXT = "#101820", "#6ee1ff", "#e6f7ff"
 HEARD_EDGE, HEARD_LIVE = "#ffc864", "#a9b6c2"   # your own words: amber edge, grey until they're final
-HEARD_HOLD = 20.0        # seconds your words stay if no spoken reply takes their place
+HEARD_LIVE_SECONDS = 1.0   # the words of one live transcription appear within this long (until the next)
+HEARD_FINAL_SECONDS = 0.4  # ... and what's still missing when you're done, within this long
+HEARD_HOLD = 1.5           # seconds your final words stay before it shows that it's thinking
 
 
 def _smooth(x):
@@ -995,8 +1002,10 @@ class SpeechBubble:
     itself BUBBLE_HOLD seconds after the voice stops, whatever the reply's length; hover over it
     to keep it, click it to close it. A long reply shows its newest part.
 
-    While you talk it shows your words instead (heard), with an amber edge, so you can see what's
-    being understood. They stay until the reply's first words take their place.
+    While you talk it shows your words instead (heard), one by one and with an amber edge, so you
+    can see what's being understood. Then it shows "Thinking" until the reply's first words.
+
+    With the face hidden it sits at the bottom right of the screen, just above the taskbar.
 
     It never takes the keyboard focus from the app you're typing in. It lives entirely in the
     face's tkinter thread; Face.bubble_*() are the thread-safe way in."""
@@ -1010,7 +1019,13 @@ class SpeechBubble:
         self.visible = self.hover = self.below = False
         self.finished = self.stopped = self.dismissed = False
         self.done_text, self.cur, self.last = "", None, ""   # cur: (sentence, start, seconds)
-        self.words = None       # your words are in the bubble: "live" while you talk, then "final"
+        # what the bubble shows before a reply: your words "live" while you talk, then "final", then
+        # "thinking". None: a reply (or nothing).
+        self.words = None
+        self.think_next = False       # show "thinking" after your final words
+        self.think_job = None
+        self.room = None              # the bubble keeps the width of this text (see _show)
+        self.reveal = WordByWord(root, self._draw_heard)
         self.edge, self.fg = BUBBLE_EDGE, BUBBLE_TEXT
         self.tick_job = self.hide_job = None
         self.hwnd = None
@@ -1051,31 +1066,69 @@ class SpeechBubble:
 
     # ------------------------------------------------------------ called from the face's tick
     def begin(self):
-        """A new reply is starting: the old bubble goes away. (What you just said stays until the
-        reply's first words, so you can read it while it's thinking.)"""
+        """A new reply is starting: the old bubble goes away. (Your words and "Thinking" stay until
+        the reply's first words.)"""
+        if self.words is not None:
+            return
+        self._reset()
+
+    def _reset(self):
         self._cancel_jobs()
+        self.words = None
         self.done_text, self.cur, self.last = "", None, ""
         self.finished = self.stopped = self.dismissed = False
-        if self.words != "final":
-            self.hide(force=True)
-        self.words = None
+        self.hide(force=True)
 
     def heard(self, text, final=False):
         """What you're saying, as understood so far ("": nothing yet)."""
         if self.words != "live" or not text:  # a new recording
             self._cancel_jobs()
+            self.reveal.start()
             self.dismissed = False
-        self.done_text, self.cur = "", None
+        self.done_text, self.cur, self.room = "", None, None
         self.words = "final" if final else "live"
-        self.edge, self.fg = HEARD_EDGE, BUBBLE_TEXT if final else HEARD_LIVE
-        self.last = f"You: {text}" if text else "Listening\u2026"
+        self.edge, self.fg = HEARD_EDGE, HEARD_LIVE
+        if not text:
+            self.last = "Listening\u2026"
+            self._show(self.last)
+        elif final:
+            self.think_next = True
+            self.reveal.set(text, HEARD_FINAL_SECONDS, then=self._heard_all)
+        else:
+            self.reveal.set(text.rstrip(".\u2026 "), HEARD_LIVE_SECONDS)
+
+    def _draw_heard(self, text):
+        self.last = f"You: {text}"
         self._show(self.last)
-        if final:
-            self.hide_job = self.root.after(int(HEARD_HOLD * 1000), self.hide)
+
+    def _heard_all(self):
+        """Your final words are all there: a moment to read them, then it's thinking."""
+        self.fg = BUBBLE_TEXT
+        self._show(self.last)
+        self.think_job = self.root.after(int(HEARD_HOLD * 1000), self._think)
+
+    def _think(self, dots=1):
+        self.think_job = None
+        if not self.think_next:  # it's done already, without a reply
+            self.unheard()
+            return
+        self.words = "thinking"
+        self.edge, self.fg = BUBBLE_EDGE, HEARD_LIVE
+        self.last, self.room = "Thinking" + "." * dots, "Thinking..."
+        self._show(self.last)
+        self.think_job = self.root.after(400, lambda: self._think(dots % 3 + 1))
+
+    def settled(self):
+        """What you said has been dealt with. If there was no reply, "Thinking" goes away (your final
+        words still get their moment)."""
+        self.think_next = False
+        if self.words == "thinking":
+            self.unheard()
 
     def unheard(self):
-        """Nothing usable was said: your words go away."""
+        """Nothing usable was said, or nothing came of it: the bubble goes away."""
         if self.words is not None:
+            self._cancel_jobs()
             self.words, self.last = None, ""
             self.hide(force=True)
 
@@ -1084,6 +1137,12 @@ class SpeechBubble:
         text = " ".join(str(text).split())
         if not text:
             return
+        if self.words == "live":
+            return  # you're talking: your words have the bubble
+        if self.words is not None:  # the reply's first words take over from "Thinking"
+            self._cancel_jobs()
+            self.words, self.done_text, self.cur, self.last = None, "", None, ""
+            self.finished = self.stopped = self.dismissed = False
         if self.cur is not None:  # the previous sentence has finished playing: show all of it
             self.done_text = f"{self.done_text} {self.cur[0]}".strip()
         self.cur = (text, time.monotonic(), max(0.3, float(seconds) * 0.95))
@@ -1096,7 +1155,8 @@ class SpeechBubble:
     def done(self, stopped=False):
         """The voice is finished (stopped: it was cut off, so the rest is never shown)."""
         if self.words is not None:
-            return  # you've started talking since: the bubble is showing your words now
+            self.settled()  # there was nothing to say (if you're talking again, your words stay)
+            return
         self.finished, self.stopped = True, stopped
         if stopped and self.cur is not None:
             text, t0, dur = self.cur
@@ -1150,10 +1210,11 @@ class SpeechBubble:
         return int(len(text) * min(1.0, (time.monotonic() - t0) / dur))
 
     def _cancel_jobs(self):
-        for job in (self.tick_job, self.hide_job):
+        for job in (self.tick_job, self.hide_job, self.think_job):
             if job is not None:
                 self.root.after_cancel(job)
-        self.tick_job = self.hide_job = None
+        self.tick_job = self.hide_job = self.think_job = None
+        self.reveal.stop()
 
     def _tick(self):
         self.tick_job = None
@@ -1169,7 +1230,7 @@ class SpeechBubble:
                 shown = f"{self.done_text} {text[:n]}".strip()
         if shown and shown != self.last:
             self.last = shown
-            self.edge, self.fg = BUBBLE_EDGE, BUBBLE_TEXT
+            self.edge, self.fg, self.room = BUBBLE_EDGE, BUBBLE_TEXT, None
             self._show(shown)
         elif not shown and self.finished:
             self.last = ""
@@ -1202,10 +1263,17 @@ class SpeechBubble:
             text = "\u2026" + (tail[cut + 1:] if 0 <= cut < 30 else tail)
         k = self.k
         pad, t, r = round(12 * k), round(12 * k), round(14 * k)
-        tw, th = self._measure(text)
+        tw, th = self._measure(self.room or text)
         bw, bh = max(tw + 2 * pad, 2 * r + 3 * t), th + 2 * pad
+        box = self.face_box()
+        if box is None:  # the face is hidden: bottom right, just above the taskbar, without a tail
+            W, H, m = bw + 4, bh + 4, round(BUBBLE_MARGIN * k)
+            _left, _top, right, bottom = work_area(self.root)
+            self._draw(text, W, H, bw, bh, pad, t, r, None, False)
+            self._put(W, H, right - W - m, bottom - H - m)
+            return
         W, H = bw + 4, bh + t + 4
-        fx, fy, fw, fh = self.face_box()
+        fx, fy, fw, fh = box
         sx, sy, sw, sh = self.screen_area()
         mid = fx + fw / 2
         # up and to the left of the face, with its tail pointing down at it
@@ -1215,6 +1283,9 @@ class SpeechBubble:
         y = int(fy + fh + gap if below else fy - H - gap)
         tail_x = max(r + t, min(mid - x, bw - r - t))
         self._draw(text, W, H, bw, bh, pad, t, r, tail_x, below)
+        self._put(W, H, x, y)
+
+    def _put(self, W, H, x, y):
         self.win.geometry(f"{W}x{H}+{x}+{y}")
         if not self.visible:
             self.visible = True
@@ -1232,6 +1303,11 @@ class SpeechBubble:
         lw = max(1, round(1.5 * self.k))
         x0, y0 = 2, 2 + (t if below else 0)
         x1, y1 = x0 + bw, y0 + bh
+        if tail_x is None:
+            c.create_polygon(self._rounded(x0, y0, x1, y1, r), smooth=True, fill=BUBBLE_FILL,
+                             outline=self.edge, width=lw)
+            self._write(text, x0 + pad, y0 + pad)
+            return
         tx = x0 + tail_x
         if below:
             base = y0
@@ -1244,8 +1320,11 @@ class SpeechBubble:
         c.create_polygon(self._rounded(x0, y0, x1, y1, r), smooth=True, fill=BUBBLE_FILL,
                          outline=self.edge, width=lw)
         c.create_line(tail[0] + lw, base, tail[4] - lw, base, fill=BUBBLE_FILL, width=lw + 2)
-        c.create_text(x0 + pad, y0 + pad, text=text, anchor="nw", font=self.font, fill=self.fg,
-                      width=int(BUBBLE_TEXT_W * self.k))
+        self._write(text, x0 + pad, y0 + pad)
+
+    def _write(self, text, x, y):
+        self.canvas.create_text(x, y, text=text, anchor="nw", font=self.font, fill=self.fg,
+                                width=int(BUBBLE_TEXT_W * self.k))
 
     @staticmethod
     def _rounded(x0, y0, x1, y1, r):
@@ -1259,7 +1338,7 @@ class Face:
     def __init__(self, scale=1.0, on_error=print, round_frame=True,
                  on_ask=None, on_bar_speak=None, on_bar_cancel=None, camera_index=0,
                  settings_path=SETTINGS_FILE, on_bar_mic=None, name="Assistant",
-                 ask_key_label="Ctrl+Alt+Space", hide_from_capture=False):
+                 ask_key_label="Ctrl+Alt+Space", hide_from_capture=False, on_visible=None):
         self.model = FaceModel()
         self.on_error = on_error
         self.name = name                    # the assistant's name: window titles and menu labels
@@ -1278,7 +1357,8 @@ class Face:
         self.sounds = SoundBox(sounds_dir, self._number(self.saved.get("volume"), SOUND_VOLUME, 0, 1),
                                on_error=on_error)
         self.cmds = queue.Queue()
-        self.visible = True
+        self.visible = bool(self.saved.get("visible", False))  # hidden until you ask for it
+        self.on_visible = on_visible        # called after the face was shown or hidden
         # the quick bar (only when the assistant passes on_ask): see quickbar.py
         self.on_ask, self.on_bar_speak, self.on_bar_cancel = on_ask, on_bar_speak, on_bar_cancel
         self.on_bar_mic = on_bar_mic        # the bar's "Hold to talk" button: on_bar_mic(True/False)
@@ -1374,6 +1454,10 @@ class Face:
         """Something you said with the bar open: it's sent (or put in the text box, if that's showing)."""
         self.cmds.put(("bar", "spoken", (text,)))
 
+    def bar_voice(self, question, answer):
+        """Your last spoken question and the answer to it: they're in the bar when you open it."""
+        self.cmds.put(("bar", "voice", (question, answer)))
+
     def bar_listening(self, on=True):
         """Right Ctrl is held with the bar open (on), or that recording was dropped (off)."""
         self.cmds.put(("bar", "listening", (on,)))
@@ -1410,6 +1494,10 @@ class Face:
     def bubble_unheard(self):
         """Nothing usable was said: take your words out of the bubble again."""
         self.cmds.put(("bubble", "unheard", ()))
+
+    def bubble_settled(self):
+        """What you said has been dealt with: stop showing "Thinking" if there was no reply."""
+        self.cmds.put(("bubble", "settled", ()))
 
     def bubble_hide(self):
         self.cmds.put(("bubble", "close", ()))
@@ -1460,7 +1548,7 @@ class Face:
             x, y = state["pos"]
             data = {"scale": round(state["scale"] / dpi_k, 3), "round_frame": round_var.get(),
                     "on_top": on_top.get(), "x": x, "y": y, "sounds": sounds_var.get(),
-                    "antics": antics_var.get()}
+                    "antics": antics_var.get(), "visible": self.visible}
             if "volume" in self.saved:
                 data["volume"] = self.saved["volume"]
             self._save_settings(data)
@@ -1599,12 +1687,11 @@ class Face:
         place(first=True)
 
         def face_box():
-            """(x, y, width, height) of the face on screen, for placing the speech bubble."""
-            w, h = FaceModel.frame_size(state["scale"], round_var.get())
-            if self.visible:
-                return root.winfo_rootx(), root.winfo_rooty(), w, h
-            x, y = state["pos"]
-            return x, y, w, h
+            """(x, y, width, height) of the face on screen, for placing the speech bubble (None:
+            it's hidden)."""
+            if not self.visible:
+                return None
+            return root.winfo_rootx(), root.winfo_rooty(), *FaceModel.frame_size(state["scale"], round_var.get())
 
         bubble = None
         try:
@@ -1631,6 +1718,8 @@ class Face:
             if bubble is not None:
                 bubble.exclude_from_capture(on)
 
+        if not self.visible:  # mapped once, off-screen, to get its window handle
+            root.geometry("+-32000+-32000")
         root.update_idletasks()
         try:
             self.hwnd = int(root.wm_frame(), 16)
@@ -1638,6 +1727,9 @@ class Face:
             self.hwnd = None
         if self.hide_from_capture:
             hide_from_capture(True)
+        if not self.visible:
+            root.withdraw()
+            root.geometry("+%d+%d" % state["pos"])
 
         def track_pointer():
             """Tell the face where the mouse is (it follows it, and you can pet it)."""
@@ -1693,6 +1785,11 @@ class Face:
                     self.visible = True
                     root.deiconify()
                     root.attributes("-topmost", on_top.get())
+                remember()
+                if bubble is not None:
+                    bubble.refresh()  # it sits by the face, or by the taskbar without it
+                if self.on_visible:
+                    self.on_visible()
                 if bar is not None and bar.shown:
                     bar.place()  # the face appeared or disappeared: move the bar to match
             if bubble is not None and bubble.visible and bar is not None and bar.shown:
@@ -1723,7 +1820,8 @@ class Face:
 # ---------------------------------------------------------------- demo
 def _demo():
     """Cycle through every mood. Bored/asleep come quickly here so you don't have to wait."""
-    face = Face()
+    face = Face(settings_path=None)
+    face.show()
     face.model.bored_after, face.model.asleep_after = 6, 14
     rate = 22050
 

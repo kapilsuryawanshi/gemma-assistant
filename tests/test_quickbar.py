@@ -1,6 +1,9 @@
 """The quick bar's voice-first controls and the speech bubble, in real (but unseen) windows.
 Skipped where there's no screen."""
 
+import time
+from types import SimpleNamespace
+
 import pytest
 
 tk = pytest.importorskip("tkinter")
@@ -23,12 +26,21 @@ def root():
 def bar(root, monkeypatch):
     monkeypatch.setattr(quickbar, "bring_to_front", lambda _win: None)  # don't take the focus
     now = [100.0]
-    monkeypatch.setattr(quickbar.time, "time", lambda: now[0])
+    monkeypatch.setattr(quickbar, "time", SimpleNamespace(time=lambda: now[0]))
     b = quickbar.QuickBar(root, root, on_submit=lambda r: b.sent.append(r["instruction"]),
                           on_mic=lambda on: b.mic.append(on))
     b.sent, b.mic, b.now = [], [], now
     b.open()
     return b
+
+
+def pump(root, until, seconds=3):
+    """Let the timers run until something is true."""
+    end = time.monotonic() + seconds
+    while not until() and time.monotonic() < end:
+        root.update()
+        time.sleep(0.005)
+    return until()
 
 
 def showing(widget):
@@ -77,8 +89,10 @@ def test_a_click_does_not_keep_recording(bar):
 def test_your_words_show_while_you_talk_then_are_sent(bar):
     bar.listening(True)
     assert bar.heard.cget("text") == "Listening\u2026"
-    bar.partial("summarize th")
-    assert bar.heard.cget("text") == "summarize th" and showing(bar.heard)
+    bar.partial("summarize the")
+    assert bar.heard.cget("text") == "summarize" and showing(bar.heard)  # one word at a time
+    bar.listening(True)  # (comes along with every live transcription)
+    assert pump(bar.win, lambda: bar.heard.cget("text") == "summarize the")
     bar.spoken("Summarize this.")
     assert bar.sent == ["Summarize this."]
     assert not showing(bar.heard)
@@ -112,26 +126,69 @@ def bubble(root):
     return face.SpeechBubble(root, lambda: (400, 400, 200, 200), lambda: (0, 0, 1200, 900))
 
 
-def test_the_bubble_shows_your_words_until_the_reply_starts(bubble):
+def test_your_words_come_one_by_one_and_are_corrected_in_place(bubble, root):
+    seen = []
+    bubble._show = lambda text: seen.append(text) if text not in seen[-1:] else None
     bubble.heard("")
-    assert bubble.visible and bubble.last == "Listening\u2026"
+    bubble.heard("move the few")
+    assert pump(root, lambda: seen[-1] == "You: move the few")
+    bubble.heard("Move the review to")
+    assert pump(root, lambda: seen[-1] == "You: Move the review to")
+    assert seen == ["Listening\u2026", "You: move", "You: move the", "You: move the few",
+                    "You: Move the review", "You: Move the review to"]
+
+
+def test_after_your_words_it_thinks_until_the_reply_speaks(bubble, root, monkeypatch):
+    monkeypatch.setattr(face, "HEARD_HOLD", 0.05)
+    bubble.heard("")
     bubble.done(stopped=True)  # the reply you interrupted ends now: your words stay
     bubble.heard("what's due")
-    assert bubble.visible and bubble.last == "You: what's due"
+    assert bubble.visible and bubble.last.startswith("You: ")
     bubble.heard("What's due today?", final=True)
-    bubble.begin()             # it's thinking
-    assert bubble.visible
-    bubble.say("Two tasks.", 0.01)
-    bubble.cur = ("Two tasks.", 0, 1)  # long since spoken
-    bubble._tick()
-    assert bubble.last == "Two tasks." and bubble.edge == face.BUBBLE_EDGE
-
-
-def test_a_reply_that_never_comes_takes_your_words_away(bubble):
-    bubble.heard("Hello?", final=True)
     bubble.begin()
-    bubble.done()
+    assert pump(root, lambda: bubble.last == "You: What's due today?")
+    assert pump(root, lambda: bubble.last == "Thinking.") and bubble.visible
+    assert pump(root, lambda: bubble.last == "Thinking..")
+    bubble.say("Two tasks.", 0.3)
+    assert pump(root, lambda: bubble.last == "Two tasks.") and bubble.edge == face.BUBBLE_EDGE
+    bubble.settled()
+    assert bubble.visible  # the reply stays its few seconds
+
+
+@pytest.mark.parametrize("ending", ["done", "settled"])
+def test_without_a_reply_the_thinking_ends(bubble, root, monkeypatch, ending):
+    monkeypatch.setattr(face, "HEARD_HOLD", 0.05)
+    bubble.heard("Hello?", final=True)
+    assert pump(root, lambda: bubble.words == "thinking")
+    getattr(bubble, ending)()
     assert not bubble.visible
+
+
+def test_a_quick_end_still_shows_what_it_heard_for_a_moment(bubble, root, monkeypatch):
+    monkeypatch.setattr(face, "HEARD_HOLD", 0.05)
+    bubble.heard("Open the chat", final=True)
+    bubble.settled()
+    assert bubble.visible
+    assert pump(root, lambda: not bubble.visible)
+    assert bubble.last != "Thinking."
+
+
+def test_with_the_face_hidden_the_bubble_sits_above_the_taskbar(root, monkeypatch):
+    monkeypatch.setattr(face, "work_area", lambda _root: (0, 0, 1000, 700))
+    b = face.SpeechBubble(root, lambda: None, lambda: (0, 0, 1000, 760))
+    b.heard("")
+    root.update()
+    m = face.BUBBLE_MARGIN * b.k
+    assert abs(b.win.winfo_rootx() + b.win.winfo_width() - (1000 - m)) <= 1
+    assert abs(b.win.winfo_rooty() + b.win.winfo_height() - (700 - m)) <= 1
+
+
+def test_the_face_is_hidden_until_turned_on_and_that_is_remembered(root, tmp_path, monkeypatch):
+    monkeypatch.setattr(face.threading, "Thread", lambda **_: SimpleNamespace(start=lambda: None))
+    settings = tmp_path / "face.json"
+    assert not face.Face(settings_path=settings).visible
+    settings.write_text('{"visible": true}')
+    assert face.Face(settings_path=settings).visible
 
 
 def test_clicked_away_words_stay_away_until_the_next_recording(bubble):
@@ -143,3 +200,50 @@ def test_clicked_away_words_stay_away_until_the_next_recording(bubble):
     assert bubble.visible
     bubble.unheard()
     assert not bubble.visible
+
+
+# ---------------------------------------------------------------- the last spoken exchange, in the bar
+def log(bar):
+    return bar.out.get("1.0", "end")
+
+
+def test_opening_the_bar_shows_the_last_spoken_exchange(bar):
+    requests = []
+    bar.on_submit = requests.append
+    bar.close()
+    bar.voice("Who is Ada?", "An early one.")
+    bar.voice("What's a monad?", "A long story.")
+    bar.open()
+    assert "What's a monad?" in log(bar) and "A long story." in log(bar) and "Ada" not in log(bar)
+    bar.close()
+    bar.open()
+    assert log(bar).count("A long story.") == 1
+    bar.copy()
+    assert "A long story." in bar.win.clipboard_get()
+    bar.followup("Shorter.")
+    assert requests[0]["spoken"] == [("What's a monad?", "A long story.")]
+    bar.stream("Short.")
+    bar.done()
+    bar.followup("Shorter still.")
+    assert requests[1]["spoken"] == []
+
+
+def test_it_is_still_there_after_a_long_break_but_not_after_new(bar):
+    bar.close()
+    bar.voice("What's a monad?", "A long story.")
+    bar.open()
+    bar.close()
+    bar.now[0] += quickbar.CONTINUE_SECONDS + 1
+    bar.open()
+    assert log(bar).count("A long story.") == 1
+    bar.new()
+    bar.close()
+    bar.open()
+    assert "A long story." not in log(bar)
+
+
+def test_selected_text_opens_without_it(bar):
+    bar.close()
+    bar.voice("What's a monad?", "A long story.")
+    bar.open("Could we move the review?", "Outlook")
+    assert "A long story." not in log(bar)

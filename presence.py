@@ -42,7 +42,7 @@ class Presence:
                          on_bar_cancel=app.on_bar_cancel, on_bar_mic=app.on_bar_mic,
                          camera_index=app.args.camera,
                          settings_path=face_settings, name=name,
-                         ask_key_label=key,
+                         ask_key_label=key, on_visible=self.refresh_menu,
                          hide_from_capture=app.args.screen) if (face and Face is not None) else None
         threading.Thread(target=self._spin, daemon=True).start()
         if pystray is not None:
@@ -61,7 +61,9 @@ class Presence:
                                  checked=lambda _: app.bubble_on, visible=self.face is not None),
                 pystray.MenuItem("Copy replies to the clipboard", lambda: app.toggle_copy(),
                                  checked=lambda _: app.copy_on),
-                pystray.MenuItem("Show / hide face", lambda: self.face.toggle(), visible=self.face is not None),
+                pystray.MenuItem("Show face", lambda: self.face.toggle(),
+                                 checked=lambda _: bool(self.face and self.face.visible),
+                                 visible=self.face is not None),
                 pystray.MenuItem(f"Open {name}'s folder", lambda: os.startfile(app.home.root)),
                 pystray.MenuItem(f"Quit {name}", lambda: app.quit()),
             )
