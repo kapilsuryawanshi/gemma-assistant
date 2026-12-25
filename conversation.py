@@ -4,6 +4,7 @@ Nothing in here needs the microphone, the voice or assistant.py.
 """
 
 import json
+import re
 import threading
 from datetime import datetime
 
@@ -53,6 +54,10 @@ class Conversation:
 
     def recent_text(self, n=6):
         return "\n".join(f"{t['role']}: {t['content']}" for t in self.turns[-n:])
+
+    def sentences(self):
+        """The summary, one sentence at a time."""
+        return re.split(r"(?<=[.!?])\s+", self.summary) if self.summary else []
 
     def messages(self):
         """The conversation for the model: every turn not yet folded into the summary (normally

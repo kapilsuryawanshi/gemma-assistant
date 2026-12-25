@@ -1,5 +1,5 @@
 """What it remembers about you: learning notes from conversations, finding the ones a question needs,
-tidying, forgetting and restoring them (Memory), and what to ask you about later (Care).
+tidying, forgetting and restoring them.
 
 The files themselves are read and written by home.py. Nothing in here needs the microphone, the voice
 or assistant.py.
@@ -12,8 +12,9 @@ import re
 import threading
 from datetime import datetime, timedelta
 
+from care import CARE_ITEM_SCHEMA, Care, care_instructions
 from ollama_client import Interrupted, ollama_chat, ollama_json
-from recall import NoteSearch
+from recall import Likeness, NoteSearch, about_someone
 
 MAX_TOPICS_PER_TURN = 3       # memory files loaded for one question when the chat model has to pick them
 NOTES_PER_TOPIC = 25          # ... and the newest notes from each
@@ -25,8 +26,6 @@ KNOWN_CHARS_FOR_LEARNING = 4000  # how much of what's already known the learner 
 MEMORY_CHARS_PER_TURN = 3000  # cap on topic notes sent with one question (keeps prompts small)
 FORGOTTEN_KEEP_DAYS = 30      # notes you asked it to forget can be restored for this long
 UNDO_FORGET_MINUTES = 10      # a bare "undo that" restores them for this long after forgetting
-CARE_KEEP_DAYS = 21           # something to follow up on (a sick child, an exam) is kept at most this long
-CARE_MAX_ASKS = 3             # ... and asked about at most this many times, never twice in one day
 
 # A "fact" that's only the state of a reminder ("The reminder for eating fruit is set for today").
 REMINDER_NOTE = re.compile(r"\b(?:the|an?|this|that) (?:\w+ ){0,3}reminder\b|"
@@ -138,160 +137,30 @@ def note_matches(words, note):
     return bool(words) and all(any(same_word(w, h) for h in have) for w in words)
 
 
-CARE_ITEM_SCHEMA = {"type": "array", "items": {
-    "type": "object", "required": ["about", "ask", "offer", "importance"],
-    "properties": {"about": {"type": "string"}, "ask": {"type": "string"}, "offer": {"type": "string"},
-                   "importance": {"type": "integer"}, "noted": {"type": "string"}}}}
-
-
-def care_instructions(user, open_items, with_done=True):
-    """The part of a learning prompt that finds things worth following up on."""
-    listing = "\n".join(f"- {it['about']}" for it in open_items) or "- (none)"
-    out = (
-        f"Also give 'care': things going on in {user}'s life that a close friend would remember and "
-        "check on later: someone unwell or hurt (them, their family, a pet), stress or a worry, an "
-        "upcoming exam, interview, deadline, appointment, trip or big event. For each: 'about', a "
-        "short note of who and what (e.g. 'Son is sick with a fever.'); 'ask', the warm question to "
-        f"ask {user} about it next time, spoken to them as 'you' (e.g. 'How is your son feeling "
-        "today? Is the fever coming down?'); 'offer', one concrete way you, a voice assistant on "
-        "their computer, could help, spoken to them (e.g. 'I can remind you when his next dose is "
-        "due, or look up what helps a fever.'); 'importance' 1 to 3 (3 = health, family or "
-        "something big). Leave out anything already on the open list below. Return an empty list "
-        "if there's nothing.\n"
-    )
-    if with_done:
-        out += ("Also give 'care_done': open items that the conversation shows are over or better "
-                "(e.g. 'he's fine now'), copied exactly from the list; otherwise an empty list.\n")
-    return out + f"\nOpen care items:\n{listing}"
-
-
-class Care:
-    """Things going on in your life that a friend would ask about later: someone who's unwell, an
-    exam, an interview, a trip, a worry. Kept in care.json (yours to read and edit).
-
-    They're found while memory is learned. The daily greeting asks about the most important open
-    one and offers to help; a check-in may ask about another. Each is asked about at most once a
-    day, and it's dropped when you say it's over or better, after CARE_MAX_ASKS asks, or after
-    CARE_KEEP_DAYS days."""
-
-    def __init__(self, home):
-        self.path = home.care_path
-        self.lock = threading.Lock()
-
-    def _load(self):
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                data.setdefault("items", [])
-                return data
-        except (OSError, ValueError):
-            pass
-        return {"seeded": False, "items": []}
-
-    def _store(self, data):
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, self.path)
-
-    @property
-    def seeded(self):
-        """Have the notes from before care.json existed been looked through once?"""
-        with self.lock:
-            return bool(self._load().get("seeded"))
-
-    def mark_seeded(self):
-        with self.lock:
-            data = self._load()
-            data["seeded"] = True
-            self._store(data)
-
-    @staticmethod
-    def _live(it, now):
-        try:
-            noted = datetime.strptime(str(it.get("noted", ""))[:16], "%Y-%m-%d %H:%M")
-        except ValueError:
-            noted = now
-        return (not it.get("done") and int(it.get("asks", 0)) < CARE_MAX_ASKS
-                and now - noted <= timedelta(days=CARE_KEEP_DAYS))
-
-    def open_items(self, now=None):
-        now = now or datetime.now()
-        with self.lock:
-            return [it for it in self._load()["items"] if self._live(it, now)]
-
-    def add(self, items, seeded=None):
-        """items: dicts {about, ask, offer, importance, noted?}. The same worry mentioned again is
-        refreshed rather than added twice. Returns the 'about' of each new item."""
-        added = []
-        with self.lock:
-            data = self._load()
-            for it in items:
-                about = str(it.get("about", "")).strip()
-                if len(about) < 4:
-                    continue
-                try:
-                    importance = max(1, min(3, int(it.get("importance") or 2)))
-                except (TypeError, ValueError):
-                    importance = 2
-                entry = {"about": about, "ask": str(it.get("ask", "")).strip(),
-                         "offer": str(it.get("offer", "")).strip(), "importance": importance,
-                         "noted": it.get("noted") or stamp_now(), "asks": 0, "last_asked": ""}
-                same = next((o for o in data["items"]
-                             if not o.get("done") and similar(o["about"], about) >= 0.75), None)
-                if same:
-                    same.update({k: entry[k] for k in ("about", "ask", "offer", "importance", "noted")
-                                 if entry[k]})
-                    continue
-                data["items"].append(entry)
-                added.append(about)
-            if seeded is not None:
-                data["seeded"] = seeded
-            data["items"] = data["items"][-40:]
-            self._store(data)
-        return added
-
-    def resolve(self, abouts):
-        """Mark items as over ('he's better now'). Returns how many."""
-        n = 0
-        with self.lock:
-            data = self._load()
-            for a in abouts:
-                for o in data["items"]:
-                    if not o.get("done") and similar(o["about"], str(a)) >= 0.75:
-                        o["done"] = stamp_now()
-                        n += 1
-            if n:
-                self._store(data)
-        return n
-
-    def pick(self, now=None):
-        """The open item to ask about now: not yet asked today, most important, then newest."""
-        now = now or datetime.now()
-        today = f"{now:%Y-%m-%d}"
-        items = [it for it in self.open_items(now) if not str(it.get("last_asked", "")).startswith(today)]
-        if not items:
-            return None
-        return max(items, key=lambda it: (it.get("importance", 2), str(it.get("noted", ""))))
-
-    def mark_asked(self, about):
-        with self.lock:
-            data = self._load()
-            for o in data["items"]:
-                if o["about"] == about:
-                    o["asks"] = int(o.get("asks", 0)) + 1
-                    o["last_asked"] = stamp_now()
-            self._store(data)
-
-
 class Memory:
     """Skill-style memory: an index that's always read, topic files loaded only when relevant."""
 
     def __init__(self, home, model, presence, name):
         self.home, self.model, self.presence = home, model, presence
         self.lock = threading.RLock()
-        self.care = Care(home)   # things to ask about later (a sick child, an exam)
         self.recent_topics = {}  # the notes chosen last time, by topic (check-ins use them too)
         self.search = NoteSearch(self._searchable, lambda: self.model, presence)
+        self.care = Care(home, Likeness(self.search))  # things to ask about later (a sick child, an exam)
+        self._tidy_care()
+
+    def prepare(self):
+        """Reads all notes, so they can be searched by meaning. Takes a while the first time, so it runs in
+        the background. Then the things to ask about can be compared by meaning too."""
+        self.search.prepare()
+        if self.search.ready:
+            self._tidy_care()
+
+    def _tidy_care(self):
+        try:
+            if gone := self.care.tidy():
+                self.presence.note(f"[care] tidied care.json: {gone} double or old entr{'ies' if gone != 1 else 'y'} removed")
+        except OSError as e:
+            self.presence.note(f"[care] couldn't tidy care.json: {e}")
 
     # ---- choosing what to load
     def _notes(self, topic_file):
@@ -460,10 +329,9 @@ class Memory:
             "properties": {"fact": {"type": "string"}, "topic": {"type": "string"},
                            "topic_description": {"type": "string"}, "core": {"type": "boolean"},
                            "replaces": {"type": "string"}}}}}}
-        if care:  # also: things to follow up on, and ones that are over
-            schema["required"] = ["facts", "care", "care_done"]
+        if care:  # also: things to follow up on
+            schema["required"] = ["facts", "care"]
             schema["properties"]["care"] = CARE_ITEM_SCHEMA
-            schema["properties"]["care_done"] = {"type": "array", "items": {"type": "string"}}
         return schema
 
     def _known_block(self):
@@ -515,12 +383,7 @@ class Memory:
             prompt = (self._classify_prompt(intro) + "\n\n" +
                       care_instructions(self.home.user_name(), self.care.open_items()))
             out = ollama_json(self.model, prompt, self._fact_schema(care=True), cancel)
-            added = self.care.add(out.get("care", [])[:3])
-            if added:
-                self.presence.note("[care] will check in about: " + " | ".join(added))
-            done = self.care.resolve(out.get("care_done", []))
-            if done:
-                self.presence.note(f"[care] {done} thing{'s' if done != 1 else ''} resolved")
+            self._learn_care(out, [u for u, _ in exchanges], cancel)
             # reminders are kept in reminders.json; a note about one is soon wrong
             facts = [f for f in out.get("facts", []) if not REMINDER_NOTE.search(str(f.get("fact", "")))]
             return self.save(facts[:8], cancel)
@@ -529,6 +392,55 @@ class Memory:
         except Exception as e:
             self.presence.note(f"[memory] skipped: {e}")
             return []
+
+    def _learn_care(self, out, said, cancel):
+        """What's over is closed first, so that the same conversation can't bring it back."""
+        closed = [a for about in self._over(said, cancel) for a in self.care.close(about)]
+        if closed:
+            self.presence.note("[care] over, won't ask again: " + " | ".join(closed))
+        # only what you said yourself: the assistant's own questions about it aren't news
+        new = [it for it in out.get("care", [])[:3] if self.care.comes_from(it, said)]
+        added = self.care.add(new, again=lambda old, now: self._worth_asking(old, now, said, cancel))
+        if added:
+            self.presence.note("[care] will check in about: " + " | ".join(added))
+
+    def _over(self, said, cancel=None):
+        """Which of the open things you said are over. A question of its own: next to everything else there is
+        to learn, a small model overlooks it."""
+        is_open = self.care.open_items()
+        if not is_open:
+            return []
+        user = self.home.user_name()
+        prompt = (f"A voice assistant asks {user} about these things now and then:\n"
+                  + "\n".join(f"{i}. {it['about']}" for i, it in enumerate(is_open, 1)) +
+                  f"\n\n{user} just said:\n" + "\n".join(f"- {s[:600]}" for s in said) + "\n\n"
+                  "For each thing, give its 'number' and what these words say about it, as 'state':\n"
+                  f"- over: it's better, solved, done or cancelled, or {user} doesn't want to be asked about it any more "
+                  "('he's fine now', 'it went well')\n"
+                  "- going_on: it's still going on, or still to come\n"
+                  "- not_mentioned: the words are about something else")
+        schema = {"type": "object", "required": ["things"], "properties": {"things": {
+            "type": "array", "minItems": len(is_open), "maxItems": len(is_open), "items": {
+                "type": "object", "required": ["number", "state"], "properties": {
+                    "number": {"type": "integer"},
+                    "state": {"type": "string", "enum": ["over", "going_on", "not_mentioned"]}}}}}}
+        things = ollama_json(self.model, prompt, schema, cancel).get("things", [])
+        return [is_open[t["number"] - 1]["about"] for t in things
+                if t.get("state") == "over" and isinstance(t.get("number"), int) and 1 <= t["number"] <= len(is_open)]
+
+    def _worth_asking(self, old, now, said, cancel=None):
+        """Something you've closed came up again, or something close to it. Is there a reason to ask about it?"""
+        user = self.home.user_name()
+        prompt = (f"A voice assistant used to ask {user} about this: \"{old}\". {user} then said that it's over, or "
+                  f"not to ask about it any more.\n\nNow {user} said:\n" + "\n".join(f"- {s[:600]}" for s in said) + "\n\n"
+                  f"The assistant noted: \"{now}\". What is that, going by what {user} said?\n"
+                  "- happening_again: the old thing has started again or got worse, or there's a new one now\n"
+                  "- something_new: another problem, worry or upcoming event, such as an exam, an injury or a trip\n"
+                  "- over: it's over, better or done, or they don't want to be asked about it\n"
+                  "- nothing: all is well, or they only mention it, talk about how it was, or ask something")
+        schema = {"type": "object", "required": ["answer"], "properties": {"answer": {
+            "type": "string", "enum": ["happening_again", "something_new", "over", "nothing"]}}}
+        return ollama_json(self.model, prompt, schema, cancel).get("answer") in ("happening_again", "something_new")
 
     def seed_care(self, journal_text="", cancel=None):
         """Once, when care.json is new: look through the last two weeks of notes and journal for
@@ -548,7 +460,7 @@ class Memory:
                   f"journal entries of what {user} talked about with their voice assistant.\n\n"
                   "Notes:\n" + ("\n".join(recent[-60:]) or "- (none)") +
                   "\n\nJournal:\n" + (journal_text[-3000:] or "(none)") + "\n\n" +
-                  care_instructions(user, self.care.open_items(), with_done=False) +
+                  care_instructions(user, self.care.open_items()) +
                   "\n\nOnly include things that may still be going on. For each, also give 'noted': "
                   "the date (YYYY-MM-DD) of the note or journal day it comes from.")
         schema = {"type": "object", "required": ["care"], "properties": {"care": CARE_ITEM_SCHEMA}}
@@ -582,21 +494,39 @@ class Memory:
     def forget(self, phrase):
         """Remove the notes that contain every meaningful word of the phrase, and return them. A
         phrase that names nothing ("it", "everything") removes nothing. The notes are saved to
-        forgotten.json first, so unforget() can put them back; if that fails, nothing is removed."""
-        words = forget_words(phrase)
+        forgotten.json first, so unforget() can put them back; if that fails, nothing is removed.
+        What it was going to ask you about it goes too (self.stopped_asking says what), with the notes
+        that say the same thing in other words."""
+        words, self.stopped_asking = forget_words(phrase), []
         if not words:
             return []
+        # "my son's fever, he's fine now" is about the fever
+        subject = re.split(r"[.,;!?]| (?:because|since) ", FORGET_LEAD.sub("", phrase).strip(), maxsplit=1)[0]
+        subject = re.sub(r"(?:[\s,]+(?:now|please|again|any ?more|okay))+$", "", subject, flags=re.I)
+        asking = [it["about"] for it in self.care.open_items()
+                  if note_matches(forget_words(subject), it["about"])] + self.care.matching(subject)
         with self.lock:
             core, topics = self.home.read_index()
             files = {None: core, **{t: self.home.topic_facts(t) for t in topics}}  # None = core facts
+            notes = [f for facts in files.values() for f in facts]
+            # "forget about my son" when it asks about his fever: not that you have a son, or what he's called
+            meant = set() if asking and about_someone(subject) else {f for f in notes if note_matches(words, f)}
+            if asking:
+                also = set(self.care.alike([fact_text(f) for f in notes], asking))
+                meant |= {f for f in notes if fact_text(f) in also}
             gone = [{"topic": t, "description": topics.get(t, ""), "position": i, "note": f}
-                    for t, facts in files.items() for i, f in enumerate(facts) if note_matches(words, f)]
-            if not gone:
+                    for t, facts in files.items() for i, f in enumerate(facts) if f in meant]
+            if not gone and not asking:
+                self.care.close(subject, "asked")  # it may be over already: now it's never asked about again
                 return []
-            self._store_forgotten(self._load_forgotten() +
-                                  [{"when": stamp_now(), "phrase": phrase.strip(), "notes": gone}])
+            # when it only was in the notes, that's written down, so a check-in doesn't find it in the journal
+            close = list(dict.fromkeys(asking)) or [subject]
+            self._store_forgotten(self._load_forgotten() + [
+                {"when": stamp_now(), "phrase": phrase.strip(), "notes": gone, "care": close}])
+            closed = [a for about in close for a in self.care.close(about, "asked", create=True)]
+            self.stopped_asking = list(dict.fromkeys(closed)) if asking else []
             for t in {g["topic"] for g in gone}:
-                keep = [f for f in files[t] if not note_matches(words, f)]
+                keep = [f for f in files[t] if f not in meant]
                 if t is None:
                     core = keep
                 elif keep:
@@ -609,7 +539,8 @@ class Memory:
 
     def unforget(self):
         """Put back the notes removed by the latest forget(), where they were. Asking again goes one
-        request further back. Returns the notes it put back."""
+        request further back. It may ask you about it again too. Returns the notes it put back, or if there
+        were none, what it may ask about again."""
         with self.lock:
             batches = self._load_forgotten()
             if not batches:
@@ -629,7 +560,9 @@ class Memory:
                     self.home.write_topic(t, facts)
             self.home.write_index(core, topics)
             self._store_forgotten(batches[:-1])
-        return restored
+            asking = batches[-1].get("care", [])
+            self.care.reopen(asking)
+        return restored or asking
 
     def forgot_just_now(self):
         """Was something forgotten in the last few minutes? (Then a bare "undo" means that.)"""
@@ -642,7 +575,7 @@ class Memory:
         cutoff = f"{datetime.now() - timedelta(days=FORGOTTEN_KEEP_DAYS):%Y-%m-%d %H:%M}"
         try:
             data = json.loads(self.home.forgotten_path.read_text(encoding="utf-8"))
-            return [b for b in data if b["when"] >= cutoff and b["notes"]]
+            return [b for b in data if b["when"] >= cutoff and (b["notes"] or b.get("care"))]
         except FileNotFoundError:
             return []
         except (ValueError, TypeError, KeyError) as e:

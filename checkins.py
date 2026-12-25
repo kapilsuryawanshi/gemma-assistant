@@ -57,9 +57,21 @@ _DAY_TALK = re.compile(
     r"(?:work|do|start|writ|read|prepar|review|fix|clean|cook|study|focus|debug|test)\w*|"
     r"\bwhat (?:did|have|had|was) i (?:\w+ )?(?:do|done|doing|work\w*|get|gotten|accomplish\w*|achieve\w*)\b|"
     r"\b(?:focus|priorities|agenda|matters|my day|the day)\b|\bimportant\b.*\btoday\b|\btoday\b.*\bimportant\b", re.I)
-_STOP_ASKING = re.compile(r"\b(?:stop|never|quit|don'?t (?:ever )?(?:ask|bring|mention|remind)|any ?more|again)\b", re.I)
+_STOP_ASKING = re.compile(r"\b(?:stop|never|quit|forget|don'?t (?:ever )?(?:ask|bring|mention|remind)|any ?more|again)\b", re.I)
 _LEAVE_IT = re.compile(r"^(?:please |no,? |ok(?:ay)?,? )*(?:stop|don't|do not|never) (?:ever )?(?:ask|remind|bother|nag)(?:ing)? me"
-                       r"(?: about (?:it|this|that))?(?: (?:again|any ?more|ever))*(?:,? please)?[\s.!]*$", re.I)
+                       r"(?: about (?:it|this|that))?(?: (?:again|any ?more|ever))*(?:,? please)?[\s.!]*$|"
+                       r"^(?:(?:please|no|ok(?:ay)?|just|you can|so)[, ]+)*forget (?:about )?(?:it|this|that)"
+                       r"(?:,? (?:now|please|okay|all))*[\s.!]*$", re.I)
+# 'He's fine, you can forget about this now', 'no need to keep asking about it': for good, whatever the model says
+_ASKING = (r"(?:ask(?:ing)?|bring(?:ing)? (?:\w+ ){0,3}up|mention(?:ing)?|check(?:ing)? (?:in|up|on)|talk(?:ing)? about|"
+           r"hear(?:ing)? about|nag(?:ging)?|bother(?:ing)?)\b")
+_FOR_GOOD = re.compile(rf"(?<!\bi )(?<!always )(?<!to )(?<!'ll )(?<!might )(?<!often )\bforget (?:about\b|it\b|this\b|that\b)|\byou to forget\b|"
+                       rf"\b(?:stop|quit|no more)\b(?: \w+){{0,2}} {_ASKING}|"
+                       rf"(?:(?<!\bi )\b(?:don'?t|do not|never)|\b(?:don'?t|do not) (?:want|need|like)|\bno need|\bneedn'?t|\bno longer|\bwithout)\b"
+                       rf"(?: \w+){{0,3}} {_ASKING}|"
+                       r"\b(?:drop|leave|close) (?:this|that|the) (?:subject|topic|matter)\b|\blet (?:it|this|that) go\b", re.I)
+_FOR_NOW = re.compile(r"\b(?:today|tonight|later|tomorrow|right now|for now|at the moment|until|till|yet)\b|"
+                      r"\b(?:don'?t|do not|never|not) (?:let me |ever |you )?forget\b", re.I)
 _NOT_TODAY = re.compile(r"^(?:no,? |nope,? )?(?:not (?:today|now|right now)|maybe later|leave it)(?:,? (?:leave it|please|thanks|thank you|"
                         r"maybe tomorrow))*[\s.!]*$", re.I)
 # 'What's the weather like?' is a new subject; 'how about tomorrow?' and 'what was it about?' may not be.
@@ -123,16 +135,18 @@ def note_day(text, noted, today):
 
 class Checkins:
     def __init__(self, path, tasks, reminders=None, care=None, notes=None, personalize=None, spoken_today=None,
-                 goals=None, evidence=None, reviews=None, witty=None):
+                 goals=None, evidence=None, reviews=None, witty=None, recent=None):
         """notes() gives the memory notes as (day noted 'YYYY-MM-DD' or '', text), newest last.
         personalize(text) turns 'Kapil's' into 'your'. spoken_today() gives (time, name, text) for
-        what the scheduled jobs said today. witty() says whether a question may be a bit funny."""
+        what the scheduled jobs said today. recent() gives the last messages of the
+        conversation. witty() says whether a question may be a bit funny."""
         self.path, self.goals, self.evidence, self.reviews = Path(path), goals, evidence, reviews
         self.tasks, self.reminders, self.care = tasks, reminders, care
         self.notes = notes or (lambda: [])
         self.personalize = personalize or (lambda text: text)
         self.spoken_today = spoken_today or (lambda: [])
         self.witty = witty or (lambda: False)
+        self.recent = recent or (lambda: [])
         self.lock = threading.RLock()
         self.asked = None      # (topic, what was said, when) until you answer
         self.answering = None  # the same, while your answer is handled
@@ -234,12 +248,19 @@ class Checkins:
                 continue
             important.append({"note": text, "day": day.isoformat() if day else None,
                               "ask": self._checked(ask, text, day, today)})
-        important = sorted(important, key=lambda i: i["day"] or "9999")[:MOST_IMPORTANT]
+        important = sorted(self._not_closed(important), key=lambda i: i["day"] or "9999")[:MOST_IMPORTANT]
 
         def change(data):
             data.update(important=important, scanned=f"{now:%Y-%m-%d %H:%M}", signature=signature)
         self._change(change)
         return important
+
+    def _not_closed(self, items):
+        """Without the notes about something you've closed: it's over, or you don't want to be asked about it."""
+        if not self.care or not items:
+            return items
+        left = set(self.care.not_closed(i["note"] for i in items))
+        return [i for i in items if i["note"] in left]
 
     def _known_elsewhere(self, note):
         """Is it already a task, a reminder or something it's keeping an eye on?"""
@@ -347,7 +368,7 @@ class Checkins:
                 continue
             out.append(Topic("task", f"task:{t['title']}", score, self._wording(text, witty or text, t["title"]), task=t, about=t["title"]))
         if data.get("scanned", "").startswith(today.isoformat()):
-            for item in data["important"]:
+            for item in self._not_closed(data["important"]):
                 score = 70 if item["day"] == today.isoformat() else 42
                 out.append(Topic("note", f"note:{item['note']}", score, item["ask"], about=item["note"]))
         last = self._last_activity(data, now)
@@ -408,7 +429,7 @@ class Checkins:
         if reminders := self._reminders(now)[:2]:
             said.append("I'll remind you " + _join(
                 f"at {_when(r['when']):%I:%M %p} to {r['what']}".replace("at 0", "at ") for r in reminders) + ".")
-        notes = [i for i in data["important"] if i["day"] == today.isoformat()
+        notes = [i for i in self._not_closed(data["important"]) if i["day"] == today.isoformat()
                  and not self._quiet(data, f"note:{i['note']}", now)]
         if data.get("scanned", "").startswith(today.isoformat()) and notes and len(items) < BRIEF_ITEMS:
             said.append(f"I also have this in my notes: {self.personalize(notes[0]['note']).rstrip('.')}.")
@@ -480,7 +501,7 @@ class Checkins:
                 out.append(f"Task {t['status'].replace('_', ' ')}: {t['title']}")
         out += [f"Reminder at {_when(r['when']):%H:%M}: {r['what']}" for r in self._reminders(now)]
         if data.get("scanned", "").startswith(today.isoformat()):
-            out += [f"From memory: {i['note']}" for i in data["important"]]
+            out += [f"From memory: {i['note']}" for i in self._not_closed(data["important"])]
         out += [f"Said at {e['at'][11:]} they were doing: {e['text']}" for e in data["log"]
                 if e["at"][:10] == today.isoformat()]
         return out
@@ -526,10 +547,10 @@ class Checkins:
             return None
         topic = self.answering[0]
         # the model says always too easily, so the words have to say it as well
-        always = str(how_long).lower() == "always" and bool(_STOP_ASKING.search(self.heard))
+        always = self._for_good() or (str(how_long).lower() == "always" and bool(_STOP_ASKING.search(self.heard)))
         self._change(lambda data: data["quiet"].update({topic.key: "always" if always else f"{datetime.now():%Y-%m-%d}"}))
-        if topic.care and always:
-            self.care.resolve([topic.care["about"]])
+        if always:
+            self._close(topic, "asked")
         return "Okay, I won't bring that up again." if always else "Okay, I'll leave that for today."
 
     def note_answer(self, state=None, summary=None):
@@ -542,9 +563,39 @@ class Checkins:
                 if state == "finished":
                     data["quiet"][topic.key] = "always"
             self._change(change)
-            if topic.care and state == "finished":
-                self.care.resolve([topic.care["about"]])
+            good = self._for_good()
+            if state == "finished" or good:
+                self._close(topic, "asked" if good else "over")
+            if good:
+                return "Good to hear. I won't ask about it again." if state == "finished" else "Okay, I won't bring that up again."
         return None
+
+    def _for_good(self):
+        """Did you say, whatever else you said, that it can stop asking?"""
+        return bool(_FOR_GOOD.search(self.heard.replace("\u2019", "'"))) and not _FOR_NOW.search(self.heard.replace("\u2019", "'"))
+
+    def _close(self, topic, why):
+        """The same thing, in other words, isn't raised again either."""
+        if self.care and topic.about and topic.kind in ("care", "note"):
+            self.care.close(topic.about, why, create=True)
+
+    def stop_asking(self, about=None):
+        """You don't want to be asked about something, or it's over, without having been asked just now."""
+        if not self.care or not self._for_good():
+            return None
+        about = re.sub(r"\s+", " ", str(about or "")).strip(" .")
+        talk = [m["content"] for m in self.recent()]
+        said = _words(" ".join([self.heard, *talk]))
+        known = self.care.matching(about) if about.lower() not in _PLACEHOLDER else []
+        if known:
+            about = known[0]
+        elif item := self.care.meant([self.heard]) or (not _words(about) & _words(self.heard) and self.care.meant([*talk, self.heard])):
+            about = item["about"]
+        elif about.lower() in _PLACEHOLDER or not _words(about) & said:
+            return None  # not something you said: the model made it up
+        if not self.care.close(about, "asked", create=True):
+            return None
+        return f"Okay, I won't bring that up again: {self.personalize(about).rstrip('.')}."
 
     def not_yet(self):
         return self.note_answer("not_started")
@@ -586,6 +637,10 @@ class Checkins:
             return self.not_now("always")
         if self.answering and _NOT_TODAY.match(text):
             return self.not_now("today")
+        if not self.answering and self.care and _LEAVE_IT.match(text) and (
+                item := self.care.meant([m["content"] for m in self.recent()], now)):
+            self.care.close(item["about"], "asked")
+            return f"Okay, I won't bring that up again: {self.personalize(item['about']).rstrip('.')}."
         return None
 
     def drop_question(self):
@@ -597,12 +652,22 @@ class Checkins:
 
     def about(self, text):
         # only what was said just now can be the answer, not the assistant's own reply to it
-        return bool(self.answering and self.heard and text.startswith(self.heard)) or bool(_DAY_TALK.search(text))
+        return (bool(self.answering and self.heard and text.startswith(self.heard)) or bool(_DAY_TALK.search(text))
+                or self._stops(text))
+
+    def _stops(self, text):
+        """Could this ask to stop asking about something? Reminders have their own way to stop."""
+        return bool(self.care and not self.answering and self.heard and text.startswith(self.heard) and self._for_good()
+                    and not re.search(r"\bremind", text, re.I))
 
     def context(self, text="", now=None):
         self.heard = text or self.heard
         if not self.answering:
-            return ""
+            if not self._stops(self.heard):
+                return ""
+            things = [it["about"] for it in self.care.open_items()]
+            return ("If the user wants you to stop asking about something, or to forget about it because it's over, call "
+                    "stop_asking.\nWhat you ask them about now and then:\n" + ("\n".join(f"- {t}" for t in things) or "- (nothing)"))
         topic = self.answering[0]
         out = ("You just asked the user a question to check in with them (your last message). What they say now is "
                "probably the answer: call the function that records it. If it's about something else, call no function.")
@@ -634,6 +699,11 @@ class Checkins:
                  self.what_i_did, {"day": ({"type": "string", "enum": ["today", "yesterday"]}, "Which day", True)}),
             Tool("todays_focus", "Tell the user what matters today, when they ask what is important or what to focus "
                  "on today.", self.todays_focus, {})]
+        if self._stops(self.heard):
+            out.append(Tool("stop_asking", "The user doesn't want to be asked about something any more, or says to forget "
+                            "about it because it's over.", self.stop_asking, {
+                                "about": ("string", "What it is, copied from the list if it's there, otherwise in a few words "
+                                                    "that say who and what: 'son is sick'", True)}))
         if self.answering:
             out.append(Tool("not_now", "The user doesn't want to talk about this now, or never wants to be asked "
                             "about it again.", self.not_now, {

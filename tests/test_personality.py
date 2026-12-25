@@ -72,7 +72,8 @@ def app(home):
     a.args = types.SimpleNamespace(model="m")
     a.convo = types.SimpleNamespace(messages=lambda: a.before, summary="", add=lambda *_: None)
     a.memory = types.SimpleNamespace(notes_block=lambda _: "", core_block=lambda: "", recent_topics=[],
-                                     care=types.SimpleNamespace(seeded=True, pick=lambda: None, mark_asked=lambda _: None))
+                                     care=types.SimpleNamespace(seeded=True, pick=lambda: None, mark_asked=lambda _: None,
+                                                                not_closed=list))
     a.goals, a.reminders = None, types.SimpleNamespace(pending=lambda: [], remove=lambda _: None)
     a.presence = types.SimpleNamespace(note=lambda *_, **__: None)
     a.speaker = types.SimpleNamespace(cancelled=types.SimpleNamespace(is_set=lambda: False))

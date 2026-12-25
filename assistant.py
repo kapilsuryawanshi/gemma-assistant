@@ -114,7 +114,7 @@ from pynput import keyboard
 from audio import (MIC_RATE, SENTENCE_END, PushToTalk, Speaker, WhisperSTT, beep, joined,
                    listen_for_followup, missed_tone, transcribe_with_ollama)
 from behaviour import Behaviour
-from checkins import Checkins
+from checkins import Checkins, Topic
 from conversation import COMPACT_CHUNK, Conversation
 from desktop import grab_screen_under_mouse, idle_seconds
 from evidence import Evidence
@@ -341,7 +341,7 @@ class Assistant:
                                  notes=self._notes_for_checkins,
                                  personalize=lambda text: personalize(text, self.home.user_name()),
                                  spoken_today=lambda: self.routines.spoken_today() if self.routines else [],
-                                 witty=self.home.has_humor,
+                                 witty=self.home.has_humor, recent=lambda: self.convo.messages()[-4:],
                                  goals=self.goals, evidence=self.evidence, reviews=self.reviews)
         self.behaviour = Behaviour(self.home)  # how you ask it to behave, in soul.md
         self.thinking = Thinking(bool(saved.get("thinking", False)), save=lambda on: self._save_setting("thinking", on),
@@ -394,7 +394,7 @@ class Assistant:
                 self.presence.note(f"[quick bar] can't use --ask-key {args.ask_key!r}: {e}")
         self._start_wake_word()
         self.models.watch()
-        threading.Thread(target=self.memory.search.prepare, daemon=True).start()
+        threading.Thread(target=self.memory.prepare, daemon=True).start()
 
     def _resolve_name(self, from_args):
         """The assistant's name: --name (which is then remembered), else settings.json, else
@@ -903,14 +903,26 @@ class Assistant:
                 "picture will be ignored. Pick one that can in the tray menu.")
 
     # ---------------------------------------------------------- prompt building
-    def system_prompt(self):
-        """Only things that rarely change, so Ollama can reuse the processed prompt between turns."""
+    def _not_closed(self, texts):
+        """The texts that aren't about something you've closed (see care.py): it doesn't bring that up by itself."""
+        return self.memory.care.not_closed(texts)
+
+    def _summary(self):
+        """The summary of the conversation, without what you've closed: it would keep asking about that."""
+        return " ".join(self._not_closed(self.convo.sentences())) if self.convo.summary else ""
+
+    def system_prompt(self, on_its_own=False):
+        """Only things that rarely change, so Ollama can reuse the processed prompt between turns.
+        on_its_own: for when it speaks up by itself, so without the notes about something you've closed."""
         name = self.home.user_name()
-        parts = [self.home.soul(self.name), self.memory.core_block()]
+        core = self.memory.core_block()
+        if on_its_own:
+            core = "\n".join(self._not_closed(core.split("\n")))
+        parts = [self.home.soul(self.name), core]
         if self.goals and (index := self.goals.index(name)):
             parts.append(index)
-        if self.convo.summary:
-            parts.append(f"# Earlier in your ongoing conversation with {name}\n{self.convo.summary}")
+        if summary := self._summary():
+            parts.append(f"# Earlier in your ongoing conversation with {name}\n{summary}")
         parts.append(VOICE_RULES + (WEB_RULES if self.web else ""))
         parts.append(CARE_RULES.format(user=name))
         parts.append(f"A message may end with a bracketed background note from the app (the time, "
@@ -985,13 +997,16 @@ class Assistant:
         return ANSWER_FIRST if is_question(said) else FUNNY
 
     # ---------------------------------------------------------- the journal
-    def _day_notes(self, day):
+    def _day_notes(self, day, keep=None):
         """What happened on a day: its journal lines, plus what was said then that's still in the
-        recent conversation (so not in the journal yet)."""
+        recent conversation (so not in the journal yet). keep(texts) returns the ones to use of those."""
         lines = list(self.home.read_journal(day))
         stamp = day.isoformat()
         with self.convo.lock:
             said = [t for t in self.convo.turns if t.get("date") == stamp]
+        if keep:
+            left = set(keep(t["content"] for t in said))
+            said = [t for t in said if t["content"] in left]
         if said:
             name = self.home.user_name()
             lines.append("Not in the journal yet: " + " / ".join(
@@ -1021,12 +1036,33 @@ class Assistant:
         self.presence.note(f"[journal] using {label}")
         return out
 
+    def _own_messages(self, event, serious=False):
+        """The messages for speaking up by itself: as for an answer, but without anything about what you've
+        closed. The model picks what to talk about from what it's given, so it can't pick that."""
+        system = self.system_prompt(on_its_own=True)
+        history, said = [], self._history(system)
+        left = set(self._not_closed(m["content"] for m in said))
+        for m in said:
+            if m["role"] == "user" or not history or history[-1]["role"] != "user":
+                history.append(m)
+            elif m["content"] in left and history[-1]["content"] in left:
+                history.append(m)
+            else:
+                history.pop()  # what you said and the answer go together
+        history = [m for m in history if m["content"] in left]
+        notes = {}
+        for topic, picked in dict(self.memory.recent_topics or {}).items():
+            if keep := self._not_closed(picked):
+                notes[topic] = keep
+        return self.messages_for(event, notes, history=history, system=system, serious=serious)
+
     def last_day_notes(self, look_back=14):
-        """(day, lines) for the most recent day before today with anything in the journal."""
+        """(day, lines) for the most recent day before today with anything in the journal, apart from what
+        you've closed."""
         today = datetime.now().date()
         for i in range(1, look_back + 1):
             day = today - timedelta(days=i)
-            lines = self._day_notes(day)
+            lines = self._not_closed(self._day_notes(day, self._not_closed))
             if lines:
                 return day, lines
         return None, []
@@ -1417,11 +1453,17 @@ class Assistant:
         except OSError as e:
             self.presence.note(f"[memory] forgetting failed: {e}")
             return "Sorry, I couldn't change my memory files just now."
+        stopped = self.memory.stopped_asking
+        if stopped:
+            self.presence.note("[care] won't ask again: " + " | ".join(stopped))
+        if not removed and stopped:
+            return "Okay, I've forgotten about that, and I won't bring it up again."
         if not removed:
             return "I couldn't find that in my memory. You can also edit my memory folder directly."
         self.presence.note("[memory] - " + " | ".join(fact_text(n) for n in removed))
         what = f": {fact_text(removed[0]).rstrip('.')}" if len(removed) == 1 else ""
-        return f"Okay, I've forgotten {self._count_notes(removed)}{what}. Say undo that to bring it back."
+        ask = " I won't bring it up again." if stopped else ""
+        return f"Okay, I've forgotten {self._count_notes(removed)}{what}.{ask} Say undo that to bring it back."
 
     answers = collections.deque(maxlen=20)  # what was said in reply to you (a new list each time)
     reading = False  # the quick bar's answer is being read aloud
@@ -1839,16 +1881,15 @@ class Assistant:
                           "life. One or two sentences ending with a light question. Vary it; don't "
                           "repeat earlier check-ins. ")
             event += talk
-        messages = self.messages_for(f"(Not from {name}. A note from your assistant app: {event})",
-                                     self.memory.recent_topics, serious=bool(care))
+        messages = self._own_messages(f"(Not from {name}. A note from your assistant app: {event})", serious=bool(care))
         labels = {"reminder": "reminder", "morning": "greeting", "welcome": "welcome back"}
         self.presence.note(f"[{labels.get(kind, 'check-in')}]" + (f" [care] asking about: {care['about']}"
                                                                    if care else ""))
         reply = self.speak_reply(messages, opening=opening)
         if care and reply:
             self.memory.care.mark_asked(care["about"])
-            if topic:
-                self.checkins.raised(topic, reply)
+            if self.checkins:  # what you say next is the answer, also to the greeting
+                self.checkins.raised(topic or Topic("care", f"care:{care['about']}", 0, "", about=care["about"], care=care), reply)
         if not reply and kind == "reminder":
             reply = f"Hey {name}, here's your reminder: {detail}."
             self.say_fixed(reply)

@@ -17,7 +17,8 @@ The project is a handful of Python files plus whatever you download:
 | `reminders.py` | Reminders (keep this file and the ones below next to `assistant.py`) |
 | `home.py` | The `Assistant` folder: settings, `soul.md`, the memory files and the journal |
 | `memory.py` | What it remembers about you: learning, finding, tidying and forgetting notes |
-| `recall.py` | Finds the notes a question needs, by meaning, with a small embedding model |
+| `care.py` | What's going on in your life that it asks about, and keeping closed things closed |
+| `recall.py` | Finds the notes a question needs, and which notes are about the same thing, by meaning, with a small embedding model |
 | `conversation.py` | The ongoing conversation and its summary |
 | `journal.py` | What goes in the daily journal, and which past days a question is about |
 | `audio.py` | Beeps, speech-to-text, the voice, and holding Right Ctrl to talk |
@@ -527,11 +528,14 @@ Memory notes and the journal name you ("Kapil asked about sleep tips"), because 
 It remembers what's going on in your life the way a friend would, and checks in about it.
 
 - **What counts:** someone unwell or hurt (you, your family, a pet), a worry or stress, and things coming up such as an exam, interview, deadline, appointment, trip or big event.
-- **How it learns them:** while it learns memories in the background, it also notes these, each with a warm question to ask you later (*"How is your son feeling today? Is the fever coming down?"*) and one way it could help (*"I can remind you when his next dose is due, or look up what helps a fever."*). The console shows `[care] will check in about: …`.
+- **How it learns them:** while it learns memories in the background, it also notes these, only from what you said yourself, each with a warm question to ask you later (*"How is your son feeling today? Is the fever coming down?"*) and one way it could help (*"I can remind you when his next dose is due, or look up what helps a fever."*). The console shows `[care] will check in about: …`.
 - **When it asks:** in the daily greeting (the most important one first, health and family before the rest), and sometimes in a check-in for a different one. It asks about each at most once a day, and the console shows `[care] asking about: …`.
-- **When it stops:** when you tell it things are better or over (*"he's fine now"*; the console shows `[care] … resolved`), after it has asked three times, or after three weeks.
+- **When it stops:** when you tell it things are better or over (*"he's fine now"*), after it has asked three times, or after three weeks.
+- **To stop it yourself**, at any time and in your own words: *"he's better, you can forget about this now"*, *"stop asking me about the dentist"*, *"don't ask me again"*. *"Forget about my son being sick"* also removes the notes that say so (*"undo that"* brings them back).
+- **Closed stays closed:** something that's over isn't brought up again by a greeting or a check-in, not from the notes, the journal or the earlier conversation either. It only comes back when you say that it started again (*"he's sick again"*) or tell it something new.
+- **One entry for each thing:** *"Dentist appointment"* and *"Dentist appointment on January 18th"* are recognized as the same by their meaning, with the embedding model that also finds your notes (by their words when that isn't there). Doubles that are already in the file are merged when the assistant starts; if one of them was closed, the merged one is too. The first time, the old file is kept as `care.before-merge.json`.
 - **Things from before this update:** the first greeting after you update looks through the last two weeks of notes and the last week of journal once, so something like a sick child that's already in memory is picked up.
-- **Editing:** everything is in `care.json` in the assistant's folder. Delete an item to stop it being asked about, or set `"seeded": false` to have recent notes looked through again.
+- **Editing:** everything is in `care.json` in the assistant's folder. A closed entry has `"done"`. It stays for 30 days, because that's how the assistant knows not to bring it up again; what you asked it not to ask about (`"why": "asked"`) stays for good. Delete `"done"` to be asked about it again, or set `"seeded": false` to have recent notes looked through again.
 
 ### Reminders
 
