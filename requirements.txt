@@ -6,7 +6,7 @@
 numpy>=1.24            # audio buffers
 requests>=2.31         # talks to the local Ollama server (chat + transcription)
 sounddevice>=0.4.6     # microphone input and speaker output (uses PortAudio)
-piper-tts>=1.3.0       # Piper text-to-speech voice (1.3+ API: PiperVoice.synthesize -> audio chunks)
+piper-tts>=1.5.0       # Piper text-to-speech voice (older ones mispronounce the en_GB-alan-medium voice)
 pynput>=1.7.6          # global Right Ctrl push-to-talk hotkey
 
 # --- Wake word ("Hey Jarvis"; optional, turn it off with --wake none) ---

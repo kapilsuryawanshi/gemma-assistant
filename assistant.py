@@ -2220,7 +2220,7 @@ def main():
                     f"last time, or {DEFAULT_MODEL})")
     ap.add_argument("--tool-model", default="", help="Another Ollama model to pick functions with, such as "
                     "functiongemma (default: the same as --model)")
-    ap.add_argument("--voice", default="en_US-lessac-medium.onnx", help="Path to a Piper .onnx voice")
+    ap.add_argument("--voice", default="en_GB-alan-medium.onnx", help="Path to a Piper .onnx voice")
     ap.add_argument("--stt", default="ollama", choices=["ollama", "whisper", "gemma"],
                     help="Speech-to-text engine: the Ollama model itself, or local Whisper "
                          "('gemma' is the old name for 'ollama')")
