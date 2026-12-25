@@ -8,6 +8,7 @@ import pytest
 
 import assistant
 import models
+import ollama_client
 
 TAGS = {"models": [
     {"name": "full:2b", "capabilities": ["completion", "vision", "audio", "tools", "thinking"]},
@@ -67,7 +68,7 @@ def test_the_saved_model_is_kept_when_ollama_is_not_up_yet(monkeypatch):
 @pytest.fixture
 def jarvis(home, monkeypatch):
     a = object.__new__(assistant.Assistant)
-    a.home, a.args = home, SimpleNamespace(model="gemma4:e2b", tool_model="")
+    a.home, a.args = home, SimpleNamespace(model="gemma4:e2b", tool_model="", stt="whisper")
     a.presence = SimpleNamespace(note=lambda *_: None, set=lambda *_: None, refresh_menu=lambda: None)
     a.memory, a.convo, a.reminders = (SimpleNamespace(model="gemma4:e2b") for _ in range(3))
     a.models = models.Models(on_change=lambda: None)
@@ -79,6 +80,75 @@ def jarvis(home, monkeypatch):
     monkeypatch.setattr(assistant, "unload", lambda m: a.calls.append(("unload", m)))
     monkeypatch.setattr(assistant, "load", lambda m: a.calls.append(("load", m)) or 1.5)
     return a
+
+
+@pytest.fixture(autouse=True)
+def no_sizes():
+    models.load_context_sizes(None)
+    yield
+    models.load_context_sizes(None)
+
+
+def resize(a, size):
+    a.pick_context(size)
+    a.switch_context(*a.jobs.get()[1:])
+
+
+def test_a_context_window_is_kept_for_each_model(jarvis):
+    resize(jarvis, 8192)
+    assert jarvis.calls == [("load", "gemma4:e2b")] and jarvis.said == ["Done. The context window is 8k now."]
+    assert jarvis.home.load_settings()["context"] == {"gemma4:e2b": 8192}
+    assert models.context_size("gemma4:e2b") == 8192 and models.context_size("gemma3:4b") is None
+    resize(jarvis, None)
+    assert jarvis.home.load_settings()["context"] == {} and "default" in jarvis.said[-1]
+
+
+def test_a_context_window_that_does_not_load_is_not_kept(jarvis, monkeypatch):
+    def fail(_):
+        raise RuntimeError("not enough memory")
+    monkeypatch.setattr(assistant, "load", fail)
+    resize(jarvis, 32768)
+    assert models.context_size("gemma4:e2b") is None and "context" not in jarvis.home.load_settings()
+    assert jarvis.said == ["That didn't work, so I'm keeping the context window at Ollama's default."]
+
+
+def test_every_call_asks_for_the_same_size(monkeypatch):
+    models.load_context_sizes({"m": 8192, "bad": "x", "worse": True})
+    assert ollama_client.context_sizes == {"m:latest": 8192}
+    sizes = []
+
+    class Reply:
+        status_code, text = 200, ""
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def json(self):
+            return {"message": {"content": "{}"}}
+
+        def iter_lines(self):
+            return iter([b'{"message": {"content": "{}"}, "done": true}'])
+    monkeypatch.setattr(ollama_client.requests, "post", lambda *_a, json, **_k: sizes.append(json["options"].get("num_ctx")) or Reply())
+    ollama_client.ollama_json("m", "p", {})
+    ollama_client.ollama_json("m", "p", {}, threading.Event())
+    ollama_client.ollama_tools("m", [], [])
+    list(ollama_client.stream_chat("m", []))
+    models.load("m")
+    assert sizes == [8192] * 5
+    models.load("other")
+    assert sizes[-1] is None
+
+
+def test_a_request_that_does_not_fit_names_the_size_to_pick(jarvis):
+    e = ollama_client.failure('{"error":"request (4202 tokens) exceeds the available context size (4096 tokens), try increasing it"}', 400)
+    assert isinstance(e, ollama_client.TooLong) and (e.needed, e.room) == (4202, 4096)
+    assert "under Context window, pick 8k" in jarvis.too_long_help(e)
+    assert "without a picture" in jarvis.too_long_help(ollama_client.TooLong(40000, 32768))
+    jarvis.models.found = [{"name": "gemma4:e2b", "can": None, "cloud": False, "most": 4096}]
+    assert "without a picture" in jarvis.too_long_help(e)  # this model can't have more
 
 
 def switch(a):
