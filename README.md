@@ -27,6 +27,7 @@ The project is a handful of Python files plus whatever you download:
 | `models.py` | The tray menu's list of models, and switching between them |
 | `wording.py` | Greetings, and cleaning up text before it's spoken |
 | `onscreen.py` | Shared by the bubble and the quick bar: your words appearing one by one (keep it next to the others) |
+| `streams.py` | Opens and closes the microphone and the speakers safely (keep it next to the others) |
 | `face.py` | The animated face window (keep it next to `assistant.py`) |
 | `quickbar.py` | The quick bar, the chat panel for written answers (keep it next to the others) |
 | `Start Assistant.bat` | Windows launcher (starts the assistant in a minimized window) |

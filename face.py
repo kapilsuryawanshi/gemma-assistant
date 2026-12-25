@@ -75,6 +75,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from onscreen import WordByWord, work_area
+from streams import close_stream, open_stream
 
 W, H = 320, 200          # logical size of the face; the window is this times `scale`
 BORED_AFTER = 45         # seconds of idle before it starts looking bored
@@ -392,13 +393,15 @@ class SoundBox:
             try:
                 audio = audio * self.volume
                 if self._backend == "sounddevice":
-                    # its own stream: the assistant's voice (sd.play) keeps going untouched
-                    with sd.OutputStream(samplerate=SOUND_RATE, channels=1, dtype="float32") as s:
+                    # its own stream: the assistant's voice keeps going untouched
+                    s = open_stream(sd.OutputStream, samplerate=SOUND_RATE, channels=1, dtype="float32")
+                    try:
                         for i in range(0, len(audio), 1024):
                             if self.halt.is_set():
-                                s.abort()
                                 break
                             s.write(audio[i:i + 1024].reshape(-1, 1))
+                    finally:
+                        close_stream(s, now=self.halt.is_set())
                 else:
                     self._play_winsound(name, audio)
             except Exception as e:
