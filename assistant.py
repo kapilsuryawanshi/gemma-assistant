@@ -100,6 +100,7 @@ import os
 import queue
 import random
 import re
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -133,6 +134,7 @@ from reminders import (CHANGE_REMINDER, REMIND, Reminders, answers_call, heard_r
 from results import Results
 from reviews import Reviews
 from routines import REPEATS, REPORT_SCHEMA, Routines, is_reminder, report_messages, task_facts, tidy_report, watched
+from single import SingleInstance
 from tasks import Tasks
 from thinking import Thinking
 from toolbox import Toolbox
@@ -771,6 +773,11 @@ class Assistant:
             except Exception as e:
                 self.presence.note(f"[quick bar] couldn't copy the selection: {e}")
         face.open_bar(text, source)
+
+    def on_second_start(self):
+        """It was started again while it's running: open the chat, so you see that it's here."""
+        self.presence.note("[start] already running, so the second start opened the chat")
+        self.open_quickbar()
 
     def on_ask(self, request):
         """The quick bar sent a request (called from the face window's thread)."""
@@ -2259,7 +2266,13 @@ def main():
         print(sd.query_devices())
         return
 
+    single = SingleInstance()
+    code = single.start()
+    if code is not None:
+        sys.exit(code)
+
     assistant = Assistant(args)
+    single.watch(assistant.on_second_start, lambda: assistant.running)
     try:
         assistant.run()
     except KeyboardInterrupt:
