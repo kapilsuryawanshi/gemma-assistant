@@ -365,6 +365,7 @@ A model can only read so much at once: your words, its instructions, your goals 
 - Right-click the tray icon and open **Context window**: **Ollama's default**, **4k**, **8k**, **16k** or **32k**. Sizes that are too large for the model aren't listed.
 - It's for the model in use, and it's remembered for each model in `settings.json`. The model is loaded again, so it takes a moment.
 - **A larger one uses more graphics memory.** What doesn't fit runs on the processor, which is much slower. Go up one step at a time; `ollama ps` shows how much of the model is on the graphics card.
+- **What's left** is at the top of the quick bar, such as *5.1k of 8k left*: about how much is free for your next question and its answer, after the instructions, your notes and the conversation. Hover over it for the details. It turns yellow when it's nearly full: press **New** or pick a larger window.
 - **For conversations with `gemma4:e2b`, 8k is a good start.** The instructions, your goals, notes and the conversation nearly fill 4k. When they don't fit, the oldest messages are left out, so there's room to finish the answer, and the console says so once. If an answer still stops halfway, it tells you.
 - With `--stt ollama` this is turned off, because Ollama would load the model again for everything you say. Set the context length in Ollama instead. (The launchers use Whisper.)
 

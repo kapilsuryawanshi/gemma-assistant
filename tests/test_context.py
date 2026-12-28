@@ -130,3 +130,40 @@ def test_nothing_is_read_ahead_when_the_model_is_needed_for_something_else(app, 
     app.busy.clear()
     app.args.stt = "ollama"
     assert read_ahead(app, monkeypatch) == []
+
+
+@pytest.fixture
+def bar_app(app, monkeypatch):
+    """app with the quick bar open. app.room(**what the bar brings along) returns (left, room, tight)."""
+    shown, there = [], threading.Event()
+    app.presence.face = types.SimpleNamespace(bar_room=lambda *answer: (shown.append(answer), there.set()))
+    app.text_system_prompt = lambda: "x" * 3800  # 1,000 tokens
+    app.ask_history, app.room_asked = talk(4), 0
+    monkeypatch.setattr(assistant, "context_room", lambda _: 8192)
+
+    def room(**bar):
+        there.clear()
+        app.on_bar_room({"new": False, "spoken": [], "text": "", "pictures": 0, **bar})
+        assert there.wait(3)
+        return shown[-1]
+    app.room = room
+    return app
+
+
+def test_the_bar_shows_what_the_next_request_leaves_free(bar_app):
+    assert bar_app.room() == (8192 - 1400, 8192, False)
+    assert bar_app.room(new=True)[0] == 8192 - 1000  # New: the conversation is gone
+    assert bar_app.room(spoken=[("a" * 380, "b" * 380)])[0] == 8192 - 1600
+    assert bar_app.room(text="t" * 3800)[0] == 8192 - 2400
+    assert bar_app.room(pictures=1)[0] == 8192 - 1400 - assistant.PICTURE_ROOM
+
+
+def test_the_bar_says_when_there_is_hardly_any_room(bar_app, monkeypatch):
+    monkeypatch.setattr(assistant, "context_room", lambda _: 2048)
+    left, room, tight = bar_app.room()
+    assert tight and room == 2048 and left < 1400
+
+
+def test_the_bar_shows_nothing_when_the_size_is_not_known(bar_app, monkeypatch):
+    monkeypatch.setattr(assistant, "context_room", lambda _: None)
+    assert bar_app.room() == (None, None, False)
