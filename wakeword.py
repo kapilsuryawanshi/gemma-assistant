@@ -44,10 +44,10 @@ class WakeWord:
     v0.5.1 release on GitHub into that folder.
     """
 
-    def __init__(self, app, spec, threshold=0.5, mic=None, folder=None, debug=False):
+    def __init__(self, app, spec, threshold=0.5, mic=None, folder=None, debug=False, enabled=True):
         from openwakeword.model import Model  # ImportError: the caller explains how to install it
         self.app, self.threshold, self.mic, self.debug = app, threshold, mic, debug
-        self.enabled = True
+        self.enabled = enabled           # off: the mic stays closed (the tray menu switches it)
         self.abort = threading.Event()   # set when Right Ctrl takes over during a wake recording
         self.quiet_until = 0.0
         self.folder = Path(folder or Path(__file__).resolve().parent / WAKE_FOLDER)
