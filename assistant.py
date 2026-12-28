@@ -278,7 +278,23 @@ OPEN_CHAT = re.compile(r"\b(?:open|show|start)\b.{0,20}\bchat\b", re.I)
 # ================================================================ the assistant
 
 REMEMBER = re.compile(r"^\s*(?:please\s+)?remember(?:\s+that)?\s+(.+)", re.I)
-FORGET = re.compile(r"^\s*(?:please\s+)?forget(?:\s+that|\s+about)?\s+(.+)", re.I)
+_ASKING = r"^\W*(?:(?:please|ok|okay|hey|now|and|so|can you|could you|would you|will you|i want you to|i'd like you to)\W+)*"
+FORGET = re.compile(_ASKING + r"(?:forget(?:\s+that|\s+about)?|don'?t remember(?:\s+that)?(?=.*\banymore\b|.*\bany more\b))\s+(.+)", re.I)
+# "Delete the note about the dentist", "remove my uncle's sleeping time from your memory"
+FORGET_NOTE = re.compile(_ASKING + r"(?:delete|remove|erase|clear|drop)\s+(?:(?:the|that|this|your|my|any|all|all the)\s+)?(?:"
+                         r"(?:notes?|memory|memories|facts?)\s+(?:that\s+)?(?:about|of|on)\s+(?P<a>.+)|"
+                         r"(?P<b>.+?)\s+from\s+(?:your|the)\s+(?:memory|memories|notes?))[\s.!?]*$", re.I)
+# In the quick bar, "forget the last paragraph" may be about a text. These are about its memory.
+SURELY_MEMORY = re.compile(_ASKING + r"(?:(?:delete|remove|erase|clear|drop)\b|\w+\s+(?:about|that|my|our|what (?:i|you))\b)", re.I)
+# "What do you remember about my uncle?" is answered from the notes, whatever else is in the sentence ('schedule')
+ASKS_MEMORY = re.compile(r"\b(?:do|did|can|could) you (?:still )?(?:remember|recall|have noted|have (?:any |some )?(?:notes?|memor(?:y|ies)))\b|"
+                         r"\b(?:what|which|any|your|the|show|tell)\b.*\b(?:memor(?:y|ies)|notes?) (?:do you have |you have |are there )?"
+                         r"(?:about|of|on)\b|\bwhat do you know about (?:my|our)\b|\bwhat (?:have|did) you (?:noted?|remember(?:ed)?)\b", re.I)
+ABOUT_WHAT = re.compile(r"^[^.?!]*?\b(?:about|of|on)\s+([^.?!]+)[\s.?!]*$", re.I)
+OTHER_LISTS = re.compile(r"\b(?:tasks?|to-?dos?|reminders?|goals?|routines?|evidence|plan|rules?)\b", re.I)
+FROM_NOTES = ("\n\n(They ask what you remember. Look through the notes in the background, the ones in their own words too, "
+              "and tell them all that the notes say about exactly this, in plain words. Leave out notes about other things. "
+              "Only if no note mentions it, say that you have nothing noted about it. No joke.)")
 # "Restore that memory", "bring back what you forgot": always about forgotten notes.
 UNFORGET = re.compile(r"^\s*(?:please\s+)?(?:un-?forget\b|undo\s+(?:the\s+|that\s+)?forget\w*|"
                       r"(?:restore|bring\s+back)\s+(?:the|that|those|my)\s+(?:last\s+|forgotten\s+)?"
@@ -288,7 +304,7 @@ UNDO = re.compile(r"^\s*(?:please\s+)?(?:undo(?:\s+(?:that|it))?|(?:bring|put)\s
                   r"(?:,?\s+please)?\s*[.!]*\s*$", re.I)
 NOT_FOUND = "I couldn't find that in my memory. You can also edit my memory folder directly."
 NO_ROUTINE = ("Sorry, I couldn't set that up. Try something like, every weekday at nine, remind me to take my vitamins.")
-RECALL = re.compile(r"what do you (?:remember|know) about me", re.I)
+RECALL = re.compile(r"what do you (?:remember|know) about me\b", re.I)
 # Only the plain question; other ways of asking go to function calling.
 LIST_REMINDERS = re.compile(r"^\W*(?:(?:hey|ok|okay|so|please|can you|could you)\W+)*(?:what|which|list|read|show|tell me|"
                             r"do i have|are there|any|my)\b[^,.]*\breminders\b[^,.]*[.?!]*\s*$", re.I)
@@ -314,6 +330,17 @@ REMINDER_CUE = re.compile(r"\b(?:remind\w*|today|tonight|tomorrow|schedule|plans
 REPLY_ROOM = 400
 TURN_ROOM = 1000     # what you say, with the notes and other background that go with it
 PICTURE_ROOM = 300
+
+
+def asks_memory(text):
+    """Is this a question about what it remembers (and not about the to-do list and such)?"""
+    return bool(ASKS_MEMORY.search(text)) and not OTHER_LISTS.search(text)
+
+
+def spoken_note(note):
+    """A note as it's read out: without the date, and without the app's words around yours."""
+    text = re.sub(r'^Asked to remember: "(.*)"$', r"\1", fact_text(note)).strip()
+    return text[:1].upper() + text[1:] + ("" if text.endswith((".", "!", "?")) else ".")
 
 
 class Assistant:
@@ -1088,7 +1115,7 @@ class Assistant:
         if screen:
             ctx.append("A screenshot of the screen they're looking at is attached; use it only if "
                        "they ask about something on screen")
-        tone = self.tone(said, own, serious)
+        tone = FROM_NOTES.strip() if not own and asks_memory(said) else self.tone(said, own, serious)
         weigh = self.goals.weigh(said) if self.goals and not own else ""
         content = said + weigh + ("\n\n[Background from the app, for you only. Don't read it out, recite it "
                           "or mention it; use it only if it helps answer the message above: "
@@ -1278,6 +1305,8 @@ class Assistant:
         # The bar's own little conversation goes along (New resets it).
         system = self.text_system_prompt()
         messages = [{"role": "system", "content": system}] + self._bar_history(system, msg) + [msg]
+        if asks_memory(req.get("instruction") or "") and not req.get("context") and not req.get("images"):
+            messages[-1] = {**msg, "content": msg["content"] + FROM_NOTES}
         if found:
             messages = self._web_messages(found, written=True)
         pictures = sum(len(m.get("images") or []) for m in messages)
@@ -1363,10 +1392,17 @@ class Assistant:
 
     def _bar_command(self, text):
         """Carries out a command from the quick bar. Returns what to say, or None if it isn't one."""
+        self.keep_quiet = False
+        if answer := self._forget_answer(text):
+            self.keep_quiet = True
+            return answer
         if answer := self.toolbox.command(text):
             return answer
         if done := self._memory_command(text, sure=False):
+            self.keep_quiet = bool(FORGET.match(text) or FORGET_NOTE.match(text))
             return done[0]
+        if asks_memory(text):
+            return None  # answered from the notes
         heard = heard_reminder(text)
         if LIST_REMINDERS.search(heard) and not REMIND.search(heard):
             return self.reminders.read_out()
@@ -1419,7 +1455,9 @@ class Assistant:
         self._read(aloud.feed(answer) + aloud.finish())
         self._end_reading()
         self.presence.set("idle")
-        self.ask_history = self.ask_history + [{"role": "user", "content": text}, {"role": "assistant", "content": answer}]
+        if not self.keep_quiet:
+            self.ask_history = self.ask_history + [{"role": "user", "content": text}, {"role": "assistant", "content": answer}]
+        self.keep_quiet = False
         self.ask_last = self.last_interaction = time.time()
         self.next_checkin = time.time() + self._checkin_gap()
 
@@ -1604,29 +1642,70 @@ class Assistant:
         first, _, rest = re.sub(r"[.,;!?]+", "|", phrase, count=1).partition("|")
         return not forget_words(first) and bool(forget_words(rest))
 
-    def _forget(self, phrase):
-        """Forget what the phrase names. Returns what to say about it."""
+    def _forget_answer(self, text):
+        """Your answer to "Should I forget it?". Returns what to say, or None if this is something else."""
+        asked, self.unsure = self.unsure, None
+        if not asked or time.time() - asked[0] > CALL_ANSWER_SECONDS:
+            return None
+        if said_yes(text, also=("forget", "delete", "remove", "them", "both", "all")):
+            return self._forget(asked[1], notes=asked[2])
+        if re.match(r"\W*(?:no|nope|nah|don't|do not|leave|keep|never ?mind)\b", text, re.I) and len(text.split()) <= 6:
+            return "Okay, I kept it."
+        return None
+
+    def _forget_talk(self, phrase, notes):
+        """What was forgotten also goes out of the conversations, or it would come back from there: in an answer,
+        in the journal, or as something newly learned."""
+        about = self.memory.mentions(phrase, notes)
+        self.convo.forget(about)
+        kept = []
+        for i in range(0, len(self.ask_history), 2):
+            pair = []
+            for m in self.ask_history[i:i + 2]:
+                note, end, said = m["content"].partition("]\n\n") if m["content"].startswith("[") else ("", "", m["content"])
+                if about(said):
+                    break
+                pair.append({**m, "content": said} if end and about(note) else m)  # (the note had it as background)
+            else:
+                kept += pair
+        self.ask_history = kept
+        self.background.put(("forget", about))
+
+    def _forget(self, phrase, ask=True, notes=None):
+        """Forget what the phrase names. Returns what to say about it. ask: it may ask which note you mean.
+        notes: exactly these."""
         if not forget_words(phrase):
             return ("Okay, never mind. I haven't removed any memories. To remove one, tell me what it's "
                     "about, like, forget about the dentist.")
         try:
-            removed = self.memory.forget(phrase)
+            removed = self.memory.forget(phrase, notes)
         except OSError as e:
             self.presence.note(f"[memory] forgetting failed: {e}")
             return "Sorry, I couldn't change my memory files just now."
         stopped = self.memory.stopped_asking
         if stopped:
             self.presence.note("[care] won't ask again: " + " | ".join(stopped))
+        if maybe := self.memory.maybe:
+            if not ask:
+                return NOT_FOUND
+            self.unsure = (time.time(), phrase, maybe)
+            self.toolbox.drop_questions()  # the next yes is for this
+            listed = " And: ".join(spoken_note(n) for n in maybe)
+            return (f"I'm not sure that I found it. The closest I have is: {listed} Should I forget that?" if len(maybe) == 1 else
+                    f"I'm not sure that I found it. The closest I have are: {listed} Should I forget them?")
+        if removed or stopped:
+            self._forget_talk(phrase, removed)
         if not removed and stopped:
             return "Okay, I've forgotten about that, and I won't bring it up again."
         if not removed:
             return NOT_FOUND
         self.presence.note("[memory] - " + " | ".join(fact_text(n) for n in removed))
-        what = f": {fact_text(removed[0]).rstrip('.')}" if len(removed) == 1 else ""
+        what = f": {spoken_note(removed[0]).rstrip('.')}" if len(removed) == 1 else ""
         ask = " I won't bring it up again." if stopped else ""
         return f"Okay, I've forgotten {self._count_notes(removed)}{what}.{ask} Say undo that to bring it back."
 
     answers = collections.deque(maxlen=20)  # what was said in reply to you (a new list each time)
+    keep_quiet = False  # this answer in the quick bar isn't kept in its conversation
     screen_on = False  # questions by voice come with a screenshot
     told_no_mic = False  # it said that the microphone didn't open for a reply
     reading = False  # the quick bar's answer is being read aloud
@@ -1639,6 +1718,7 @@ class Assistant:
     planner = None  # plans for them (planning.py)
     reviews = None  # the weekly review (reviews.py)
     results = None  # the results file about them (results.py)
+    unsure = None  # (when, phrase, notes): it asked whether to forget these
     behaviour = None  # how you asked it to behave (behaviour.py)
     checkins = None  # what it asks you about on its own (checkins.py)
     routines = None  # the scheduled jobs, if there are any
@@ -1668,9 +1748,12 @@ class Assistant:
             return (f"Okay, I remember {self._count_notes(restored)} again." if restored
                     else "There's nothing I forgot recently that I could bring back."), False, False
         # "Forget it. What's the weather?" drops the subject and goes on: the rest is answered as usual.
+        if m := FORGET_NOTE.match(text):
+            return self._forget(m["a"] or m["b"]), False, False
         if (m := FORGET.match(text)) and not self._drops_subject(m.group(1)):
-            said = self._forget(m.group(1))
-            return None if not sure and said == NOT_FOUND else (said, False, False)
+            surely = sure or SURELY_MEMORY.match(text)
+            said = self._forget(m.group(1), ask=surely)
+            return None if not surely and said == NOT_FOUND else (said, False, False)
         if RECALL.search(text):
             core, topics = self.home.read_index()
             msg = ("Here's the basics. " + " ".join(fact_text(c) for c in core) if core
@@ -1678,6 +1761,15 @@ class Assistant:
             if topics:
                 msg += " I also keep notes about " + ", ".join(t[:-3].replace("-", " ") for t in topics) + "."
             return msg, True, False
+        if asks_memory(text) and (m := ABOUT_WHAT.match(text)) and len(m[1].split()) <= 8:
+            found, user = self.memory.notes_about(m[1]), self.home.user_name()
+            if found:
+                self.presence.note(f"[memory] reading out {self._count_notes(found)}")
+                said = [re.sub(r"\bmy\b", "your", spoken_note(n), flags=re.I) for n in found]
+                said = [personalize(s, user) for s in said]
+                return "I have this noted: " + " ".join(s[:1].upper() + s[1:] for s in said), True, True
+            if found is not None:
+                return "I have nothing noted about " + re.sub(r"\b(?:my|our)\b", "your", m[1].strip(), flags=re.I) + ".", False, True
         return None
 
     def _pick_tool(self, text, **options):
@@ -1751,6 +1843,9 @@ class Assistant:
         self.next_checkin = time.time() + self._checkin_gap()
 
         heard, (offered, self.offered) = heard_reminder(text), (self.offered, None)
+        if answer := self._forget_answer(text):
+            self.say_fixed(answer)
+            return True
         if CHANGE_REMINDER.match(heard):
             self.presence.set("thinking", "Updating your reminders")  # may need the model for the new time
         if answer := self.toolbox.command(text):
@@ -1772,8 +1867,9 @@ class Assistant:
             self.say_fixed("Okay, it's open.")
             self.answers.clear()  # the bar shows the answer before this one
             return True
+        from_memory = asks_memory(text)
         # The answer to a check-in: with the question in front, 'yes' or 'remind me about it at 4' is clear.
-        if (question := self.checkins and self.checkins.question()) and self._use_tools(text, question):
+        if (question := not from_memory and self.checkins and self.checkins.question()) and self._use_tools(text, question):
             return True
         if LIST_REMINDERS.search(heard) and not REMIND.search(heard):
             self.say_fixed(self.reminders.read_out(), copy=True)
@@ -1789,7 +1885,7 @@ class Assistant:
             self.convo.add(text, answer)
             return True
 
-        if not question and self.toolbox.about(text) and self._use_tools(text):
+        if not question and not from_memory and self.toolbox.about(text) and self._use_tools(text):
             return True
 
         # A normal conversational turn.
@@ -2309,6 +2405,10 @@ class Assistant:
                     results = True
                 elif job[0] == "sort":
                     unsorted.append(job[1])
+                elif job[0] == "forget":  # what was said about it before isn't learned or written down any more
+                    pending = [p for p in pending if not any(job[1](t) for t in p[:2])]
+                    journals = [(lines, *rest) for said, *rest in journals
+                                if (lines := [ln for ln in said if not job[1](ln[1])])]
             except queue.Empty:
                 pass
             if self._read_ahead_due():
