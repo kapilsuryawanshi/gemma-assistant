@@ -39,6 +39,7 @@ def nothing_measured():
 @pytest.fixture
 def app(home):
     a = object.__new__(assistant.Assistant)
+    a.hearing = None
     a.args = types.SimpleNamespace(model="m", stt="whisper", timings=False)
     a.home, a.name, a.wake, a.screen_on, a.told_room = home, "Jarvis", None, False, None
     a.notes, a.said, a.turns, a.answers = [], [], [], []
@@ -110,7 +111,7 @@ def test_the_last_exchange_always_stays(app, monkeypatch):
 
 def read_ahead(app, monkeypatch, **how):
     read, done = [], threading.Event()
-    monkeypatch.setattr(assistant, "read_ahead", lambda model, messages: (read.append(messages), done.set()))
+    monkeypatch.setattr(assistant, "read_ahead", lambda model, messages, _stop: (read.append(messages), done.set()))
     app._read_ahead(**how)
     done.wait(0.3 if app.busy.is_set() or app.args.stt == "ollama" else 3)
     return read

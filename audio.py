@@ -102,6 +102,16 @@ class WhisperSTT:
         segments, _ = self.model.transcribe(samples.astype(np.float32) / 32768.0, language="en")
         return " ".join(s.text for s in segments).strip()
 
+    def live(self, samples, _model=None):
+        """A quick pass, for the words you see while you're still talking: only the likeliest words, and no
+        second try when it isn't sure (one unclear moment can cost several). Most mistakes are gone in the
+        next pass, and what's answered is always the full transcription."""
+        segments, _ = self.model.transcribe(
+            samples.astype(np.float32) / 32768.0, language="en", beam_size=1, temperature=0.0,
+            without_timestamps=True, condition_on_previous_text=False,
+            max_new_tokens=20 + 10 * (len(samples) // MIC_RATE))  # it can't get stuck repeating itself
+        return " ".join(s.text for s in segments).strip()
+
 
 class Speaker:
     """Piper voice with a play queue that can be interrupted instantly, from any thread: only the

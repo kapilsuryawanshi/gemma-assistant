@@ -54,7 +54,7 @@ from datetime import datetime
 from tkinter import filedialog
 from tkinter import font as tkfont
 
-from onscreen import WORKING, WordByWord, work_area
+from onscreen import LIVE_SECONDS, WORKING, WordByWord, work_area
 
 try:
     from PIL import Image, ImageGrab
@@ -1140,7 +1140,7 @@ class QuickBar:
             self.reveal.start()
             self._draw_partial("")
         else:
-            self.reveal.set(text.rstrip(".\u2026 "), 1.0)
+            self.reveal.set(text.rstrip(".\u2026 "), LIVE_SECONDS)
 
     def _draw_partial(self, text):
         if not self.typing:
