@@ -10,7 +10,7 @@ import pytest
 import assistant
 import tasks
 from checkins import Checkins, note_day
-from memory import Care
+from care import Care
 from toolbox import Toolbox
 
 NOW = datetime(2026, 12, 23, 10, 0)  # a Wednesday
@@ -222,7 +222,7 @@ def heard(home):
         a.toolbox.register(module)
     a.say_fixed = lambda text, copy=False: None
     a.messages_for = lambda text, *_, **__: text
-    a.system_prompt = lambda: ""
+    a.system_prompt = lambda **_: ""
     a._screen_result = lambda _: None
     a.speak_reply = lambda *_, **__: "(conversation)"
     a.args.no_learn = True

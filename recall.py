@@ -143,3 +143,89 @@ class NoteSearch:
         has = [words(note) for _, note, _ in texts]
         count = Counter(w for ws in has for w in ws)
         return np.array([min(1.0, sum(1 / count[w] for w in asked & ws)) for ws in has])
+
+
+# ---- are two short descriptions about the same thing?
+ALIKE = "task: sentence similarity | query: "
+_MONTH = (r"(?:jan(?:uary)?|feb(?:ruary)?|march|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept(?:ember)?|"
+          r"oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)")
+_DATE = re.compile(rf"\b({_MONTH}) (\d{{1,2}})(?:st|nd|rd|th)?\b|\b(\d{{1,2}})(?:st|nd|rd|th)? (?:of )?({_MONTH})\b", re.I)
+# When something is, or how long it has lasted. Left out, because it says little about what it is: with it,
+# "Exam next week" is as close to "Presentation next week" as to "AWS exam".
+_WHEN = re.compile(
+    r"^\d\d:\d\d |\b(?:(?:scheduled |due |coming up )?(?:on|for|in|at|by|since) )?(?:the |this |next |last )?(?:"
+    rf"{_DATE.pattern}|(?:mon|tues|wednes|thurs|fri|satur|sun)days?\b|{_MONTH}(?= *[.,]|$)|"
+    r"(?:\d+|a|one|two|three|four|five|six|a few) (?:minutes?|hours?|days?|weeks?|months?)\b|"
+    r"\d{1,2}(?::\d\d)? ?[ap]\.?m\b\.?|\d{1,2}(?:st|nd|rd|th)\b|(?:today|tomorrow|tonight|yesterday)\b|"
+    r"(?<=this |next |last )(?:week|month|year)\b)", re.I)
+_KIN = {"son": "son", "boy": "son", "daughter": "daughter", "girl": "daughter", "wife": "wife", "husband": "husband",
+        "mother": "mother", "mum": "mother", "mom": "mother", "father": "father", "dad": "father",
+        "brother": "brother", "sister": "sister", "grandmother": "grandmother", "grandma": "grandmother",
+        "grandfather": "grandfather", "grandpa": "grandfather", "uncle": "uncle", "aunt": "aunt"}
+_SOMEONE = {*_KIN, "kid", "child", "children", "parent", "partner", "friend", "family", "cousin", "name", "named", "called"}
+
+
+def _kin(text):
+    return {_KIN[w] for w in words(text) & _KIN.keys()}
+
+
+def _core(text):
+    """The text without its dates and times."""
+    short = re.sub(r"\s+", " ", _WHEN.sub(" ", text)).strip(" .,")
+    return short if len(short) > 2 else text
+
+
+def _days(text):
+    return {((m[1] or m[4])[:3].lower(), int(m[2] or m[3])) for m in _DATE.finditer(text)}
+
+
+def about_someone(text):
+    """Does it only say who, and not what's going on ("Wife", "Wife Meera", "Son's name is Arun")?"""
+    names = {w.lower() for w in re.findall(r"(?<=\s)[A-Z]\w+", re.sub(r"['\u2019]s\b", "", text.strip()))}
+    return bool(words(text) & _SOMEONE) and not words(text) - _SOMEONE - {next(iter(words(n)), n) for n in names}
+
+
+class Likeness:
+    """How alike short descriptions are, 0 to 1: by meaning with the embedding model, or by their words
+    while that isn't there."""
+
+    def __init__(self, search=None):
+        """search: the NoteSearch, which knows whether the embedding model can be used."""
+        self.search, self.vectors, self.lock = search, {}, threading.Lock()
+
+    def scores(self, texts, others):
+        """For each of the texts, a list with its likeness to each of the others."""
+        meaning = self._by_meaning([_core(t) for t in texts], [_core(o) for o in others])
+        out = []
+        for i, text in enumerate(texts):
+            out.append([self._score(text, other, None if meaning is None else float(meaning[i][j]))
+                        for j, other in enumerate(others)])
+        return out
+
+    @staticmethod
+    def _score(a, b, meaning):
+        if _kin(a) and _kin(b) and not _kin(a) & _kin(b):
+            return 0.0  # your son and your daughter are both sick: two things
+        if len(a) < 80 and len(b) < 80 and _days(a) and _days(b) and not _days(a) & _days(b):
+            return 0.0  # the dentist on the 18th and the doctor on the 20th
+        x, y = words(_core(a)), words(_core(b))
+        few = min(x, y, key=len)
+        if few - _SOMEONE and few <= x and few <= y:
+            return max(0.85, meaning or 0)  # "Dentist appointment" and "Dentist appointment at the new clinic"
+        return len(x & y) / max(len(x | y), 1) if meaning is None else meaning
+
+    def _by_meaning(self, texts, others):
+        if not (self.search and self.search.ready):
+            return None
+        wanted = {*texts, *others}
+        try:
+            with self.lock:
+                if len(self.vectors) > 1000:
+                    self.vectors = {}
+                if new := sorted(wanted - self.vectors.keys()):
+                    for i in range(0, len(new), BATCH):
+                        part = new[i:i + BATCH]
+                        self.vectors.update(zip(part, self.search._embed([ALIKE + t[:1000] for t in part], timeout=15)))
+                return np.stack([self.vectors[t] for t in texts]) @ np.stack([self.vectors[o] for o in others]).T
+        except Exception:
+            return None  # Ollama can't be reached: by their words
