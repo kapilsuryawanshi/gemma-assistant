@@ -381,6 +381,7 @@ class Assistant:
         self.next_scan = 0.0                   # when to see if the notes need looking through (check-ins)
 
         self.ask_history = []                  # the quick bar's little conversation
+        self.room_asked = 0                    # how often the bar asked for its room (only the last one is answered)
         self.ask_cancel = threading.Event()    # set = stop writing the quick-bar answer
         self.ask_last = 0.0                    # when the quick bar's conversation was last used
         self.ask_end_queued = False            # its journal line is about to be written
@@ -691,15 +692,41 @@ class Assistant:
         all of it, the oldest messages are left out, so there's room to finish the answer."""
         return self._that_fits(self.convo.messages(), system, TURN_ROOM + (PICTURE_ROOM if self.screen_on else 0))
 
-    def _bar_history(self, system, msg=None):
+    def _bar_history(self, system, msg=None, conversation=None):
         """The same for the quick bar's own conversation. msg: the new request, if it's there already."""
+        conversation = self.ask_history if conversation is None else conversation
         size = 0 if msg is None else tokens(self.args.model, [msg]) + PICTURE_ROOM * len(msg.get("images") or ())
         # Old messages are left out several at once: when one goes each time, the start is never the same, and
         # Ollama has to read all of it again for each request.
-        old = max(0, len(self.ask_history) - ASK_KEEP) // COMPACT_CHUNK * COMPACT_CHUNK
-        history = [{k: v for k, v in m.items() if k != "spoken"} for m in self.ask_history[old:]]
+        old = max(0, len(conversation) - ASK_KEEP) // COMPACT_CHUNK * COMPACT_CHUNK
+        history = [{k: v for k, v in m.items() if k != "spoken"} for m in conversation[old:]]
         pictures = PICTURE_ROOM * sum(len(m.get("images") or ()) for m in history)
         return self._that_fits(history, system, max(TURN_ROOM, size) + pictures)
+
+    def on_bar_room(self, bar):
+        """The quick bar wants to show how much of the context window is left (called from the face window's
+        thread, so the answer comes later). bar: what the next request brings along, see QuickBar.check_room."""
+        self.room_asked = asked = self.room_asked + 1
+
+        def work():
+            try:
+                room = context_room(self.args.model)  # None: not loaded yet, or Ollama doesn't say
+                left = room and room - self._bar_uses(bar)
+            except Exception as e:
+                self.presence.note(f"[context] {e}")
+                room = left = None
+            if asked == self.room_asked:  # (not if something changed meanwhile)
+                self.presence.face.bar_room(left, room, bool(room) and left < REPLY_ROOM + TURN_ROOM)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _bar_uses(self, bar):
+        """About how many tokens go along with the next request in the quick bar, before what you say."""
+        system = self.text_system_prompt()
+        spoken = [{"role": role, "content": text} for said in bar["spoken"] for role, text in zip(("user", "assistant"), said)]
+        attached = {"role": "user", "content": bar["text"], "images": [None] * bar["pictures"]}
+        history = self._bar_history(system, attached, ([] if bar["new"] else self.ask_history) + spoken)
+        messages = [{"role": "system", "content": system}, *history, attached]
+        return tokens(self.args.model, messages) + PICTURE_ROOM * sum(len(m.get("images") or ()) for m in messages)
 
     def _that_fits(self, history, system, turn_room):
         model = self.args.model
@@ -1291,8 +1318,6 @@ class Assistant:
         face.bar_done(stopped)
         if not stopped:
             self._read(aloud.finish())
-        self._end_reading()
-        self.presence.set("idle")
         if reply.strip():
             # The bar's conversation.
             self.ask_history = self.ask_history + [msg, {"role": "assistant", "content": reply.strip()}]
@@ -1302,6 +1327,10 @@ class Assistant:
             for i, m in enumerate(self.ask_history):
                 if i != newest and m.pop("images", None):
                     m["content"] += "\n(A picture was attached here.)"
+            face.bar_check_room()  # now, not only once it's been read out
+        self._end_reading()
+        self.presence.set("idle")
+        if reply.strip():
             self.presence.note(f"{self.name} (quick bar): {len(reply.split())} words"
                                + (" (stopped)" if stopped else ""))
             if not stopped:
@@ -2191,6 +2220,8 @@ class Assistant:
             finally:
                 self.last_activity = time.time()
                 self.read_due = True  # what comes next starts with this answer
+                if self.bar_is_open():
+                    self.presence.face.bar_check_room()  # an answer, another model, a new note, ...
                 self.busy.clear()
         self.shutdown()
 

@@ -342,3 +342,30 @@ def test_part_of_an_answer_can_be_selected_and_copied(bar):
     bar.out.tag_add("sel", at, f"{at}+9c")
     bar.out.event_generate("<<Copy>>")
     assert bar.win.clipboard_get() == "it rained"
+
+
+def test_it_shows_what_is_left_of_the_context_window(root, monkeypatch):
+    monkeypatch.setattr(quickbar, "bring_to_front", lambda _win: None)
+    asked = []
+    b = quickbar.QuickBar(root, root, on_submit=lambda _r: None, on_mic=lambda _on: None, on_room=asked.append)
+    assert not asked  # it's closed
+    b.open()
+    assert asked[-1] == {"new": True, "spoken": [], "text": "", "pictures": 0}
+    b.show_room(5222, 8192)
+    assert showing(b.room) and b.room.cget("text") == "5.1k of 8k left" and b.room.cget("fg") == quickbar.MUTED
+    b.show_room(-20, 4096, True)
+    assert b.room.cget("text") == "0k of 4k left" and b.room.cget("fg") == quickbar.WARN
+    b.show_room(None, None)
+    assert not showing(b.room)
+    b._set_context("a long text", "Outlook")
+    assert asked[-1]["text"] == "a long text"
+    b.question = "Shorten it"
+    b._begin()
+    asks = len(asked)
+    b.check_room()
+    assert len(asked) == asks  # not while it's answering
+    b.stream("Done.")
+    b.done()
+    b.check_room()
+    b.new()
+    assert asked[-1]["new"] and asked[-1]["text"] == ""
