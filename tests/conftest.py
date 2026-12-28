@@ -26,7 +26,8 @@ def no_network(monkeypatch):
     monkeypatch.setattr(assistant.requests.api, "request", blocked)
     # Asked for on every turn: Ollama doesn't say how large the window is, and nothing is read ahead.
     monkeypatch.setattr(assistant, "context_room", lambda model: None)
-    monkeypatch.setattr(assistant, "read_ahead", lambda model, messages: None)
+    monkeypatch.setattr(assistant, "read_ahead", lambda *_: True)
+    monkeypatch.setattr(assistant, "all_on_graphics_card", lambda model: False)
 
 
 @pytest.fixture

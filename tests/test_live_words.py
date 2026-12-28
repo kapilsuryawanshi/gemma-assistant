@@ -140,3 +140,73 @@ def test_the_model_is_given_the_spoken_exchange_shown_in_the_bar(app, monkeypatc
     app._command_in_bar = lambda _req: seen.extend(app.ask_history) or True
     app.handle_ask({"new": True, "instruction": "shorter", "spoken": [("Why?", "Because.")]})
     assert [(m["role"], m["content"]) for m in seen] == [("user", "Why?"), ("assistant", "Because.")]
+
+
+def test_live_words_use_the_quicker_transcription(app):
+    class Whisper:
+        def __call__(self, *_):
+            return "full"
+
+        def live(self, *_):
+            return "quick"
+    app.transcribe = Whisper()
+    app.on_wake([SECOND])
+    assert wait_for(lambda: ("quick",) in app.presence.face.said("bubble_heard"))
+    app.address_names, app.handle_text = lambda: ["jarvis"], lambda *_: None
+    app.handle_speech(SECOND.flatten())
+    assert app.presence.face.said("bubble_heard")[-1] == ("full", True)
+
+
+# ---------------------------------------------------------------- reading ahead doesn't hold up your words
+@pytest.fixture
+def reader(app, monkeypatch):
+    """The app with a read_ahead that goes on until it's stopped. app.stopped: how each one ended."""
+    app.args.stt, app.busy, app.wake_listening = "whisper", threading.Event(), threading.Event()
+    app.reading_ahead, app.read_due, app.read_bar = threading.Lock(), True, False
+    app.system_prompt, app._history = lambda: "s", lambda _s: []
+    app.stopped, app.on_card = [], False
+    app.started = threading.Event()
+    monkeypatch.setattr(assistant, "all_on_graphics_card", lambda _m: app.on_card)
+
+    def read(_model, _messages, stop):
+        app.started.set()
+        app.stopped.append(wait_for_stop(stop))
+        return not app.stopped[-1]
+    monkeypatch.setattr(assistant, "read_ahead", read)
+    return app
+
+
+def wait_for_stop(stop):
+    end = time.time() + 0.5
+    while time.time() < end:
+        if stop():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_your_words_go_before_reading_ahead(reader):
+    assert reader._read_ahead_due()
+    reader._read_ahead()
+    assert reader.started.wait(3) and not reader.read_due
+    reader.on_talk_start()
+    assert wait_for(lambda: reader.stopped == [True])
+    assert wait_for(lambda: reader.read_due) and not reader._read_ahead_due()  # not while you talk
+    reader.on_talk_cancel()
+    assert reader._read_ahead_due()  # it goes on now
+
+
+@pytest.mark.parametrize("on_card, bubble", [(True, True), (False, False)])
+def test_reading_ahead_goes_on_when_it_holds_nothing_up(reader, on_card, bubble):
+    reader.on_card, reader.bubble_on = on_card, bubble
+    reader.on_talk_start()
+    assert wait_for(lambda: reader.stopped == [False])
+
+
+def test_it_reads_ahead_again_when_the_quick_bar_opens_or_closes(reader):
+    reader.read_due = False
+    assert not reader._read_ahead_due()
+    reader.presence.face.bar_open.set()
+    assert reader._read_ahead_due()
+    reader.busy.set()
+    assert not reader._read_ahead_due()

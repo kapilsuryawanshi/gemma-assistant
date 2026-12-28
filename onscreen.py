@@ -6,6 +6,7 @@ import os
 # While you wait for an answer. THINKING is only for when the model really thinks first (thinking.py).
 WORKING, THINKING = "Working on it", "Thinking"
 WORD_GAP = 0.25       # longest pause between two words appearing, in seconds
+LIVE_SECONDS = 0.5    # the new words of one live transcription appear within this long
 
 
 class WordByWord:
