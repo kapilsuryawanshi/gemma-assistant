@@ -537,3 +537,29 @@ def test_the_state_of_a_reminder_is_not_a_memory(fact, kept):
 ])
 def test_asking_for_the_list(text, listed):
     assert bool(assistant.LIST_REMINDERS.search(text)) is listed
+
+
+# ---------------------------------------------------------------- a clock time is worked out without the model
+@pytest.mark.parametrize("text, due, what", [
+    ("Remind me at 4 pm to call Mum", (16, 0, 0), "call Mum"), ("Remind me at 4 p.m. to call Mum.", (16, 0, 0), "call Mum"),
+    ("Can you remind me tomorrow at 9 to send the report?", (9, 0, 1), "send the report"),
+    ("Remind me to send the report tomorrow at nine", (9, 0, 1), "send the report"),
+    ("Remind me to call Bob on Friday at 3:30 PM, please", (15, 30, 4), "call Bob"),
+    ("Set a reminder for 5 o'clock to leave", (17, 0, 0), "leave"), ("Remind me at 9 to take pills", (21, 0, 0), "take pills"),
+    ("Remind me at 2 to eat", (14, 0, 1), "eat"), ("Remind me tomorrow morning at 8 to stretch", (8, 0, 1), "stretch"),
+    ("At 6 pm, remind me to lock the door", (18, 0, 0), "lock the door"),
+    ("Remind me tonight at 8 to call Ada", (20, 0, 0), "call Ada"), ("Remind me at 9 am to eat", (9, 0, 1), "eat")])
+def test_clock_times(reminders, text, due, what):
+    hour, minute, days = due
+    now = datetime(2026, 12, 28, 14, 30)  # a Monday
+    assert reminders.parse(text, now) == (datetime(2026, 12, 28, hour, minute) + timedelta(days=days), what)
+
+
+@pytest.mark.parametrize("text", [
+    "Remind me next Friday at 9 to call", "Remind me to call before 4 pm", "Remind me to buy cake for eight",
+    "Remind me to leave at half past 4 pm", "Remind me to call Bob at 4 and Ada at 5", "Remind me on January 5 at 9 to call",
+    "Remind me to call mum", "Remind me to join the 3 pm call at 2:45 pm", "Remind me tonight at 1 to sleep"])
+def test_the_model_does_the_rest(reminders, monkeypatch, text):
+    asked = []
+    monkeypatch.setattr("reminders.ollama_json", lambda _m, prompt, _s: asked.append(prompt) or {"when": "2027-01-05 09:00", "what": "x"})
+    assert reminders.parse(text, datetime(2026, 12, 28, 14, 30)) == (datetime(2027, 1, 5, 9), "x") and asked

@@ -87,7 +87,7 @@ class Toolbox:
         now = now or datetime.now()
         # the fewer functions a small model has to choose from, the better it chooses
         said = " ".join([text, *(m["content"] for m in history)])
-        modules = [m for m in only or self.modules if m.about(said)]
+        modules = [m for m in (self.modules if only is None else only) if m.about(said)]
         if not modules:
             return None
         system = "\n\n".join([

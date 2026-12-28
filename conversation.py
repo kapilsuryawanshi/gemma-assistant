@@ -7,6 +7,7 @@ import json
 import threading
 from datetime import datetime
 
+from home import write_safely
 from journal import write_entries
 from ollama_client import Interrupted, ollama_json
 from wording import is_recital
@@ -41,7 +42,7 @@ class Conversation:
     def save(self):
         with self.lock:
             data = {"summary": self.summary, "turns": self.turns}
-        self.home.conversation_path.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
+        write_safely(self.home.conversation_path, json.dumps(data, indent=1, ensure_ascii=False))
 
     def add(self, user, assistant):
         stamp = datetime.now().strftime("%a %H:%M")

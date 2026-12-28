@@ -275,7 +275,8 @@ python assistant.py --list-mics
 ### Troubleshooting
 
 - **"Ollama transcription failed"**: update Ollama, or use `--stt whisper`.
-- **Connection refused on port 11434**: Ollama isn't running. Start the Ollama app, or run `ollama serve`.
+- **"I can't reach Ollama"**, or connection refused on port 11434: Ollama isn't running. Start the Ollama app, or run `ollama serve`.
+- **"The microphone doesn't open"**: check that it's connected, and that Windows lets desktop apps use it (Settings > Privacy & security > Microphone).
 - **No sound, or the wrong mic**: run `--list-mics` and pass `--mic N`.
 - **Voice file not found**: the `.onnx` and `.onnx.json` files must be in the project folder, or you must pass a full path with `--voice`.
 - **"The assistant that's already running doesn't answer"**: it hangs. Quit it from the tray icon, or end its Python process in Task Manager, and start again.
@@ -439,7 +440,7 @@ You talk to it like you do to the face, and it answers in writing as well as out
 
 - Like a chat panel, the **Conversation** log sits at the top of the bar, with the attachments and the buttons below it. Each request and its answer are added at the bottom of the log, so you can keep going: "make it friendlier", "now in Spanish", "add a line about the budget".
 - The log grows with the conversation, and a **scroll bar** appears once it's longer than the bar can show. If you scroll up to reread something, it stays put while a new answer is written.
-- **The last 10 exchanges** go to the model with every request. Older ones stay in the log, but the model no longer sees them; the bar's status line says so once you're past 10.
+- **At least the last 10 exchanges** go to the model with every request (fewer if the context window is too small for them). Older ones stay in the log, but the model no longer sees them; the bar's status line says so once you're past 10.
 - **Attachments** (selected text, a file, a picture) are sent once and stay part of the conversation. The text is sent again just before it would drop out of the last 10 exchanges. Only the newest picture is sent again with follow-ups, to keep answers quick.
 - **New** clears the log and starts a fresh conversation. Coming back after more than **30 minutes** also starts fresh. Pressing Ctrl+Alt+Space with new text selected adds that text to the current conversation; press **New** first if you want a clean start.
 
@@ -455,7 +456,9 @@ You talk to it like you do to the face, and it answers in writing as well as out
 - **Stop** (only there while it's writing) stops the answer.
 - The face shows that it's thinking, then smiles when the answer is done.
 
-**What it knows here.** Its personality (`soul.md`) and core facts about you apply, so replies are written as you. Like the spoken conversation, each request also brings along the memory notes it touches (family, work, …) and your pending reminders; the console shows `[memory] using …` when it does. Of the spoken conversation, only your last question and its answer come along, if they're in the log: the quick bar has its own conversation, and nothing from it is added to the spoken conversation or to memory.
+**Commands work here too.** Reminders, tasks, goals, routines, *"remember that…"* and *"forget about…"* are really carried out, as when you speak. If one doesn't work, it says that nothing has changed. A request that asks for a text (*"write an email asking Bob to remind me"*) or comes with a text or picture is never taken for a command.
+
+**What it knows here.** Its personality (`soul.md`) and core facts about you apply, so replies are written as you. Like the spoken conversation, each request also brings along the memory notes it touches (family, work, …) and your pending reminders; the console shows `[memory] using …` when it does. Of the spoken conversation, only your last question and its answer come along, if they're in the log: the quick bar has its own conversation, and nothing from it is added to the spoken conversation, or to memory unless you ask it to remember something.
 
 **Pictures** (a captured area, a pasted screenshot, the camera) only work if the model can read images. If it can't, the bar shows Ollama's error message.
 
@@ -536,13 +539,14 @@ It remembers what's going on in your life the way a friend would, and checks in 
 ### Reminders
 
 - *"Remind me in 20 minutes to stretch"*, *"in 1 hour and 30 minutes"*, *"in an hour and a half"*: relative times are worked out exactly, without asking the model.
-- *"Remind me at 3 pm to call the vendor"* or *"remind me tomorrow at 9 to…"*: the model works out the date and time.
+- *"Remind me at 3 pm to call the vendor"*, *"remind me tomorrow at 9 to…"* or *"on Friday at 3:30"*: a clock time, with or without a day, is worked out without the model too, so it's set at once. *"At 9"* is the next 9 o'clock to come; from 1 to 7 it means the afternoon. For anything else (*"next Friday"*, *"on January 5"*), the model works out the date and time.
 - *"What are my reminders?"*: it reads out the next five.
 - *"Cancel my reminder to stretch"*, *"cancel the 3 pm reminder"*, *"cancel that reminder"* or *"cancel all my reminders"*: say what it's about, its time, or both.
 - *"Move the vendor reminder to 4 pm"*, *"postpone my next reminder by half an hour"*, or *"change the reminder to stretch to take a walk"*. What you don't mention stays as it was: *"to 4 pm"* keeps the day, *"to Friday"* keeps the time.
 - If more than one reminder fits, or none fits exactly, it asks. Answer with *"yes"*, *"no"*, *"the second one"*, *"the 3 pm one"* or a new time.
 - If you say it another way (*"I don't need the fruit reminder any more"*), the model picks the function to call. The app checks what it picked, and asks before cancelling, or when it isn't clear which reminder was meant.
-- Reminders are saved to disk, so they survive a restart.
+- In the quick bar, typed or spoken, all of this works the same way.
+- Reminders are saved to disk, so they survive a restart. If `reminders.json` is ever damaged, it's put aside as `reminders.damaged.json`.
 - **They ask first:** *"Hey Kapil?"*, and the reminder comes after your yes (see [Check-ins](#check-ins) for what counts as one). Without a yes, it tries again every 2 minutes. If you're away from the computer, it calls once and then again when you're back. A reminder stays in the list until it's been said, and says its time if it comes late.
 - They call you even in do-not-disturb or quiet hours.
 
@@ -577,7 +581,7 @@ What the assistant is for: helping you reach your goals, such as the objectives 
 - **On weekdays after 4 pm**, one [check-in](#check-ins) asks whether anything else moved a goal forward.
 - **Ask or change:** *"What evidence do I have?"* (it also names the goals with none), *"what evidence do I have for goal 2?"*, *"the proof for the design review is on SharePoint"*, *"remove the last evidence"*, or *"undo that"* right after logging.
 - Only words you said are stored. It's all in `evidence.json`, which you can edit.
-- Like tasks, this works when you speak to it, not in the quick bar.
+- Like tasks, this works in the quick bar too.
 
 **Planning.** Say *"let's plan goal 2"*, or type it in the quick bar:
 
@@ -612,7 +616,7 @@ A light to-do list, by voice. Say it any way you like: the model picks what to d
 - **Undo:** *"Undo that"* right after a change, or *"undo the last task change"* later. This works for the last ten changes, until you restart it.
 - If more than one task fits, or none fits well, it asks and changes nothing. Answer with *"yes"*, *"no"*, *"the second one"* or *"the bank one"*.
 - A due date doesn't make it speak up. For that, set a reminder.
-- Like reminders, this works when you speak to it, not in the quick bar. Finished tasks stay in `tasks.json`: ask *"what have I finished?"*.
+- Like reminders, this works in the quick bar too. Finished tasks stay in `tasks.json`: ask *"what have I finished?"*.
 
 ### The internet
 
@@ -657,7 +661,7 @@ It tells you what it set up and when it runs first. If you gave no time, it pick
 - **It asks first**, like a [check-in](#check-ins): *"Hey Kapil?"*, and it goes on only after a yes. Otherwise it tries again 10 to 15 minutes later. It doesn't call you when there's nothing to say. A repeating reminder (*"remind me every day…"*) tries again after 2 minutes, like any other [reminder](#reminders), and is never skipped. A routine you start by hand doesn't ask.
 - **When it speaks:** one thing at a time. Reminders come first, then the daily greeting or welcome back, then routines, then check-ins. A routine waits until nobody has spoken for a minute, and a check-in waits its full time after a routine that spoke. Do-not-disturb and being away hold routines back. Quiet hours hold back only those without a set time, such as *"every hour"*.
 - **If the computer was off:** a daily routine still runs later the same day, and a weekly or monthly one up to three days late. Older ones are skipped.
-- The console shows `[routine] …`, also when there was nothing to say. Everything is in `routines.json`. Like reminders, this works when you speak to it, not in the quick bar.
+- The console shows `[routine] …`, also when there was nothing to say. Everything is in `routines.json`. Like reminders, you can also set them up in the quick bar.
 
 ### Memory
 
@@ -665,7 +669,7 @@ The assistant remembers you across sessions:
 
 - **Automatic learning:** after a conversation, while you're quiet (about 20 seconds of idle time), it picks out lasting facts about you and files them by topic. Examples are people in your life, work, preferences, routines and important dates. This happens in the background so it never slows a conversation down.
 - **Voice commands:**
-  - *"Remember that my sister's name is Priya"*
+  - *"Remember that my sister's name is Priya"*. It's saved at once, in your words, in `general.md`. When it's quiet, the model turns it into a fact under the topic where it belongs.
   - *"Forget about Priya"* removes the notes that mention Priya. Every meaningful word you say has to be in a note, as a whole word, so *"forget that I work with Kafka"* leaves your other work notes alone. When one note is removed, it reads it back to you; the console always lists what was removed.
   - *"Undo that"*, within 10 minutes, or *"restore that memory"*, any time in the next 30 days, brings back what was last forgotten. Say it again to go one step further back.
   - *"Forget it"*, *"forget that"* and *"forget everything"* don't say which note you mean, so they remove nothing.
@@ -677,7 +681,7 @@ The assistant remembers you across sessions:
   - **And by exact words.** A note with the same words as your question moves up, most of all for words that few notes have, such as names and project codes (*PAY-417*).
   - The console shows what went along, by topic: `[memory] using 4 notes (work 3, projects 1)`.
   - This takes a few hundredths of a second, on the processor, so it uses no graphics memory. It's skipped for short reactions like *"thank you"* or *"haha, that's funny"*, which need no notes. With `--timings`, the console splits the wait: `[timing] transcribe 0.8s, memory choice 0.1s, answer 2.0s (first words 2.1s) with gemma4:e2b`.
-  - **The model reads ahead while you talk.** As soon as the wake word is heard or you press Right Ctrl, it reads its instructions and the conversation so far, so after you finish it only has to read what you said. After each answer, `--timings` also shows what the time went on: `[timing] read 3,400 tokens (2,850 of them earlier) in 1.7s, wrote 40 in 1.2s, loading 0.0s`.
+  - **The model reads ahead while you talk.** As soon as the wake word is heard or you press Right Ctrl, it reads its instructions and the conversation so far, so after you finish it only has to read what you said. With the quick bar open, it reads that conversation instead, and it does so as soon as the bar opens. After each answer, `--timings` also shows what the time went on: `[timing] read 3,400 tokens (2,850 of them earlier) in 1.7s, wrote 40 in 1.2s, loading 0.0s`.
   - **Without `embeddinggemma`** (or if Ollama can't keep it loaded next to the chat model), all core facts are sent, and the chat model picks up to 3 whole topics by their descriptions (the lines under **## Topics** in `memory.md`). That works too, but takes seconds per question. The console says so when it starts.
   - This works the same in the quick bar.
 - **Every note is dated.** Each fact is stored with when it was noted: `- [2026-12-23 01:02] Has a sister named Priya.` The model sees the date (*"(noted 2026-12-23) Has a sister named Priya."*) and is told that when notes disagree, the newer one is right, so it can tell a fresh fact from one that may be out of date. Notes from older versions, or ones you add by hand without a date, still work.
@@ -689,7 +693,7 @@ The assistant remembers you across sessions:
 
 ### One ongoing conversation
 
-- **What goes to the model with each spoken question:** the system prompt (personality, core facts, the rolling summary), the recent messages word for word (normally the last 12 to 18, never more than 24), and your new message. Only that new message can carry a screenshot; earlier screenshots are never sent again, because the saved conversation keeps just the words. The quick bar works the same way with its own conversation: the last 10 exchanges, and only the newest picture.
+- **What goes to the model with each spoken question:** the system prompt (personality, core facts, the rolling summary), the recent messages word for word (normally the last 12 to 18, never more than 24), and your new message. Only that new message can carry a screenshot; earlier screenshots are never sent again, because the saved conversation keeps just the words. The quick bar works the same way with its own conversation: at least the last 10 exchanges, and only the newest picture.
 - Older messages are folded into a short rolling summary while you're quiet, so the conversation can go on forever without the prompt growing.
 - The recent messages are sent from a fixed starting point until the next summary, rather than as a window that slides forward each turn. That lets Ollama reuse the part of the conversation it has already read, so answers start sooner.
 - The same messages are also looked through for anything that belongs in the **daily journal** (below).
@@ -748,7 +752,7 @@ All of these are plain text, and you can edit them any time:
 - **Tell it how to behave:** say *"from now on, keep your answers short"*, *"stop asking me how I slept"* or *"call me captain"*. It reads the rule back and writes it to `soul.md` only after your yes, in a section of its own, **## How I've asked you to behave**. It can't change the rest of the file.
   - *"What have I asked you to change?"* reads the rules out. *"Forget the rule about short answers"* drops one, and *"undo that"* takes back the last change.
   - It keeps up to 12 rules, and they go before its usual character: after *"no more jokes"*, it stops joking. A small model won't follow every rule every time.
-  - Rules count in conversation, greetings, routines and the quick bar, but you set them by speaking. Fixed sentences, such as *"Okay, I'll remind you …"*, don't change.
+  - Rules count in conversation, greetings, routines and the quick bar, but you set them by speaking, or in the quick bar with words like *"from now on"* or *"always"*. Fixed sentences, such as *"Okay, I'll remind you …"*, don't change.
   - Each change first saves the file to `soul-backups` (the last 20 are kept). You can also edit the section by hand.
 - **Fix a memory:** edit the line in `memories/…`. Keep the `[date time]` at the start if it's there; it tells the assistant how old the note is.
 - **Set your own name:** the first time it runs, the assistant creates `memory.md` with a placeholder name ("Name is Kapil."). Change it to your own name under **## Core**.

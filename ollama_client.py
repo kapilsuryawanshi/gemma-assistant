@@ -40,6 +40,19 @@ def full_name(name):
     return name if ":" in name.rsplit("/", 1)[-1] else name + ":latest"
 
 
+def what_went_wrong(error, model):
+    """What to say when a call to the model failed."""
+    if isinstance(error, requests.Timeout) and not isinstance(error, requests.ConnectionError):
+        return "Ollama is taking too long to answer. Please try again."
+    if isinstance(error, requests.ConnectionError):
+        return "I can't reach Ollama, so I can't answer. Please check that it's running."
+    if isinstance(error, requests.RequestException):  # it stopped halfway
+        return "I lost the connection to Ollama. Please try again."
+    if "not found" in str(error) and "model" in str(error):
+        return f"Ollama doesn't have the model {model}. You can pick another one in the tray menu."
+    return "Sorry, something went wrong. The details are in the console window."
+
+
 def options(model, **more):
     """The options for a call. Every call has to go through this: when two of them ask for a different
     context size, Ollama loads the whole model again in between."""

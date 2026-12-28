@@ -11,6 +11,16 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
+def write_safely(path, text):
+    """Replaces a file in one step: a crash halfway leaves the old one, never half of the new one."""
+    tmp = path.with_name(path.name + ".tmp")
+    with tmp.open("w", encoding="utf-8") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())  # or the new name could reach the disk before the words do
+    os.replace(tmp, path)
+
+
 HOME_FOLDER = "Assistant"     # the default folder for memory, journal, reminders and settings
 LEGACY_HOME_FOLDER = "Gemma"  # the folder's name in earlier versions: renamed automatically
 
@@ -275,7 +285,7 @@ class Home:
     def write_index(self, core, topics):
         body = MEMORY_HEADER + "\n## Core\n" + "".join(f"- {c}\n" for c in core)
         body += "\n## Topics\n" + "".join(f"- {t}: {d}\n" for t, d in sorted(topics.items()))
-        self.index_path.write_text(body, encoding="utf-8")
+        write_safely(self.index_path, body)
 
     def user_name(self):
         for fact in self.read_index()[0]:
@@ -306,7 +316,7 @@ class Home:
             with day.open("a", encoding="utf-8") as fh:
                 fh.write(line if not lines or lines[-1].endswith("\n") else "\n" + line)
         else:  # the quick bar's conversation ended before this one was written down
-            day.write_text("".join(lines[:later] + [line] + lines[later:]), encoding="utf-8")
+            write_safely(day, "".join(lines[:later] + [line] + lines[later:]))
 
     def read_journal(self, day):
         """The lines of one day's journal ('HH:MM what it was about'), oldest first."""
@@ -318,5 +328,4 @@ class Home:
 
     def write_topic(self, topic_file, facts):
         title = topic_file[:-3].replace("-", " ").title()
-        (self.memories / topic_file).write_text(f"# {title}\n\n" + "".join(f"- {f}\n" for f in facts),
-                                                encoding="utf-8")
+        write_safely(self.memories / topic_file, f"# {title}\n\n" + "".join(f"- {f}\n" for f in facts))

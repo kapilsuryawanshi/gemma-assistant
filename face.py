@@ -1346,7 +1346,7 @@ class Face:
 
     def __init__(self, scale=1.0, on_error=print, round_frame=True,
                  on_ask=None, on_bar_quiet=None, on_bar_cancel=None, camera_index=0,
-                 settings_path=SETTINGS_FILE, on_bar_mic=None, name="Assistant",
+                 settings_path=SETTINGS_FILE, on_bar_mic=None, on_bar_open=None, name="Assistant",
                  ask_key_label="Ctrl+Alt+Space", hide_from_capture=False, on_visible=None,
                  on_bar_reads=None, bar_reads=True):
         self.model = FaceModel()
@@ -1372,6 +1372,7 @@ class Face:
         # the quick bar (only when the assistant passes on_ask): see quickbar.py
         self.on_ask, self.on_bar_quiet, self.on_bar_cancel = on_ask, on_bar_quiet, on_bar_cancel
         self.on_bar_reads, self.bar_reads = on_bar_reads, bar_reads  # its speaker icon: read answers aloud?
+        self.on_bar_open = on_bar_open      # called each time the bar opens
         self.on_bar_mic = on_bar_mic        # the bar's mic icon: on_bar_mic(True/False)
         self.bar_open = threading.Event()   # set while the quick bar is showing
         self.camera_index = camera_index    # the webcam the quick bar uses (--camera)
@@ -1663,7 +1664,7 @@ class Face:
                 bar = QuickBar(root, root, on_submit=self.on_ask, on_cancel=self.on_bar_cancel,
                                on_quiet=self.on_bar_quiet, open_flag=self.bar_open,
                                on_reads=self.on_bar_reads, reads=self.bar_reads,
-                               on_mic=self.on_bar_mic, camera=camera, name=self.name,
+                               on_mic=self.on_bar_mic, on_open=self.on_bar_open, camera=camera, name=self.name,
                                settings_path=size_file)
             except Exception as e:
                 self.on_error(f"[face] quick bar unavailable: {e}")
