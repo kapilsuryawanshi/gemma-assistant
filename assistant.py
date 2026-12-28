@@ -1,7 +1,7 @@
 """
 assistant.py - an always-available local voice assistant for Windows.
 
-    Say "Hey Jarvis" (the wake word), or hold Right Ctrl (from any app) -> talk -> it answers out loud.
+    Hold Right Ctrl (from any app), or say "Hey Jarvis" (the wake word, if turned on) -> talk -> it answers out loud.
 
 Everything runs locally: Ollama (gemma4:e2b by default) for listening and thinking, Piper for the
 voice, openWakeWord for the wake word. It goes online only to search the web or read a page for you.
@@ -13,6 +13,7 @@ The assistant's name
 
 Controls
   Say the wake word ....... "Hey Jarvis", then what you want; a short pause ends it
+                            (off; tick it in the tray menu)
   Hold Right Ctrl ......... talk (release when you're done; no waiting for silence)
   Tap Right Ctrl .......... stop it mid-sentence
   Double-tap Right Ctrl ... do not disturb on/off (no check-ins or welcome-backs)
@@ -70,7 +71,7 @@ It can use the internet when you ask (web.py; --no-web turns that off)
 
 Everything it knows lives in one folder (default: "Assistant" next to this script):
   Assistant/
-    settings.json        the assistant's name and the tray menu's hands-free / speech bubble / clipboard choices
+    settings.json        the assistant's name and the tray menu's wake word / hands-free / speech bubble / clipboard choices
     soul.md              its mission, who it is and how it talks (yours to edit; {name} = its name)
     memory.md            the index: core facts + one line per topic file
     memories/*.md        one file per topic (family.md, work.md, ...), created as it learns
@@ -332,6 +333,7 @@ class Assistant:
         self.bubble_on = bool(saved.get("speech_bubble", True))  # show what it says in a bubble
         self.copy_on = bool(saved.get("copy_reply", True))       # copy its answers to the clipboard
         self.bar_reads = bool(saved.get("read_quick_bar", True))  # read the quick bar's answers aloud
+        self.wake_on = bool(saved.get("wake_word", False)) or args.wake_debug  # listen for the wake word
         self.hands_free = bool(saved.get("hands_free", False))    # listen for a reply after it speaks
         self.bubble_now = False                # the reply being spoken goes into the bubble
         args.model = starting_model(args.model, saved.get("model"))
@@ -441,7 +443,7 @@ class Assistant:
             return
         try:
             self.wake = WakeWord(self, spec, self.args.wake_threshold, self.args.mic,
-                                 debug=self.args.wake_debug)
+                                 debug=self.args.wake_debug, enabled=self.wake_on)
         except ImportError as e:
             self.presence.note(f"[wake] WAKE WORD OFF: openWakeWord isn't installed ({e}). Run: "
                                "pip install openwakeword   (Right Ctrl still works.)")
@@ -449,8 +451,11 @@ class Assistant:
         except Exception as e:
             self.presence.note(f"[wake] WAKE WORD OFF: {e}   (Right Ctrl still works.)")
             return
-        self.presence.note(f'[wake] ready: say "{self.wake.phrase}" (model {self.wake.model_path}, '
-                           f"threshold {self.args.wake_threshold})")
+        if self.wake.enabled:
+            self.presence.note(f'[wake] ready: say "{self.wake.phrase}" (model {self.wake.model_path}, '
+                               f"threshold {self.args.wake_threshold})")
+        else:
+            self.presence.note(f'[wake] off. To turn it on: tray menu, Listen for "{self.wake.phrase}"')
         self.presence.refresh_menu()  # shows the tray's "Listen for ..." item
 
     # ---------------------------------------------------------- the wake word
@@ -484,6 +489,7 @@ class Assistant:
         if self.wake is None:
             return
         self.wake.enabled = not self.wake.enabled
+        self._save_setting("wake_word", self.wake.enabled)
         beep(990 if self.wake.enabled else 520, 120)
         self.presence.note(f'[wake word {"ON: say " + repr(self.wake.phrase) if self.wake.enabled else "OFF (Right Ctrl still works)"}]')
         self.presence.refresh_menu()
@@ -2128,14 +2134,14 @@ class Assistant:
     # ---------------------------------------------------------- main loop
     def run(self):
         n_core, n_topics = (len(x) for x in self.home.read_index())
-        wake = (f'Say "{self.wake.phrase}" or hold Right Ctrl to talk.' if self.wake is not None
+        wake = (f'Say "{self.wake.phrase}" or hold Right Ctrl to talk.' if self.wake is not None and self.wake.enabled
                 else "Hold Right Ctrl to talk.")
         self.read_due = True
         self.presence.note(
             f"\n{self.name} is ready ({self.args.model}). Memory folder: {self.home.root}\n"
             f"{n_core} core facts, {n_topics} topic files, {len(self.convo.turns) // 2} recent exchanges.\n"
             f"{wake} Tap Right Ctrl to stop. Double-tap for do not disturb. Ctrl+C here to quit.\n")
-        if self.wake is not None and self.name.lower() not in self.wake.phrase.lower():
+        if self.wake is not None and self.wake.enabled and self.name.lower() not in self.wake.phrase.lower():
             self.presence.note(f'(The wake word is "{self.wake.phrase}" but the name is {self.name}. '
                                "Use --name or --wake if you'd like them to match.)")
         self.presence.set("idle")
