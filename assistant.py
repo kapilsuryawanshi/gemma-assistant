@@ -16,7 +16,8 @@ Controls
   Hold Right Ctrl ......... talk (release when you're done; no waiting for silence)
   Tap Right Ctrl .......... stop it mid-sentence
   Double-tap Right Ctrl ... do not disturb on/off (no check-ins or welcome-backs)
-  After it speaks, the mic stays open for a few seconds so you can just answer.
+  Hands-free mode (off; tick it in the tray menu): after it speaks, the mic stays open for a few
+  seconds so you can just answer.
   Tray icon (bottom-right of the taskbar) shows what it's doing; right-click for options.
   A little animated face (face.py) shows its mood. It's hidden until you tick "Show face" in the
   tray menu; drag it to move it, right-click it for more.
@@ -51,7 +52,7 @@ Written answers: the quick bar (quickbar.py)
 Sounds (so you never need to look at the screen)
   High beep ............... it's recording you (Right Ctrl held long enough, or wake word heard)
   Lower beep .............. recording done: it's working on it
-  Rising two-note chime ... it's completely done and the mic is open: your turn
+  Rising two-note chime ... it's completely done and the mic is open: your turn (hands-free mode)
   Falling two-note tone ... it didn't catch anything (nothing heard, or an error)
 
 It speaks up on its own
@@ -69,7 +70,7 @@ It can use the internet when you ask (web.py; --no-web turns that off)
 
 Everything it knows lives in one folder (default: "Assistant" next to this script):
   Assistant/
-    settings.json        the assistant's name and the tray menu's speech bubble / clipboard choices
+    settings.json        the assistant's name and the tray menu's hands-free / speech bubble / clipboard choices
     soul.md              its mission, who it is and how it talks (yours to edit; {name} = its name)
     memory.md            the index: core facts + one line per topic file
     memories/*.md        one file per topic (family.md, work.md, ...), created as it learns
@@ -124,8 +125,9 @@ from journal import journal_window, write_entries
 from memory import Memory, fact_text, for_prompt, forget_words, split_fact, stamp_now
 from models import (DEFAULT_MODEL, Models, context_label, context_size, load, load_context_sizes, room_for, same_model,
                     set_context_size, spoken_name, starting_model, unload)
-from ollama_client import (OLLAMA, CutOff, Interrupted, TooLong, context_room, context_sizes, last_answer, ollama_chat,
-                           ollama_json, ollama_tools, read_ahead, stream_chat, tokens, what_went_wrong)
+from ollama_client import (OLLAMA, CutOff, Interrupted, TooLong, all_on_graphics_card, context_room, context_sizes,
+                           last_answer, ollama_chat, ollama_json, ollama_tools, read_ahead, stream_chat, tokens,
+                           what_went_wrong)
 from onscreen import THINKING, WORKING
 from planning import Planner
 from presence import Presence
@@ -160,7 +162,8 @@ REMIND_AGAIN_MINUTES = 2      # ... but a reminder is tied to its time, so it tr
 ONE_YES_MINUTES = 5           # after a yes, what else was waiting may follow this long without another call
 CALL_ANSWER_SECONDS = 180     # a yes by Right Ctrl or the wake word still counts this long after the call
 FOLLOWUP_SECONDS = 6          # how long the mic stays open for a reply after the assistant speaks
-LIVE_WORDS_EVERY = 0.6        # seconds between live transcriptions while you talk (the words you see)
+LIVE_WORDS_EVERY = 0.4        # seconds from one live transcription to the next while you talk (the words you
+                              # see), counted from its start; longer when one takes longer than this
 
 NO_MIC = "I can't hear you, because the microphone doesn't open. Please check that it's connected and that Windows allows it."
 DEFAULT_NAME = "Jarvis"       # the assistant's name until you pick one with --name
@@ -356,6 +359,7 @@ class Assistant:
         self.bubble_on = bool(saved.get("speech_bubble", True))  # show what it says in a bubble
         self.copy_on = bool(saved.get("copy_reply", True))       # copy its answers to the clipboard
         self.bar_reads = bool(saved.get("read_quick_bar", True))  # read the quick bar's answers aloud
+        self.hands_free = bool(saved.get("hands_free", False))    # listen for a reply after it speaks
         self.bubble_now = False                # the reply being spoken goes into the bubble
         args.model = starting_model(args.model, saved.get("model"))
         # --stt ollama can't pass a size on, and then Ollama would load the model again for each thing you say
@@ -414,6 +418,8 @@ class Assistant:
         self.talking = threading.Event()       # Right Ctrl is held
         self.abort_followup = threading.Event()
         self.reading_ahead = threading.Lock()  # held while the model reads ahead (see _read_ahead)
+        self.read_due = False                  # there's something new to read ahead, at the next idle moment
+        self.read_bar = False                  # was the quick bar open when it last read ahead?
         self.told_room = None                  # the model and window size the "older messages" note was about
         self.bg_cancel = threading.Event()     # set = background memory work must stop now
         self.stt_lock = threading.Lock()       # one transcription at a time (live + final)
@@ -479,13 +485,13 @@ class Assistant:
         """The wake word was heard (called from the wake word thread): listen for the request.
         frames: the list it's being recorded into."""
         self.bg_cancel.set()  # free the model now, while you're still talking
-        self._read_ahead()
         self.last_activity = time.time()
         self.presence.react("wake")
         self._bubble_clear()  # the last reply's bubble goes before the screenshot is taken
         beep(880, 60)
         self.presence.set("listening", "Listening (just talk; a pause ends it)")
         self.show_words(frames)
+        self._read_ahead()
 
     def on_wake_end(self, audio):
         """What was said after the wake word (None: nothing)."""
@@ -512,7 +518,6 @@ class Assistant:
     # ---------------------------------------------------------- Right Ctrl callbacks
     def on_talk_start(self):
         self.bg_cancel.set()  # free the model now, while you're still talking
-        self._read_ahead()
         if self.wake is not None:
             self.wake.abort.set()  # Right Ctrl wins over a wake-word recording in progress
         self.last_activity = time.time()
@@ -523,6 +528,7 @@ class Assistant:
         beep(880, 60)
         self.presence.set("listening", "Listening (release Right Ctrl when done)")
         self.show_words(self.ptt.frames)
+        self._read_ahead()
 
     def on_talk_cancel(self):
         self.talking.clear()
@@ -733,9 +739,13 @@ class Assistant:
         return kept
 
     def _read_ahead(self, even_if_busy=False):
-        """You've started talking, or opened the quick bar: meanwhile, the model reads what goes in front of
-        whatever you ask (its instructions and the conversation, the quick bar's own when that's open). Otherwise that has to happen before the first words of the answer.
-        Not when the model also does the speech-to-text: that would have to wait for this."""
+        """The model reads what goes in front of whatever you ask (its instructions and the conversation, the
+        quick bar's own when that's open). Otherwise that has to happen before the first words of the answer.
+        It happens at idle moments (see _read_ahead_due), when the quick bar opens and when you start talking.
+        Not when the model also does the speech-to-text: that would have to wait for this.
+
+        A model that's partly on the processor slows Whisper down there, and your words would show up late.
+        So then it stops while they're being shown. It goes on later from where it was."""
         if self.args.stt == "ollama" or (self.busy.is_set() and not even_if_busy):
             return
 
@@ -743,16 +753,28 @@ class Assistant:
             if not self.reading_ahead.acquire(blocking=False):
                 return
             try:
-                bar = self.bar_is_open()
+                self.read_bar = bar = self.bar_is_open()
+                self.read_due = False
                 system = self.text_system_prompt() if bar else self.system_prompt()
                 history = self._bar_history(system) if bar else self._history(system)
-                read_ahead(self.args.model, [{"role": "system", "content": system}] + history
-                           + [{"role": "user", "content": "Hi"}])
+                on_card = all_on_graphics_card(self.args.model)
+
+                def stop():
+                    return not on_card and self._showing_words()
+                if stop() or not read_ahead(self.args.model, [{"role": "system", "content": system}] + history
+                                            + [{"role": "user", "content": "Hi"}], stop):
+                    self.read_due = True
             except Exception:
                 pass  # then it's read when you're done talking
             finally:
                 self.reading_ahead.release()
         threading.Thread(target=read, daemon=True).start()
+
+    def _read_ahead_due(self):
+        """Is this an idle moment with something new to read ahead: after an answer or background work, or
+        since the quick bar opened or closed? Then nothing is left to read when you start talking."""
+        return (self.running and (self.read_due or self.read_bar != self.bar_is_open()) and self.jobs.empty()
+                and not self.busy.is_set() and not self.talking.is_set() and not self.wake_listening.is_set())
 
     def _say_unless_talking(self, text):
         """Loading can take a while: if you've started talking or asked something, that goes first."""
@@ -778,6 +800,14 @@ class Assistant:
             self.presence.face.bubble_hide()
         self._save_setting("speech_bubble", self.bubble_on)
         self.presence.note(f"[speech bubble] {'ON' if self.bubble_on else 'OFF'}")
+        self.presence.refresh_menu()
+
+    def toggle_hands_free(self):
+        self.hands_free = not self.hands_free
+        if not self.hands_free:
+            self.abort_followup.set()  # closes the mic if it's open for a reply right now
+        self._save_setting("hands_free", self.hands_free)
+        self.presence.note(f"[hands-free] {'ON: just answer after it speaks' if self.hands_free else 'OFF'}")
         self.presence.refresh_menu()
 
     def toggle_copy(self):
@@ -915,6 +945,10 @@ class Assistant:
         face = self.presence.face
         return bool(face and self.bubble_on and (not self.screen_on or face.capture_hidden))
 
+    def _showing_words(self):
+        """Are your words being shown while you talk, right now?"""
+        return self.hearing is not None and (self.bar_is_open() or self._words_in_bubble())
+
     def show_words(self, frames, at_once=True):
         """You're being recorded into frames: show your words while you talk, in the quick bar if
         it's open, else in the speech bubble. at_once=False: only once there are words, so that a
@@ -937,21 +971,23 @@ class Assistant:
     def _live_words(self, frames):
         """Again and again, transcribe what's been said so far and show it. The final
         transcription replaces it."""
-        shown = 0
+        transcribe = getattr(self.transcribe, "live", self.transcribe)  # Whisper has a quicker way for this
+        shown = began = 0
         while self.hearing is frames and self.running:
-            time.sleep(LIVE_WORDS_EVERY)
+            # at least a short break: if you're done talking, the final transcription can start then
+            time.sleep(max(LIVE_WORDS_EVERY / 4, began + LIVE_WORDS_EVERY - time.monotonic()))
             if not (self.bar_is_open() or self._words_in_bubble()):
                 continue
             audio = joined(frames)
             if (self.hearing is not frames or audio is None or len(audio) < MIC_RATE * 0.5
-                    or len(audio) - shown < MIC_RATE * 0.4):
+                    or len(audio) - shown < MIC_RATE * 0.3):
                 continue
-            shown = len(audio)
+            shown, began = len(audio), time.monotonic()
             try:
                 with self.stt_lock:
                     if self.hearing is not frames:
                         break  # you're done talking: the final transcription takes over
-                    text = self.transcribe(audio, self.args.model)
+                    text = transcribe(audio, self.args.model)
             except Exception:
                 continue
             if self.hearing is frames and text and re.search(r"\w", text):
@@ -2190,6 +2226,7 @@ class Assistant:
         n_core, n_topics = (len(x) for x in self.home.read_index())
         wake = (f'Say "{self.wake.phrase}" or hold Right Ctrl to talk.' if self.wake is not None
                 else "Hold Right Ctrl to talk.")
+        self.read_due = True
         self.presence.note(
             f"\n{self.name} is ready ({self.args.model}). Memory folder: {self.home.root}\n"
             f"{n_core} core facts, {n_topics} topic files, {len(self.convo.turns) // 2} recent exchanges.\n"
@@ -2230,23 +2267,7 @@ class Assistant:
                     spoke = self.handle_speech(job[1])
                 else:
                     spoke = self.proactive(job[1], job[2])
-                # Conversation mode: after the assistant speaks, listen briefly for an answer.
-                while spoke and self.running and self.jobs.empty() and not self.talking.is_set():
-                    self.abort_followup.clear()
-                    self.presence.set("listening", "Listening for your reply")
-                    frames = []
-                    self.show_words(frames, at_once=False)
-                    audio = listen_for_followup(FOLLOWUP_SECONDS, self.abort_followup, self.args.mic,
-                                                chime=not self.args.no_ready_beep,
-                                                level_cb=self.presence.mic_level, frames=frames,
-                                                on_error=self.on_followup_failed)
-                    if self.hearing is frames:  # (not if Right Ctrl has taken over)
-                        self.hearing = None
-                    if audio is None:
-                        if not self.talking.is_set():
-                            self.presence.set("idle")
-                        break
-                    spoke = self.handle_speech(audio)
+                self._hands_free_replies(spoke)
             except Exception as e:
                 self.presence.note(f"[error] {e}")
                 self.presence.set("idle")
@@ -2259,8 +2280,31 @@ class Assistant:
                     self.presence.note(f"[error] {again}")
             finally:
                 self.last_activity = time.time()
+                self.read_due = True  # what comes next starts with this answer
                 self.busy.clear()
         self.shutdown()
+
+    def _hands_free_replies(self, spoke):
+        """Hands-free mode (off unless ticked in the tray menu): after the assistant speaks, listens
+        briefly for an answer, and again after each answer. spoke: did it just say something?"""
+        while spoke and self.hands_free and self.running and self.jobs.empty() and not self.talking.is_set():
+            self.abort_followup.clear()
+            self.presence.set("listening", "Listening for your reply")
+            frames = []
+            self.show_words(frames, at_once=False)
+            audio = listen_for_followup(FOLLOWUP_SECONDS, self.abort_followup, self.args.mic,
+                                        chime=not self.args.no_ready_beep,
+                                        level_cb=self.presence.mic_level, frames=frames,
+                                        on_error=self.on_followup_failed)
+            if self.hearing is frames:  # (not if Right Ctrl has taken over)
+                self.hearing = None
+            if audio is None:
+                if not self.talking.is_set():
+                    self.presence.set("idle")
+                return
+            spoke = self.handle_speech(audio)
+        if spoke and not self.talking.is_set():
+            self.presence.set("idle")
 
     def shutdown(self):
         self.presence.set("idle")
@@ -2330,6 +2374,8 @@ class Assistant:
                                 if (lines := [ln for ln in said if not job[1](ln[1])])]
             except queue.Empty:
                 pass
+            if self._read_ahead_due():
+                self._read_ahead()
             house = self.running and time.time() >= self.housekeeping_at  # the weekly tidy is due
             scan = False  # the daily look through the notes, for the check-ins
             if self.running and self.checkins and not self.args.no_proactive and time.time() >= self.next_scan:
@@ -2404,6 +2450,7 @@ class Assistant:
                 self.next_scan = self.next_goals = 0.0
             except Exception as e:
                 self.presence.note(f"[memory] {e}")
+            self.read_due = True  # it may have changed the notes, or pushed out what was read
             if not pending and not compact_due and not journals and not unsorted:
                 self.bg_idle.set()
 
@@ -2499,7 +2546,7 @@ def main():
     ap.add_argument("--timings", action="store_true", help="Print how long each step takes")
     ap.add_argument("--piper-cuda", action="store_true", help="Run Piper on the GPU (needs onnxruntime-gpu)")
     ap.add_argument("--no-ready-beep", action="store_true",
-                    help="Don't chime when the assistant is finished and listening for your reply")
+                    help="In hands-free mode, don't chime when the assistant is finished and listening for your reply")
     ap.add_argument("--no-face", action="store_true", help="Don't show the animated face window")
     ap.add_argument("--face-size", type=float, default=1.0, help="Size of the face window (default 1.0)")
     # Not Ctrl+Space: Word and Outlook use it to clear the formatting of the selected text.

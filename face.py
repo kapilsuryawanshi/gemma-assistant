@@ -74,7 +74,7 @@ import wave
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from onscreen import THINKING, WORKING, WordByWord, work_area
+from onscreen import LIVE_SECONDS, THINKING, WORKING, WordByWord, work_area
 from streams import close_stream, open_stream
 
 W, H = 320, 200          # logical size of the face; the window is this times `scale`
@@ -119,8 +119,7 @@ BUBBLE_HOLD = 3.0        # seconds it stays after the voice stops, however long 
 BUBBLE_MARGIN = 12       # with the face hidden: its distance from the taskbar and the screen's edge
 BUBBLE_FILL, BUBBLE_EDGE, BUBBLE_TEXT = "#101820", "#6ee1ff", "#e6f7ff"
 HEARD_EDGE, HEARD_LIVE = "#ffc864", "#a9b6c2"   # your own words: amber edge, grey until they're final
-HEARD_LIVE_SECONDS = 1.0   # the words of one live transcription appear within this long (until the next)
-HEARD_FINAL_SECONDS = 0.4  # ... and what's still missing when you're done, within this long
+HEARD_FINAL_SECONDS = 0.4  # what's still missing when you're done appears within this long
 HEARD_HOLD = 1.5           # seconds your final words stay before it shows that it's working on them
 
 
@@ -1100,7 +1099,7 @@ class SpeechBubble:
             self.wait_next, self.wait_label = True, WORKING
             self.reveal.set(text, HEARD_FINAL_SECONDS, then=self._heard_all)
         else:
-            self.reveal.set(text.rstrip(".\u2026 "), HEARD_LIVE_SECONDS)
+            self.reveal.set(text.rstrip(".\u2026 "), LIVE_SECONDS)
 
     def _draw_heard(self, text):
         self.last = f"You: {text}"

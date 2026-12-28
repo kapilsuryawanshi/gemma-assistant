@@ -258,7 +258,7 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 | `--searxng URL` | – | Search with your own [SearXNG](https://docs.searxng.org/) instead, e.g. `http://localhost:8888`. Tavily and `ddgs` stay the backup. |
 | `--timings` | off (launchers turn it on) | Print how long transcription and the first words took |
 | `--piper-cuda` | off | Run Piper on the GPU (needs `onnxruntime-gpu`) |
-| `--no-ready-beep` | off | Don't chime when it's finished and listening for your reply |
+| `--no-ready-beep` | off | In [hands-free mode](#hands-free-mode), don't chime when it's finished and listening for your reply |
 | `--no-face` | off | Don't show the animated face window |
 | `--face-size N` | `1.0` | Starting size of the face window (e.g. `1.5`). Once you resize it with Bigger / Smaller, the remembered size wins; delete `Assistant/face.json` to use this again. |
 | `--ask-key KEYS` | `<ctrl>+<alt>+<space>` | Hotkey that opens the quick bar, written the way `pynput` writes keys (e.g. `<ctrl>+<alt>+g`). `none` turns it off. |
@@ -316,13 +316,21 @@ The assistant was written for Windows. On other systems it runs, but with some l
 | **Tap Right Ctrl** | Stops it mid-sentence |
 | **Double-tap Right Ctrl** | Turns do-not-disturb on or off (no check-ins, routines or welcome-backs; reminders still fire) |
 | **Right Ctrl + another key** (e.g. Ctrl+C) | Ignored, so normal shortcuts don't trigger it |
-| **Just answer after it speaks** | The mic stays open for about 6 seconds after it finishes, so you can reply hands-free. A one-second pause ends your reply. |
+| **Just answer after it speaks** (hands-free mode, off by default) | The mic stays open for about 6 seconds after it finishes, so you can reply without a key or the wake word. A pause of about 1.5 seconds ends your reply. See [Hands-free mode](#hands-free-mode). |
 
 Other details:
 - Clips can be up to about 28 seconds long.
 - It starts speaking as soon as the first sentence is generated.
 - Replies are kept short and spoken naturally, without markdown, lists or links.
 - A leading "Hey Jarvis," or "Jarvis," is removed from what you said before it's answered, so commands like "Jarvis, remember that…" work.
+
+### Hands-free mode
+
+This is **off by default**: when the assistant has finished speaking, the mic stays closed, and you answer with Right Ctrl or the wake word.
+
+- **Turning it on:** right-click the tray icon and tick **Hands-free: listen for my reply after speaking**. It then chimes when it's done and listens for about 6 seconds, after each answer. Untick it to turn it off again, also while it's listening. Your choice is remembered in `settings.json`.
+- **The wake word has its own switch**, **Listen for "Hey Jarvis"**, in the same menu.
+- **"Hey Kapil?" still listens for your yes** in either mode, because it's asking whether it may go on. See [It asks first](#speaking-up-on-its-own).
 
 ### Seeing what you both say
 
@@ -482,7 +490,7 @@ You talk to it like you do to the face, and it answers in writing as well as out
 
   Left-click the icon to open or close the quick bar. Right-click it for the menu, in groups:
   - **Ask Jarvis** (the quick bar)
-  - What it listens to and sees: **Listen for "Hey Jarvis"**, **Send my screen when I talk**, **Do not disturb**
+  - What it listens to and sees: **Listen for "Hey Jarvis"**, **Hands-free: listen for my reply after speaking**, **Send my screen when I talk**, **Do not disturb**
   - What you see of it: **Show face**, **Show what you both say (speech bubble)**, **Copy replies to the clipboard**
   - **Model** (see [Switching models](#switching-models)), **Context window** (see [The context window](#the-context-window)) and **Open Jarvis's folder**
   - **Quit Jarvis**
@@ -687,7 +695,7 @@ The assistant remembers you across sessions:
   - **And by exact words.** A note with the same words as your question moves up, most of all for words that few notes have, such as names and project codes (*PAY-417*).
   - The console shows what went along, by topic: `[memory] using 4 notes (work 3, projects 1)`.
   - This takes a few hundredths of a second, on the processor, so it uses no graphics memory. It's skipped for short reactions like *"thank you"* or *"haha, that's funny"*, which need no notes. With `--timings`, the console splits the wait: `[timing] transcribe 0.8s, memory choice 0.1s, answer 2.0s (first words 2.1s) with gemma4:e2b`.
-  - **The model reads ahead while you talk.** As soon as the wake word is heard or you press Right Ctrl, it reads its instructions and the conversation so far, so after you finish it only has to read what you said. With the quick bar open, it reads that conversation instead, and it does so as soon as the bar opens. After each answer, `--timings` also shows what the time went on: `[timing] read 3,400 tokens (2,850 of them earlier) in 1.7s, wrote 40 in 1.2s, loading 0.0s`.
+  - **The model reads ahead.** Right after an answer, and when the quick bar opens or closes, it reads its instructions and the conversation so far (the quick bar's own when that's open), so when you ask something it only has to read what you said. If something is still unread when you start talking, it's read then. A model that doesn't fit on the graphics card uses the processor too, where Whisper runs, so then it stops reading while your words are being shown, or they'd appear late. After each answer, `--timings` also shows what the time went on: `[timing] read 3,400 tokens (2,850 of them earlier) in 1.7s, wrote 40 in 1.2s, loading 0.0s`.
   - **Without `embeddinggemma`** (or if Ollama can't keep it loaded next to the chat model), all core facts are sent, and the chat model picks up to 3 whole topics by their descriptions (the lines under **## Topics** in `memory.md`). That works too, but takes seconds per question. The console says so when it starts.
   - This works the same in the quick bar.
 - **Every note is dated.** Each fact is stored with when it was noted: `- [2026-12-23 01:02] Has a sister named Priya.` The model sees the date (*"(noted 2026-12-23) Has a sister named Priya."*) and is told that when notes disagree, the newer one is right, so it can tell a fresh fact from one that may be out of date. Notes from older versions, or ones you add by hand without a date, still work.
@@ -725,7 +733,7 @@ A short, dated record of what happened, one file per day in `journal/`. It's pla
 ```
 Assistant/
   settings.json         the assistant's name ({"name": "Jarvis"}), the speech bubble and clipboard
-                        choices ("speech_bubble", "copy_reply", "read_quick_bar"), the model you picked ("model"), its context window ("context"), "thinking"
+                        choices ("hands_free", "speech_bubble", "copy_reply", "read_quick_bar"), the model you picked ("model"), its context window ("context"), "thinking"
                         and when memory was last tidied
   soul.md               its mission, who it is and how it talks ({name} = its name; edit to change its personality)
   soul-backups/         soul.md as it was before each rule you added by voice
