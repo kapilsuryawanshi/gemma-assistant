@@ -109,10 +109,11 @@ def test_a_small_window_leaves_out_more(bar, monkeypatch):
 
 def test_the_open_bar_is_read_ahead(bar, monkeypatch):
     a, read, done = bar.app, [], threading.Event()
+    a.hearing = None
     a.args.stt, a.busy, a.reading_ahead, a.bg_cancel = "whisper", threading.Event(), threading.Lock(), threading.Event()
     a.presence.face.bar_open.is_set.return_value = True
     a.ask_history = [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}]
-    monkeypatch.setattr(assistant, "read_ahead", lambda _m, messages: (read.extend(messages), done.set()))
+    monkeypatch.setattr(assistant, "read_ahead", lambda _m, messages, _stop: (read.extend(messages), done.set()))
     a.on_bar_open()
     assert done.wait(3) and [m["content"] for m in read] == ["s", "q", "a", "Hi"]
 

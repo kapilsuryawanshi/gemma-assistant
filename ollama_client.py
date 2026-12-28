@@ -4,8 +4,10 @@
 This file imports nothing from the other parts, so they can all import it freely.
 """
 
+import http.client
 import json
 import re
+import select
 
 import requests
 
@@ -180,13 +182,41 @@ def stream_chat(model, messages, cancel=None, think=False):
         raise CutOff("the context window is full")
 
 
-def read_ahead(model, messages):
+def read_ahead(model, messages, stop=None):
     """Lets the model read these messages now. Ollama remembers that, so an answer to messages that start
-    the same way comes sooner."""
-    r = requests.post(f"{OLLAMA}/api/chat", timeout=180, json={
-        "model": model, "messages": messages, "stream": False, "think": False, "keep_alive": -1,
-        "options": options(model, num_predict=1)})
-    _check(r)
+    the same way comes sooner. True when it has read all of it.
+
+    When stop() says so, the connection is closed and Ollama stops reading. What it has read by
+    then isn't lost: the next call goes on from there. (Not with requests: that can't be stopped while it
+    waits for an answer, and Ollama says nothing until everything is read.)"""
+    body = {"model": model, "messages": messages, "stream": False, "think": False, "keep_alive": -1,
+            "options": options(model, num_predict=1)}
+    connection = http.client.HTTPConnection(OLLAMA.split("//")[1], timeout=180)
+    try:
+        connection.request("POST", "/api/chat", json.dumps(body), {"Content-Type": "application/json"})
+        while not select.select([connection.sock], [], [], 0.05)[0]:
+            if stop is not None and stop():
+                return False
+        answer = connection.getresponse()
+        text = answer.read().decode("utf-8", "replace")
+        if answer.status >= 400:
+            raise failure(text, answer.status)
+        return True
+    finally:
+        connection.close()
+
+
+def all_on_graphics_card(model):
+    """Is the whole model on the graphics card? If not, it uses the processor too, and slows down what else
+    runs there, such as Whisper. False when Ollama doesn't say."""
+    try:
+        r = requests.get(f"{OLLAMA}/api/ps", timeout=5)
+        r.raise_for_status()
+        loaded = r.json().get("models") or []
+    except (requests.RequestException, ValueError):
+        return False
+    m = next((m for m in loaded if m["name"].lower() == full_name(model).lower()), {})
+    return bool(m.get("size")) and m.get("size_vram", 0) >= m["size"]
 
 
 def tokens(model, messages):
