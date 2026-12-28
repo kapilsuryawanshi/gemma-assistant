@@ -6,7 +6,7 @@ Nothing in here needs the microphone, the voice or assistant.py.
 import json
 import re
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from home import write_safely
 from journal import write_entries
@@ -76,6 +76,12 @@ class Conversation:
                 continue
             out.append({"role": t["role"], "content": t["content"]})
         return out
+
+    def just_now(self, n=4, minutes=30):
+        """The last messages, if you're still talking: 'search for it' isn't about something from yesterday."""
+        if not self.turns or datetime.now() - said_at(self.turns[-1]) > timedelta(minutes=minutes):
+            return []
+        return self.messages()[-n:]
 
     def needs_compaction(self):
         return len(self.turns) > RECENT_TURNS

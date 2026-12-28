@@ -1,6 +1,6 @@
 # A local voice assistant
 
-A voice assistant that runs on your own computer. Say **"Hey Jarvis"** (or hold **Right Ctrl** in any app), speak, and it answers out loud. For text work and longer back-and-forth (reply to an email, summarize, fix grammar, work through a problem) there's also a **quick bar**: a chat panel next to the face, with pictures and the camera. The model and your voice stay on your computer; it only goes online when you ask it to [search the web or read a page](#the-internet):
+A voice assistant that runs on your own computer. Say **"Hey Jarvis"** (or hold **Right Ctrl** in any app), speak, and it answers out loud. For text work and longer back-and-forth (reply to an email, summarize, fix grammar, work through a problem) there's also a **quick bar**: a chat panel next to the face, with pictures and the camera. The model and your voice stay on your computer; it only goes online to [search the web or read a page](#the-internet), when you ask for that or when your question needs it:
 
 - **Ollama** runs the `gemma4:e2b` model, which does the thinking and can also transcribe your speech.
 - **Whisper** (via `faster-whisper`) can transcribe your speech instead.
@@ -635,6 +635,9 @@ A light to-do list, by voice. Say it any way you like: the model picks what to d
 It can look things up and answer from what it finds. That's free: no account, subscription or API key.
 
 - **Search:** *"Search the web for the best LLM for edge devices"*, *"what's the weather in Pune tomorrow?"*, *"any news about Ollama?"*. It searches, opens the first three results, and answers in a few sentences, naming the site.
+- **You don't have to say "search".** A question about the world whose answer changes (*"what time does the mall close?"*, *"which phone is best this year?"*) is searched for by itself, and so is one where the model turns out not to know the answer.
+- **Telling it to search always works:** *"go search the web"*, *"look it up"*, *"check that online"*. It takes the subject from what you were just talking about, or asks. *"And tomorrow?"* after an answer from the web searches again.
+- **Weather without a place** is for where you live, if a note says so (*"remember that I live in Pune"*). Otherwise it asks once and remembers your answer.
 - **Wikipedia:** *"Who founded Infosys?"*, *"look up event sourcing on Wikipedia"*. Questions about facts go to [Wikipedia's own search](https://www.mediawiki.org/wiki/API:Search), which needs no account. It's also the last backup for a search, except for news, weather and prices.
 - **Read a page:** *"Read example.org and tell me what it costs"*, or type or paste the address in the quick bar. Then keep asking for ten minutes: *"what does it say about the free plan?"*, *"read the second result"*.
 - **Google it:** *"Google flights to Goa"* opens the results in your own browser. *"Open the first one"* or *"open example.org"* opens a page there. The assistant doesn't see your browser.
@@ -773,7 +776,7 @@ If an older `Gemma` folder sits next to the script from an earlier version, it i
 
 ### Privacy and performance
 
-- **Local, except for the web:** your voice, notes, tasks and the model stay on your computer. When you ask for something from [the internet](#the-internet), the search words go to Tavily, Wikipedia or a public search engine, and the sites it opens see an ordinary visit. `--no-web` turns that off; then the only network traffic is to Ollama on `localhost`, plus one-time model downloads.
+- **Local, except for the web:** your voice, notes, tasks and the model stay on your computer. When you ask for something from [the internet](#the-internet), or ask a question that needs it, the search words go to Tavily, Wikipedia or a public search engine, and the sites it opens see an ordinary visit. `--no-web` turns that off; then the only network traffic is to Ollama on `localhost`, plus one-time model downloads.
 - **Screenshots** sent with voice questions go only to Ollama on your computer. They aren't saved anywhere (unless you use `--screen-debug`), and they aren't kept in the conversation or in memory.
 - **Quick replies:**
   - The model stays loaded in memory.

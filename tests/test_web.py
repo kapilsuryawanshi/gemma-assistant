@@ -435,3 +435,142 @@ def test_stop_in_the_quick_bar(jarvis, net):
 def test_without_the_internet_nothing_changes(jarvis):
     jarvis.web = None
     assert jarvis._web_in_bar({"instruction": "search the web for tea"}) is None
+
+
+# ---------------------------------------------------------------- searching by itself, and when told to
+@pytest.mark.parametrize("said, yes", [
+    ("Go search the web", True), ("Go do a web search in Google", True), ("No, search it on the internet", True), ("Look it up", True),
+    ("Can you check that online?", True), ("You don't know? Then do a web search.", True), ("Search the web for a good NAS", True),
+    ("I want you to search the internet", True), ("Can you look that up for me?", True),
+    ("I'll look that up myself later", False), ("I searched the web for hours yesterday", False), ("How does a web search work?", False),
+    ("Search my notes for the wifi password", False), ("Add search the web for hotels to my tasks", False),
+    ("Every morning, search the web for AI news", False), ("Don't search the web", False), ("Remind me to look it up", False)])
+def test_told_to_search(net, said, yes):
+    assert net.must(said) is yes
+
+
+@pytest.mark.parametrize("said, yes", [
+    ("What time does Phoenix Mall close tonight?", True), ("When does the next iPhone come out?", True), ("Can you tell me who won?", True),
+    ("What's on for today?", False), ("When is my next meeting?", False), ("What do you think of that idea?", False), ("Is it due today?", False),
+    ("How do I decline a meeting?", False), ("I feel great today", False), ("What time is it right now?", False)])
+def test_questions_the_model_may_not_know(net, said, yes):
+    assert net.maybe(said) is yes
+
+
+@pytest.mark.parametrize("asked, answer, yes", [
+    ("Is the road open?", "I don't have real-time traffic information.", True), ("Is the road open?", "Let me look that up.", True),
+    ("I wonder about the Nifty", "I'll check the latest Nifty 50 numbers for you.", True), ("Is the road open?", "Yes, it is.", False),
+    ("What did I tell you about school?", "I don't have any notes about that.", False), ("My son is ill", "Let me check on that.", False),
+    ("I had a long day", "I don't have access to a sofa, but you do.", False)])
+def test_an_answer_that_needs_the_web(net, asked, answer, yes):
+    assert net.needs_web(asked, answer) is yes
+
+
+def test_an_order_without_a_subject(net):
+    net.write = lambda *_: pytest.fail("there's nothing to make search words from")
+    assert net.must("Do a web search") and net.search_for("Do a web search") == "What should I search for?"
+    assert net.must("Standing desks") and net.search_for("Standing desks") is None
+    assert net.searched == ["Standing desks"]
+
+
+def test_never_mind_is_not_a_subject(net):
+    net.search_for("Do a web search")
+    assert not net.must("Never mind") and not net.must("Standing desks")  # the question is over
+
+
+def test_when_the_model_writes_no_search_words(net):
+    net.write = MagicMock(side_effect=RuntimeError("busy"))
+    net.search_for("Go search the web", [{"role": "user", "content": "How tall are giraffes?"}, {"role": "assistant", "content": "Tall."}])
+    assert net.searched == ["How tall are giraffes?"]
+
+
+def test_weather_without_a_place(net):
+    kept = []
+    net.keep_place = kept.append
+    assert ask(net, "How's the weather?").search_web("weather in [current location]") == "For which place?"
+    assert net.must("It's in Pune.") and net.search_for("It's in Pune.") is None
+    assert kept == ["Pune"] and "Pune" in net.searched[0]
+
+
+def test_weather_where_you_live(net):
+    net.place = lambda: "Pune"
+    ask(net, "How's the weather?").search_web("weather today")
+    assert net.searched == ["weather today Pune"]
+
+
+def test_going_on_about_the_last_search(net):
+    ask(net, "What's the weather in Pune?").search_web("weather Pune")
+    before = [{"role": "user", "content": "What's the weather in Pune?"}, {"role": "assistant", "content": "Sunny."}]
+    assert net.must("What about Mumbai?", before) and not net.must("What about my tasks?", before)
+    assert not net.must("What about Mumbai?", [{"role": "user", "content": "Hi"}])  # another subject came in between
+
+
+@pytest.fixture
+def talk(jarvis, home, monkeypatch):
+    """jarvis, for handle_text: the model picks no function, and says jarvis.reply."""
+    a = jarvis
+    a.convo = assistant.Conversation(home, "m", a.presence, a.name)
+    a.called, a.offered, a.calls, a.reply = None, None, [], ["I don't have ", "live data. ", "Sorry!"]
+    a._checkin_gap, a.system_prompt = lambda: 60, lambda: ""
+    a.messages_for = lambda text, *_, **__: [{"role": "user", "content": text}]
+    a.memory.select_topics.return_value = {}
+    a.web.write = lambda prompt, schema: a.prompts.append(prompt) or {"query": "nifty 50 today"}
+    a.prompts = []
+    monkeypatch.setattr(assistant, "stream_chat", lambda model, messages, **_: a.sent.append(messages) or iter(
+        ["The answer."] if "from the web" in messages[-1]["content"] else a.reply))
+    return a
+
+
+def said(a):
+    return [c.args[0] for c in a.speaker.say.call_args_list]
+
+
+def test_it_searches_when_it_does_not_know(talk, net):
+    assert talk.handle_text("I wonder what the Nifty news is")
+    assert net.searched == ["nifty 50 today"] and said(talk) == ["Let me look that up.", "The answer."]
+    assert [t["content"] for t in talk.convo.turns] == ["I wonder what the Nifty news is", "The answer."]
+
+
+def test_told_to_search_for_what_you_talked_about(talk, net):
+    talk.convo.add("I wonder about the Nifty", "Me too.")
+    assert talk.handle_text("Go search the web")
+    assert net.searched == ["nifty 50 today"] and "I wonder about the Nifty" in talk.prompts[0]
+    assert len(talk.sent) == 1
+
+
+def test_yesterdays_subject_is_not_searched_for(talk, net):
+    talk.convo.add("I wonder about the Nifty", "Me too.")
+    for turn in talk.convo.turns:
+        turn["date"] = "2020-01-01"
+    talk.handle_text("Go search the web")
+    assert not net.searched and said(talk) == ["What should I search for?"]
+
+
+def test_an_ordinary_answer_is_just_said(talk, net):
+    talk.reply = ["You did well. ", "Rest now."]
+    talk.handle_text("I had a long day")
+    assert not net.searched and said(talk) == ["You did well.", "Rest now."]
+
+
+def test_the_quick_bar_searches_when_it_does_not_know(talk, net):
+    talk.toolbox.modules = [net]
+    talk.ask_message = lambda req, topics: {"role": "user", "content": req["instruction"]}
+    talk.text_system_prompt, talk._command_in_bar = lambda: "", lambda req: False
+    shown = bar(talk, "I wonder what the Nifty news is")
+    assert net.searched == ["nifty 50 today"] and shown.startswith("The answer.") and "live data" not in shown
+
+
+def test_the_quick_bar_keeps_notes_out_of_the_search(talk):
+    talk.ask_history = [{"role": "user", "content": "[Time: now | Notes: secret]\n\nHow is the Nifty?"}, {"role": "assistant", "content": "Fine."}]
+    talk._command_in_bar = lambda req: False
+    bar(talk, "Search the web")
+    assert "How is the Nifty?" in talk.prompts[0] and "secret" not in talk.prompts[0]
+
+
+def test_where_you_live(talk, home):
+    talk.home = MagicMock()
+    talk.home.read_index.return_value = (["Name is Kapil.", "Lives in Pune, India."], [])
+    assert talk._weather_place() == "Pune, India"
+    talk.home.read_index.return_value = (["Name is Kapil."], [])
+    talk.home.load_settings.return_value = {"weather_place": "Goa"}
+    assert talk._weather_place() == "Goa"
