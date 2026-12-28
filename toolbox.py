@@ -107,6 +107,9 @@ class Toolbox:
                 return answer
         return None
 
+    def drop_questions(self):
+        self._took(None)
+
     def _took(self, module):
         for other in self.modules:
             if other is not module and hasattr(other, "drop_question"):

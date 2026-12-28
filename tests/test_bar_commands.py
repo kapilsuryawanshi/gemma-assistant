@@ -9,6 +9,7 @@ import pytest
 
 import assistant
 from behaviour import Behaviour
+from conversation import Conversation
 from memory import Memory
 from reminders import Reminders
 from tasks import Tasks
@@ -28,6 +29,7 @@ def bar(home, monkeypatch):
     a.memory.select_topics = lambda *_: {}
     a.reminders, a.tasks, a.behaviour = Reminders(home, "m"), Tasks(home.tasks_path), Behaviour(home)
     a.background, a.ask_history, a.ask_cancel = MagicMock(), [], threading.Event()
+    a.convo = Conversation(home, "m", a.presence, "Jarvis")
     a.bar_reads, a.copy_on, a.told_room = False, False, None
     a._checkin_gap, a._think = lambda: 60, lambda _: False
     a.ask_message, a.text_system_prompt = lambda req, _: {"role": "user", "content": req["instruction"]}, lambda: "s"

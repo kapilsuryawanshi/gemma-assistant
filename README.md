@@ -675,8 +675,10 @@ The assistant remembers you across sessions:
 - **Voice commands:**
   - *"Remember that my sister's name is Priya"*. It's saved at once, in your words, in `general.md`. When it's quiet, the model turns it into a fact under the topic where it belongs.
   - *"Forget about Priya"* removes the notes that mention Priya. Every meaningful word you say has to be in a note, as a whole word, so *"forget that I work with Kafka"* leaves your other work notes alone. When one note is removed, it reads it back to you; the console always lists what was removed.
+  - **Other words work too:** *"forget about my uncle's sleeping time"* finds *"Sam's uncle sleeps at 2 p.m."*, and *"delete the note about…"* or *"remove … from your memory"* do the same. When it isn't sure which note you mean, it reads out the closest one and asks before removing it. When it finds nothing, it says so. What was forgotten also leaves the current conversations, so it isn't learned again or written in the journal. Journal lines that were already written stay.
   - *"Undo that"*, within 10 minutes, or *"restore that memory"*, any time in the next 30 days, brings back what was last forgotten. Say it again to go one step further back.
   - *"Forget it"*, *"forget that"* and *"forget everything"* don't say which note you mean, so they remove nothing.
+  - *"What do you remember about my sister?"* reads out the notes about her as they are, and it says so when there are none.
   - *"What do you know about me?"*
 - **Only relevant memories are sent.**
   - The first 8 core facts in `memory.md` are always in its context. Keep the most important ones on top (name, where you live, job, close family); the others are searched like all other notes.
