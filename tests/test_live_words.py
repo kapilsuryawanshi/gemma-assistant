@@ -137,6 +137,6 @@ def test_the_model_is_given_the_spoken_exchange_shown_in_the_bar(app, monkeypatc
     app.ask_history = [{"role": "user", "content": "old"}]
     app._end_ask_conversation = lambda: app.ask_history.clear()
     seen = []
-    app._goals_in_bar = lambda _req: seen.extend(app.ask_history) or True
+    app._command_in_bar = lambda _req: seen.extend(app.ask_history) or True
     app.handle_ask({"new": True, "instruction": "shorter", "spoken": [("Why?", "Because.")]})
     assert [(m["role"], m["content"]) for m in seen] == [("user", "Why?"), ("assistant", "Because.")]

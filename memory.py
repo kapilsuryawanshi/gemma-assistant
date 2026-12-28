@@ -416,7 +416,7 @@ class Memory:
         out.append(stamped(fact, stamp))
         return out, ("updated" if dropped else "new")
 
-    def save(self, items, cancel=None):
+    def save(self, items, cancel=None, tidy=True):
         """items: list of dicts {fact, topic, topic_description, core, replaces}. Every note is
         stored with the date and time it was noted. A note that's already there (even reworded a
         little) isn't added twice; its date is refreshed. 'replaces' names an outdated note to
@@ -450,7 +450,7 @@ class Memory:
                     saved.append(fact)
             self.home.write_index(core, topics)
         for t in touched:
-            if len(self.home.topic_facts(t)) > TOPIC_TIDY_AT:
+            if tidy and len(self.home.topic_facts(t)) > TOPIC_TIDY_AT:  # (asks the model)
                 self.tidy(t, cancel)
         return saved
 
@@ -466,12 +466,12 @@ class Memory:
             schema["properties"]["care_done"] = {"type": "array", "items": {"type": "string"}}
         return schema
 
-    def _known_block(self):
+    def _known_block(self, leave_out=None):
         """What's already known, newest first, so the learner doesn't note anything twice."""
         core, topics = self.home.read_index()
         notes = [(split_fact(c)[0], "core", fact_text(c)) for c in core]
         for t in topics:
-            notes += [(split_fact(f)[0], t[:-3], fact_text(f)) for f in self.home.topic_facts(t)]
+            notes += [(split_fact(f)[0], t[:-3], fact_text(f)) for f in self.home.topic_facts(t) if fact_text(f) != leave_out]
         notes.sort(key=lambda n: n[0], reverse=True)  # undated (older) notes last
         out, used = [], 0
         for when, topic, text in notes:
@@ -482,12 +482,12 @@ class Memory:
             used += len(line)
         return "\n".join(out) or "- (nothing yet)"
 
-    def _classify_prompt(self, intro):
+    def _classify_prompt(self, intro, leave_out=None):
         core, topics = self.home.read_index()
         listing = "\n".join(f"- {t[:-3]}: {d}" for t, d in topics.items()) or "- (no topics yet)"
         return (
             f"{intro}\n\nWhat you already know about the user (topic, date noted):\n"
-            f"{self._known_block()}\n\nExisting topics:\n{listing}\n\n"
+            f"{self._known_block(leave_out)}\n\nExisting topics:\n{listing}\n\n"
             "For each fact give: 'fact' as a short third-person sentence without the word 'user' "
             "(e.g. 'Has a sister named Priya.'); 'topic' as one existing topic name when it fits, "
             "otherwise a new short lowercase topic name like 'health', 'travel', 'hobbies'; "
@@ -570,14 +570,50 @@ class Memory:
         return added
 
     def remember(self, said):
-        """Explicit 'remember that ...' — always saves something."""
-        intro = f"The user asked you to remember this: \"{said}\". Turn it into one or more facts."
+        """Explicit 'remember that ...': saves it at once, in your words. Returns the note, or None if there
+        was one like it. Asking the model for its topic takes seconds, so sort_note() does that later."""
+        said = " ".join(said.split())
+        core, topics = self.home.read_index()
+        known = [fact_text(n) for n in [*core, *(f for t in topics for f in self.home.topic_facts(t))]]
+        note = f'Asked to remember: "{said}"'
+        if any(same_note(said, n) or same_note(note, n) for n in known):
+            return None
+        self.save([{"fact": note, "topic": "general", "core": False}], tidy=False)
+        return note
+
+    def _drop_general(self, note):
+        """Takes a note out of general.md."""
+        with self.lock:
+            keep = [f for f in self.home.topic_facts("general.md") if fact_text(f) != note]
+            if keep:
+                self.home.write_topic("general.md", keep)
+            else:
+                (self.home.memories / "general.md").unlink(missing_ok=True)
+                core, topics = self.home.read_index()
+                topics.pop("general.md", None)
+                self.home.write_index(core, topics)
+
+    def sort_note(self, note, cancel=None):
+        """Turns a note from remember() into facts under their topics. When that fails, or the model finds
+        nothing in it, the note stays as you said it. Returns the new facts."""
+        def there():  # you may have said "forget that" by now
+            return any(fact_text(f) == note for f in self.home.topic_facts("general.md"))
+        if not there():
+            return []
+        intro = f"The user asked you to remember this: {note.partition(': ')[2]}. Turn it into one or more facts."
         try:
-            out = ollama_json(self.model, self._classify_prompt(intro), self._fact_schema())
-            items = out.get("facts", []) or [{"fact": said, "topic": "general", "core": False}]
-        except Exception:
-            items = [{"fact": said, "topic": "general", "core": False}]
-        return self.save(items)
+            out = ollama_json(self.model, self._classify_prompt(intro, leave_out=note), self._fact_schema(), cancel)
+        except Interrupted:
+            raise
+        except Exception as e:
+            self.presence.note(f"[memory] kept as you said it, not sorted: {e}")
+            return []
+        facts = [f for f in out.get("facts", []) if len(str(f.get("fact", "")).strip()) >= 4]
+        if not facts or not there():
+            return []
+        saved = self.save(facts, cancel)
+        self._drop_general(note)
+        return saved
 
     def forget(self, phrase):
         """Remove the notes that contain every meaningful word of the phrase, and return them. A

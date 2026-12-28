@@ -233,7 +233,7 @@ class PushToTalk:
             self.app.on_talk_start()
 
     def _controller(self):
-        stream, count = None, [0]
+        stream, count, failed = None, [0], None
         frames = self.frames
         max_frames = MAX_SECONDS * MIC_RATE
 
@@ -247,13 +247,12 @@ class PushToTalk:
             ev = self.events.get()
             if ev == "down":
                 frames.clear()
-                count[0] = 0
+                count[0], failed = 0, None
                 try:  # start recording at once so the first word isn't clipped
                     stream = open_stream(sd.InputStream, samplerate=MIC_RATE, channels=1, dtype="int16",
                                          callback=callback, device=self.mic)
                 except Exception as e:
-                    self.app.presence.note(f"[mic] couldn't open microphone: {e}")
-                    stream = None
+                    stream, failed = None, e
                 # Only a real hold counts as talking; shortcuts like Right Ctrl+C stay silent.
                 threading.Timer(MIN_HOLD, self._maybe_start).start()
                 continue
@@ -272,6 +271,9 @@ class PushToTalk:
                 else:
                     self.last_tap = now
                     self.app.stop_speaking()  # a single tap just stops the voice
+                continue
+            if failed:  # only now: a tap or a shortcut doesn't need the microphone
+                self.app.on_mic_failed(failed)
                 continue
             beep(660, 60)
             audio = np.concatenate(frames).flatten() if frames else None
@@ -334,8 +336,9 @@ def capture_speech(read, seconds, abort, level_cb=None, frames=None):
     return np.concatenate(frames).flatten() if started and frames else None
 
 
-def listen_for_followup(seconds, abort, mic=None, chime=True, level_cb=None, frames=None):
-    """Keep the mic open briefly after the assistant speaks; return speech if the user answers."""
+def listen_for_followup(seconds, abort, mic=None, chime=True, level_cb=None, frames=None, on_error=None):
+    """Keep the mic open briefly after the assistant speaks; return speech if the user answers.
+    on_error(e): called when the microphone doesn't work."""
     if chime and not abort.is_set():
         ready_chime()  # finishes before the mic opens, so the chime isn't heard as speech
     block = int(MIC_RATE * BLOCK_MS / 1000)
@@ -345,5 +348,7 @@ def listen_for_followup(seconds, abort, mic=None, chime=True, level_cb=None, fra
             return capture_speech(s.read, seconds, abort, level_cb, frames)
         finally:
             close_stream(s, now=True)
-    except Exception:
+    except Exception as e:
+        if on_error:
+            on_error(e)
         return None

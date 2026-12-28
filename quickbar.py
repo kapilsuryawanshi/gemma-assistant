@@ -77,7 +77,7 @@ ACCENT, ACCENT_SOFT, ON_ACCENT = "#6EE1FF", "#173842", "#0E1116"
 WARN, ERROR = "#FFC864", "#FF8A7A"
 
 CONTINUE_SECONDS = 1800    # reopen the bar within this long and the conversation is still there
-KEEP_EXCHANGES = 10         # exchanges the model is given (must match ASK_KEEP in assistant.py)
+KEEP_EXCHANGES = 10         # exchanges the model is given (at least; must match ASK_KEEP in assistant.py)
 LOG_MAX_LINES = 18          # the conversation log grows up to this many lines, then scrolls (normal size)
 DEFAULT_COLS = 52           # the box's and the log's width in characters (normal size)
 INLINE = re.compile(r"(\*\*[^*\n]+\*\*|`[^`\n]+`)")   # **bold** and `code` inside a line
@@ -559,7 +559,7 @@ class QuickBar:
     """The window. Create it and call its methods only from the tkinter thread."""
 
     def __init__(self, root, anchor, on_submit, on_cancel=None, on_quiet=None, open_flag=None,
-                 on_mic=None, camera=None, name="Assistant", settings_path=None, on_reads=None, reads=True):
+                 on_mic=None, camera=None, name="Assistant", settings_path=None, on_reads=None, reads=True, on_open=None):
         self.root, self.anchor = root, anchor          # anchor: the face window it sits next to
         self.name = name                               # the assistant's name, for the labels
         self.camera = camera                           # a shared Camera, or None for no camera
@@ -570,6 +570,7 @@ class QuickBar:
         self.typing = on_mic is None                   # the text box is showing (always, without a mic)
         self.on_submit, self.on_cancel, self.on_quiet = on_submit, on_cancel, on_quiet
         self.settings_path = settings_path             # where the bar's size is remembered (None: not)
+        self.on_open = on_open                         # called each time it opens
         self.open_flag = open_flag                     # threading.Event, set while the bar shows
         self.context, self.source, self.images = None, None, []   # images: [[label, base64, sent]]
         self.context_sent = False      # the attached text already went to the model in this conversation
@@ -834,6 +835,8 @@ class QuickBar:
         self.shown = True
         if self.open_flag is not None:
             self.open_flag.set()
+        if self.on_open:
+            self.on_open()
         self.place()  # before it appears, so it never shows up somewhere else first
         self.win.deiconify()
         self.place()

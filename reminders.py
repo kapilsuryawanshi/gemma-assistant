@@ -7,10 +7,14 @@ assistant.py, which decides when a reminder is spoken.
 """
 
 import json
+import os
 import re
 import threading
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 
+import requests
+
+from home import write_safely
 from journal import WEEKDAYS
 from ollama_client import ollama_json
 from toolbox import Tool
@@ -185,6 +189,86 @@ def is_time(text):
     return bool(rest) and all(TIME_WORDS.fullmatch(w) for w in rest)
 
 
+# A new reminder that starts like one. (In the quick bar, "write to Bob: can you remind me ..." isn't one.)
+_ASKS_FOR_REMINDER = re.compile(_LEAD + r"(?:" + REMIND.pattern + r")", re.I)
+_PART = re.compile(r"\b(?:in the |this )?(morning|afternoon|evening)\b|\bat (night)\b", re.I)
+# Left over after the time was taken out, these mean that there's more to it: '... next Friday', 'before 4'
+_MORE_TIME = re.compile(r"\b(?:next|this|every|each|week\w*|months?|year\w*|noon|midday|midnight|morning|afternoon|evening|night|"
+                        r"(?:mon|tues|wednes|thurs|fri|satur|sun)days?|today|tonight|tomorrow|half past|quarter (?:past|to))\b|"
+                        r"\b(?:at|by|before|after|until|till|from|in|on|or|and|between|the|past|to|for|around|about)$", re.I)
+
+
+def split_time(text, now):
+    """(when, what) from 'at 4 pm to call mum' or 'to call mum tomorrow at 9', worked out here: that's instant,
+    and small models get dates wrong. None if there's more to the time than a clock time and a day."""
+    rest = re.sub(r"\b([ap])\.?\s?m\b\.?", r"\1m", text.replace("\u2019", "'"), flags=re.I).strip(" ,.!?")
+    rest = re.sub(r"[\s,]+(?:please|thanks|thank you)$", "", rest, flags=re.I)
+    found = {}
+
+    def take(at_start):
+        """Takes a day, a clock time or a part of the day off the start or the end."""
+        nonlocal rest
+        for kind, pattern in (("clock", CLOCK), ("day", DAY), ("part", _PART)):
+            for m in pattern.finditer(rest.lower()):
+                if kind in found or (m.start() if at_start else len(rest) - m.end()):
+                    continue
+                if kind == "clock" and not at_start and m["h3"] and not m[0].startswith("at"):
+                    continue  # 'buy cake for eight'
+                found[kind] = m
+                rest = (rest[m.end():] if at_start else rest[:m.start()]).strip(" ,.")
+                return True
+        return False
+    while take(at_start=True):
+        pass
+    while take(at_start=False):
+        pass
+    if "clock" not in found or not (what := re.match(r"to\s+(\S.*)$", rest, re.I | re.S)):
+        return None
+    what = what[1]
+    if _MORE_TIME.search(what) or CLOCK.search(what.lower()) or re.search(DURATION, what, re.I):
+        return None
+    if not (clock := read_clock(found["clock"])):
+        return None
+    hour, minute, sure = clock
+    day = found["day"][1] if "day" in found else None
+    part = (found["part"][1] or found["part"][2]).lower() if "part" in found else "night" if day == "tonight" else None
+    if part and not sure:
+        if part in ("evening", "night") and not 5 <= hour <= 11 or part == "morning" and hour == 12:
+            return None  # 'tonight at 1' is tomorrow already
+        hour, sure = hour % 12 + (0 if part == "morning" else 12), True
+    elif part and not (hour < 12 if part == "morning" else hour >= 12):
+        return None
+    date = day_of(day, now.date()) if day else now.date()
+
+    def on(date, hour):
+        return datetime.combine(date, time(hour, minute))
+    if sure:
+        when = on(date, hour)
+        if when <= now and not day and not part:
+            when += timedelta(days=1)
+    elif 1 <= hour <= 7 or hour == 12:  # nobody means 4 in the morning
+        when = on(date, hour % 12 + 12)
+        if when <= now and not day:
+            when += timedelta(days=1)
+    elif day and date > now.date():
+        when = on(date, hour)
+    else:  # '9' is the next one to come
+        when = next((t for t in (on(date, hour), on(date, hour + 12)) if t > now), on(date + timedelta(days=1), hour))
+        if day and when.date() != date:
+            return None
+    return (when, what) if when > now else None
+
+
+def reminder_request(text):
+    """What's asked of a sentence that asks for a reminder: 'at 4 pm to call mum', also from 'at 4 pm, remind me to
+    call mum'. None if it doesn't start like that."""
+    if m := _ASKS_FOR_REMINDER.match(text):
+        return text[m.end():]
+    if (m := REMIND.search(text)) and is_time(text[:m.start()]):
+        return text[:m.start()].strip(" ,") + text[m.end():]
+    return None
+
+
 def day_of(word, today):
     if word in ("today", "tonight"):
         return today
@@ -215,15 +299,21 @@ class Reminders:
     def _load(self):
         try:
             return json.loads(self.path.read_text(encoding="utf-8"))
-        except Exception:
+        except FileNotFoundError:
+            return []
+        except ValueError:  # damaged: put it aside, or the next reminder would overwrite it
+            os.replace(self.path, self.path.with_name("reminders.damaged.json"))
             return []
 
     def _store(self, items):
-        self.path.write_text(json.dumps(items, indent=1, ensure_ascii=False), encoding="utf-8")
+        write_safely(self.path, json.dumps(items, indent=1, ensure_ascii=False))
 
     def pending(self):
         with self.lock:
-            return self._load()
+            try:
+                return self._load()
+            except OSError:  # another program has it open: it's read again in a moment
+                return []
 
     def parse(self, text, now=None):
         """Returns (when: datetime, what: str) or None."""
@@ -239,6 +329,8 @@ class Reminders:
             what = re.sub(r"^(to|that|about|for)\s+", "", rest, flags=re.I).strip(" ,.") or None
             if what:
                 return now + delta, what
+        if (asked := reminder_request(text)) and (done := split_time(asked, now)):
+            return done
         prompt = (
             f"Current local date and time: {now:%A %Y-%m-%d %H:%M}.\n"
             f"The user said: \"{text}\"\n\n"
@@ -256,6 +348,8 @@ class Reminders:
             if when <= now or not what:
                 return None
             return when, what
+        except requests.RequestException:
+            raise  # not understanding the time isn't the problem then
         except Exception:
             return None
 
@@ -643,6 +737,8 @@ class Reminders:
         try:
             out = ollama_json(self.model, prompt, schema)
             return datetime.strptime(out["when"].strip()[:16], "%Y-%m-%d %H:%M")
+        except requests.RequestException:
+            raise
         except Exception:
             return None
 
