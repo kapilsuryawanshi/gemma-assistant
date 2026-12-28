@@ -61,6 +61,8 @@ class Presence:
                                  lambda: app.toggle_wake(),
                                  checked=lambda _: bool(app.wake and app.wake.enabled),
                                  visible=lambda _: app.wake is not None),
+                pystray.MenuItem("Hands-free: listen for my reply after speaking", lambda: app.toggle_hands_free(),
+                                 checked=lambda _: app.hands_free),
                 pystray.MenuItem("Send my screen when I talk", lambda: app.toggle_screen(),
                                  checked=lambda _: app.screen_on),
                 pystray.MenuItem("Do not disturb", lambda: app.toggle_dnd(), checked=lambda _: app.dnd),

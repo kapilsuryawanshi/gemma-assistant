@@ -258,7 +258,7 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 | `--searxng URL` | – | Search with your own [SearXNG](https://docs.searxng.org/) instead, e.g. `http://localhost:8888`. Tavily and `ddgs` stay the backup. |
 | `--timings` | off (launchers turn it on) | Print how long transcription and the first words took |
 | `--piper-cuda` | off | Run Piper on the GPU (needs `onnxruntime-gpu`) |
-| `--no-ready-beep` | off | Don't chime when it's finished and listening for your reply |
+| `--no-ready-beep` | off | In [hands-free mode](#hands-free-mode), don't chime when it's finished and listening for your reply |
 | `--no-face` | off | Don't show the animated face window |
 | `--face-size N` | `1.0` | Starting size of the face window (e.g. `1.5`). Once you resize it with Bigger / Smaller, the remembered size wins; delete `Assistant/face.json` to use this again. |
 | `--ask-key KEYS` | `<ctrl>+<alt>+<space>` | Hotkey that opens the quick bar, written the way `pynput` writes keys (e.g. `<ctrl>+<alt>+g`). `none` turns it off. |
@@ -316,13 +316,21 @@ The assistant was written for Windows. On other systems it runs, but with some l
 | **Tap Right Ctrl** | Stops it mid-sentence |
 | **Double-tap Right Ctrl** | Turns do-not-disturb on or off (no check-ins, routines or welcome-backs; reminders still fire) |
 | **Right Ctrl + another key** (e.g. Ctrl+C) | Ignored, so normal shortcuts don't trigger it |
-| **Just answer after it speaks** | The mic stays open for about 6 seconds after it finishes, so you can reply hands-free. A one-second pause ends your reply. |
+| **Just answer after it speaks** (hands-free mode, off by default) | The mic stays open for about 6 seconds after it finishes, so you can reply without a key or the wake word. A pause of about 1.5 seconds ends your reply. See [Hands-free mode](#hands-free-mode). |
 
 Other details:
 - Clips can be up to about 28 seconds long.
 - It starts speaking as soon as the first sentence is generated.
 - Replies are kept short and spoken naturally, without markdown, lists or links.
 - A leading "Hey Jarvis," or "Jarvis," is removed from what you said before it's answered, so commands like "Jarvis, remember that…" work.
+
+### Hands-free mode
+
+This is **off by default**: when the assistant has finished speaking, the mic stays closed, and you answer with Right Ctrl or the wake word.
+
+- **Turning it on:** right-click the tray icon and tick **Hands-free: listen for my reply after speaking**. It then chimes when it's done and listens for about 6 seconds, after each answer. Untick it to turn it off again, also while it's listening. Your choice is remembered in `settings.json`.
+- **The wake word has its own switch**, **Listen for "Hey Jarvis"**, in the same menu.
+- **"Hey Kapil?" still listens for your yes** in either mode, because it's asking whether it may go on. See [It asks first](#speaking-up-on-its-own).
 
 ### Seeing what you both say
 
@@ -482,7 +490,7 @@ You talk to it like you do to the face, and it answers in writing as well as out
 
   Left-click the icon to open or close the quick bar. Right-click it for the menu, in groups:
   - **Ask Jarvis** (the quick bar)
-  - What it listens to and sees: **Listen for "Hey Jarvis"**, **Send my screen when I talk**, **Do not disturb**
+  - What it listens to and sees: **Listen for "Hey Jarvis"**, **Hands-free: listen for my reply after speaking**, **Send my screen when I talk**, **Do not disturb**
   - What you see of it: **Show face**, **Show what you both say (speech bubble)**, **Copy replies to the clipboard**
   - **Model** (see [Switching models](#switching-models)), **Context window** (see [The context window](#the-context-window)) and **Open Jarvis's folder**
   - **Quit Jarvis**
@@ -723,7 +731,7 @@ A short, dated record of what happened, one file per day in `journal/`. It's pla
 ```
 Assistant/
   settings.json         the assistant's name ({"name": "Jarvis"}), the speech bubble and clipboard
-                        choices ("speech_bubble", "copy_reply", "read_quick_bar"), the model you picked ("model"), its context window ("context"), "thinking"
+                        choices ("hands_free", "speech_bubble", "copy_reply", "read_quick_bar"), the model you picked ("model"), its context window ("context"), "thinking"
                         and when memory was last tidied
   soul.md               its mission, who it is and how it talks ({name} = its name; edit to change its personality)
   soul-backups/         soul.md as it was before each rule you added by voice
