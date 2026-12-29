@@ -1,5 +1,5 @@
 """What's happening on the computer: how long since you touched it, and a screenshot of the screen your
-mouse pointer is on.
+mouse pointer is on, and the window to pick a folder in.
 
 Nothing in here needs the microphone, the voice, the model or assistant.py.
 """
@@ -7,6 +7,7 @@ Nothing in here needs the microphone, the voice, the model or assistant.py.
 import ctypes
 import io
 import os
+import threading
 
 SCREEN_MAX_SIDE = 1280        # the screenshot sent with a voice question is shrunk to this (longest side)
 SCREEN_JPEG_QUALITY = 80
@@ -101,3 +102,39 @@ def grab_screen_under_mouse(hide_hwnd=None, hide_box=None, max_side=SCREEN_MAX_S
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=SCREEN_JPEG_QUALITY)
     return buf.getvalue(), size
+
+
+def folder_dialog(root, title, start):
+    """Windows' own window to pick a folder in. Returns the path, or "" after Cancel. Only from the thread that root is in."""
+    import tkinter as tk
+    from tkinter import filedialog
+    front = tk.Toplevel(root)  # belongs to a window on top, or it could open behind the others
+    try:
+        front.attributes("-alpha", 0.0)
+        front.attributes("-topmost", True)
+        front.geometry("1x1+%d+%d" % (front.winfo_screenwidth() // 2, front.winfo_screenheight() // 3))
+        front.update_idletasks()
+        front.focus_force()
+        return filedialog.askdirectory(parent=front, title=title, initialdir=start, mustexist=True) or ""
+    finally:
+        front.destroy()
+
+
+def ask_for_folder(title, start, done, face=None, note=print):
+    """Lets you pick a folder, and calls done(path) when you have. face: the face window, which shows it if there is one."""
+    if face is not None and face.choose_folder(title, start, done):
+        return
+
+    def alone():
+        try:
+            import tkinter as tk
+            root = tk.Tk()
+            root.withdraw()
+            try:
+                path = folder_dialog(root, title, start)
+            finally:
+                root.destroy()
+            done(path)
+        except Exception as e:
+            note(f"[folder] couldn't open the window to pick one: {e}")
+    threading.Thread(target=alone, daemon=True).start()

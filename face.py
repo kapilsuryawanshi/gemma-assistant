@@ -1450,6 +1450,13 @@ class Face:
     def close(self):
         self.cmds.put("close")
 
+    def choose_folder(self, title, start, done):
+        """Shows the window to pick a folder in, and calls done(path). False if the face's window isn't there."""
+        if not self.bar_ready.is_set():
+            return False
+        self.cmds.put(("folder", title, start, done))
+        return True
+
     # the quick bar: all of these are safe from any thread
     def open_bar(self, text=None, source=None):
         """Open the bar; with text (a selection), start over with that text to work on."""
@@ -1809,6 +1816,13 @@ class Face:
             except Exception:
                 pass
 
+        def choose_folder(title, start, done):
+            from desktop import folder_dialog
+            try:
+                done(folder_dialog(root, title, start))
+            except Exception as e:
+                self.on_error(f"[folder] {e}")
+
         def tick():
             while True:
                 try:
@@ -1817,6 +1831,9 @@ class Face:
                     break
                 if isinstance(cmd, tuple) and cmd[0] == "capture":
                     hide_from_capture(cmd[1])
+                    continue
+                if isinstance(cmd, tuple) and cmd[0] == "folder":
+                    root.after(1, choose_folder, *cmd[1:])  # (not from here: the face goes on moving behind the dialog)
                     continue
                 if isinstance(cmd, tuple) and cmd[0] == "clip":
                     try:
