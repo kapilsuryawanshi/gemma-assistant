@@ -234,12 +234,12 @@ class PushToTalk:
             self.down, self.combo, self.t_down = True, False, time.time()
             self.events.put("down")
 
-    def ui_stop(self):
-        """The mic icon was let go: stop and transcribe, as if Right Ctrl came up.
+    def ui_stop(self, drop=False):
+        """Done talking with the mic icon: stop and transcribe (drop: don't), as if Right Ctrl came up.
         Never counts as a tap, so it can't stop the voice or toggle do not disturb."""
         if self.down:
             self.down = False
-            self.events.put(("up", max(time.time() - self.t_down, MIN_HOLD), False))
+            self.events.put(("up", max(time.time() - self.t_down, MIN_HOLD), drop))
 
     def _maybe_start(self):
         if self.down and not self.combo and time.time() - self.t_down >= MIN_HOLD - 0.05:

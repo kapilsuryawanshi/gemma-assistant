@@ -28,7 +28,7 @@ def bar(root, monkeypatch):
     now = [100.0]
     monkeypatch.setattr(quickbar, "time", SimpleNamespace(time=lambda: now[0]))
     b = quickbar.QuickBar(root, root, on_submit=lambda r: b.sent.append(r["instruction"]),
-                          on_mic=lambda on: b.mic.append(on))
+                          on_mic=lambda on, drop=False: b.mic.append("drop" if drop else on))
     b.sent, b.mic, b.now = [], [], now
     b.open()
     return b
@@ -47,77 +47,140 @@ def showing(widget):
     return bool(widget.winfo_manager())
 
 
-def test_the_text_box_is_hidden_until_asked_for(bar):
-    assert not showing(bar.type_box) and not showing(bar.send_button)
-    assert showing(bar.mic_button)
-    bar.show_typing()
-    assert showing(bar.type_box) and showing(bar.send_button)
-    bar.close()
-    bar.open()
-    assert not showing(bar.type_box)
+def typed(bar):
+    return bar.input.get("1.0", "end-1c")
 
 
-def test_a_draft_is_not_hidden(bar):
-    bar.show_typing()
+def key(shift=False, keysym="a"):
+    return SimpleNamespace(state=1 if shift else 0, keysym=keysym)
+
+
+def test_enter_sends_what_you_type(bar):
+    bar._set_input("Explain.")
+    assert bar._enter(key(shift=True)) is None and bar.sent == []
+    bar._enter(key())
+    assert bar.sent == ["Explain."] and typed(bar) == ""
+
+
+def test_the_hint_goes_when_you_type_and_comes_back(bar):
+    assert showing(bar.hint) and "Ask Assistant" in bar.hint.cget("text")
     bar._set_input("half a thought")
+    assert pump(bar.win, lambda: not showing(bar.hint))
     bar.close()
     bar.open()
-    assert showing(bar.type_box)
+    assert typed(bar) == "half a thought"  # a draft stays
+    bar._set_input("")
+    assert pump(bar.win, lambda: showing(bar.hint))
 
 
-def test_without_a_mic_the_box_is_there(root):
-    assert showing(quickbar.QuickBar(root, root, on_submit=None).type_box)
+def test_the_box_grows_with_the_text_up_to_a_limit(bar):
+    def lines():
+        return int(bar.input.cget("height"))
+    assert lines() == 1
+    bar._set_input("one\ntwo\nthree")
+    assert pump(bar.win, lambda: lines() == 3)
+    bar._set_input("word " * 1000)
+    assert pump(bar.win, lambda: lines() == quickbar.INPUT_MAX_LINES)
+    bar._set_input("")
+    assert pump(bar.win, lambda: lines() == 1)
 
 
-def test_it_records_only_while_the_button_is_held(bar):
+def test_without_a_mic_there_is_no_mic_icon(root):
+    b = quickbar.QuickBar(root, root, on_submit=None)
+    assert b.mic_button is None and showing(b.type_box)
+
+
+def test_the_plus_menu(root):
+    told = []
+    camera = SimpleNamespace(used_by=lambda _who: False)
+    b = quickbar.QuickBar(root, root, on_submit=None, camera=camera, on_reads=told.append)
+    menu = b._plus_menu()
+    labels = [menu.entrycget(i, "label") for i in range(menu.index("end") + 1) if menu.type(i) != "separator"]
+    assert labels == ["Attach a file or picture\u2026", "Capture part of the screen", "Turn camera on",
+                      "Read answers aloud"]
+    menu.invoke("end")
+    assert told == [False] and not b.reads_var.get()
+
+
+def test_holding_the_mic_records_until_you_let_go(bar):
     bar._mic_press()
-    assert bar.mic == [True] and bar.heard.cget("text") == "Listening\u2026" and showing(bar.heard_box)
+    assert bar.mic == [True] and typed(bar) == "Listening\u2026"
     bar.now[0] += 2
     bar._mic_release()
     assert bar.mic == [True, False]
-    assert not showing(bar.note)
 
 
-def test_a_click_does_not_keep_recording(bar):
+def test_a_click_records_until_the_next_click(bar):
     bar._mic_press()
     bar.now[0] += 0.1
     bar._mic_release()
+    assert bar.mic == [True] and bar.mic_on
+    bar.now[0] += 5
+    bar._mic_press()
+    bar._mic_release()
+    assert bar.mic == [True, False] and not bar.mic_on
+    bar.spoken("Summarize this.")
+    assert bar.sent == ["Summarize this."]
+
+
+def test_enter_ends_the_recording_and_never_sends_half_heard_words(bar):
+    bar._mic_press()
+    bar.partial("summarize th")
+    bar._enter(key())
     assert bar.mic == [True, False]
-    assert "held down" in bar.note.cget("text") and not showing(bar.heard_box)
+    bar._enter(key())  # still being written out
+    assert bar.sent == []
+    bar.spoken("Summarize this.")
+    assert bar.sent == ["Summarize this."]
+
+
+def test_esc_drops_what_you_are_saying(bar):
+    bar._set_input("Reply that")
+    bar._mic_press()
+    bar.partial("no")
+    bar._escape()
+    assert bar.mic == [True, "drop"] and typed(bar) == "Reply that" and bar.shown
+    bar._escape()
+    assert not bar.shown
+
+
+def test_closing_the_bar_drops_the_recording(bar):
+    bar._mic_press()
+    bar.close()
+    assert bar.mic == [True, "drop"] and typed(bar) == ""
 
 
 def test_your_words_show_while_you_talk_then_are_sent(bar):
     bar.listening(True)
-    assert bar.heard.cget("text") == "Listening\u2026"
+    assert typed(bar) == "Listening\u2026"
     bar.partial("summarize the")
-    assert bar.heard.cget("text") == "summarize" and showing(bar.heard_box)  # one word at a time
+    assert typed(bar) == "summarize"  # one word at a time
     bar.listening(True)  # (comes along with every live transcription)
-    assert pump(bar.win, lambda: bar.heard.cget("text") == "summarize the")
+    assert pump(bar.win, lambda: typed(bar) == "summarize the")
+    assert bar._key(key()) == "break"  # typing now would be overwritten
     bar.spoken("Summarize this.")
-    assert bar.sent == ["Summarize this."]
-    assert not showing(bar.heard_box)
+    assert bar.sent == ["Summarize this."] and typed(bar) == ""
+    assert bar._key(key()) is None
 
 
-def test_with_the_box_showing_your_words_wait_in_it(bar):
-    bar.show_typing()
+def test_words_added_to_a_draft_wait_for_enter(bar):
+    bar._set_input("Reply that")
     bar.listening(True)
-    bar.partial("summarize th")
-    bar.spoken("Summarize this.")
-    assert bar.sent == []
-    assert bar.input.get("1.0", "end").strip() == "Summarize this."
+    bar.partial("Thursday")
+    bar.spoken("Thursday works.")
+    assert bar.sent == [] and typed(bar) == "Reply that Thursday works."
 
 
 def test_words_said_while_it_is_answering_are_kept(bar):
     bar.spoken("First.")
     bar.spoken("Second.")
-    assert bar.sent == ["First."]
-    assert showing(bar.type_box) and bar.input.get("1.0", "end").strip() == "Second."
+    assert bar.sent == ["First."] and typed(bar) == "Second."
 
 
 def test_nothing_heard_leaves_nothing_behind(bar):
     bar.listening(True)
     bar.listening(False)
-    assert not showing(bar.heard_box) and not bar.input.get("1.0", "end").strip()
+    assert typed(bar) == ""
 
 
 def test_it_opens_above_the_taskbar_when_the_face_is_hidden(root, monkeypatch):
@@ -293,7 +356,7 @@ def test_selected_text_opens_without_it(bar):
 
 
 # ---------------------------------------------------------------- reading answers aloud
-def test_the_speaker_icon_turns_reading_off_and_on(root):
+def test_reading_can_be_turned_off_and_on(root):
     told = []
     b = quickbar.QuickBar(root, root, on_submit=None, on_mic=lambda _on: None, on_reads=told.append)
     b._toggle_reads()
@@ -389,7 +452,6 @@ def test_a_click_on_a_suggestion_sends_it(bar):
 
 
 def test_a_suggestion_leaves_your_draft_alone(bar):
-    bar.show_typing()
     bar.voice("How high is it?", "8,849 metres.")
     bar._set_input("half a thought")
     bar.suggest(["Why?"])
@@ -411,6 +473,6 @@ def test_suggestions_go_with_new_and_come_with_a_spoken_answer(bar):
 
 
 def test_long_speech_shows_its_newest_words(bar):
-    bar._show_heard(" ".join(f"word{i}" for i in range(2000)))
-    shown = bar.heard.cget("text")
+    bar._draw_partial(" ".join(f"word{i}" for i in range(2000)))
+    shown = typed(bar)
     assert shown.startswith("\u2026word") and shown.endswith("word1999") and len(shown) <= quickbar.HEARD_MAX_CHARS

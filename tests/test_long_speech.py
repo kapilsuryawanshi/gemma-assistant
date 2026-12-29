@@ -123,6 +123,25 @@ def test_holding_the_key_records_past_30_seconds(monkeypatch):
     assert wait_for(lambda: said) and len(said[0]) == 90 * RATE
 
 
+def test_a_dropped_recording_is_not_transcribed(monkeypatch):
+    mics, said, dropped = [], [], []
+
+    class App:
+        presence = type("P", (), {"mic_level": staticmethod(lambda _l: None)})
+        on_talk_end = staticmethod(said.append)
+        on_talk_start = staticmethod(lambda: None)
+        on_talk_cancel = staticmethod(lambda: dropped.append(1))
+
+    monkeypatch.setattr(audio, "open_stream", lambda *_a, callback, **_k: mics.append(callback))
+    monkeypatch.setattr(audio, "beep", lambda *_: None)
+    ptt = audio.PushToTalk(App())
+    ptt.ui_start()
+    assert wait_for(lambda: mics)
+    ptt.t_down = time.time() - 5
+    ptt.ui_stop(drop=True)
+    assert wait_for(lambda: dropped) and not said
+
+
 def test_long_speech_makes_room_in_the_context_window(app, monkeypatch):  # noqa: F811
     asked = []
     app._that_fits = lambda messages, _system, room: asked.append(room)

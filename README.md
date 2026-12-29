@@ -294,7 +294,7 @@ python assistant.py --list-mics
 - **"couldn't download …"**: download the file named in the message from openWakeWord's v0.5.1 release on GitHub and save it in the `wakewords` folder.
 - **The wake word fires by itself** (TV, music, meetings): raise `--wake-threshold` to `0.6`–`0.75`, or untick **Listen for "Hey Jarvis"** in the tray menu for a while.
 - **The wake word doesn't react**: start with `--wake-debug` and watch the scores while you say "Hey Jarvis". If they stay near `0.00`, it isn't hearing you: check `--mic` (see `--list-mics`). If they rise but stay under 0.5, lower `--wake-threshold` to the level you see (e.g. `0.35`). The console prints `[wake] heard "Hey Jarvis" (0.87)` whenever it fires.
-- **The quick bar doesn't take your typing**: show its text box with the keyboard icon, then click inside it once. Windows sometimes refuses to move keyboard focus away from the app you were in.
+- **The quick bar doesn't take your typing**: click inside its text box once. Windows sometimes refuses to move keyboard focus away from the app you were in.
 - **The quick bar hotkey does nothing**: another app may already use Ctrl+Alt+Space. Pick another one with `--ask-key`.
 
 ### Notes for Linux / macOS
@@ -402,7 +402,7 @@ While it's on, whenever you talk to the face (wake word, Right Ctrl, or answerin
 - **Which screen:** the monitor your **mouse pointer** is on, so with several monitors it's the one you're working on. Mixed scaling (e.g. a 150% laptop screen next to a 100% monitor) is handled.
 - **No face in it:** Windows is asked to leave the face window out of screen captures, so the picture shows whatever is behind it. This needs Windows 10 version 2004 or newer. On older systems the face's spot is blacked out instead, and the console says so.
 - **When:** it's taken while your speech is being transcribed, so it adds no waiting. It's used only for normal questions, not for commands like reminders or "remember that…". Only the current question carries a picture; the saved conversation keeps just the words.
-- **Not with the quick bar open:** while the bar is open, nothing is captured automatically. Use its **Capture screen area** button when you want to show it something. The assistant's own greetings and check-ins never send the screen either.
+- **Not with the quick bar open:** while the bar is open, nothing is captured automatically. Use **Capture part of the screen** in its **+** menu when you want to show it something. The assistant's own greetings and check-ins never send the screen either.
 - **The model has to read pictures.** If Ollama doesn't list "vision" for your model, voice questions go without a screenshot, and the console says so once.
 - **The console shows** `[screen] attached the screen under the mouse (2560x1440)` each time. To see exactly what it saw, start with `--screen-debug`. The latest screenshot is then saved as `last_screen.jpg` in the assistant's folder.
 - **Turning it off:** untick **Send my screen when I talk** in the tray menu (this also lets the face show up in screenshots again).
@@ -444,20 +444,20 @@ You talk to it like you do to the face, and it answers in writing as well as out
 
 **Using it**
 
-- **Hold to talk:** hold the **microphone** icon while you speak and let go when you're done. It turns red and a bubble above the icons shows "Listening…", then your words one by one as you talk; letting go sends them. A quick click doesn't record. Holding **Right Ctrl** or saying the wake word does the same.
+- **Type** in the box at the bottom. **Enter** sends, **Shift+Enter** starts a new line, and the box grows as you write.
+- **Talk:** click the **microphone** at the right of the box, say what you want, and click it again (or press **Enter**). Holding it down while you talk works too, and so do **Right Ctrl** and the wake word. While it records the icon is red, and your words appear in the box one by one. When you're done they're sent. If you had typed something first, they're added to it and wait for **Enter**. **Esc** drops what you were saying.
 - **Just say what you want,** for example "reply saying Thursday 2 pm works, Friday doesn't", "summarize this" or "fix the grammar".
-- **Icons under the box** (hover over one to see its name): paper clip = **Attach**, corner brackets = **Capture screen area**, camera = **Camera**, keyboard = **Type instead**, microphone = **Hold to talk**.
-- **Typing** (keyboard icon): the text box is hidden until you click this. **Enter** or **Send** sends, **Shift+Enter** starts a new line. While the box is showing, what you say goes into it, ready to edit and send. The next time you open the bar the box is hidden again, unless you left a draft in it.
+- **The + menu** at the left of the box attaches a file, part of the screen or the camera, and sets whether answers are read aloud.
 - **Esc** closes the bar.
 - **Paste a long text** (more than a few lines) and it becomes the text to work on. **Paste a picture** and it's attached.
-- **Attach** (paper clip): a text file (`.txt`, `.md`, `.csv`, `.eml`, …) or a picture. For a PDF or Word file, copy its text and paste it.
-- **Capture screen area** (corner brackets): the screen dims; drag over the part you want, and it's attached as a picture (main screen only).
-- **Camera** (camera icon): a small live preview opens in the bar and the icon lights up. While it's on, every request you send takes a fresh picture of what the camera sees, so you just say your question. Your message in the conversation is marked *[camera 21:30:05]*. Press **Turn off** or the camera icon again to stop; closing the bar turns it off too, so the camera light never stays on behind it.
+- **Attach a file or picture** (+ menu): a text file (`.txt`, `.md`, `.csv`, `.eml`, …) or a picture. For a PDF or Word file, copy its text and paste it.
+- **Capture part of the screen** (+ menu): the screen dims; drag over the part you want, and it's attached as a picture (main screen only).
+- **Camera** (+ menu): a small live preview opens in the bar. While it's on, every request you send takes a fresh picture of what the camera sees, so you just say your question. Your message in the conversation is marked *[camera 21:30:05]*. Press **Turn off** beside the preview to stop; closing the bar turns it off too, so the camera light never stays on behind it.
 - **Make it bigger:** drag the diagonal grip in the bar's top-left corner up and to the left. The bar stays anchored above the face, so it grows away from it: wider, and with a taller conversation log. Double-click the grip to go back to the normal size. The size is remembered in `quickbar.json` in the assistant's folder.
 
 **The conversation**
 
-- Like a chat panel, the **Conversation** log sits at the top of the bar, with the attachments and the buttons below it. Each request and its answer are added at the bottom of the log, so you can keep going: "make it friendlier", "now in Spanish", "add a line about the budget".
+- Like a chat panel, the **Conversation** log sits at the top of the bar, with the attachments and the text box below it. Each request and its answer are added at the bottom of the log, so you can keep going: "make it friendlier", "now in Spanish", "add a line about the budget".
 - The log grows with the conversation, and a **scroll bar** appears once it's longer than the bar can show. If you scroll up to reread something, it stays put while a new answer is written.
 - **What goes to the model** with every request: [the page](#your-conversation-as-a-page) about this conversation, at least the last 3 exchanges, and all that isn't on the page yet (10 exchanges at most, and fewer if the context window is too small for them).
 - **Document** (at the top) opens that page, so you can read along while it's being written.
@@ -469,7 +469,7 @@ You talk to it like you do to the face, and it answers in writing as well as out
 **The answer**
 
 - It's written into the log as it's generated, and **read aloud** sentence by sentence at the same time. Code blocks are only shown. **Esc**, a tap of **Right Ctrl** or closing the bar stops the voice; the text stays, and keeps coming if it wasn't finished.
-- **Speaker icon** (left, under the conversation): click it to only have answers written, and again to have them read aloud. Your choice is remembered.
+- **Read answers aloud** (+ menu): untick it to only have answers written. Your choice is remembered.
 - **As long as it needs to be:** a quick question gets a short answer, a request to explain or plan gets a fuller one. When you ask it to write, fix, rewrite, summarize or translate something, you get just the finished result, ready to copy, with no "Sure, here is…" in front.
 - **No question tacked on:** once an answer is complete, it stops. A question to you at the end of it, such as *"Which skill would you like to focus on?"*, is left out, also when it speaks. It still asks when it can't go on without you, when you talk about something serious, and when questions are what you want (*"quiz me"*). In a text it writes for you, questions stay.
 - **Formatting:** answers can use **bold**, `code`, lists, short headings and code blocks, shown once the answer is complete. Drafts meant to be pasted and sent (an email, a message) stay plain text.
