@@ -21,6 +21,7 @@ from eval_personality import assistant, make  # noqa: E402  (also replaces the m
 
 import web  # noqa: E402
 from ollama_client import ollama_json, ollama_tools  # noqa: E402
+from talks import Talk  # noqa: E402
 
 # Conversations of (what's said, what the search must have in it). None: nothing may be searched, "": it doesn't matter
 TALKS = [
@@ -77,18 +78,32 @@ TALKS = [
     [("Tell me something interesting", None)],
     [("What are you up to?", None)],
     [("We should look for a new vendor next year", None)],
+    # with PAGE as the page about the conversation: what's on it isn't searched for
+    [("What food can't Meera have?", None), ("When is Tomas away?", None), ("How much did the flights cost?", None),
+     ("What's the weather in Lisbon today?", "lisbon"), ("How much do flights to Lisbon cost now?", "lisbon")],
+    [("I'm thinking of taking the trams in Porto", None), ("Go search the web", "porto")],
 ]
+PAGE = """# Trip to Portugal
+
+## Trip
+
+- **Meera:** can't have peanuts.
+- **Flights:** to Lisbon, cost 640 euros for both.
+- **Tomas:** looks after the cat, but is away until June 3.
+"""
+ON_PAGE = (53, 54)
 
 
 def jarvis(folder, model):
     a = make(folder, model, None)
     a.args.no_learn, a.args.checkin = True, 45
-    a.convo = assistant.Conversation(a.home, model, a.presence, a.name)
+    a.convo = assistant.Talks(a.home, model, a.presence, a.name)
     a.convo.needs_compaction = lambda: False
     a.answers, a.called, a.offered, a.background, a.talking = [], None, None, MagicMock(), threading.Event()
     a.screen_on, a.told_room, a.ask_history = False, None, []
     a.presence.face.bar_open.is_set.return_value = False
     a.memory.select_topics.return_value = {}
+    a.memory.care.not_closed = list
     a.reminders = assistant.Reminders(a.home, model)
     write = lambda prompt, schema: ollama_json(model, prompt, schema)  # noqa: E731
     a.goals = assistant.Goals(a.home.goals_path, write)
@@ -129,6 +144,8 @@ def score(model, talks):
     for n, talk in talks:
         with tempfile.TemporaryDirectory() as folder:
             a = jarvis(folder, model)
+            if n in ON_PAGE:
+                a.convo.talk = Talk(page=PAGE, last=time.time())
             for said, wanted in talk:
                 a.searches.clear(), a.answers.clear()
                 started = time.time()

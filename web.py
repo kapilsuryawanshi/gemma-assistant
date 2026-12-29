@@ -499,6 +499,10 @@ class Web:
         """'How much will it cost?': to search for that, the conversation before it is needed."""
         return self.surely(text) and bool(_GOES_ON.search(text))
 
+    def goes_on(self, text):
+        """'What does the second one say?', about what was found just now."""
+        return bool(self._recent() and _FOLLOW.search(text))
+
     def needs_web(self, text, sentence):
         """Does this sentence of the model's answer to `text` show that it should have searched?"""
         if self._not_outside(text):

@@ -19,7 +19,11 @@ The project is a handful of Python files plus whatever you download:
 | `memory.py` | What it remembers about you: learning, finding, tidying and forgetting notes |
 | `care.py` | What's going on in your life that it asks about, and keeping closed things closed |
 | `recall.py` | Finds the notes a question needs, and which notes are about the same thing, by meaning, with a small embedding model |
-| `conversation.py` | The ongoing conversation and its summary |
+| `talks.py` | The conversation you're having and the earlier ones, each kept as one page |
+| `document.py` | Keeps such a page right: what the model may change and add |
+| `page.py` | The window that shows the page while you talk |
+| `formatted.py` | Bold, lists and headings, for the quick bar and that window |
+| `conversation.py` | The conversation the way it was kept before (`--history summary`), and what both ways share |
 | `journal.py` | What goes in the daily journal, and which past days a question is about |
 | `audio.py` | Beeps, speech-to-text, the voice, and holding Right Ctrl to talk |
 | `wakeword.py` | The wake word |
@@ -264,6 +268,7 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 | `--ask-key KEYS` | `<ctrl>+<alt>+<space>` | Hotkey that opens the quick bar, written the way `pynput` writes keys (e.g. `<ctrl>+<alt>+g`). `none` turns it off. |
 | `--no-grab` | off | Don't copy the selected text into the quick bar when the hotkey opens it |
 | `--ask-tokens N` | `3500` | Show a warning in the quick bar when a request is longer than about this many tokens |
+| `--history document\|summary` | `document` | How it keeps the conversation: as [a page](#your-conversation-as-a-page), or as before, as one short summary that never ends |
 | `--camera N` | `0` | Which camera the quick bar uses, if you have more than one |
 | `--screen` | off | Send a screenshot of the screen under the mouse with what you say (see [It can see your screen](#it-can-see-your-screen-when-you-talk)) |
 | `--screen-debug` | off | Save each screenshot sent with a voice question as `last_screen.jpg` in the assistant's folder |
@@ -452,9 +457,10 @@ You talk to it like you do to the face, and it answers in writing as well as out
 
 - Like a chat panel, the **Conversation** log sits at the top of the bar, with the attachments and the buttons below it. Each request and its answer are added at the bottom of the log, so you can keep going: "make it friendlier", "now in Spanish", "add a line about the budget".
 - The log grows with the conversation, and a **scroll bar** appears once it's longer than the bar can show. If you scroll up to reread something, it stays put while a new answer is written.
-- **At least the last 10 exchanges** go to the model with every request (fewer if the context window is too small for them). Older ones stay in the log, but the model no longer sees them; the bar's status line says so once you're past 10.
+- **What goes to the model** with every request: [the page](#your-conversation-as-a-page) about this conversation, at least the last 3 exchanges, and all that isn't on the page yet (10 exchanges at most, and fewer if the context window is too small for them).
+- **Document** (at the top) opens that page, so you can read along while it's being written.
 - **Attachments** (selected text, a file, a picture) are sent once and stay part of the conversation. The text is sent again just before it would drop out of the last 10 exchanges. Only the newest picture is sent again with follow-ups, to keep answers quick.
-- **New** clears the log and starts a fresh conversation. Coming back after more than **30 minutes** also starts fresh. Pressing Ctrl+Alt+Space with new text selected adds that text to the current conversation; press **New** first if you want a clean start.
+- **New** clears the log and starts a fresh conversation, with an empty page. Coming back after more than **30 minutes** also starts fresh. Pressing Ctrl+Alt+Space with new text selected adds that text to the current conversation; press **New** first if you want a clean start.
 
 - **Your last spoken question** and its answer are in the log when you open the bar, so you can read the answer, or go on from it ("make that an email"). A "thanks" in between doesn't replace it. It isn't added when you open the bar with selected text, to keep that request on its own.
 
@@ -470,7 +476,7 @@ You talk to it like you do to the face, and it answers in writing as well as out
 
 **Commands work here too.** Reminders, tasks, goals, routines, *"remember that…"* and *"forget about…"* are really carried out, as when you speak. If one doesn't work, it says that nothing has changed. A request that asks for a text (*"write an email asking Bob to remind me"*) or comes with a text or picture is never taken for a command.
 
-**What it knows here.** Its personality (`soul.md`) and core facts about you apply, so replies are written as you. Like the spoken conversation, each request also brings along the memory notes it touches (family, work, …) and your pending reminders; the console shows `[memory] using …` when it does. Of the spoken conversation, only your last question and its answer come along, if they're in the log: the quick bar has its own conversation, and nothing from it is added to the spoken conversation, or to memory unless you ask it to remember something.
+**What it knows here.** Its personality (`soul.md`) and core facts about you apply, so replies are written as you. Like the spoken conversation, each request also brings along the memory notes it touches (family, work, …) and your pending reminders; the console shows `[memory] using …` when it does. What you say out loud and what you do in the quick bar share one page. Word for word, only your last spoken question and its answer come along, if they're in the log. Nothing from the quick bar is added to memory unless you ask it to remember something.
 
 **Pictures** (a captured area, a pasted screenshot, the camera) only work if the model can read images. If it can't, the bar shows Ollama's error message.
 
@@ -638,7 +644,7 @@ A light to-do list, by voice. Say it any way you like: the model picks what to d
 It can look things up and answer from what it finds. That's free: no account, subscription or API key.
 
 - **Search:** *"Search the web for the best LLM for edge devices"*, *"what's the weather in Pune tomorrow?"*, *"any news about Ollama?"*. It searches, opens the first three results, and answers in a few sentences, naming the site.
-- **You don't have to say "search".** A question about the world whose answer changes (*"what time does the mall close?"*, *"which phone is best this year?"*) is searched for by itself, and so is one where the model turns out not to know the answer.
+- **You don't have to say "search".** A question about the world whose answer changes (*"what time does the mall close?"*, *"which phone is best this year?"*) is searched for by itself, and so is one where the model turns out not to know the answer. What you've been talking about isn't: *"when is Tomas away?"* is answered from [the page about your conversation](#your-conversation-as-a-page).
 - **Telling it to search always works:** *"go search the web"*, *"look it up"*, *"check that online"*. It takes the subject from what you were just talking about, or asks. *"And tomorrow?"* after an answer from the web searches again.
 - **Weather without a place** is for where you live, if a note says so (*"remember that I live in Pune"*). Otherwise it asks once and remembers your answer.
 - **Wikipedia:** *"Who founded Infosys?"*, *"look up event sourcing on Wikipedia"*. Questions about facts go to [Wikipedia's own search](https://www.mediawiki.org/wiki/API:Search), which needs no account. It's also the last backup for a search, except for news, weather and prices.
@@ -711,12 +717,19 @@ The assistant remembers you across sessions:
 - **Safety:** before a file is tidied, the old version is saved as `memories/<topic>.backup.txt`. A tidy that would throw away most of a file is ignored.
 - **Forgotten notes stay on disk for a while:** they're kept in `forgotten.json` so they can be restored, and are cleared by the first weekly tidy after 30 days. To remove them for good right away, delete that file (and the topic's `.backup.txt`, if there is one).
 
-### One ongoing conversation
+### Your conversation as a page
 
-- **What goes to the model with each spoken question:** the system prompt (personality, core facts, the rolling summary), the recent messages word for word (normally the last 12 to 18, never more than 24), and your new message. Only that new message can carry a screenshot; earlier screenshots are never sent again, because the saved conversation keeps just the words. The quick bar works the same way with its own conversation: at least the last 10 exchanges, and only the newest picture.
-- Older messages are folded into a short rolling summary while you're quiet, so the conversation can go on forever without the prompt growing.
-- The recent messages are sent from a fixed starting point until the next summary, rather than as a window that slides forward each turn. That lets Ollama reuse the part of the conversation it has already read, so answers start sooner.
-- The same messages are also looked through for anything that belongs in the **daily journal** (below).
+The model only knows what's sent along with each question. Sending everything that was said would soon fill its context window, so while you talk the assistant keeps **one page about the conversation**: not who said what, but what it came to, with a heading for each subject and a bullet for each point. When you change your mind, the line changes with you. The page goes along with each question, together with the last 3 exchanges word for word, so "make that shorter" still works.
+
+- **Read along:** click **Document** at the top of the quick bar, or say *"show me the conversation document"*. The window follows the page while you talk. It's a Markdown file, `conversation.md` in the assistant's folder; **Open the file** opens it in the program you use for those.
+- **It's a little behind.** It's updated at quiet moments (after 20 seconds of quiet when there are 2 new exchanges, or after a minute when there's one), so it never makes you wait. What isn't on it yet goes along word for word.
+- **After 10 quiet minutes the conversation is over,** or right away when you press **New** in the quick bar. The page moves to the `conversations` folder, named after the day and the subject, and the next conversation starts with an empty one. Small talk that led to nothing leaves no file.
+- **Going on with an earlier one:** say *"let's continue about the trip"* or *"back to where we left off with the laptop"*, and that page is back. Otherwise the model doesn't see earlier pages. What matters in the long run is in its [memory](#memory) and [the journal](#the-journal) anyway.
+- **How it's updated:** the model gets the page with a number for each line, and says which lines to change and what to add. A line about something you cancelled says so. All other lines stay exactly as they are, because a small model that rewrites a whole page loses facts on the way. When there are too many headings, the lines are put under fewer. A page of more than about 5,000 characters (2,000 with a 4k context window, 4,000 with 8k) gets its longest section shortened, and lines with a name or a number that would get lost stay.
+- **What you've closed** ("forget about the …") isn't sent along, even if it's still on the page.
+- **The way it was before,** one short summary that never ends, is still there: start with `--history summary`.
+
+Only your new message can carry a screenshot; earlier ones are never sent again. The page and the messages start at a fixed point until the page changes, so Ollama can reuse what it has read and answers start sooner.
 
 ### The journal
 
@@ -725,7 +738,7 @@ A short, dated record of what happened, one file per day in `journal/`. It's pla
 **What goes in:**
 - **Only what's worth looking back on:** something you finished, a decision, a plan, a result, a problem, news, or something you looked up. Small talk, jokes and "working on it" are left out, so a quiet stretch adds nothing.
 - **Everything once:** the assistant sees what's already in that day's journal, and an entry that says the same as an earlier one is dropped. A change (*needs to book the flight*, then *booked the flight*) is a new entry.
-- **Spoken conversation:** entries are written when older messages are folded into the rolling summary, from those messages only. The time in front is when you said it.
+- **Spoken conversation:** entries are written from messages that no longer go along word for word, and from the rest once the conversation is over. The time in front is when you said it.
 - **Quick bar conversations:** entries are written when one ends, marked *(quick bar)*. A conversation ends when you press **New**, when it has been left alone for 30 minutes with the bar closed, or when you quit. They are written in the background while you're quiet, so it never slows you down.
 
 **What it's used for:**
@@ -746,7 +759,9 @@ Assistant/
   memory.md             index: core facts + one line per topic file
   memories/*.md         one file per topic, created as it learns
   journal/YYYY-MM-DD.md short summaries of each day's spoken and quick-bar conversations
-  conversation.json     recent turns + rolling summary
+  conversation.md       the page about the conversation you're having
+  conversations/        the pages of earlier conversations
+  conversation.json     the same conversation for the app, with its last messages
   reminders.json        pending reminders
   goals.md              your goals, pasted in by you; it adds the IDs once you confirm them
   goals-outline.md      how it read your goals, to check (written again each time)

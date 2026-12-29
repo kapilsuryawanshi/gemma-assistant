@@ -24,8 +24,9 @@ Hover over an icon to see what it does.
 The bar holds a small conversation, laid out like a chat panel: the log at the top, then the
 attachments and the buttons. Each request and its answer are added at the bottom of the
 log, which gets a scroll bar once it's long. The last 10 exchanges (KEEP_EXCHANGES) go to the
-model with every request, so follow-ups like "make it friendlier" just work. New starts a fresh
-conversation, and so does coming back after 30 minutes (CONTINUE_SECONDS).
+model with every request, so follow-ups like "make it friendlier" just work. What's on the page about
+the conversation doesn't go along a second time (talks.py); Document, at the top, shows that page
+(page.py). New starts a fresh conversation, and so does coming back after 30 minutes (CONTINUE_SECONDS).
 Attachments are sent once and then stay in the conversation; the attached text is sent again if
 it's about to drop out of the last 10 exchanges. Remove one with its x.
 Answers are read aloud while they're written; the speaker icon turns that off (and on again), and is
@@ -54,6 +55,7 @@ from datetime import datetime
 from tkinter import filedialog
 from tkinter import font as tkfont
 
+from formatted import Formatted
 from onscreen import LIVE_SECONDS, WORKING, WordByWord, work_area
 
 try:
@@ -80,7 +82,6 @@ CONTINUE_SECONDS = 1800    # reopen the bar within this long and the conversatio
 KEEP_EXCHANGES = 10         # exchanges the model is given (at least; must match ASK_KEEP in assistant.py)
 LOG_MAX_LINES = 18          # the conversation log grows up to this many lines, then scrolls (normal size)
 DEFAULT_COLS = 52           # the box's and the log's width in characters (normal size)
-INLINE = re.compile(r"(\*\*[^*\n]+\*\*|`[^`\n]+`)")   # **bold** and `code` inside a line
 LONG_PASTE = 280            # pasted text longer than this becomes "the text to work on"
 MAX_IMAGES = 4
 MAX_FILE_CHARS = 200_000
@@ -561,12 +562,12 @@ class Camera:
 
 # ================================================================ the bar
 
-class QuickBar:
+class QuickBar(Formatted):
     """The window. Create it and call its methods only from the tkinter thread."""
 
     def __init__(self, root, anchor, on_submit, on_cancel=None, on_quiet=None, open_flag=None,
                  on_mic=None, camera=None, name="Assistant", settings_path=None, on_reads=None, reads=True, on_open=None,
-                 on_room=None):
+                 on_room=None, on_new=None, page_path=None):
         self.root, self.anchor = root, anchor          # anchor: the face window it sits next to
         self.name = name                               # the assistant's name, for the labels
         self.camera = camera                           # a shared Camera, or None for no camera
@@ -578,6 +579,8 @@ class QuickBar:
         self.on_submit, self.on_cancel, self.on_quiet = on_submit, on_cancel, on_quiet
         self.settings_path = settings_path             # where the bar's size is remembered (None: not)
         self.on_open = on_open                         # called each time it opens
+        self.on_new = on_new                           # called when you press New
+        self.page_path, self.page = page_path, None    # the page about the conversation, and its window (page.py)
         self.on_room = on_room                         # asks what's left of the context window (see check_room)
         self.open_flag = open_flag                     # threading.Event, set while the bar shows
         self.context, self.source, self.images = None, None, []   # images: [[label, base64, sent]]
@@ -651,7 +654,13 @@ class QuickBar:
         grip.pack(side="left", padx=(0, 6))
         tk.Label(head, text=f"Ask {self.name}", bg=BG, fg=TEXT, font=self.font(11, "bold")).pack(side="left")
         self._button(head, "\u00d7", self.close, small=True).pack(side="right")
-        self._button(head, "New", self.new, small=True).pack(side="right", padx=(0, 6))
+        self._button(head, "New", self._new_pressed, small=True).pack(side="right", padx=(0, 6))
+        if self.page_path is not None:
+            link = tk.Label(head, text="Document", bg=BG, fg=ACCENT, font=self.font(9, "underline"), cursor="hand2")
+            link.bind("<ButtonRelease-1>", lambda _e: self.show_page())
+            link.pack(side="right", padx=(0, 10))
+            Tooltip(link, "What this conversation came to so far", self.font(9))
+            self.page_link = link
         tk.Label(head, text="Esc to close", bg=BG, fg=MUTED, font=self.font(8)).pack(side="right", padx=(0, 10))
         self.room = tk.Label(head, bg=BG, fg=MUTED, font=self.font(8))  # what's left of the context window
         self.room_tip = Tooltip(self.room, "", self.font(9))
@@ -754,12 +763,7 @@ class QuickBar:
         self.out.tag_configure("q", foreground=SOFT, font=self.font(10, "italic"))
         self.out.tag_configure("note", foreground=MUTED, font=self.font(9, "italic"))
         self.out.tag_configure("err", foreground=ERROR)
-        # formatting in answers (see _render)
-        self.out.tag_configure("b", font=self.font(10, "bold"))
-        self.out.tag_configure("h", font=self.font(11, "bold"), spacing1=4)
-        mono = ("Consolas", 10) if os.name == "nt" else ("DejaVu Sans Mono", 9)
-        self.out.tag_configure("code", font=mono, background=PANEL)
-        self.out.tag_configure("bullet", lmargin1=10, lmargin2=26)
+        self._format_tags()
         self.res_buttons = tk.Frame(self.res, bg=BG)
         self.log_box = log_box
         tk.Frame(self.res, bg=BORDER, height=1).pack(fill="x", pady=(12, 4))  # divides it from the box
@@ -1333,6 +1337,20 @@ class QuickBar:
         for label in (self.note, self.heard):
             label.configure(wraplength=max(300, width - 24))
 
+    def _new_pressed(self):
+        self.new()
+        if self.on_new:
+            self.on_new()
+
+    def show_page(self):
+        """The page about the conversation, in a window that follows along while you talk."""
+        if self.page_path is None:
+            return
+        if self.page is None:
+            from page import PageWindow
+            self.page = PageWindow(self.root, self.page_path, f"{self.name} conversation", self.font)
+        self.page.open(beside=self.win if self.shown else None)
+
     def new(self, keep_attachments=False):
         """Start over: forget the last answer and the little conversation, and (unless
         keep_attachments) what's attached."""
@@ -1429,7 +1447,7 @@ class QuickBar:
             self._append("(stopped)" if stopped else "(no answer)", "note")
             self._unsend()
         self.end_status = "Stopped" if stopped else ""
-        if self.exchanges > KEEP_EXCHANGES and not stopped:
+        if self.exchanges > KEEP_EXCHANGES and not stopped and self.page_path is None:  # (older ones are on the page)
             self.end_status = f"{self.exchanges} exchanges \u00b7 the last {KEEP_EXCHANGES} are remembered"
         if not self.speaking_now:  # (still being read out: how to stop that is more useful)
             self.res_status.configure(text=self.end_status, fg=MUTED)
@@ -1513,45 +1531,6 @@ class QuickBar:
         else:
             o.yview_moveto(top)
         self._fit()
-
-    def _render(self, text):
-        """Write an answer at the end of the log: **bold**, `code`, lists, headings, code blocks."""
-        o, in_code = self.out, False
-        lines = text.split("\n")
-        for i, line in enumerate(lines):
-            nl = "\n" if i < len(lines) - 1 else ""
-            if line.strip().startswith("```"):
-                in_code = not in_code
-                continue
-            if in_code:
-                o.insert("end", line + nl, "code")
-                continue
-            m = re.match(r"\s*#{1,6}\s+(.*)", line)
-            if m:
-                self._inline(m.group(1), ("h",))
-                o.insert("end", nl, "h")
-                continue
-            m = re.match(r"\s*(?:[-*\u2022]|(\d+[.)]))\s+(.*)", line)
-            if m:
-                o.insert("end", (m.group(1) or "\u2022") + "  ", "bullet")
-                self._inline(m.group(2), ("bullet",))
-                o.insert("end", nl, "bullet")
-                continue
-            self._inline(line, ())
-            o.insert("end", nl)
-        while o.compare("end-2c", ">", "answer") and o.get("end-2c") == "\n":
-            o.delete("end-2c")  # no blank lines left over at the end (e.g. after a code block)
-
-    def _inline(self, line, tags):
-        for part in INLINE.split(line):
-            if not part:
-                continue
-            if len(part) > 4 and part.startswith("**") and part.endswith("**"):
-                self.out.insert("end", part[2:-2], tags + ("b",))
-            elif len(part) > 2 and part.startswith("`") and part.endswith("`"):
-                self.out.insert("end", part[1:-1], tags + ("code",))
-            else:
-                self.out.insert("end", part, tags)
 
     def _fit(self):
         """Grow the conversation log with the text, up to max_lines (then it scrolls). Once you've
