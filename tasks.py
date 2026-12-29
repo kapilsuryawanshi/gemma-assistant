@@ -277,6 +277,13 @@ class TaskStore:
             self._undo.pop()
             return change
 
+    def add_quietly(self, task):
+        """Adds a task that nobody asked for just now (see emails.py). 'Undo that' is still about your own last change,
+        and doesn't take this one away."""
+        with self.lock:
+            self._write(self.load() + [task])
+            self._undo = [(change, before + [dict(task)]) for change, before in self._undo]
+
     @property
     def can_undo(self):
         return bool(self._undo)
@@ -556,6 +563,21 @@ class Tasks:
         if added and not goal and self._has_goals:
             said += self._suggest_goal(added)
         return said.strip()
+
+    def add_from_email(self, title, due, email):
+        """A task that emails.py found in an email. due: 'YYYY-MM-DD' or None. email: how emails.py knows that email."""
+        self.store.add_quietly({"title": title, "project": None, "priority": "normal", "status": "todo", "due": due,
+                                "created": self.today().isoformat(), "done_on": None, "goal": None, "email": email})
+
+    def drop_titles(self, titles):
+        """Removes the open tasks with these titles. Returns those that were there."""
+        with self.store.lock:
+            items = self.store.load()
+            gone = [t for t in items if t["title"] in titles and t["status"] != "done"]
+            if gone:
+                self._save([t for t in items if t not in gone], f"removing {_join(t['title'] for t in gone)}")
+                self.latest = None
+            return [t["title"] for t in gone]
 
     def update_task(self, task=None, title=None, project=None, priority=None, status=None, due=None, goal=None, clear=None):
         values, problem = self._read(priority, status, due)

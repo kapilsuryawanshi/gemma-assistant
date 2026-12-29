@@ -105,6 +105,7 @@ class Home:
         self.page_path = self.root / "conversation.md"
         self.reminders_path = self.root / "reminders.json"
         self.tasks_path = self.root / "tasks.json"
+        self.emails_path = self.root / "emails.json"
         self.goals_path = self.root / "goals.md"
         self.evidence_path = self.root / "evidence.json"
         self.plans_path = self.root / "plans.json"

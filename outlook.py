@@ -13,7 +13,7 @@ Two choices that matter:
                      what the invitation says. None of those are read, so there is no such question. (Microsoft's list:
                      learn.microsoft.com/office/vba/outlook/how-to/security/protected-properties-and-methods)
 
-The new Outlook has no such automation, so this can't read it.
+The new Outlook has no such automation, so this can't read it. (outlook_mail.py does the same for your emails.)
 """
 
 import ctypes
@@ -60,16 +60,20 @@ def read(first, last, also=(), names=False, seconds=SECONDS):
     Returns {"events": [...], "calendars": [the other ones there are], "gone": [names of 'also' that aren't there]}."""
     if sys.platform != "win32":
         raise OutlookError("windows")
-    request = {"first": first.isoformat(), "last": last.isoformat(), "also": list(also), "names": names}
     try:
-        done = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--answer"], input=json.dumps(request).encode(),
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=seconds,
-                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        done = run_apart(__file__, {"first": first.isoformat(), "last": last.isoformat(), "also": list(also), "names": names}, seconds)
     except subprocess.TimeoutExpired:
         raise OutlookError("busy", f"no answer in {seconds} seconds") from None
     except OSError as e:
         raise OutlookError("failed", str(e)) from e
     return _result(done.stdout, done.stderr)
+
+
+def run_apart(script, request, seconds):
+    """Runs one of the files that talk to Outlook as a small program of its own, which gets the request as JSON."""
+    return subprocess.run([sys.executable, str(Path(script).resolve()), "--answer"], input=json.dumps(request).encode(),
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=seconds,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
 def _result(out, err=b""):

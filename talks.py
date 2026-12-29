@@ -572,9 +572,9 @@ class Talks(Conversation):
         talk = next((t for t in self.all if t.kind == "checkins"), None)
         return Talk(kind="checkins") if talk is None else talk
 
-    def add_own(self, kind, text):
+    def add_own(self, kind, text, sources=""):
         """What it said by itself."""
-        self.add(f"({self.name} spoke up on its own: {kind})", text, talk=self.checkins())
+        self.add(f"({self.name} spoke up on its own: {kind})", text, talk=self.checkins(), sources=sources)
 
     def answer_checkins(self):
         """What you say next answers a check-in: that goes with the check-ins, and after that it goes back to the
