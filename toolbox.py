@@ -137,5 +137,5 @@ class Toolbox:
 
     def _took(self, module):
         for other in self.modules:
-            if other is not module and hasattr(other, "drop_question"):
+            if other is not module and hasattr(other, "drop_question") and not (module and module is self.steps and other in module.changed):  # 'undo that' is about it
                 other.drop_question()

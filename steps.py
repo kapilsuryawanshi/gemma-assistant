@@ -493,7 +493,7 @@ def work_out(request, write, offers, sight, start, now=None, note=lambda text: N
 ANSWER_WITHIN = 300       # seconds for your yes
 SAID_LINES = 5            # lines of an answer that are read aloud
 _CORRECTS = re.compile(r"^\W*(?:(?:no|yes|ok|okay|please)\W+(?:but\b)?\W*)?(?:only|just|but|except|use|without|also|and|not|leave|skip|make|instead|start|with|by|include|exclude|keep|put|in)\b|\binstead\b", re.I)
-_NO = re.compile(r"^\W*(?:no|nope|nah|cancel|stop|don'?t|do not|never ?mind|forget it|leave (?:it|them))\b(?: (?:thanks|thank you|do it|do that|that|it|them|as (?:it is|they are)))*[\s.!]*$", re.I)
+_NO = re.compile(r"^\W*(?:no|nope|nah|cancel|stop|don'?t|do not|never ?mind|forget it|leave (?:it|them))\b(?:[ ,]+(?:thanks|thank you|do it|do that|that|it|them|as (?:it is|they are)))*[\s.!]*$", re.I)
 _COUNTS = re.compile(r"\bhow many\b|\bcount\b", re.I)
 _HOW_TO = re.compile(r"^\W*(?:how (?:do|can|could|should|would) (?:i|you|we|one)|what(?:'s| is) the (?:best|easiest|fastest) way)\b", re.I)
 
@@ -501,6 +501,7 @@ _HOW_TO = re.compile(r"^\W*(?:how (?:do|can|could|should|would) (?:i|you|we|one)
 class Steps:
     """Does what no single function does, with the operations of the features that take part ('kits'). Each kit has:
 
+        owner               the module in the toolbox that has the items, for 'undo that'
         offers              what the program can use, for the model
         examples            [(request, program)]
         about(text)         could this be about its items?
@@ -518,6 +519,7 @@ class Steps:
         self.write, self.note, self.on_start, self.stopped = write, note, on_start, stopped
         self.kits, self.typed = [], False
         self.asked = ""
+        self.changed = []      # the modules that it just changed something in
         self.waiting = None    # (until, [(kit, copy)], messages so far): what you have to agree to
 
     def about(self, text):
@@ -544,13 +546,14 @@ class Steps:
         self.waiting = None
 
     def command(self, text, now=None):
-        waiting, self.waiting = self.waiting, None
+        (waiting, self.waiting), self.changed = (self.waiting, None), []
         if not waiting or time.time() > waiting[0]:
             return None
         _, copies, before = waiting
         if _NO.match(text):
             return "Okay, I left everything as it was."
         if said_yes(text):
+            self.changed = [k.owner for k, _ in copies]
             return " ".join(kit.carry_out(copy) for kit, copy in copies)
         if len(text.split()) <= 15 and _CORRECTS.search(text):  # 'only the ones from my emails'
             return self._work(text, [k for k, _ in copies], before)

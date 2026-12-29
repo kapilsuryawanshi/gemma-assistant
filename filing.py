@@ -598,6 +598,10 @@ class Filing:
     # ---------------------------------------------------------------- for the programs that the model writes (filekit.py)
     KINDS = KINDS
 
+    def with_words(self, words, entries):
+        """All of these with the words in their name; when there are none, the ones that come closest."""
+        return _having(entries, _stems(_asked_words(words))) or self._match(words, entries)
+
     def words_in(self, entry):
         return self._text(entry)[0]
 

@@ -31,7 +31,8 @@ add_task(title, project='', priority='normal', due=None): puts a new task on the
 
     def __init__(self, tasks, mail=lambda key: None):
         """mail(key) gives {"who", "subject"} of the email that a task came from."""
-        self.tasks, self.mail = tasks, mail
+        self.tasks = self.owner = tasks
+        self.mail = mail
 
     def about(self, text):
         return self.tasks.about(text)

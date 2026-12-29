@@ -51,7 +51,7 @@ Files can't be deleted, overwritten, copied, opened, sent or printed: there's no
     ]
 
     def __init__(self, filing):
-        self.filing = filing
+        self.filing = self.owner = filing
 
     def about(self, text):
         return bool(self.filing.folder) and (self.filing.about(text) or self.filing.names_a_kind(text))
@@ -182,7 +182,7 @@ Files can't be deleted, overwritten, copied, opened, sent or printed: there's no
 
         def find(words):
             wanted = " ".join(words) if isinstance(words, (list, tuple)) else str(words)
-            return [items[e.place] for e in filing._match(wanted, [i._entry for i in items.values()])]
+            return [items[e.place] for e in filing.with_words(wanted, [i._entry for i in items.values()])]
 
         def inside(file, folder):
             to, at = str(folder).replace("\\", "/").strip("/ ").lower(), need(file)._fields["folder"].lower()

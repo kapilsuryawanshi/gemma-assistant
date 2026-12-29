@@ -404,6 +404,7 @@ class Assistant:
     meetings = None  # your Outlook calendar (see meetings.py), where that can be read
     debriefs = None  # what you tell after meetings (see debrief.py)
     emails = None    # your Outlook emails (see emails.py), likewise
+    tasks = None     # your to-do list (see tasks.py)
     steps = None     # what takes more than one function (see steps.py)
     sorter = None    # what to do with what others want from you (see triage.py)
 
