@@ -28,6 +28,7 @@ asks. Returning None means "this wasn't for me", and the assistant answers in co
 This file imports nothing from assistant.py, so modules can import it freely.
 """
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable
@@ -40,6 +41,7 @@ class Tool:
     description: str
     handler: Callable
     parameters: dict
+    simple: str = ""     # "change" or "tell": it does one simple thing with files or tasks, so more than that is for steps.py
 
     def schema(self):
         properties = {name: {**(kind if isinstance(kind, dict) else {"type": kind}), "description": text}
@@ -56,11 +58,29 @@ class Tool:
         return self.handler(**known, **missing)
 
 
+# How a request sounds that takes more than one simple function: it's about several items, compares or calculates
+SEVERAL = re.compile(r"\b(?:all|every|each|everything|both|these|those|them|except|the (?:first|last|next|other) (?:\d+|two|three|four|five|ones|few))\b", re.I)
+COMPARES = re.compile(r"\b(?:(?:older|newer|earlier|later|larger|bigger|smaller|longer|shorter|more|less|fewer|higher|lower) than|at (?:least|most)|(?:the )?(?:most|least|fewest|biggest|largest|smallest|oldest|longest|shortest)|"
+                      r"average|in total|total|together|altogether|percent\w*|grouped by|per|duplicates?|but not|without|no|not|(?:in|of) (?:its|their|the) names?)\b|\w+n't\b|\bhow (?:much|large|big|long)\b", re.I)
+ORDERS = re.compile(r"^\W*(?:(?:please|ok|okay|hey|and|also|now|can you|could you|would you|will you|i want you to|i'd like you to)\W+)*(?:rename|move|put|add|make|give|set|mark|change|replace|remove|take|delete|close|"
+                    r"finish|complete|create|sort|organi[sz]e|assign|postpone|push|swap|convert|merge|split|flatten|number|label|tag|clean|tidy|copy|turn|write|append|insert|drop|strip|shorten|collect|gather|archive)\b", re.I)
+
+
+def too_much(simple, text):
+    """Does this ask for more than a simple function does, going by how it's put? simple: see Tool."""
+    return bool(COMPARES.search(text) or SEVERAL.search(text) and simple == "change" or ORDERS.match(text) and simple == "tell")
+
+
+class Unable(str):
+    """An answer that says that it didn't work, such as "I can't find that file". Then steps.py may try it in another way."""
+
+
 class Toolbox:
     def __init__(self, call_model):
         """call_model(messages, schemas) returns the functions the model called: [(name, arguments)]."""
         self.call_model = call_model
         self.modules = []
+        self.steps = None   # steps.Steps, for what no single function can do
 
     def register(self, module):
         taken = {t.name for m in self.modules for t in m.tools}
@@ -101,7 +121,12 @@ class Toolbox:
         for name, arguments in self.call_model(messages, [t.schema() for _, t in tools.values()]):
             if name in tools:  # only the first: small models like to add calls nobody asked for
                 module, tool = tools[name]
+                if tool.simple and self.steps and self.steps in modules and too_much(tool.simple, text):
+                    module, tool, arguments = self.steps, self.steps.tools[0], {"request": text}
                 answer = tool.run(arguments if isinstance(arguments, dict) else {})
+                if isinstance(answer, Unable) and self.steps and module is not self.steps:
+                    better = self.steps.instead(text, answer)
+                    module, answer = (module if better is answer else self.steps), better
                 if answer:
                     self._took(module)
                 return answer

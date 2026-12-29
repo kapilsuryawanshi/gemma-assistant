@@ -21,10 +21,9 @@ import filetext
 from reminders import said_yes
 from routines import REPEATS
 from tasks import _COMMON, _NO, _ORDINALS, _UNDO, _count, _given, _join, _stem, _words
-from toolbox import Tool
+from toolbox import Tool, Unable
 from web import passages
 from wording import is_question
-import bulknames
 import filedates
 from fileindex import FileIndex
 from workfolder import LARGEST_SEARCHED, MOST_ENTRIES, TEXT, WRITABLE, Entry, Refused, WorkFolders, clean_name, extension, why_not
@@ -40,7 +39,6 @@ NEAR_NAMES = 20_000      # names compared letter by letter, when none has the wo
 SPOKEN = 5               # names read out; the quick bar shows more
 SHOWN = 30
 NEWEST_SHOWN = 10
-EXAMPLES = 10            # new names shown before it asks to go ahead
 MOST_CACHED = 50_000_000  # characters of text from files, kept for the next search
 UNDO_KEPT = 20
 
@@ -116,10 +114,6 @@ _MAKES = re.compile(_START + r"(?:make|create|add|save|edit|update|change|modify
 _ALL_OF_IT = re.compile(r"\b(?:everything|anything|all)\b.*\bi(?:'ve)? (?:\w+ )?(?:creat|modif|chang|edit|updat|sav|touch)\w*", re.I)
 _MESS = re.compile(r"\b(?:folder|files)\b.*\b(?:tidy|organi[sz]e|clean|sort) (?:it|them|this|that)(?: (?:up|out))?(?: for me| please)?[\s.!?]*$", re.I)
 _HOW_MANY = re.compile(_START + r"(?:how many|what|which) files (?:are (?:there|in (?:there|it|(?:my|the) folders?))|do i have|have i got)(?: (?:there|in (?:there|total|all|(?:my|the) folders?)))?[\s.?!]*$", re.I)
-# New names for all files, or all of a kind. Which ones 'the invoices' are is up to the model
-_ALL_FILES = re.compile(rf"\b(?:all|every|each|rename|prefix)(?: of)?(?: the| my| our| your)*(?: loose| existing| single)? (?:(?:{'|'.join(_KIND_WORDS)})s?\b(?: files?| documents?)?|file ?names?\b|files?\b|documents?\b)|\beverything\b", re.I)
-_THESE = re.compile(r"\b(?:(?:these|those) (?:\w+ )?(?:files|documents|names)|them)\b", re.I)
-_EXCEPT = re.compile(r"\b(?:except|excluding|but not|other than|apart from|leave out)\b", re.I)
 _MANY = re.compile(r"\b(?:all|every|each|everything|both|any|files|documents|folders|pictures|images|photos|pdfs|spreadsheets|presentations|notes|"
                    r"videos|recordings|screenshots|diagrams|emails)\b|\*", re.I)
 _ALSO = frozenset("and or then also me us please what's how about files file s".split())
@@ -223,6 +217,7 @@ class Filing:
         self.fresh = False           # did the last turn change something? Then a bare 'undo that' is about it
         self.cached = 0
         self.texts = {}              # {(place, changed, size): (text, the stems in it)}, for searching
+        self.subjects = {}           # {place: what it's about}, see subject()
         self.listed = (0.0, None, None)   # when it last listed files, of which folder and kind: 'and yesterday?'
         self.folder = None           # the WorkFolders, or None if there are none
         self.use(folders)
@@ -458,7 +453,7 @@ class Filing:
             self.folder.ready()
             return action(*args, **more)
         except Refused as e:
-            return str(e)
+            return str(e) if self.waiting else Unable(e)
         except PermissionError as e:
             self.note(f"[folder] {e}")
             return "Windows doesn't let me do that. If the file is open in another program, close it there and ask me again."
@@ -568,8 +563,6 @@ class Filing:
         return self._doing(self._rename, file, new_name)
 
     def _rename(self, file, new_name, entry=None):
-        if not entry and (names := bulknames.wanted(self.asked)):  # 'put its date in front of the budget file': the model can't know the date
-            return self._rename_many(names, file, None)
         name = clean_name(_spoken_dots(_given(new_name) or "").replace("\\", "/").rpartition("/")[2])
         if not name:
             return "What should the new name be?"
@@ -581,12 +574,7 @@ class Filing:
             entry = self._which(file, lambda e: self._rename(file, new_name, e), folders=True)
         if self.folder.is_root(entry.place):
             return "That's one of the folders you gave me, and I leave those where they are."
-        if not entry.is_folder and extension(name) != entry.kind:
-            # the extension says what's in a file, so it stays, except from one kind of text to another
-            if extension(name)[1:] in _KNOWN:
-                name = name if extension(name) in TEXT and entry.kind in TEXT else name[:-len(extension(name))] + entry.kind
-            else:
-                name += entry.kind
+        name = name if entry.is_folder else self.named(entry, name)
         if name == entry.name:
             return "That's its name already."
         to = f"{entry.folder}/{name}" if entry.folder else name
@@ -596,99 +584,84 @@ class Filing:
         self._changed([("move", entry.place, to)])
         return f"I've renamed {self._name(entry)} to {name if self.typed else Entry(name, entry.is_folder).stem}."
 
-    def rename_files(self, files=None, folder=None, add=None, position=None, find=None, replace_with=None):
-        names = bulknames.wanted(self.asked)
-        if not names:  # said in another way, so it's what the model made of it
-            what, end = _given(add) or "", position == "end"
-            if re.search(r"\bdate\b|y{4}", what, re.I):
-                names = bulknames.wanted(f"rename with the {what}{' at the end' if end else ''}")
-            elif find:
-                names = bulknames.Names(find=find, put=re.sub(r'[<>:"/\\|?*]+', "-", _given(replace_with) or (replace_with if replace_with == " " else "")))
-            elif what:
-                as_said = re.search(re.escape(what) + r"[-_]+(?!\w)", self.asked, re.I)
-                what = as_said[0] if as_said else what
-                names = bulknames.Names(text=what if what[-1:] in "-_ " or end and what[:1] in "-_ " else f"_{what}" if end else f"{what}_", end=end)
-        return self._doing(self._rename_many, names, files, folder)
+    @staticmethod
+    def named(entry, name):
+        """This new name with the right extension. That says what's in a file, so it stays, except from one kind of text to another."""
+        kind = extension(name)
+        there = entry.name[len(entry.name) - len(entry.kind):] if entry.kind else ""   # '.PDF' stays '.PDF'
+        if kind.lower() == entry.kind.lower():
+            return name[:len(name) - len(kind)] + there
+        if kind[1:].lower() in _KNOWN:
+            return name if kind in TEXT and entry.kind in TEXT else name[:-len(kind)] + there
+        return name + there
 
-    def _which_files(self, files, folder, again):
-        """The files that get a new name: also the ones in subfolders."""
-        text = " ".join(self.asked.split())
-        text, _, but = re.split(r"(\b(?:except|excluding|but not|other than|apart from|leave out)\b)", text, maxsplit=1, flags=re.I) if _EXCEPT.search(text) else (text, "", "")
-        folder = self._folder_said(text) or _given(folder)
-        place = ""
-        if folder and not self._is_top(folder):
-            place, new = self._folder(folder, again)
-            if new:
-                raise Refused(f"There's no folder called {folder}.")
-        there = [e for e in self.folder.entries() if not e.is_folder and (not place or e.place.startswith(place + "/")) and not e.name.startswith((".", "~$"))]
-        if re.search(r"\bloose\b|\bnot (?:in|the ones in) (?:the |any )?sub-?folders?\b", text, re.I):
-            there = [e for e in there if (e.folder == place if place else self._loose(e))]
-        words = [w for w in _name_words(text) if w not in {"text", "word", "recording", *_name_words(place)} or re.search(r"\bword (?:files|documents)\b|\btext files\b", text, re.I)]
-        ext = _kinds(" ".join(words))
-        if _THESE.search(text) and self._recent():
-            there = [e for e in there if e.place in {x.place for x in self._recent()}]
-        elif _ALL_FILES.search(text) or not _given(files) or not (_asked_words(" ".join(files) if isinstance(files, list) else files)):
-            there = [e for e in there if not ext or e.kind in ext]
-        else:
-            few = {e.place for e in self._several(files, again)}
-            there = [e for e in there if e.place in few or any(e.place.startswith(p + "/") for p in few)]
-        if when := filedates.asked(text):
-            there = [e for e in there if self._in_time(e, when)]
-        if but and not re.match(r"\s*(?:if|when|where)\b", but):
-            out, off = _kinds(but), self._folder_said(f"in {but.strip()}")
-            if not (out or off):
-                raise Refused("I can't tell which files to leave out. Name a kind, such as PDFs, or a folder.")
-            off = off and self._folder(off)[0]
-            there = [e for e in there if e.kind not in out and not (off and e.place.startswith(off + "/"))]
-        return there, place
+    # ---------------------------------------------------------------- for the programs that the model writes (filekit.py)
+    KINDS = KINDS
 
-    def _folder_said(self, text):
-        """The folder that a sentence names: 'all files in Projects/2026'. None if it names none."""
-        low = " ".join(text.lower().replace("\\", "/").split())
-        for name in sorted({n for e in self.folder.entries() if e.is_folder for n in (e.place, e.name)}, key=len, reverse=True):
-            if name.lower() in low and re.search(rf"\b(?:in|inside|under|from|of|within) (?:the |my )?(?:folder )?[\"']?{re.escape(name.lower())}(?![\w-])", low):
-                return name
-        m = re.search(r"\b(?:in|inside|under|from|within) (?:the |my )?([\w-]+(?: [\w-]+)?) (?:sub-?)?folder\b", low)
-        return m[1] if m and set(_words(m[1])) - _NO_NAME - {"main", "whole", "same", "entire", "root", "top", "given", "configured", "complete"} else None
+    def words_in(self, entry):
+        return self._text(entry)[0]
 
-    def _rename_many(self, names, files, folder):
-        """Works out the new names and asks before it changes them. One file is done right away."""
-        if not names:
-            return "What should change in the names? For example: put the date of creation in front of all files."
-        there, place = self._which_files(files, folder, lambda e: self._rename_many(names, files, e.place))
-        if not there:
-            return "I found no files that fit that."
-        moves, unknown, copied = [], 0, 0
-        for e in there:
-            made = e.made or e.changed
-            day = datetime.now() if names.date == "today" else datetime.fromtimestamp(e.changed if names.date == "changed" else made)
-            name = bulknames.new_name(e.name, e.kind, names, day)
-            if name != e.name:
-                moves.append((e.place, self.folder.place(e.folder, name)))
-                unknown += names.date == "created" and not e.made
-                copied += names.date == "created" and made - e.changed > 86400
-        skipped = len(there) - len(moves)
-        where = f" in {place}" if place else ""
-        if not moves:
-            return f"There's nothing to change: {_count(len(there), 'file')}{where} {'has' if len(there) == 1 else 'have'} the right name already." if len(there) > 1 else "Its name is right already."
-        if len(moves) == 1 and len(there) == 1:
-            return self._carry_out(moves, renamed=True)
-        said = f"I'd rename {_count(len(moves), 'file')}{where}"
-        said += f" and leave {skipped} as {'it is' if skipped == 1 else 'they are'}" if skipped else ""
-        examples = moves[:EXAMPLES] if self.typed else moves[:1]
-        if self.typed:
-            said += ":\n" + "\n".join(f"- {p} \u2192 {t.rpartition('/')[2]}" for p, t in examples)
-            said += f"\n- and {_count(len(moves) - len(examples), 'other')}" if len(moves) > len(examples) else ""
-            said += "\n\n"
-        else:
-            said += f". For example, {self._name(Entry(moves[0][0], False))} becomes {Entry(moves[0][1].rpartition('/')[2], False).stem}. "
-        if unknown:
-            said += "I don't know when these were created, so I use the date of the last change. "
-        elif copied:
-            said += (f"{copied} of them {'was' if copied == 1 else 'were'} created here after the last change, so {'it was' if copied == 1 else 'they were'} probably copied. "
-                     "Then the date is the day of the copy. To use the date of the last change instead, ask for the modified date. ")
-        self.waiting = (time.time(), "names", moves, None)
-        return said + "Shall I go ahead?"
+    def subject(self, entry):
+        """What a file is about, going by its name. It asks for all files next to it at once, because that's hardly slower."""
+        if entry.place not in self.subjects:
+            near = [e for e in self.folder.entries() if not e.is_folder and e.folder == entry.folder and e.place not in self.subjects]
+            near = [entry, *(e for e in near if e.place != entry.place)][:SORTED_AT_ONCE]
+            found = self._by_topic(near, [entry.folder])
+            self.subjects.update({e.place: found.get(e.place, "Other") for e in near})
+        return self.subjects[entry.place]
+
+    def carry_out(self, moves, made=(), new=(), added=()):
+        """What you agreed to: files that get another name or place [(from, to)], new folders, new files [(place, text)] and text at the end
+        of files [(place, its place after the moves, text)]. All of it is one step for undo."""
+        return self._doing(self._do_all, list(moves), made, new, added)
+
+    def _do_all(self, moves, made, new, added):
+        steps, left, there = [], {}, []
+        for place in made:
+            try:
+                self.folder.make_folder(place)
+                there.append(place)
+            except (Refused, OSError) as e:
+                left[place] = e
+        more = True
+        while moves and more:  # again as long as it helps: a name can be taken by a file that gets another one later
+            more, waiting = False, []
+            for place, to in moves:
+                try:
+                    self.folder.move(place, to)
+                    steps.append(("move", place, to))
+                    left.pop(place, None)
+                    more = True
+                except (Refused, OSError) as e:
+                    left[place] = e
+                    waiting.append((place, to))
+            moves = waiting
+        now = {p: t for _, p, t in steps}
+        for place, text in new:
+            try:
+                self.folder.create(place, text)
+                there.append(place)
+            except (Refused, OSError) as e:
+                left[place] = e
+        for place, _, text in added:
+            to = now.get(place, place)
+            try:
+                steps.append(("add", to, *self.folder.add(to, text)))
+            except (Refused, OSError) as e:
+                left[place] = e
+        for place, e in left.items():
+            self.note(f"[folder] {place} stays: {e}")
+        self.note(f"[folder] {len(steps)} changes" + "".join(f"\n  {s[1]} -> {s[2]}" for s in steps[:50] if s[0] == "move"))
+        if steps:
+            self._changed(steps)
+        if steps or there:
+            self._keep(*(s[2] if s[0] == "move" else s[1] for s in steps), *there)
+        if not steps and not there and len(left) == 1:
+            return str(next(iter(left.values())))
+        said = f"Done: {_count(len(steps) + len(there), 'change')}." if steps or there else ""
+        if left:
+            said += f" {_count(len(left), 'file')} stayed as {'it was' if len(left) == 1 else 'they were'}, because the name was taken or the file is in use: {self._names([Entry(p, False) for p in [*left][:SPOKEN]])}."
+        return said.strip() + (" Say undo that to go back." if steps else "")
 
     def move_files(self, files=None, folder=None):
         return self._doing(self._move, files, folder)
@@ -704,8 +677,8 @@ class Filing:
         return self._carry_out([(e.place, f"{to}/{e.name}" if to else e.name) for e in entries],
                                f"{'a new folder, ' if new else ''}{to}" if to else "the main folder")
 
-    def _carry_out(self, moves, where=None, renamed=False):
-        """Moves or renames files, and says what it did. Where a name is taken already, the file stays."""
+    def _carry_out(self, moves, where=None):
+        """Moves files, and says what it did. Where a name is taken already, the file stays."""
         done, left = [], []
         for place, to in moves:
             try:
@@ -720,11 +693,6 @@ class Filing:
             self._keep(*(to for _, _, to in done))
         if not done and len(left) == 1:
             raise left[0][1]
-        if renamed:
-            said = "" if not done else f"I've renamed {_count(len(done), 'file')}." if len(done) > 1 else f"I've renamed {self._name(Entry(done[0][1], False))} to {done[0][2].rpartition('/')[2]}."
-            if left:
-                said += f" {_count(len(left), 'file')} kept {'its' if len(left) == 1 else 'their'} old name, because the new one was taken or the file is in use: {self._names([Entry(p, False) for p, _ in left[:SPOKEN]])}."
-            return said.strip() + (" Say undo that for the old names." if done else "")
         what = _count(len(done), "item") if len(done) != 1 else self._name(done[0][1])
         said = f"I've moved {what}{' to ' + where if where else ''}." if done else ""
         if left:
@@ -761,8 +729,6 @@ class Filing:
         return self._doing(self._organize, by, folder)
 
     def _organize(self, by, folder, at=None):
-        if at is None and (names := bulknames.wanted(self.asked)):
-            return self._rename_many(names, None, folder)
         by = "type" if re.search(r"\b(?:type|kind|extension|format)s?\b", self.asked, re.I) else \
             "date" if re.search(r"\b(?:date|month|year|when)s?\b", self.asked, re.I) else by if by in ("type", "date") and not self.choose else "topic"
         if at is None and not self._is_top(folder):
@@ -1078,8 +1044,6 @@ class Filing:
                 return "Okay, I left everything as it was."
             if kind == "sort" and said_yes(text):
                 return self._doing(self._carry_out, what)
-            if kind == "names" and said_yes(text):
-                return self._doing(self._carry_out, what, renamed=True)
             if kind == "which" and (entry := self._answered(text, what)):
                 return self._doing(again, entry)
         if fresh == "new" and _UNDO.match(text):
@@ -1087,12 +1051,9 @@ class Filing:
         if self.done and (_UNDO_FILES.search(text) or fresh and _UNDO.match(text)):
             return self.undo()
         if not _NOT_THESE.search(text):
-            if bulknames.wanted(text) and (_ALL_FILES.search(" ".join(text.split())) or _THESE.search(text) and self._recent()):
-                self.asked = text
-                return self.rename_files()
             if _DELETE.search(text):
                 return NO_DELETING
-            if _OVERWRITE.search(text) and self.meant(text):
+            if _OVERWRITE.search(text) and self.meant(text) and not re.search(r"\bnames?\b", text, re.I):
                 return NO_OVERWRITING
             if (m := _AS_FILE.match(text)) and (m["file"] or m["name"]) and not re.search(r"\bnotes?\b", m["name"] or "", re.I):
                 self.asked = text
@@ -1180,8 +1141,17 @@ class Filing:
             return bool(_FILES.search(text) and _DOES.search(text) and _YOURS.search(text)) and not (_NOT_THESE.search(text) or is_question(text))
         if _NOT_THESE.search(text) and not re.search(r"\bfiles?\b", text, re.I):
             return False
-        does = _DOES.search(text) or bulknames.about(text) or re.search(r"\bfile (?:the|my|all|these|those)\b", text, re.I)
-        return bool(does and (_FILES.search(text) or re.search(r"\bfile ?names?\b", text, re.I) or _NAMED.search(text) or self._names_one(text)) or _SORTS.search(text) or self._recent() and _FOLLOW.search(text))
+        does = _DOES.search(text) or re.search(r"\bfile (?:the|my|all|these|those)\b", text, re.I)
+        return bool(does and (_FILES.search(text) or _NAMED.search(text) or self._names_one(text)) or _SORTS.search(text) or self._recent() and _FOLLOW.search(text))
+
+    def names_some(self, text):
+        """Does this have a word from the name of a file or folder?"""
+        said = {w for w in _stems(_asked_words(text)) if len(w) > 3 and w not in _COMMON and w[:-1] in self.folder.all_names()}
+        return bool(said) and not self.attached and any(said & _stems(_name_words(e.name)) for e in self.folder.entries(wait=False))
+
+    def names_a_kind(self, text):
+        """'Number the photos': files, without that word"""
+        return not (self.attached or _NOT_THESE.search(text) or _DRAFT.search(text)) and any(w.endswith("s") and w not in ("words", "texts", "docs") and _kind(w) for w in _words(text))
 
     def context(self, text="", now=None):
         self.asked, self.found = text or self.asked, None
@@ -1203,26 +1173,16 @@ class Filing:
                   "write_about": ("string", "What you have to write in it yourself, if the user asks for that: 'a packing list for Goa'", False),
                   "folder": ("string", "The folder to put it in, only if the user names one", False)}),
             Tool("add_to_file", "Add text at the end of a file that exists.", self.add_to_file,
-                 {"file": file, "text": ("string", "The text to add", True)}),
+                 {"file": file, "text": ("string", "The text to add", True)}, simple="change"),
             Tool("create_folder", "Make a new, empty folder.", self.create_folder, {"name": ("string", "Its name", True), "inside": ("string", "The folder that it goes in, only if the user names one", False)}),
-            Tool("rename_file", "Give one file or folder another name.", self.rename_file, {"file": file, "new_name": ("string", "The new name", True)}),
-            Tool("rename_files", "Change the names of several files at once: put the date or a text in front or at the end of every name, or replace a part of it.", self.rename_files,
-                 {"files": ("string", "Which files, as the user says it: 'all files', 'PDFs', 'the invoices'", True),
-                  "folder": ("string", "Only the files in this folder, if the user names one", False),
-                  "add": ("string", "What to add: 'creation date', 'modified date', or the exact text", False),
-                  "position": ({"type": "string", "enum": ["front", "end"]}, "Where to add it", False),
-                  "find": ("string", "The part of the names to replace or take out", False),
-                  "replace_with": ("string", "What comes in its place; empty to take it out", False)}),
+            Tool("rename_file", "Give a file or folder another name.", self.rename_file, {"file": file, "new_name": ("string", "The new name", True)}, simple="change"),
             Tool("move_files", "Move, put or collect files in a folder that the user names. It's made if it isn't there.", self.move_files,
                  {"files": ({"type": "array", "items": {"type": "string"}}, "The files as the user says them: ['budget'], ['all PDFs'] or ['everything']", True),
-                  "folder": ("string", "The folder to move them to, or 'main folder'", True)}),
-            Tool("organize_files", "Sort all loose files into folders, when the user wants the folder organized or tidied and leaves it to you where "
-                 "each file goes.", self.organize_files, {"by": ({"type": "string", "enum": ["topic", "type", "date"]}, "How to sort them", False),
-                                          "folder": ("string", "Only the files in this folder, if the user names one", False)}),
+                  "folder": ("string", "The folder to move them to, or 'main folder'", True)}, simple="change"),
             Tool("list_files", "Say which files or folders there are, how many, or which ones were created or changed at some time: today, yesterday, last week. "
                  "Subfolders are included.", self.list_files,
                  {"folder": ("string", "Only what's in this folder, if the user names one", False),
-                  "kind": ("string", "Only this kind, if the user names one: 'pdf', 'pictures', 'word documents'", False)}),
+                  "kind": ("string", "Only this kind, if the user names one: 'pdf', 'pictures', 'word documents'", False)}, simple="tell"),
             Tool("read_file", "Read one file that the user names, to tell what it says, sum it up or answer a question about it.", self.read_file, {"file": file}),
             Tool("search_files", "Find files by a part of their name, or by words in their text.", self.search_files,
                  {"words": ("string", "The words to look for", True)}),

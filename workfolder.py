@@ -8,6 +8,7 @@ Nothing in here needs a window, the model or assistant.py.
 """
 
 import errno
+import hashlib
 import os
 import re
 import stat
@@ -257,6 +258,14 @@ class WorkFolders:
         if text is None:
             raise Refused(f"I can read text, Word, PowerPoint and PDF files, and {entry.name} is none of those.")
         return filetext.FileText(text[:LONGEST_TEXT])
+
+    def fingerprint(self, place):
+        """The same for files that are exactly the same inside."""
+        path, out = self.path(place), hashlib.sha256()
+        with open(path, "rb") as fh:
+            while part := fh.read(1 << 20):
+                out.update(part)
+        return out.hexdigest()
 
     # ---------------------------------------------------------------- changing. Nothing here deletes or overwrites
     def make_folder(self, place):
