@@ -431,3 +431,13 @@ def test_go_search_the_web_is_about_what_you_were_just_talking_about(online):
 def test_a_question_about_a_search_result_goes_to_the_web(online):
     online.web.used = assistant.datetime.now()
     assert not online._from_this_talk("What does the second one say about flights to Lisbon?")
+
+
+def test_the_bar_counts_its_room_again_when_the_page_is_put_away(app):
+    asked = []
+    app.presence.face = types.SimpleNamespace(bar_open=types.SimpleNamespace(is_set=lambda: True),
+                                              bar_check_room=lambda: asked.append(len(app._bar_history(""))))
+    bar_says(app, "hello")
+    app.ask_history[0]["old"] = True  # it's on the page
+    assert app.convo.rest(now=True)
+    assert asked[-1] == 2  # without the page, it goes along word for word again

@@ -261,12 +261,6 @@ def _short(text, n):
     return text if len(text) <= n else text[:n - 1].rstrip() + "\u2026"
 
 
-def _thousands(tokens):
-    """Tokens the way context windows are named: 8192 is 8k, 2500 is 2.4k."""
-    k = tokens / 1024
-    return f"{k:.0f}k" if k >= 10 or k == int(k) else f"{k:.1f}k"
-
-
 def pick_screen_area(root, font, done):
     """Dim the main screen, let the user drag over an area, then call done(picture or None, error).
     Hide your own window first; this waits a moment so it's gone before the dimming starts."""
@@ -662,7 +656,7 @@ class QuickBar(Formatted):
             Tooltip(link, "What this conversation came to so far", self.font(9))
             self.page_link = link
         tk.Label(head, text="Esc to close", bg=BG, fg=MUTED, font=self.font(8)).pack(side="right", padx=(0, 10))
-        self.room = tk.Label(head, bg=BG, fg=MUTED, font=self.font(8))  # what's left of the context window
+        self.room = tk.Label(head, bg=BG, fg=MUTED, font=self.font(8))  # how much of the context window is used
         self.room_tip = Tooltip(self.room, "", self.font(9))
 
         self.attach_box = tk.Frame(body, bg=BG)
@@ -817,10 +811,10 @@ class QuickBar(Formatted):
             self.room.pack_forget()
             return
         left = max(0, left)
-        self.room.configure(text=f"{_thousands(left)} of {_thousands(room)} left", fg=WARN if tight else MUTED)
+        self.room.configure(text=f"{100 - 100 * left // room}% used", fg=WARN if tight else MUTED)
         self.room_tip.set_text(
-            f"Context window: about {left:,} of {room:,} tokens are free for your next question and its answer.\n"
-            f"The rest is {self.name}'s instructions, your notes and this conversation.\n"
+            f"Context window: about {room - left:,} of {room:,} tokens are used by {self.name}'s instructions,\n"
+            f"your notes and this conversation. {left:,} are free for your next question and its answer.\n"
             + ("It's nearly full: New clears the conversation, or pick a larger one in the tray menu." if tight else
                "When it fills up, the oldest messages are left out."))
         if not self.room.winfo_manager():

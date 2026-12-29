@@ -820,6 +820,8 @@ class Assistant:
         for m in self.ask_history:  # the bar's own conversation can go on for longer, and then it has no page
             m.pop("old", None)
         self.read_due = True
+        if self.bar_is_open():
+            self.presence.face.bar_check_room()  # those go along again
 
     def _rest(self):
         """Puts the page away when you haven't talked for a while."""

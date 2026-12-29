@@ -352,9 +352,9 @@ def test_it_shows_what_is_left_of_the_context_window(root, monkeypatch):
     b.open()
     assert asked[-1] == {"new": True, "spoken": [], "text": "", "pictures": 0}
     b.show_room(5222, 8192)
-    assert showing(b.room) and b.room.cget("text") == "5.1k of 8k left" and b.room.cget("fg") == quickbar.MUTED
+    assert showing(b.room) and b.room.cget("text") == "37% used" and "2,970 of 8,192" in b.room_tip.text and b.room.cget("fg") == quickbar.MUTED
     b.show_room(-20, 4096, True)
-    assert b.room.cget("text") == "0k of 4k left" and b.room.cget("fg") == quickbar.WARN
+    assert b.room.cget("text") == "100% used" and b.room.cget("fg") == quickbar.WARN
     b.show_room(None, None)
     assert not showing(b.room)
     b._set_context("a long text", "Outlook")
