@@ -277,6 +277,10 @@ class Sorter:
     def _from_others(task):
         return bool(task.get("email") or "asked_by" in task)
 
+    def undecided(self, task):
+        """Does somebody else want this from you, and haven't you decided about it?"""
+        return task["status"] == "todo" and self._from_others(task) and not task.get("sorted")
+
     def _action(self, task):
         mail = self.emails.mail(task["email"]) if task.get("email") else None
         return {"kind": "action", "key": f"task:{task['title']}", "title": task["title"], "who": task.get("asked_by") or (mail or {}).get("who") or "", "due": task["due"],
@@ -284,7 +288,7 @@ class Sorter:
 
     def actions(self):
         """What others want from you and you haven't decided about: what's needed first comes first."""
-        tasks = [t for t in self.tasks.store.load() if t["status"] == "todo" and self._from_others(t) and not t.get("sorted")]
+        tasks = [t for t in self.tasks.store.load() if self.undecided(t)]
         return [self._action(t) for t in sorted(tasks, key=lambda t: t["due"] or "9999")]
 
     def owed(self, late=True):

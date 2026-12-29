@@ -149,6 +149,7 @@ class Checkins:
         self.recent = recent or (lambda: [])
         self.meetings, self.emails, self.sorter = meetings, emails, sorter
         self.finished = None   # documents that may be evidence (finished.py)
+        self.wrapup = None     # the end of your workday (wrapup.py)
         self.lock = threading.RLock()
         self.asked = None      # (topic, what was said, when) until you answer
         self.answering = None  # the same, while your answer is handled
@@ -332,7 +333,8 @@ class Checkins:
                              about=care["about"], care=care))
         if self.goals and self.goals.pending():  # worded in pick()
             out.append(Topic("goals", f"goals:{self.goals.fingerprint()[:8]}", 85, ""))
-        if self.evidence and self.goals.ready and now.hour >= EVIDENCE_FROM_HOUR and today.weekday() < 5:
+        if self.evidence and self.goals.ready and now.hour >= EVIDENCE_FROM_HOUR and today.weekday() < 5 and not (
+                self.wrapup and self.wrapup.has_the_day(now)):  # that asks it at its end
             out.append(Topic("evidence", "evidence", 78, self.evidence.check_in()))
         if self.finished and now.hour >= DOCUMENT_FROM_HOUR and today.weekday() < 5 and self.finished.due():  # worded in pick()
             out.append(Topic("document", "document", 79, ""))
@@ -408,14 +410,21 @@ class Checkins:
                 late = t["due"] < today.isoformat()
                 items.append(f"{t['title']}, which {'was' if late else 'is'} due "
                              + spoken_day(date.fromisoformat(t["due"]), today))
+        chosen = [t["title"] for t in self.wrapup.agreed(today)] if self.wrapup else []
+        if chosen:  # what you agreed on yesterday comes first
+            others = [t for t in self._due_tasks(today) if t["title"] not in chosen and not self._quiet(data, f"task:{t['title']}", now)]
+            items = []
         left = len(items) - BRIEF_ITEMS
         for t in self._coming_up(today):
-            if len(items) < BRIEF_ITEMS and not self._quiet(data, f"task:{t['title']}", now):
+            if not chosen and len(items) < BRIEF_ITEMS and not self._quiet(data, f"task:{t['title']}", now):
                 day = spoken_day(date.fromisoformat(t["due"]), today)
                 items.append(f"{t['title']}, for {self.goals.name(t['goal'])}, due {day}")
         said = [line] if self.meetings and (line := self.meetings.day_line(now)) else []
         if self.emails and (new := self.emails.new_tasks_line()):
             said.append(new)
+        if chosen:
+            said.append(f"You planned to start today with {_join(chosen)}." + (
+                f" Also due: {_join(t['title'] for t in others[:2])}" + (f", and {len(others) - 2} more" if len(others) > 2 else "") + "." if others else ""))
         if items:
             said.append(f"Here's what matters today: {'; '.join(items[:BRIEF_ITEMS])}"
                         + (f"; and {left} more that {'is' if left == 1 else 'are'} due" if left > 0 else "") + ".")
@@ -436,6 +445,10 @@ class Checkins:
         """What to raise now: a Topic, or None when there's nothing worth asking."""
         now = now or datetime.now()
         data = self._load()
+        if self.wrapup and self.wrapup.due(now):
+            return Topic("wrapup", "wrapup", 100, self.wrapup.wrap_up(now))
+        if self.wrapup and self.wrapup.over(now):
+            return None
         if self.brief_due(now):
             return self._brief(data, now)
         topics = [t for t in self._candidates(data, now) if self._may_ask(data, t, now)]
@@ -476,7 +489,9 @@ class Checkins:
             self.sorter.raised(topic, now)
         if self.finished and topic.kind not in ("document", "review"):
             self.finished.open = None
-        if topic.kind not in ("mention", "goals", "review", "mail", "sort", "document"):  # goals.py, planning.py, emails.py, triage.py and finished.py wait for the answer themselves
+        if self.wrapup and topic.kind != "wrapup":
+            self.wrapup.open = None
+        if topic.kind not in ("mention", "goals", "review", "mail", "sort", "document", "wrapup"):  # goals.py, planning.py, emails.py, triage.py, finished.py and wrapup.py wait for the answer themselves
             self.asked = (topic, said, now)
         if topic.kind == "evidence":
             self.evidence.expect()
@@ -486,6 +501,10 @@ class Checkins:
     def mention(self, key, text):
         """Something to say, as it is, at the next check-in. The same key replaces what was there."""
         self._change(lambda data: data["mentions"].update({key: text}))
+
+    def doing_on(self, day):
+        """What you said you were doing on a day."""
+        return [e["text"] for e in self._load()["log"] if e["at"][:10] == day.isoformat()]
 
     # ================================================================ your day, in words
     def facts(self, now=None):
