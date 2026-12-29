@@ -567,3 +567,26 @@ def test_the_other_process(monkeypatch):
     with pytest.raises(outlook.OutlookError) as e:
         outlook.read(TODAY, TODAY)
     assert e.value.why in ("pywin32", "missing", "closed", "blocked", "failed")
+
+
+@pytest.mark.parametrize("window, listed, why", [(1, False, None), (0, True, None), (0, False, "closed")])
+def test_connecting(monkeypatch, window, listed, why):
+    """The stand-ins have only the names that pywin32 really has, so a made-up one fails here."""
+    com = types.SimpleNamespace(CoInitialize=lambda: None, com_error=ComError)
+
+    def active(clsid):
+        assert clsid == "id of Outlook.Application"
+        if not listed:
+            raise ComError(-2147221021)
+    com.GetActiveObject = active
+    dynamic = types.SimpleNamespace(Dispatch=lambda name: f"open {name}")
+    for name, module in {"pythoncom": com, "pywintypes": types.SimpleNamespace(IID=lambda name: f"id of {name}"),
+                         "win32gui": types.SimpleNamespace(FindWindow=lambda kind, title: window), "win32com": types.SimpleNamespace(),
+                         "win32com.client": types.SimpleNamespace(dynamic=dynamic)}.items():
+        monkeypatch.setitem(outlook.sys.modules, name, module)
+    if why:
+        with pytest.raises(outlook.OutlookError) as e:
+            outlook._connect()
+        assert e.value.why == why
+    else:
+        assert outlook._connect() == "open Outlook.Application"

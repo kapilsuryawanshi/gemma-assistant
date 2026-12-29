@@ -106,16 +106,17 @@ def _connect():
     """The Outlook that's open. Raises OutlookError('closed') rather than starting it."""
     try:
         import pythoncom
+        import pywintypes
         import win32gui
         from win32com.client import dynamic
     except ImportError as e:
         raise OutlookError("pywin32", str(e)) from e
     pythoncom.CoInitialize()
-    pythoncom.CLSIDFromProgID("Outlook.Application")  # fails when classic Outlook isn't there
+    outlook = pywintypes.IID("Outlook.Application")  # fails when classic Outlook isn't there
     # Outlook only lists itself as running some time after it started. Its window is there right away.
     if not win32gui.FindWindow("rctrl_renwnd32", None):
         try:
-            pythoncom.GetActiveObject("Outlook.Application")
+            pythoncom.GetActiveObject(outlook)
         except pythoncom.com_error:
             raise OutlookError("closed") from None
     return dynamic.Dispatch("Outlook.Application")  # there's only ever one, so this is the one that's open
