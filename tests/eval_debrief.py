@@ -68,6 +68,7 @@ CORRECTED = [
     ("The diagram is due on Friday", None, None),  # doesn't begin like a correction: not one
     ("No, the test plan is due on January 25", [("theirs", "test plan", "Nina", "2027-01-25")], []),
     ("Oh and we decided to use the new template", [("decision", "template", "", None)], []),
+    ("No, Omar prepares the test plan", [("theirs", "test plan", "Omar", "2027-01-20")], [("theirs", "test plan", "Nina")]),
     ("Alex draws the diagram, not me", [("theirs", "diagram", "Alex", None)], [("mine", "diagram", "")]),
     ("That's wrong, we meet every Wednesday", [("decision", "wednesday", "", None)], [("decision", "tuesday", "")]),
 ]

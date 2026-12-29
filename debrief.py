@@ -86,6 +86,10 @@ _VERBS = ("send|call|book|write|update|check|prepare|ask|tell|inform|review|draw
 _TWO = re.compile(rf"^(?P<a>(?:{_VERBS})\b.+?),? and (?:to )?(?P<b>(?:{_VERBS})\b(?!.*\b(?:it|them|that|this)\b).+)$", re.I)
 _FROM_ME = re.compile(r"\b(?:wants?|needs?|expects?|asked|is waiting|would like|gets?)\b.*\bfrom me\b", re.I)
 _STARTS = re.compile(r"^(?:the|a|an|my|that|this|our|its|their|some|any|all|two|three|approval|access|feedback|confirmation)\b", re.I)
+# 'No, Omar sends the template'
+_DOES = re.compile(r"\b([A-Z][\w-]+)(?:'ll|\s+(?:is|will|does|has to|has|should|must|[a-z]{2,}s))\b")
+_NO_NAMES = frozenset("""no not that this it he she they we i there what who the my our actually wait sorry wrong and also oh plus monday tuesday wednesday thursday friday
+    saturday sunday january february march april may june july august september october november december""".split())
 
 
 # ================================================================ what the model is asked
@@ -529,6 +533,11 @@ class Debriefs:
         if item["kind"] == "theirs" and _MYSELF.search(text) and not _said_name(item["who"], text):
             item.update(kind="mine", who="")
             item.pop("result", None)
+        elif item["kind"] in ("mine", "theirs") and not _MYSELF.search(text) and not (item["who"] and _said_name(item["who"], text)) and (
+                names := [m[1] for m in _DOES.finditer(text) if m[1].lower() not in _NO_NAMES]):
+            if item["kind"] == "mine":
+                item.update(kind="theirs", result=f"this: {item['what']}")
+            item["who"] = names[0]
         if item["kind"] in ("mine", "theirs") and item["due"] in (None, old.get("due")) and (day := parse_due(text, self.now.date())) and day >= self.now.date():
             item.update(due=day.isoformat(), due_said=spoken_day(day, self.now.date()))
 
@@ -597,7 +606,7 @@ class Debriefs:
             said += ["; ".join(theirs[:MOST_SAID])] if theirs else []
             if not mine and not theirs and (d["mine"] or d["theirs"]):
                 said.append("nothing is open any more")
-        return f"{_sentence(self._name(d))}: {'. '.join(s if i == 0 else _sentence(s) for i, s in enumerate(said))}."
+        return ". ".join(map(_sentence, [self._name(d), *said])) + "."
 
     # ================================================================ settings
     def ask_after_meetings(self, on=None):

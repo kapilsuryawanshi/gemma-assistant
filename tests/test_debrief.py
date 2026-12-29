@@ -249,6 +249,13 @@ def test_you_do_it_whatever_the_model_says(d):
     assert "send the load test results" in open_tasks(d) and not owed(d)
 
 
+def test_the_name_you_say_counts(d):
+    tell(d)
+    d.answers = [[change("replace", 3, "to_do", "send the load test results", "Priya", "the load test results")]]
+    d.command("No, Omar sends the load test results", NOW)
+    assert [o[:2] for o in owed(d)] == [("Omar", "the load test results")]
+
+
 def test_another_day(d):
     tell(d)
     d.answers = [[change("replace", 2, "to_do", "update the design document", "Kapil", due="by Friday")]]
@@ -310,7 +317,7 @@ def test_all_in_one_go(d):
 
 
 @pytest.mark.parametrize("said, has", [
-    ("What did we decide in the design review?", "today: decided: go with Postgres."), ("What did we decide about Postgres?", "go with Postgres"),
+    ("What did we decide in the design review?", "today. Decided: go with Postgres."), ("What did we decide about Postgres?", "go with Postgres"),
     ("What came out of my last meeting?", "Still on your list: update the design document. Priya owes you the load test results."),
     ("What did we decide about the holiday party?", "nothing noted about that"), ("What did we decide yesterday?", "no notes from a meeting yesterday")])
 def test_looking_back(d, said, has):
