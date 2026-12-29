@@ -34,12 +34,14 @@ def mail(text="Could you send me the cost estimate by tomorrow?", box="in", at=N
 class Model:
     """Fills in the forms as told: received, sent and answered are what it says for each kind of question."""
     def __init__(self):
-        self.received, self.sent, self.answered, self.prompts = [], [], {"says": "other", "due": ""}, []
+        self.received, self.sent, self.answered, self.prompts, self.kind = [], [], {"says": "other", "due": ""}, [], "task"
 
     def __call__(self, prompt, schema):
         self.prompts.append(prompt)
         if "says" in schema["properties"]:
             return self.answered
+        if "kind" in schema["properties"]:
+            return {"kind": self.kind}
         return {"items": self.received if " received this email" in prompt else self.sent}
 
 
@@ -205,6 +207,25 @@ def test_a_promise_becomes_a_task(e):
                     {"quote": "I have updated chapter 3", "kind": "promise", "what": "update chapter 3", "who": "Priya", "due": ""}]
     arrives(e, mail("I'll send you the plan tomorrow. I have updated chapter 3.", box="sent"))
     assert titles(e) == ["send Priya the plan"]
+
+
+@pytest.mark.parametrize("kind", ["advice", "advertising", "news"])
+def test_an_announcement_is_no_task_whatever_it_advises(e, kind):
+    e.model.kind, e.model.received = kind, [ESTIMATE]
+    arrives(e, mail())
+    assert not titles(e) and len(e.model.prompts) == 1  # it isn't even searched for requests
+
+
+def test_an_email_that_asks_for_a_lot_is_one_task(e):
+    asks = ["send the price list", "review the network diagram by Friday", "book the workshop room", "update the risk register"]
+    e.model.received = [{"quote": a, "who": "Kapil", "task": a, "due": "by tomorrow" if "price" in a else ""} for a in asks[:3]]
+    arrives(e, mail(". ".join(asks) + " by tomorrow"))
+    assert titles(e) == ["send the price list", "review the network diagram by Friday", "book the workshop room"]
+    e.model.received = [{"quote": a, "who": "Kapil", "task": a, "due": "by tomorrow" if "risk" in a else ""} for a in asks]
+    arrives(e, mail(". ".join(asks) + " by tomorrow!", conversation="c2", subject="Kick-off"))
+    task = e.tasks.store.load()[-1]
+    assert task["title"] == "go through the 4 points in the email from Priya Shah about Kick-off" and len(titles(e)) == 4
+    assert task["due"] == (TODAY + timedelta(days=1)).isoformat()
 
 
 def test_an_email_in_your_action_folder_is_always_a_task(e):

@@ -68,6 +68,7 @@ It speaks up on its own
   - Makes tasks of what your Outlook emails ask of you, and tells you who hasn't answered yours (emails.py).
   - After a meeting it asks what came out of it, and keeps the decisions, your tasks and what others owe you (debrief.py).
   - "Sort my actions": goes through what others want from you, compares it with your goals and drafts replies (triage.py).
+  - At the end of the workday it goes over what got done, what's open and what comes first tomorrow (wrapup.py).
   - Tasks: "add fix the login page to my tasks", "I finished the login page", "what's due today?".
 
 It can use the internet when you ask (web.py; --no-web turns that off)
@@ -96,6 +97,7 @@ Everything it knows lives in one folder (default: "Assistant" next to this scrip
     tasks.json           your task list
     emails.json          which emails your tasks came from, and whose answers you're waiting for (not the emails themselves)
     debriefs.json        what you told after meetings: decisions, and which tasks and follow-ups came from them
+    wrapup.json          the last day you wrapped up, and the three things you start the next one with
     triage.json          what it thinks of the actions that others want from you, and drafts of replies
     routines.json        what it does regularly on a schedule
     face.json            the face window's size, frame, keep-on-top and position
@@ -172,6 +174,7 @@ from triage import Sorter
 from wakeword import WakeWord
 from web import Web, answer_messages
 from workfolder import within
+from wrapup import WrapUp
 from wording import (GREETING_WORDS, PART_PHRASE, WANTS_QUESTIONS, ReadAloud, ago, clean_for_speech, is_question, is_serious, opening_line,
                      part_of_day, personalize, strip_address, strip_context_echo, without_offers)
 
@@ -493,8 +496,12 @@ class Assistant:
         self.finished = Finished(self.home.finished_path, self.filing, self.goals, self.evidence,
                                  lambda prompt, schema: ollama_json(args.model, prompt, schema))
         self.reviews.finished = self.checkins.finished = self.finished
+        self.wrapup = self.checkins.wrapup = WrapUp(
+            self.home.wrapup_path, self.tasks, self.goals, self.evidence, self.reviews, self.meetings, self.emails, self.sorter, self.debriefs,
+            self.finished, doing=self.checkins.doing_on, ends=work_hours(args.work_hours)[1],
+            talked_about=lambda day: [e["name"] for e in self.convo.activity.day(day)] if self._paged() else [])
         self.earlier = EarlierTalks(self.convo, self.show_page) if self._paged() else None
-        for module in (self.earlier, self.debriefs, self.planner, self.sorter, self.emails, self.checkins, self.reviews, self.results, self.finished, self.evidence, self.goals, self.reminders, self.tasks, self.meetings, self.routines, self.behaviour, self.thinking, self.filing, self.steps, self.web):  # an answer to a check-in comes first
+        for module in (self.earlier, self.debriefs, self.wrapup, self.planner, self.sorter, self.emails, self.checkins, self.reviews, self.results, self.finished, self.evidence, self.goals, self.reminders, self.tasks, self.meetings, self.routines, self.behaviour, self.thinking, self.filing, self.steps, self.web):  # an answer to a check-in comes first
             if module:
                 self.toolbox.register(module)
         self.call_watch = Calls(self._not_calls)    # is another app using the microphone?
@@ -1887,7 +1894,7 @@ class Assistant:
         if not text or req.get("context") or req.get("images") or req.get("action"):
             return False
         self.presence.set("thinking", "Working out what to do")
-        typed = [m for m in (self.goals, self.planner, self.filing, self.finished, self.reviews, self.tasks, self.steps) if m]  # their answers may have a layout here
+        typed = [m for m in (self.goals, self.planner, self.filing, self.finished, self.reviews, self.wrapup, self.tasks, self.steps) if m]  # their answers may have a layout here
         for m in typed:
             m.typed = True
         if self.filing:
@@ -2298,6 +2305,7 @@ class Assistant:
     goals = None  # your goals (goals.py)
     planner = None  # plans for them (planning.py)
     reviews = None  # the weekly review (reviews.py)
+    wrapup = None  # the end of your workday (wrapup.py)
     results = None  # the results file about them (results.py)
     finished = None  # documents you finished, as evidence (finished.py)
     unsure = None  # (when, phrase, notes): it asked whether to forget these
@@ -2827,6 +2835,9 @@ class Assistant:
         part = part_of_day()
         opening = care = topic = None
         if kind == "checkin":
+            if self.wrapup and self.wrapup.over():  # you wrapped up the day meanwhile
+                self.checkin_waiting = False
+                return False
             if not self.may_start(kind, detail):
                 return False
             self.checkin_waiting = False
@@ -3433,8 +3444,9 @@ class Assistant:
                 elif returned and now - self.last_proactive > 120:
                     self.jobs.put(("proactive", "welcome", self.away_minutes))
                 elif (self.checkin_waiting and now < self.yes_until and now - self.last_activity > 30
-                      or idle < 60 and now > self.next_checkin and now - self.last_proactive > 600
-                      and not self.routines.due_soon()):
+                      or idle < 60 and now - self.last_proactive > 600 and not self.routines.due_soon()
+                      and (now > self.next_checkin and not (self.wrapup and self.wrapup.over())  # then it waits until tomorrow
+                           or self.wrapup and self.wrapup.due() and now > self.hold_until and now - self.last_activity > 60)):
                     self.jobs.put(("proactive", "checkin", int((now - self.last_interaction) / 60)))
             except Exception as e:
                 self.presence.note(f"[proactive] {e}")
@@ -3483,7 +3495,7 @@ def main():
 
     ap.add_argument("--no-calendar", action="store_true", help="Never read your Outlook calendar")
     ap.add_argument("--no-email", action="store_true", help="Never read your Outlook emails")
-    ap.add_argument("--work-hours", default="{}-{}".format(*WORK_HOURS), help="Where it looks for free time in your calendar, e.g. 9-18 (default %(default)s)")
+    ap.add_argument("--work-hours", default="{}-{}".format(*WORK_HOURS), help="Where it looks for free time in your calendar, and when it wraps up your day, e.g. 9-18 (default %(default)s)")
     ap.add_argument("--no-web", action="store_true", help="Never use the internet: no searching and no reading of web pages")
     ap.add_argument("--searxng", default="", help="Address of your own SearXNG to search with, e.g. http://localhost:8888 "
                     "(default: Tavily, which needs no account; it stays the backup)")

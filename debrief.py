@@ -550,6 +550,10 @@ class Debriefs:
         waiting = {f["id"] for f in self.emails.follow_ups()}
         return mine, [f"{_sentence(w['who'])} owes you {w['what']}" for w in d["theirs"] if w["id"] in waiting]
 
+    def told_on(self, day):
+        """What you told about the meetings of a day (see wrapup.py)."""
+        return [d for d in self._load()["debriefs"] if (d["start"] or d["at"])[:10] == day.isoformat()]
+
     def last_time(self, title, now=None):
         """For the briefing before a meeting: what came out of the one before it, or ''."""
         now = now or datetime.now()

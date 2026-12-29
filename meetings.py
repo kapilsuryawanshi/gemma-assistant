@@ -633,6 +633,22 @@ class Meetings:
         """The meetings with others that ended today, at most this long ago, the last one last (see debrief.py)."""
         return sorted((e for e in self._known_today(now) if _attended(e) and e.end <= now <= e.end + within), key=lambda e: e.end)
 
+    def attended(self, now):
+        """The meetings with others that are over today."""
+        return self.over(now, timedelta(days=1))
+
+    def known_on(self, day, now=None):
+        """The entries of a day as read before, without reading. None when that isn't known (see wrapup.py)."""
+        known = self.known
+        if not known or (now or datetime.now()) - known[0] > STILL_GOOD or not known[1] <= day <= known[2]:
+            return None
+        return self._between(known[3], day, day)
+
+    def longest_free(self, day):
+        """The longest free time of at least an hour in the working hours of a day, as (start, end), or None."""
+        start, end = (datetime.combine(day, time(h)) for h in self.hours)
+        return max(free_slots(self.known_on(day) or [], start, end, 60), key=lambda s: s[1] - s[0], default=None)
+
     def soon(self, now, within):
         """Does a meeting with others start that soon, or is one going on?"""
         return any(_attended(e) and e.start <= now + within and e.end > now for e in self._known_today(now))
