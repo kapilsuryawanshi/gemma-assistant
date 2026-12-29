@@ -119,13 +119,47 @@ _OFFER_STARTS = ("and", "so", "now", "please", "otherwise", "in the meantime", "
                  "can i help", "would you like", "anything else", "just let", "just feel", "let me know", "feel free", "don't hes",
                  "do not hes", "if you", "should you", "i'm ", "i am ")
 
+# A question to you after a complete answer: "Which skill would you like to focus on?" With fewer words than this
+# in front, the reply may be nothing but that question, and it stays. So does one it says that it needs.
+ANSWERED = 25
+_ASK_STARTS = ("which", "do ", "does", "did ", "are ", "is ", "have ", "has ", "can ", "could", "would", "will ", "shall", "should", "may i",
+               "when", "where", "who", "why", "to ", "for ", "or ")
+_NEEDS = re.compile(r"\b(?:i(?:'ll| will)? (?:first )?need|depends? on|before i|clarif\w+|specify|(?:more|further|some) (?:details?|information|context)|"
+                    r"do you mean|did you mean)\b", re.I)
+# "Quiz me", "ask me some questions first": then a question is what you asked for
+WANTS_QUESTIONS = re.compile(r"\bask me\b|\bquiz|\bquestions?\b|\binterview|\bbrainstorm|\briddle|\btrivia|\brole.?play", re.I)
 
-def without_offers(fragments):
-    """Pass a streamed reply through, minus a standard offer to help at its very end (OFFER).
+
+def tacked_on(sentence, before):
+    """Is this last sentence a question that the answer before it doesn't need?"""
+    before = before.replace("\u2019", "'")
+    return (sentence.rstrip(" \n*_\"").endswith("?") and len(before.split()) >= ANSWERED
+            and not _NEEDS.search(before[-200:] + " " + sentence.replace("\u2019", "'")))
+
+
+def without_question(text):
+    """A finished answer, minus the questions to you at its end; whether there were any."""
+    parts = re.split(r"(?<=[.!?])\s+|\n+", text.strip())
+    end = len(parts)
+    while end and parts[end - 1].rstrip("*_\" ").endswith("?"):
+        end -= 1
+    rest = text.strip()
+    for part in reversed(parts[end:]):
+        rest = rest[:rest.rindex(part)].rstrip()
+    return rest, end < len(parts)
+
+
+def without_offers(fragments, questions=True):
+    """Pass a streamed reply through, minus a standard offer to help at its very end (OFFER). Without questions,
+    also minus the ones it tacked on after a complete answer (tacked_on).
 
     A sentence is held back only while it could still be one. An offer with something after it stays: it
     may be part of a letter. So does one that is the whole reply."""
-    held, offers, said, passing, last = "", "", False, False, ""
+    held, offers, said, passing, last, text = "", "", False, False, "", ""
+    starts = _OFFER_STARTS if questions else _OFFER_STARTS + _ASK_STARTS
+
+    def leave_out(sentence):
+        return OFFER.match(sentence) or not questions and tacked_on(sentence, text)
     for frag in fragments:
         out = ""
         for ch in frag:
@@ -133,20 +167,22 @@ def without_offers(fragments):
             last = ch
             if passing:
                 out += ch
+                text += ch
                 passing = not ends
                 continue
             held += ch
-            low = held.strip().lower().replace("\u2019", "'")
+            low = held.strip("*_ \n").lower().replace("\u2019", "'")
             if not low:
                 continue
-            if ends and OFFER.match(low):
+            if ends and leave_out(low):
                 offers, held = offers + held, ""
-            elif ends or not any(low.startswith(s) or s.startswith(low) for s in _OFFER_STARTS):
+            elif ends or not any(low.startswith(s) or s.startswith(low) for s in starts):
+                text += offers + held
                 out, offers, held, passing = out + offers + held, "", "", not ends
         if out:
             said = said or bool(out.strip())
             yield out
-    if held.strip() and not OFFER.match(held.strip().replace("\u2019", "'")) or not said:
+    if held.strip() and not leave_out(held.strip("*_ \n").replace("\u2019", "'")) or not said:
         held = offers + held
         if held:
             yield held
