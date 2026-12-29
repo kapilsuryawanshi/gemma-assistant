@@ -1371,12 +1371,12 @@ class Face:
         self.on_visible = on_visible        # called after the face was shown or hidden
         # the quick bar (only when the assistant passes on_ask): see quickbar.py
         self.on_ask, self.on_bar_quiet, self.on_bar_cancel = on_ask, on_bar_quiet, on_bar_cancel
-        self.on_bar_reads, self.bar_reads = on_bar_reads, bar_reads  # its speaker icon: read answers aloud?
+        self.on_bar_reads, self.bar_reads = on_bar_reads, bar_reads  # in its plus menu: read answers aloud?
         self.on_bar_new, self.page_path = on_bar_new, page_path  # its New button; the page about the conversation
         self.on_bar_voice = on_bar_voice    # the bar shows your last spoken question and its answer
         self.on_bar_room = on_bar_room      # the bar asks how much of the context window is left
         self.on_bar_open = on_bar_open      # called each time the bar opens
-        self.on_bar_mic = on_bar_mic        # the bar's mic icon: on_bar_mic(True/False)
+        self.on_bar_mic = on_bar_mic        # the bar's mic icon: on_bar_mic(True), (False), or (False, True) to drop it
         self.bar_open = threading.Event()   # set while the quick bar is showing
         self.camera_index = camera_index    # the webcam the quick bar uses (--camera)
         # screenshots: leave the face out of them (see the module docstring)
