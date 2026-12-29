@@ -32,7 +32,7 @@ def test_only_the_lines_that_changed_are_different():
     doc = Document.parse(PAGE).edited("", [{"line": 1, "text": "**Leaving:** May 11."}],
                                       [{"section": "food", "text": "- **Kapil:** eats all."}, {"section": "Money", "text": "[4] **Budget:** 1800."}])
     assert doc.markdown() == PAGE.replace("May 9", "May 11").replace(
-        "peanuts.\n", "peanuts.\n- **Kapil:** eats all.\n\n## Money\n\n- **Budget:** 1800.\n")
+        "peanuts.\n", "peanuts.\n- **Kapil:** Eats all.\n\n## Money\n\n- **Budget:** 1800.\n")
 
 
 def test_something_new_is_not_written_over_another_line():
@@ -44,7 +44,7 @@ def test_something_new_is_not_written_over_another_line():
 def test_a_new_line_with_only_another_date_takes_the_place_of_the_old_one():
     doc = Document("T", [("Trip", ["**Days:** Eight days, from May 9 to May 16.", "**Stick:** 16 GB costs 35 euros."])]).edited("", [], [
         {"section": "Dates", "text": "**Days:** Eight days, from May 11 to May 18."}, {"section": "Trip", "text": "**Stick:** 32 GB costs 60 euros."}])
-    assert doc.lines() == ["**Days:** Eight days, from May 11 to May 18.", "**Stick:** 16 GB costs 35 euros.", "**Stick:** 32 GB costs 60 euros."]
+    assert doc.lines() == ["**Days:** Eight days, from May 11 to May 18.", "**Stick:**", "  16 GB costs 35 euros.", "  32 GB costs 60 euros."]
 
 
 def test_nonsense_changes_nothing():
@@ -55,14 +55,14 @@ def test_nonsense_changes_nothing():
 
 def test_a_page_you_changed_yourself_can_be_read():
     doc = Document.parse("loose line\n# Title\n_Started then._\n### Part\n* one\ntwo\n")
-    assert doc.title == "Title" and doc.sections == [("Notes", ["loose line"]), ("Part", ["one", "two"])]
+    assert doc.title == "Title" and doc.sections == [("", ["\u00b6 loose line"]), ("Part", ["one", "\u00b6 two"])]
 
 
 def test_the_conversation_itself_is_not_copied():
     doc = update(lambda *_: {"title": "T", "new": [{"section": "S", "text": "**Kapil:** And please? **Jarvis:** Por favor."},
                                                    {"section": "S", "text": "**Kapil:** And good morning?"},
                                                    {"section": "S", "text": "**Please:** por favor"}]}, Document(), [], "Kapil", "Jarvis")
-    assert doc.lines() == ["**Please:** por favor"]
+    assert doc.lines() == ["**Please:** Por favor"]
 
 
 def test_a_page_that_is_too_long_gets_its_longest_section_shortened():
@@ -88,7 +88,7 @@ def test_too_many_headings_are_grouped_without_touching_a_line():
 
 def test_a_label_is_always_bold():
     assert Document().edited("", [], [{"section": "S", "text": "Demo scope: two suppliers"}, {"section": "S", "text": "At 9:30 it starts"}]).lines() == [
-        "**Demo scope:** two suppliers", "At 9:30 it starts"]
+        "**Demo scope:** Two suppliers", "At 9:30 it starts"]
 
 
 def test_the_same_sentence_under_another_label_is_not_added_but_a_date_is():
@@ -107,6 +107,8 @@ def convo(home, monkeypatch):
     prompts, answers = [], []
 
     def model(_model, prompt, schema, _cancel=None):
+        if list(schema["properties"]) == ["about"]:
+            return {}  # (see test_written.py)
         prompts.append(prompt)
         if "entries" in schema["properties"]:
             return {"entries": []}
@@ -155,7 +157,7 @@ def test_the_last_messages_stay_and_older_ones_are_only_on_the_page(convo):
 
 
 def test_the_page_is_shorter_in_a_small_context_window(convo, monkeypatch):
-    long = [{"section": "S", "text": f"it's about {letter * 200}"} for letter in "abcdefghijkl"]
+    long = [{"section": "S", "text": f"it's about {letter * 400}"} for letter in "abcdefghijkl"]
     monkeypatch.setattr(talks, "context_room", lambda _model: 4096)
     convo.answers += [{"title": "T", "new": long}, {"lines": ["short"]}]
     say(convo, "a", "b")

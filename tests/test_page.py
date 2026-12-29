@@ -41,6 +41,14 @@ def test_the_page_follows_along(bar):
     assert "May 11" not in text(bar)
 
 
+def test_points_under_another_one_are_indented(bar):
+    bar.page_path.write_text("# T\n\n## Slides\n\n- **Slide 1**\n  - Picture\n    - Blue\n- **Slide 2**\n\n  About people.\n\n  - Monday\n", encoding="utf-8")
+    bar.show_page()
+    out = bar.page.out
+    where = {word: next(t for t in out.tag_names(out.search(word, "1.0")) if t.startswith("bullet")) for word in ("Slide 1", "Picture", "Blue", "Slide 2", "Monday")}
+    assert where == {"Slide 1": "bullet", "Picture": "bullet2", "Blue": "bullet3", "Slide 2": "bullet", "Monday": "bullet2"}
+
+
 def test_a_closed_window_stops_looking(bar):
     bar.show_page()
     bar.page.close()

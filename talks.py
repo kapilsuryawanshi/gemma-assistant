@@ -56,13 +56,15 @@ class Talk:
     """One conversation: its page, and the messages that aren't in the journal yet. A message is marked
     "noted" when it's on the page, and "old" when it isn't sent word for word any more."""
 
-    def __init__(self, turns=(), page="", file=None, started=None, last=0.0):
+    def __init__(self, turns=(), page="", file=None, started=None, last=0.0, lists=None):
         self.turns, self.doc, self.file = list(turns), Document.parse(page), file
+        if lists is not None:
+            self.doc.lists = set(lists)
         self.started, self.last, self.failed = started or time.time(), last, 0
 
     def saved(self):
         return {"turns": self.turns, "page": self.doc.markdown() if self.doc else "", "file": self.file,
-                "started": self.started, "last": self.last}
+                "started": self.started, "last": self.last, "lists": sorted(self.doc.lists)}
 
     def markdown(self):
         def day(t):
@@ -82,6 +84,7 @@ class Talks(Conversation):
         """on_change(): the page is different now. on_over(): a talk has ended."""
         self.talk, self.closing, self.try_at, self.count = Talk(), [], 0.0, 0
         self.on_change, self.on_over, self.listed = on_change, on_over, []
+        self.sent = 8000  # characters of the page that go to the model; the page itself can be longer
         super().__init__(home, model, presence, name)
         self.lock = threading.RLock()
         self._load()
@@ -100,8 +103,8 @@ class Talks(Conversation):
         except (OSError, ValueError):
             data = {}
         if "last" in data:
-            self.talk = Talk(data["turns"], data.get("page", ""), data.get("file"), data.get("started"), data["last"])
-            self.closing = [Talk(d["turns"], d.get("page", ""), d.get("file"), d.get("started"), d.get("last") or 0.0)
+            self.talk = Talk(data["turns"], data.get("page", ""), data.get("file"), data.get("started"), data["last"], data.get("lists"))
+            self.closing = [Talk(d["turns"], d.get("page", ""), d.get("file"), d.get("started"), d.get("last") or 0.0, d.get("lists"))
                             for d in data.get("closing", [])]
         # (from before there were pages: there's no "last", so that conversation is over. Its summary stays in
         # the file, for if you go back to that)
@@ -160,7 +163,7 @@ class Talks(Conversation):
     def so_far(self, keep=None):
         """The page, for the model. keep(lines): the ones to use."""
         doc = self.talk.doc
-        text = doc.markdown(keep=keep) if doc else ""
+        text = document.fitted(doc, self.sent).markdown(keep=keep) if doc else ""
         return text if "\n- " in text else ""
 
     def came_up(self, text):
@@ -186,8 +189,7 @@ class Talks(Conversation):
                     i += n
                 talk.turns = keep
                 if any(about(ln) for ln in talk.doc.lines()):
-                    talk.doc = Document(talk.doc.title, [(h, [ln for ln in lines if not about(ln)]) for h, lines in talk.doc.sections])
-                    talk.doc._tidy()
+                    talk.doc = talk.doc.without(about)
         self.save()
         self._show()
 
@@ -285,7 +287,8 @@ class Talks(Conversation):
         if self._from_you(turns):  # what the assistant brings up itself is known already
             doc = document.grouped(ask, document.update(ask, doc, said, user, self.name))
             room = context_room(self.model)  # in a small window, the page mustn't take the place of the answer
-            doc = document.shorten(ask, doc, min(document.LONGEST, room // 2) if room else document.LONGEST)
+            self.sent = min(document.LONGEST, room) if room else document.LONGEST
+            doc = document.shorten(ask, doc, self.sent)
         with self.lock:
             if talk.doc is not before or not all(any(t is x for x in talk.turns) for t in turns):
                 return  # you had something forgotten meanwhile: it's done again without that
