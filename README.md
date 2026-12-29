@@ -57,8 +57,11 @@ The project is a handful of Python files plus whatever you download:
 | `triage.py` | What to do with what others want from you: compares it with your goals, and drafts replies and reminders (keep it next to the others) |
 | `outlook_mail.py` | Reads the emails in classic Outlook, and opens one there (keep it next to the others) |
 | `toolbox.py` | Function calling: how reminders and other features offer the model things it can do |
-| `filing.py` | The files in the folder you let it manage: which one you mean, and what's to be done with it (keep it next to the others) |
-| `workfolder.py` | What it can do in that folder, and nothing else: no deleting, no overwriting, nothing outside it (keep it next to the others) |
+| `filing.py` | The files in the folders you let it manage: which one you mean, and what's to be done with it (keep it next to the others) |
+| `workfolder.py` | What it can do in those folders, and nothing else: no deleting, no overwriting, nothing outside them (keep it next to the others) |
+| `fileindex.py` | The list of all files in those folders, kept up to date while files change (keep it next to the others) |
+| `filehistory.py` | On which days each file was changed (keep it next to the others) |
+| `filedates.py` | Which days you mean in a question about files (keep it next to the others) |
 | `web.py` | The internet: searching, reading pages, and opening them in your browser (keep it next to the others) |
 | `single.py` | Makes sure only one assistant runs at a time (keep it next to the others) |
 | `behaviour.py` | How you've asked it to behave: the rules it adds to `soul.md` (keep it next to the others) |
@@ -717,9 +720,12 @@ To keep searches off Tavily, run your own SearXNG, add `json` to `search: format
 
 **Pages are strangers' text.** The model answers from them in a separate call that has no functions and none of your notes, so a page can't make it change your tasks or tell it anything about you. Addresses on your own computer or network are never read, and nothing from a page is saved to memory as a fact about you.
 
-### Managing a folder for you
+### Managing your folders
 
-Give it one folder, and it can make, rename, sort, read and search the files in there when you ask. **Right-click the tray icon, open *Folder I can manage* and pick *Choose a folder…***. Your choice is kept in `settings.json`. *Stop managing it* takes it away again.
+Give it one or more folders, and it can make, rename, sort, read and search the files in there when you ask, in all subfolders at any depth. **Right-click the tray icon, open *Folders I can manage* and pick *Add a folder…***. Each folder you added is in that menu, where *Stop managing it* takes it away again. Your choice is kept in `settings.json`.
+
+- **What changed:** *"Which files are created or modified today?"*, *"show me files from yesterday instead"*, *"list all modified files from last week"*, *"what are my five newest PDFs?"*. It goes by the dates that Windows keeps for each file. Files that were deleted aren't listed.
+- **Find by name:** *"Find the file with EBOM in its name"*. It has a list of all names in memory, so this doesn't have to go through your folders.
 
 - **Make files:** *"Create a file called shopping with milk and eggs"*, *"write a checklist for a design review and save it as review checklist"*, *"save that as migration plan"* (its last answer), *"add try CQRS to the ideas file"*, *"make a folder for travel"*. It makes text files (`.md` unless you name another kind), not Word or PDF files.
 - **Rename:** *"Rename the ideas file to architecture ideas"*. The extension stays, so the file still opens.
@@ -731,10 +737,14 @@ Give it one folder, and it can make, rename, sort, read and search the files in 
 
 When several files fit what you said, it asks which one you mean. After that, *"it"* is that file for ten minutes.
 
+**How it keeps up:** it goes through your folders when it starts, and then Windows tells it what changes. That needs `pywin32`, which the calendar uses too; without it, it looks again once a minute. It only keeps its list up to date and doesn't announce changes by itself. In `file-history.json` it keeps for 60 days on which days a file changed. That starts when you add the folder. It stops after 200,000 files and says so.
+
+**With several folders** you can name one (*"what's new in Projects?"*), or it looks in all of them. A new file goes in the first one, unless you name another. It doesn't move files between two drives, because that takes deleting the original. A folder inside one you added is covered already.
+
 **What it never does**
 
 - **Delete or overwrite.** There's no function for it in the code. When a name is taken, the file stays where it is and you're told. For the same reason it can't change text that's in a file, only add to the end, and undoing a move leaves an empty folder behind.
-- **Leave the folder.** Paths and links that lead out of it are refused, and so is a whole drive, your user folder, a system folder or the assistant's own folder.
+- **Leave your folders.** Paths and links that lead out of them are refused, and so is a whole drive, your user folder, a system folder or the assistant's own folder.
 - **Follow instructions in a file.** A file is read in a separate call that has no functions.
 - **Look up your files online.** A question about your files isn't sent to a search engine.
 
@@ -783,8 +793,8 @@ What to know about it:
 
 - **When:** it looks every five minutes while Outlook is open, and the model reads new emails once you've been quiet for 20 seconds. The first time, and after a break, it goes back seven days.
 - **A small model makes mistakes.** It can miss a request or make a task of something that isn't one. Every task has to quote a sentence that's really in the email, and a day has to be in there too.
-- **The inbox with the folders in it, and the sent folder** of your main mailbox are read. Folders next to the inbox and other mailboxes or data files aren't. Meeting invitations are left to the [calendar](#your-outlook-calendar).
-- **A folder in the inbox called Action, To do or Follow up** is a sign from you: an email there always becomes a task, also when you move it there later.
+- **You can file your emails right away.** New ones are looked for in the inbox, in all other folders of your main mailbox and in your data files (`.pst`), and a link still opens an email after you moved it. Junk, drafts and deleted emails aren't read, and neither are other people's or shared mailboxes. With very many folders, the inbox and the folders in it come first. Meeting invitations are left to the [calendar](#your-outlook-calendar).
+- **A folder called Action, To do or Follow up** is a sign from you: an email there always becomes a task, also when you move it there later.
 - **Privacy:** the emails go to the model on your computer and nowhere else. `emails.json` keeps who an email is from, its subject and where Outlook has it, but not what it says. The tasks and what it tells you are saved like the rest.
 - **Emails are strangers' text.** The model reads them in a separate call in which it can only fill in a form, so an email can't make it do anything. The worst it can do is put a strange task on your list.
 - **Outlook may ask for permission** when a program reads who sent an email or what it says. Normally it doesn't, as long as your antivirus is up to date, but a company can set it otherwise. Then the assistant stops reading by itself, so that the question doesn't keep coming back, and *"check my email"* tries again.
@@ -896,7 +906,7 @@ A page is about its subject and changes in place, so it doesn't show when someth
 ```
 Assistant/
   settings.json         the assistant's name ({"name": "Jarvis"}), the speech bubble and clipboard
-                        choices ("wake_word", "hands_free", "speech_bubble", "copy_reply", "read_quick_bar"), the model you picked ("model"), its context window ("context"), "thinking", the calendars it reads ("calendar"), whether it reads your emails ("email"), the folder it may manage ("folder")
+                        choices ("wake_word", "hands_free", "speech_bubble", "copy_reply", "read_quick_bar"), the model you picked ("model"), its context window ("context"), "thinking", the calendars it reads ("calendar"), whether it reads your emails ("email"), the folders it may manage ("folders")
                         and when memory was last tidied
                         ("not_a_call": apps that use the microphone without it being a call)
   soul.md               its mission, who it is and how it talks ({name} = its name; edit to change its personality)
@@ -921,6 +931,7 @@ Assistant/
   goal-results.md       everything you did for your goals, for your appraisal form (made when you ask)
   tasks.json            your task list
   triage.json           what it thinks of the actions others want from you, and the drafts of replies and reminders
+  file-history.json     on which days the files in your folders were changed (names, not what's in them)
   emails.json           which emails your tasks came from, and whose answers you are waiting for (not what the emails say)
   checkins.json         what it asked you about, and what you said you were doing
   routines.json         what it does regularly on a schedule
@@ -987,6 +998,6 @@ python tests/eval_memory.py                              # finding the right mem
 python tests/eval_calendar.py                            # the calendar, with made-up meetings
 python tests/eval_triage.py                              # what it suggests for made-up actions (--voice: spoken decisions, --drafts: changing a draft)
 python tests/eval_emails.py                              # what it makes of emails, made-up ones (--voice: questions about them)
-python tests/eval_filing.py                              # managing a folder, with made-up files
+python tests/eval_filing.py                              # managing your folders, with made-up files
 python tests/eval_goals.py                               # goals: reading a form, correcting it, linking tasks, talking
 ```
