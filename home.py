@@ -114,6 +114,7 @@ class Home:
         self.checkins_path = self.root / "checkins.json"
         self.routines_path = self.root / "routines.json"
         self.face_settings_path = self.root / "face.json"
+        self.file_history_path = self.root / "file-history.json"
         self.care_path = self.root / "care.json"
         self.forgotten_path = self.root / "forgotten.json"
         self._migrate(Path(script_dir))

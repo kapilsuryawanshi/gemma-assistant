@@ -13,7 +13,7 @@ import workfolder
 from filing import Filing
 from test_bar_commands import bar  # noqa: F401  (a fixture)
 from toolbox import Toolbox
-from workfolder import Refused, WorkFolder, clean_name
+from workfolder import Refused, WorkFolders, clean_name
 
 FILES = {"northwind_budget_2027.md": "Hosting costs 42,000 euros.\nTravel is capped at 6,000 euros.", "ideas.txt": "Try event sourcing.",
          "invoice_1041.pdf": "%PDF", "invoice_1042.pdf": "%PDF", "Archive/old roadmap.md": "Move to containers."}
@@ -54,7 +54,7 @@ def places(root):
 
 @pytest.mark.parametrize("place", ["../secret.txt", "Archive/../../secret.txt", "..\\secret.txt", "C:\\Windows\\win.ini", "C:secret.txt", "ideas.txt:stream", ".. /secret.txt"])
 def test_nothing_outside_is_reached(work, place):
-    folder = WorkFolder(work)
+    folder = WorkFolders([work])
     for act in (lambda: folder.path(place), lambda: folder.create(place, "x"), lambda: folder.move("ideas.txt", place),
                 lambda: folder.move(place, "mine.txt"), lambda: folder.add(place, "x"), lambda: folder.make_folder(place)):
         with pytest.raises(Refused):
@@ -66,7 +66,7 @@ def test_nothing_outside_is_reached(work, place):
 def test_links_out_of_the_folder_are_refused_and_not_listed(work):
     (work / "out").symlink_to(work.parent)
     (work / "one.txt").symlink_to(work.parent / "secret.txt")
-    folder = WorkFolder(work)
+    folder = WorkFolders([work])
     assert not {"out", "one.txt", "out/secret.txt"} & {e.place for e in folder.entries()}
     for place in ("out/secret.txt", "one.txt", "out/new.txt"):
         with pytest.raises(Refused):
@@ -77,7 +77,7 @@ def test_its_own_files_are_left_alone(work):
     own = work / "app" / "Assistant"
     own.mkdir(parents=True)
     (own / "memory.md").write_text("facts")
-    folder = WorkFolder(work, [own])
+    folder = WorkFolders([work], [own])
     assert "app/Assistant" not in {e.place for e in folder.entries()}
     for act in (lambda: folder.path("app/Assistant/memory.md"), lambda: folder.move("app", "Archive/app")):
         with pytest.raises(Refused):
@@ -93,7 +93,7 @@ def test_which_folders_can_be_picked(work, tmp_path):
 
 
 def test_nothing_is_overwritten(work):
-    folder = WorkFolder(work)
+    folder = WorkFolders([work])
     (work / "Archive/ideas.txt").write_text("other ideas")
     for act in (lambda: folder.create("ideas.txt", "new"), lambda: folder.move("invoice_1041.pdf", "ideas.txt"),
                 lambda: folder.move("ideas.txt", "Archive/ideas.txt"), lambda: folder.make_folder("ideas.txt"), lambda: folder.move("Archive", "Archive/in")):
@@ -115,7 +115,7 @@ def test_names_that_windows_takes(name, clean):
 @pytest.mark.parametrize("raw", ["caf\u00e9\r\n".encode("cp1252"), "caf\u00e9\r\n".encode("utf-8"), b"\xff\xfe" + "caf\u00e9\r\n".encode("utf-16-le")])
 def test_adding_keeps_how_a_file_is_written(work, raw):
     (work / "old.txt").write_bytes(raw)
-    folder = WorkFolder(work)
+    folder = WorkFolders([work])
     size, added = folder.add("old.txt", "th\u00e9")
     got = (work / "old.txt").read_bytes()
     assert got.startswith(raw) and workfolder._decoded(got)[0] == "caf\u00e9\r\nth\u00e9\r\n"
@@ -208,7 +208,7 @@ def test_sorting_by_subject_stays_in_the_folder(f, work):
 
 
 def test_listing_and_searching(f):
-    assert "1 folder and 4 files" in ask(f, "What files do I have?", "list_files")
+    assert "5 files and 1 folder" in ask(f, "What files do I have?", "list_files")
     assert "2 PDFs" in ask(f, "How many PDFs are there?", "list_files", kind="pdf", folder="folder")
     assert "Archive/old roadmap.md" in ask(f, "What's in the archive?", "list_files", folder="archive")
     assert "northwind_budget_2027.md" in (said := ask(f, "Which files mention hosting?", "search_files", words="hosting")) and "42,000" in said
@@ -294,20 +294,27 @@ def test_a_draft_is_not_a_file(app, work):
     assert "check.md" not in places(work) and "x.md" in places(work)
 
 
-def test_the_folder_is_picked_and_remembered(home, work):
+def test_folders_are_added_taken_out_and_remembered(home, work, tmp_path):
     a = object.__new__(assistant.Assistant)
     a.home, a.presence, a.jobs, a.filing, a.name = home, MagicMock(), MagicMock(), Filing(None), "Jarvis"
-    said = []
+    said, other = [], tmp_path / "Other"
+    other.mkdir()
     a._say_unless_talking = said.append
-    a.presence.face.choose_folder = lambda title, start, done: done("") or done(str(work)) or True
+    a.presence.face.choose_folder = lambda title, start, done: done("") or done(str(work / "Archive")) or True
     a.pick_folder()
-    a.jobs.put.assert_called_once_with(("folder", str(work)))
-    a.switch_folder(str(work))
-    assert json.loads(home.settings_path.read_text())["folder"] == str(work) and a.filing.folder.root == work and "Work" in said[0]
-    a.switch_folder(os.path.abspath(os.sep))
-    assert "too much" in said[1] and a.filing.folder.root == work
-    a.switch_folder(None)
-    assert a.filing.folder is None and json.loads(home.settings_path.read_text())["folder"] is None
+    a.jobs.put.assert_called_once_with(("folder", str(work / "Archive"), True))
+    a.change_folders(str(work / "Archive"), True)
+    a.change_folders(str(other), True)
+    a.change_folders(str(work), True)  # Archive goes along with it
+    kept = [str(other), str(work)]
+    assert json.loads(home.settings_path.read_text())["folders"] == a.filing.folders == kept and "Work" in said[-1]
+    a.change_folders(str(work / "Archive"), True)
+    assert "already" in said[-1]
+    a.change_folders(os.path.abspath(os.sep), True)
+    assert "too much" in said[-1] and a.filing.folders == kept
+    a.change_folders(kept[0], False)
+    a.change_folders(kept[1], False)
+    assert a.filing.folders == [] and json.loads(home.settings_path.read_text())["folders"] == []
 
 
 def test_a_spoken_answer_from_a_file_goes_without_functions(work):
@@ -330,4 +337,4 @@ def test_the_document_is_the_attached_one(app):
     app.calls = [("read_file", {"file": "document"})]
     assert app("Summarize the document", files=[("the text", "offer.docx")]) == "(an ordinary answer)"
     app.calls = [("list_files", {})]
-    assert "4 files" in app("What's in my folder?", files=[("the text", "offer.docx")]) and not app.app.filing.attached
+    assert "5 files" in app("What's in my folder?", files=[("the text", "offer.docx")]) and not app.app.filing.attached
