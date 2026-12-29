@@ -150,6 +150,13 @@ class Evidence:
         self._ask("goal", entry=entry, goals=[id])
         return f" Shall I log it as evidence for {self.goals.name(id)}?"
 
+    def offer(self, what):
+        """Something you achieved, told in another way (see debrief.py). Asks whether to log it, or gives '' when it fits no goal."""
+        if not self.goals.ready or any(e["what"].lower() == what.lower() for e in self.all()) or not (id := self.goals.suggest(what)):
+            return ""
+        self._ask("goal", entry={"what": what}, goals=[id])
+        return f"Shall I log this as evidence for {self.goals.name(id)}: {what}?"
+
     def tasks_changed(self, items):
         """Takes out the evidence of tasks that turn out not to be done, such as after an undo."""
         undone = {t["title"] for t in items if t["status"] != "done"} - {t["title"] for t in items if t["status"] == "done"}

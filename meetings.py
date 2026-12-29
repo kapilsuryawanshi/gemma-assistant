@@ -107,6 +107,12 @@ class Event:
         return not self.all_day and self.busy in (TENTATIVE, BUSY, AWAY) and self.end > self.start
 
 
+def _attended(e):
+    """A meeting with others that you probably go to. Not a block that you made yourself, or one you haven't accepted."""
+    return (e.meeting and e.takes_time and not e.calendar and e.busy != TENTATIVE and e.answer not in (UNSURE, NOT_ANSWERED)
+            and e.end - e.start <= LONGEST_MEETING)
+
+
 def make_event(raw):
     """What outlook.py read, as an Event. None for one that's cancelled or that you declined."""
     if raw["meeting"] in CANCELLED or raw["answer"] == DECLINED:
@@ -617,8 +623,19 @@ class Meetings:
     def in_meeting(self, now=None):
         """Are you in a meeting with others now? Not a block that you made yourself, or one you haven't accepted."""
         now = now or datetime.now()
-        return any(e.meeting and e.takes_time and not e.calendar and e.busy != TENTATIVE and e.answer not in (UNSURE, NOT_ANSWERED)
-                   and e.start <= now < e.end and e.end - e.start <= LONGEST_MEETING for e in self._known_today(now))
+        return any(_attended(e) and e.start <= now < e.end for e in self._known_today(now))
+
+    def today(self, now=None):
+        """Today's entries with a time, as read before."""
+        return [e for e in self._known_today(now or datetime.now()) if not e.all_day]
+
+    def over(self, now, within):
+        """The meetings with others that ended today, at most this long ago, the last one last (see debrief.py)."""
+        return sorted((e for e in self._known_today(now) if _attended(e) and e.end <= now <= e.end + within), key=lambda e: e.end)
+
+    def soon(self, now, within):
+        """Does a meeting with others start that soon, or is one going on?"""
+        return any(_attended(e) and e.start <= now + within and e.end > now for e in self._known_today(now))
 
     @staticmethod
     def _key(e):

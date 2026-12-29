@@ -66,6 +66,7 @@ It speaks up on its own
   - Routines: "every weekday at 9, go through my tasks and tell me what matters most".
   - Tells you what's on your Outlook calendar, finds free time, and briefs you before a meeting (meetings.py).
   - Makes tasks of what your Outlook emails ask of you, and tells you who hasn't answered yours (emails.py).
+  - After a meeting it asks what came out of it, and keeps the decisions, your tasks and what others owe you (debrief.py).
   - Tasks: "add fix the login page to my tasks", "I finished the login page", "what's due today?".
 
 It can use the internet when you ask (web.py; --no-web turns that off)
@@ -92,6 +93,7 @@ Everything it knows lives in one folder (default: "Assistant" next to this scrip
     goal-results.md      everything you did for your goals, for your appraisal form (made when you ask)
     tasks.json           your task list
     emails.json          which emails your tasks came from, and whose answers you're waiting for (not the emails themselves)
+    debriefs.json        what you told after meetings: decisions, and which tasks and follow-ups came from them
     routines.json        what it does regularly on a schedule
     face.json            the face window's size, frame, keep-on-top and position
 
@@ -126,6 +128,7 @@ from behaviour import Behaviour
 from calls import Calls
 from checkins import Checkins, Topic, note_day
 from conversation import COMPACT_CHUNK, Conversation
+from debrief import Debriefs
 from desktop import ask_for_folder, grab_screen_under_mouse, idle_seconds
 from emails import Emails
 from evidence import Evidence
@@ -389,6 +392,7 @@ def spoken_note(note):
 
 class Assistant:
     meetings = None  # your Outlook calendar (see meetings.py), where that can be read
+    debriefs = None  # what you tell after meetings (see debrief.py)
     emails = None    # your Outlook emails (see emails.py), likewise
 
     def __init__(self, args):
@@ -451,6 +455,10 @@ class Assistant:
                                  spoken_today=lambda: self.routines.spoken_today() if self.routines else [],
                                  recent=lambda: self.convo.messages()[-4:],
                                  goals=self.goals, evidence=self.evidence, reviews=self.reviews, meetings=self.meetings, emails=self.emails)
+        self.debriefs = Debriefs(self.home.debriefs_path, self.tasks, self.emails, self.home.user_name,
+                                 lambda prompt, schema: ollama_json(args.model, prompt, schema), meetings=self.meetings, evidence=self.evidence,
+                                 settings=saved.get("debrief"), save=lambda s: self._save_setting("debrief", s), note=self.presence.note,
+                                 on_start=self._debrief_started)
         self.behaviour = Behaviour(self.home)  # how you ask it to behave, in soul.md
         self.thinking = Thinking(bool(saved.get("thinking", False)), save=lambda on: self._save_setting("thinking", on),
                                  able=lambda: bool(self.models.able(args.model, "thinking")))
@@ -463,7 +471,7 @@ class Assistant:
                              last_answer=self._last_answer, talk=self._talk_so_far, note=self.presence.note, on_start=self._filing_started)
         self.filing.stopped = lambda: self._stops_filing().is_set()
         self.earlier = EarlierTalks(self.convo, self.show_page) if self._paged() else None
-        for module in (self.earlier, self.planner, self.emails, self.checkins, self.reviews, self.results, self.evidence, self.goals, self.reminders, self.tasks, self.meetings, self.routines, self.behaviour, self.thinking, self.filing, self.web):  # an answer to a check-in comes first
+        for module in (self.earlier, self.debriefs, self.planner, self.emails, self.checkins, self.reviews, self.results, self.evidence, self.goals, self.reminders, self.tasks, self.meetings, self.routines, self.behaviour, self.thinking, self.filing, self.web):  # an answer to a check-in comes first
             if module:
                 self.toolbox.register(module)
         self.call_watch = Calls(self._not_calls)    # is another app using the microphone?
@@ -942,6 +950,8 @@ class Assistant:
 
     def _add_own(self, kind, text):
         """Keeps what it said by itself."""
+        if self.debriefs and kind not in ("debrief", "reminder"):
+            self.debriefs.drop_question()  # what you say next isn't about the meeting any more
         if not self._paged():
             self.convo.add(f"({self.name} spoke up on its own: {kind})", text)
             return
@@ -2759,6 +2769,8 @@ class Assistant:
             return self._run_routine(*detail)
         if kind == "meeting":
             return self._brief_meeting(detail)
+        if kind == "debrief":
+            return self._ask_about_meeting(detail)
         if kind == "mail":
             return self._report_emails(detail)
         if kind == "reminder":
@@ -2865,8 +2877,9 @@ class Assistant:
         name = self.home.user_name()
         notes = self._notes_for_checkins()
         open_ones = set(self._not_closed([text for _, text in notes]))
-        return related_to(title, self.tasks.store.load(), [n for n in notes if n[1] in open_ones], datetime.now().date(),
-                          say=lambda text: personalize(text, name))
+        before = self.debriefs.last_time(title) if self.debriefs else ""
+        return [before] * bool(before) + related_to(title, [t for t in self.tasks.store.load() if t["title"] not in before],
+                                                    [n for n in notes if n[1] in open_ones], datetime.now().date(), say=lambda text: personalize(text, name))
 
     def _queue_briefing(self):
         """A meeting with others starts in ten minutes: a word about it, once you've said yes. It's tied to its
@@ -2890,6 +2903,32 @@ class Assistant:
         self.last_proactive = self.last_interaction = time.time()
         self.next_checkin = time.time() + self._checkin_gap()
         return not self.speaker.cancelled.is_set()
+
+    # ---------------------------------------------------------- after a meeting (see debrief.py)
+    def _queue_debrief(self):
+        """A meeting is over: what came out of it, once you've said yes. Only while you're at the computer."""
+        if self.dnd or self._quiet_now() or self.args.no_proactive or time.time() < max(self.hold_until, self.reminder_hold):
+            return False
+        if not (event := self.debriefs.to_ask()):
+            return False
+        self.jobs.put(("proactive", "debrief", event))
+        return True
+
+    def _ask_about_meeting(self, event):
+        self.debriefs.calling(event)
+        if not self.may_start("debrief", event):
+            return False
+        self.toolbox.drop_questions()  # what you say next is about the meeting
+        text = self.debriefs.question(event)
+        self.presence.note("[debrief] asking about a meeting")
+        self.say_fixed(text)
+        self._add_own("debrief", text)
+        self.last_proactive = self.last_interaction = time.time()
+        self.next_checkin = time.time() + self._checkin_gap()
+        return not self.speaker.cancelled.is_set()
+
+    def _debrief_started(self):
+        self.presence.set("thinking", "Noting what came out of the meeting")
 
     # ---------------------------------------------------------- your emails (see emails.py)
     def _report_emails(self, text):
@@ -3307,6 +3346,8 @@ class Assistant:
                     continue  # (no check-ins while you're talking or using the quick bar)
                 if call:
                     continue  # it all stays due, except a welcome back
+                if self.debriefs and idle < 60 and now - self.last_activity > 30 and self._queue_debrief():
+                    continue
                 if self._queue_routine(returned):
                     continue
                 if self.dnd or self._quiet_now() or self.args.no_proactive:

@@ -53,6 +53,7 @@ The project is a handful of Python files plus whatever you download:
 | `checkins.py` | What it raises on its own during the day, and what you answer (keep it next to the others) |
 | `meetings.py` | Your Outlook calendar: what's on it, when you're free, and briefings before meetings (keep it next to the others) |
 | `outlook.py` | Reads the calendar of classic Outlook, and nothing else (keep it next to the others) |
+| `debrief.py` | What came out of a meeting: decisions, your tasks and what others owe you (keep it next to the others) |
 | `emails.py` | Your Outlook emails: makes tasks of what they ask of you, and follows up on yours (keep it next to the others) |
 | `outlook_mail.py` | Reads the emails in classic Outlook, and opens one there (keep it next to the others) |
 | `toolbox.py` | Function calling: how reminders and other features offer the model things it can do |
@@ -759,6 +760,20 @@ That prints your next seven days and the names of your other calendars, or says 
 - **Privacy:** the calendar is read every five minutes and kept in memory only. What it tells you is part of the conversation, which is saved like the rest. It reads titles, times, places and whether you accepted; not who's invited or what the invitation says, because Outlook may show a security question for those.
 - **The new Outlook** can't be read, because it doesn't let other programs in. A company can also block it for classic Outlook; `python outlook.py` then tells you.
 
+### After a meeting
+
+When a meeting is over, tell it for a minute what came out of it. It keeps the decisions, puts your actions on your task list, and remembers what others owe you. **It doesn't record the meeting**: it only knows what you tell it afterwards.
+
+- **It asks by itself** after a meeting with others that was at least 20 minutes long, once your microphone is free and you're at the computer. It calls *"Hey Kapil?"* first, twice at most. If your next meeting starts within five minutes, it waits until after that one. Then hold Right Ctrl and talk, for as long as you like: *"We decided to go with Postgres. I'll update the design by Friday. Priya sends the test results on Monday."*
+- **Or start yourself:** *"debrief"*, *"let's debrief the budget sync"*, or tell it all in one go. This also works without Outlook, and in the sidebar.
+- **It saves and reads back** what it understood. Decisions stay in the notes of that meeting, your actions become [tasks](#tasks), and what others owe you joins the [answers you're waiting for](#your-outlook-emails), so *"who am I waiting for?"* covers both. When nobody was named for an action, it makes it yours and says so.
+- **If something is wrong**, say so within five minutes: *"no, Tom does that"*, *"it's due on Thursday"* after a *"no"*, *"and I also have to call the vendor"*, *"leave out the test results"*. *"Undo that"* removes all of it.
+- **Something you achieved**, such as a design that was approved, can become [evidence](#goals) for a goal. It asks first.
+- **Looking back:** *"What did we decide in the design review?"*, *"what came out of my meeting on Monday?"*. The briefing before the next meeting with the same name starts with what was decided last time and what's still open.
+- **Not now:** *"later"* makes it ask again after half an hour, and *"no"* skips this one. *"Don't ask me about this meeting again"* is about every meeting with that name, and *"stop asking me after meetings"* is about all of them.
+- **What's kept:** `debriefs.json` has the decisions and which tasks and follow-ups came from which meeting, for about a year. What you said is part of the conversation, which is saved like the rest.
+- **A small model makes mistakes.** Names, days and actions have to be ones that you really said, but it can still miss something, so listen to what it reads back. Short sentences with a name in each work best.
+
 ### Your Outlook emails
 
 On Windows it reads the inbox and the sent emails of **classic Outlook**, on your own computer. It makes tasks of what they ask of you, follows up on what you asked others, and opens the email behind a task for you. It can't write, send, move, mark or delete an email.
@@ -873,7 +888,7 @@ A page is about its subject and changes in place, so it doesn't show when someth
 ```
 Assistant/
   settings.json         the assistant's name ({"name": "Jarvis"}), the speech bubble and clipboard
-                        choices ("wake_word", "hands_free", "speech_bubble", "copy_reply", "read_quick_bar"), the model you picked ("model"), its context window ("context"), "thinking", the calendars it reads ("calendar"), whether it reads your emails ("email"), the folder it may manage ("folder")
+                        choices ("wake_word", "hands_free", "speech_bubble", "copy_reply", "read_quick_bar"), the model you picked ("model"), its context window ("context"), "thinking", the calendars it reads ("calendar"), whether it reads your emails ("email"), whether it asks after meetings ("debrief"), the folder it may manage ("folder")
                         and when memory was last tidied
                         ("not_a_call": apps that use the microphone without it being a call)
   soul.md               its mission, who it is and how it talks ({name} = its name; edit to change its personality)
@@ -897,6 +912,7 @@ Assistant/
   reviews.json          the day of the last weekly review
   goal-results.md       everything you did for your goals, for your appraisal form (made when you ask)
   tasks.json            your task list
+  debriefs.json         what you told after meetings: decisions, and which tasks and follow-ups came from them
   emails.json           which emails your tasks came from, and whose answers you are waiting for (not what the emails say)
   checkins.json         what it asked you about, and what you said you were doing
   routines.json         what it does regularly on a schedule
@@ -961,6 +977,7 @@ python tests/eval_thinking.py gemma4:e2b                # turning thinking on an
 python tests/eval_web.py                                 # the internet; add --live to really search
 python tests/eval_memory.py                              # finding the right memory notes
 python tests/eval_calendar.py                            # the calendar, with made-up meetings
+python tests/eval_debrief.py                             # what it makes of meetings told afterwards, made-up ones
 python tests/eval_emails.py                              # what it makes of emails, made-up ones (--voice: questions about them)
 python tests/eval_filing.py                              # managing a folder, with made-up files
 python tests/eval_goals.py                               # goals: reading a form, correcting it, linking tasks, talking
