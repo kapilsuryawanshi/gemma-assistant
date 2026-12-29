@@ -113,6 +113,7 @@ class Home:
         self.finished_path = self.root / "finished.json"
         self.plans_path = self.root / "plans.json"
         self.reviews_path = self.root / "reviews.json"
+        self.wrapup_path = self.root / "wrapup.json"
         self.results_path = self.root / "goal-results.md"
         self.checkins_path = self.root / "checkins.json"
         self.routines_path = self.root / "routines.json"

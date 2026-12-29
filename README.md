@@ -281,7 +281,7 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 
 | `--no-calendar` | off | Never read your [Outlook calendar](#your-outlook-calendar) |
 | `--no-email` | off | Never read your [Outlook emails](#your-outlook-emails) |
-| `--work-hours H-H` | `8-17` | Where it looks for free time in your calendar, e.g. `9-18` |
+| `--work-hours H-H` | `8-17` | Where it looks for free time in your calendar, and when it offers to [wrap up your day](#the-end-of-your-workday) (half an hour before the end), e.g. `9-18` |
 | `--no-web` | off | Never use the internet: no searching, no reading of pages |
 | `--searxng URL` | – | Search with your own [SearXNG](https://docs.searxng.org/) instead, e.g. `http://localhost:8888`. Tavily and `ddgs` stay the backup. |
 | `--timings` | off (launchers turn it on) | Print how long transcription and the first words took |
@@ -596,6 +596,21 @@ It helps you run your day: it looks at your tasks, reminders and memory, asks ab
 - **From memory:** once a day, at a quiet moment, the model looks through notes from the last week and notes about the next two days, and picks what you still have to do. The console shows `[check-in] from memory, for today: …`. It works out dates like *"tomorrow"* from the day the note was made.
 - Questions about tasks are worded by the app, so they only name tasks and dates that are real. The model words the ones about notes, and the app replaces a question that names a day or number the note doesn't have. All of it is in `checkins.json`; delete a line under `"quiet"` to be asked about that again.
 
+### The end of your workday
+
+Half an hour before your working hours end (`--work-hours`), on weekdays, it asks *"Hey Kapil?"* and goes over your day in under a minute:
+
+- **Done today:** finished tasks, what you logged for your goals, how many meetings you had and decisions you noted, and the documents you worked on.
+- **Still open:** what was due, how many actions from others wait for your decision, who owes you a late answer, and drafts to review. Long lists are counted, not read out. *"Sort my actions"* [goes through them](#deciding-what-an-action-deserves).
+- **The next workday:** how many meetings, your longest free time, and a suggested top three. First comes what's due or high priority, then what you started, then what supports your goals, by weightage. One of the three is for a goal if there's room. An action from someone else that you haven't decided about is only in it when it's due.
+
+Then it asks whether you agree with the three. Say *"yes"*, or change them in your own words: *"put the slides first"*, *"leave out the second one"*, *"first I have to send Omar the contract"* (that becomes a task). The first check-in of the next workday starts with them. Without an answer, nothing is kept. It ends with one question: did anything else move a goal forward today?
+
+- **Ask any time:** *"let's wrap up my day"*, *"I'm done for today"*, *"what's my top three for tomorrow?"*. In the quick bar you get it as a list.
+- **After it, no more check-ins** until the next morning. Reminders, routines and meeting briefings go on.
+- **On a day with the [weekly review](#goals)**, that takes its place.
+- *"Stop the daily wrap-up"* turns it off. It's kept in `wrapup.json`.
+
 ### It talks to you, not about you
 
 Memory notes name you ("Kapil asked about sleep tips"), because that's clearest for the model. When it speaks to you, it's told to turn that into "you" and "your": *"How's your voice assistant project going?"*, not *"updates on Kapil's project"*. Your projects are yours, so it won't say it's working on them. As a safety net, every spoken sentence goes through a small fixer that turns *"Kapil's …"* into *"your …"* and *"Kapil was/is/has …"* into *"you were/you're/you have …"* (greeting you by name is left alone). The quick bar gets the same rule, except for drafts it writes as you.
@@ -656,7 +671,7 @@ What the assistant is for: helping you reach your goals, such as the objectives 
 - **Say what you did:** *"I presented the migration design to the customer, that's for goal 1"*. If you don't name the goal, it suggests one and logs it only after your yes. Something from before works too: *"yesterday I passed the exam"*.
 - **Result and proof:** it then asks what came of it and where the proof is. Answer in your own words (*"they signed it off, it's in Priya's email"*), or say *"skip"*. It notes only where the proof is and never copies it.
 - **Finished tasks** that count towards a goal are logged when you finish them. If a finished task has no goal but seems to fit one, it asks.
-- **On weekdays after 4 pm**, one [check-in](#check-ins) asks whether anything else moved a goal forward.
+- **At the end of a workday**, the [wrap-up](#the-end-of-your-workday) asks whether anything else moved a goal forward. If you turned that off, one [check-in](#check-ins) after 4 pm asks it.
 - **Ask or change:** *"What evidence do I have?"* (it also names the goals with none), *"what evidence do I have for goal 2?"*, *"the proof for the design review is on SharePoint"*, *"remove the last evidence"*, or *"undo that"* right after logging.
 - Only words you said are stored, and the names of documents you agreed to. It's all in `evidence.json`, which you can edit.
 - **Finished documents** in [the folders it manages](#managing-your-folders) are suggested as evidence. See below.
@@ -680,7 +695,7 @@ What the assistant is for: helping you reach your goals, such as the objectives 
 
 The steps become normal tasks that count towards the goal, so finishing one also logs evidence. *"What's next in my plan for goal 1?"* tells how it's going, *"reschedule my plan"* gives what's left new dates, and planning the goal again adds steps. The hours are a small model's guess, so correct them where you know better.
 
-**The morning.** The first [check-in](#check-ins) of the day names up to three tasks that matter most: first what's due or overdue, by priority and then by the weightage of the goal. If there's room, it adds goal tasks due within a week. *"What matters today?"* gives the same list.
+**The morning.** The first [check-in](#check-ins) of the day names up to three tasks that matter most: first what's due or overdue, by priority and then by the weightage of the goal. If there's room, it adds goal tasks due within a week. *"What matters today?"* gives the same list. If you agreed on a top three [the evening before](#the-end-of-your-workday), it starts with those.
 
 **Weekly review.** On Friday from 3 pm, or on Monday morning if that didn't happen, a check-in goes over your week. You can also ask: *"let's do my weekly review"*. It says what you did for which goal, which goal has had nothing for four weeks (the one with the highest weightage), what's late and what's coming up. If a plan slipped, it works out new dates and sets them after your yes. Otherwise it asks about a finished document, or offers to plan a goal that has no plan.
 
@@ -962,6 +977,7 @@ Assistant/
   goal-results.md       everything you did for your goals, for your appraisal form (made when you ask)
   tasks.json            your task list
   debriefs.json         what you told after meetings: decisions, and which tasks and follow-ups came from them
+  wrapup.json           the last day you wrapped up, and the top three you agreed on
   triage.json           what it thinks of the actions others want from you, and the drafts of replies and reminders
   file-history.json     on which days the files in your folders were changed (names, not what's in them)
   emails.json           which emails your tasks came from, and whose answers you are waiting for (not what the emails say)
@@ -1029,6 +1045,7 @@ python tests/eval_web.py                                 # the internet; add --l
 python tests/eval_memory.py                              # finding the right memory notes
 python tests/eval_calendar.py                            # the calendar, with made-up meetings
 python tests/eval_debrief.py                             # what it makes of meetings told afterwards, made-up ones
+python tests/eval_wrapup.py                              # the end of the workday, and changing the top three
 python tests/eval_triage.py                              # what it suggests for made-up actions (--voice: spoken decisions, --drafts: changing a draft)
 python tests/eval_emails.py                              # what it makes of emails, made-up ones (--voice: questions about them)
 python tests/eval_filing.py                              # managing your folders, with made-up files

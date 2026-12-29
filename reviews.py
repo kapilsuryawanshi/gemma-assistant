@@ -46,6 +46,10 @@ class Reviews:
         except (OSError, ValueError, KeyError, TypeError):
             return None
 
+    def done_on(self, day):
+        """Was the review done on this day?"""
+        return self._last() == day
+
     def _done(self):
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps({"last": self.today().isoformat()}), encoding="utf-8")
