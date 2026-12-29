@@ -47,6 +47,7 @@ The project is a handful of Python files plus whatever you download:
 | `planning.py` | Plans for your goals: steps with dates, checked against your hours (keep it next to the others) |
 | `reviews.py` | The weekly review of your goals (keep it next to the others) |
 | `results.py` | The goal results file, for your appraisal form (keep it next to the others) |
+| `calls.py` | Notices when you're in a call, so it stays quiet (keep it next to the others) |
 | `checkins.py` | What it raises on its own during the day, and what you answer (keep it next to the others) |
 | `toolbox.py` | Function calling: how reminders and other features offer the model things it can do |
 | `web.py` | The internet: searching, reading pages, and opening them in your browser (keep it next to the others) |
@@ -537,7 +538,19 @@ You talk to it like you do to the face, and it answers in writing as well as out
 - **Daily greeting:** the first time you're at the computer each day (after 5 am), it opens with a greeting for the time of day (*"Good morning, Kapil."*). If something is going on in your life that it's keeping an eye on (see [Caring follow-ups](#caring-follow-ups)), it asks about that first and offers one way to help. Otherwise it looks at the last conversation of the last day you talked (up to two weeks back) and asks how one thing from it is going, like the presentation. It never reads back a list of what you talked about.
 - **Welcome back:** after you've been away (default 10 minutes idle).
 - **Check-ins:** about every 45 minutes while you're working, about one thing that matters today. See [Check-ins](#check-ins).
+- **Not during a call:** while another app uses your microphone (Teams, Zoom, a browser), it doesn't speak up at all, not even *"Hey Kapil?"*. See [Quiet during calls](#quiet-during-calls).
 - You can limit all of this with `--quiet`, `--no-proactive`, `--checkin`, or do-not-disturb.
+
+### Quiet during calls
+
+While another app is using your microphone, the assistant holds back everything it would say by itself: reminders, greetings, routines and check-ins. They come once the microphone has been free for a minute, and they still ask *"Hey Kapil?"* first. A welcome back is skipped. A routine that repeats through the day skips the times it missed.
+
+- **You can still use it yourself** during a call: Right Ctrl, the quick bar and the wake word work as always.
+- **To see it:** the tray icon says *"quiet while Teams uses the microphone"*, and the console shows `[call] Teams is using the microphone: staying quiet until it's done`.
+- **How it knows:** Windows notes which apps use the microphone (**Settings > Privacy & security > Microphone** shows the same). The assistant only reads those notes, every 5 seconds. It doesn't listen to the call. If an app crashed during a call, that call counts as over.
+- **What it can't see:** a call you joined without a microphone, or on your phone.
+- **An app that always uses the microphone**, such as a noise remover or a dictation tool, would keep the assistant quiet all day. Run `python calls.py` to see the app's name, and list it in `settings.json`: `"not_a_call": ["nvidia broadcast.exe"]`.
+- This works on Windows only.
 
 ### Check-ins
 
@@ -582,7 +595,7 @@ It remembers what's going on in your life the way a friend would, and checks in 
 - In the quick bar, typed or spoken, all of this works the same way.
 - Reminders are saved to disk, so they survive a restart. If `reminders.json` is ever damaged, it's put aside as `reminders.damaged.json`.
 - **They ask first:** *"Hey Kapil?"*, and the reminder comes after your yes (see [Check-ins](#check-ins) for what counts as one). Without a yes, it tries again every 2 minutes. If you're away from the computer, it calls once and then again when you're back. A reminder stays in the list until it's been said, and says its time if it comes late.
-- They call you even in do-not-disturb or quiet hours.
+- They call you even in do-not-disturb or quiet hours, but not [during a call](#quiet-during-calls): then they come after it.
 
 ### Goals
 
@@ -767,6 +780,7 @@ Assistant/
   settings.json         the assistant's name ({"name": "Jarvis"}), the speech bubble and clipboard
                         choices ("wake_word", "hands_free", "speech_bubble", "copy_reply", "read_quick_bar"), the model you picked ("model"), its context window ("context"), "thinking"
                         and when memory was last tidied
+                        ("not_a_call": apps that use the microphone without it being a call)
   soul.md               its mission, who it is and how it talks ({name} = its name; edit to change its personality)
   soul-backups/         soul.md as it was before each rule you added by voice
   memory.md             index: core facts + one line per topic file

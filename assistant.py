@@ -120,6 +120,7 @@ from pynput import keyboard
 from audio import (MIC_RATE, SENTENCE_END, PushToTalk, Speaker, WhisperSTT, beep, joined,
                    listen_for_followup, missed_tone, transcribe_with_ollama)
 from behaviour import Behaviour
+from calls import Calls
 from checkins import Checkins, Topic, note_day
 from conversation import COMPACT_CHUNK, Conversation
 from desktop import grab_screen_under_mouse, idle_seconds
@@ -439,6 +440,7 @@ class Assistant:
         for module in (self.earlier, self.planner, self.checkins, self.reviews, self.results, self.evidence, self.goals, self.reminders, self.tasks, self.routines, self.behaviour, self.thinking, self.web):  # an answer to a check-in comes first
             if module:
                 self.toolbox.register(module)
+        self.call_watch = Calls(self._not_calls)    # is another app using the microphone?
         self.reminders_queued = set()          # due reminders on their way (when, what)
         self.reminders_called = set()          # the ones it already called your name for
         self.next_goals = 0.0                  # when to see if goals.md has new lines
@@ -2054,6 +2056,8 @@ class Assistant:
     told_no_mic = False  # it said that the microphone didn't open for a reply
     reading = False  # the quick bar's answer is being read aloud
     called = None    # (when, kind, detail): it called your name for this and got no yes
+    call_watch = None  # knows when you're in a call (calls.py)
+    in_call = None   # the app you're in a call with, when it last looked
     hold_until = 0.0  # no calling your name again before this
     reminder_hold = 0.0  # the same for reminders, which try again sooner
     yes_until = 0.0  # you said yes: no need to call again before this
@@ -2423,6 +2427,37 @@ class Assistant:
             self.presence.set("idle")
         return yes
 
+    # ---------------------------------------------------------- quiet while you're in a call (see calls.py)
+    def _not_calls(self):
+        """Apps you've listed in settings.json, because they use the microphone all the time."""
+        listed = self.home.load_settings().get("not_a_call")
+        return listed if isinstance(listed, list) else [listed] if listed else []
+
+    def on_a_call(self):
+        """Is another app using the microphone? Then nothing it does by itself may make a sound."""
+        try:
+            app = self.call_watch.now() if self.call_watch else None
+        except Exception as e:  # better a reminder during a call than none at all
+            self.presence.note(f"[call] couldn't see who is using the microphone: {e}")
+            app = self.call_watch = None
+        if app != self.in_call:
+            self.presence.note(f"[call] {app} is using the microphone: staying quiet until it's done" if app else
+                               f"[call] {self.in_call} is done with the microphone")
+            self.in_call = app
+            self.presence.show_state()
+        return bool(app)
+
+    def _held_for_call(self, kind, detail):
+        """A call started just before it would speak up: it stays due, for after the call. What you
+        started by hand goes on."""
+        if kind == "routine" and detail[1] or not self.on_a_call():
+            return False
+        if kind == "reminder":
+            self.reminders_queued.discard((detail["when"], detail["what"]))
+        elif kind == "morning":
+            self.greeted_on = None
+        return True
+
     def _said_yes_to_call(self):
         self.yes_until = time.time() + ONE_YES_MINUTES * 60
         self.hold_until = self.reminder_hold = 0.0
@@ -2433,6 +2468,8 @@ class Assistant:
         waiting. kind 'repeating reminder': a routine that waits like a reminder."""
         if time.time() < self.yes_until:
             return True
+        if self.on_a_call():  # it started while the model was at work
+            return False
         if self.has_a_moment():
             self._said_yes_to_call()
             return True
@@ -2693,7 +2730,7 @@ class Assistant:
                 elif job[0] == "speech":
                     spoke = self.handle_speech(job[1])
                 else:
-                    spoke = self.proactive(job[1], job[2])
+                    spoke = not self._held_for_call(job[1], job[2]) and self.proactive(job[1], job[2])
                 self._hands_free_replies(spoke)
             except Exception as e:
                 self.presence.note(f"[error] {e}")
@@ -2911,7 +2948,9 @@ class Assistant:
             time.sleep(5)
             try:
                 idle = idle_seconds()
-                self._queue_reminders(away=idle > self.args.away * 60)
+                call = self.on_a_call()
+                if not call:
+                    self._queue_reminders(away=idle > self.args.away * 60)
                 if (self.ask_history and not self.ask_end_queued and not self.bar_is_open()
                         and time.time() - self.ask_last > ASK_OVER_AFTER):
                     self.ask_end_queued = True  # a quick-bar conversation left alone: it's over
@@ -2927,6 +2966,8 @@ class Assistant:
                 if (self.busy.is_set() or self.talking.is_set() or not self.jobs.empty()
                         or self.wake_listening.is_set() or self.bar_is_open() and now - self.last_activity < BAR_IN_USE):
                     continue  # (no check-ins while you're talking or using the quick bar)
+                if call:
+                    continue  # it all stays due, except a welcome back
                 if self._queue_routine(returned):
                     continue
                 if self.dnd or self._quiet_now() or self.args.no_proactive:

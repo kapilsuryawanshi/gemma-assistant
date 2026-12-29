@@ -41,7 +41,7 @@ def main(raw, picked):
     with tempfile.TemporaryDirectory() as folder:
         a = base.make(folder, "gemma4:e2b", None)
         a.web, a.reminders.pending.return_value = None, []
-        a.journal_block = lambda _: ""
+        a.past_block = lambda _: ""
         for asked, before, needed in ASKS:
             if picked and not any(w.lower() in asked.lower() for w in picked):
                 continue
