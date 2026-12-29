@@ -644,6 +644,16 @@ class Meetings:
             return None
         return self._between(known[3], day, day)
 
+    def between(self, first, last, now=None):
+        """The entries of some days, also past ones, read from Outlook now if need be: ([Event], "" or why they aren't there).
+        See workfacts.py."""
+        self.now = now or datetime.now()
+        try:
+            return self._events(first, last)[0], ""
+        except outlook.OutlookError as e:
+            self._failed(e)
+            return [], str(e)
+
     def longest_free(self, day):
         """The longest free time of at least an hour in the working hours of a day, as (start, end), or None."""
         start, end = (datetime.combine(day, time(h)) for h in self.hours)

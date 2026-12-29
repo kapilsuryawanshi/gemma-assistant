@@ -446,10 +446,17 @@ class Finished:
         return self._question(found[:AT_ONCE]) + more
 
     # ================================================================ the week
+    def works(self, since, until):
+        """The documents that you worked on in these days: [Work]. [] when the files can't be read now."""
+        try:
+            return [w for w in self._works(since, until) if (not w.only_pdf or w.edited) and any(since <= d <= until for d in w.days)]
+        except (Refused, OSError):
+            return []
+
     def worked_on(self, since, until=None):
         """What you worked on in these days, by folder, for the weekly review. '' if there's nothing."""
         until = until or self.today()
-        works = [w for w in self._works(since, until) if (not w.only_pdf or w.edited) and any(since <= d <= until for d in w.days)]
+        works = self.works(since, until)
         if not works:
             return ""
 

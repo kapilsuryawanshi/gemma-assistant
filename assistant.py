@@ -69,6 +69,7 @@ It speaks up on its own
   - After a meeting it asks what came out of it, and keeps the decisions, your tasks and what others owe you (debrief.py).
   - "Sort my actions": goes through what others want from you, compares it with your goals and drafts replies (triage.py).
   - At the end of the workday it goes over what got done, what's open and what comes first tomorrow (wrapup.py).
+  - "Draft my timesheet", "draft my status report for last week": from what it knows, in your own format (reports.py).
   - Tasks: "add fix the login page to my tasks", "I finished the login page", "what's due today?".
 
 It can use the internet when you ask (web.py; --no-web turns that off)
@@ -94,6 +95,8 @@ Everything it knows lives in one folder (default: "Assistant" next to this scrip
     finished.json        which documents it looked at as evidence, and what you answered
     goal-plans.md        the plans for your goals, with dates (plans.json has the hours a week)
     goal-results.md      everything you did for your goals, for your appraisal form (made when you ask)
+    reports/             the formats of your timesheet and other reports, your projects and codes, and the drafts
+    reports.json         hours that you told, and how the parts of those formats are read
     tasks.json           your task list
     emails.json          which emails your tasks came from, and whose answers you're waiting for (not the emails themselves)
     debriefs.json        what you told after meetings: decisions, and which tasks and follow-ups came from them
@@ -158,6 +161,7 @@ from planning import Planner
 from presence import Presence
 from reminders import (CHANGE_REMINDER, REMIND, Reminders, answers_call, heard_reminder, reminder_request, reminder_time,
                        said_yes, spoken_when)
+from reports import Reports
 from results import Results
 from reviews import Reviews
 from routines import REPEATS, REPORT_SCHEMA, Routines, is_reminder, report_messages, task_facts, tidy_report, watched
@@ -171,6 +175,7 @@ from triage import Sorter
 from wakeword import WakeWord
 from web import Web, answer_messages
 from workfolder import within
+from workfacts import Projects, WorkFacts
 from wrapup import WrapUp
 from wording import (GREETING_WORDS, PART_PHRASE, WANTS_QUESTIONS, ReadAloud, ago, clean_for_speech, is_question, is_serious, opening_line,
                      part_of_day, personalize, strip_address, strip_context_echo, without_offers)
@@ -405,6 +410,7 @@ class Assistant:
     debriefs = None  # what you tell after meetings (see debrief.py)
     emails = None    # your Outlook emails (see emails.py), likewise
     sorter = None    # what to do with what others want from you (see triage.py)
+    reports = None   # drafts of your timesheet and other reports (see reports.py)
 
     def __init__(self, args):
         self.args = args
@@ -491,8 +497,12 @@ class Assistant:
             self.home.wrapup_path, self.tasks, self.goals, self.evidence, self.reviews, self.meetings, self.emails, self.sorter, self.debriefs,
             self.finished, doing=self.checkins.doing_on, ends=work_hours(args.work_hours)[1],
             talked_about=lambda day: [e["name"] for e in self.convo.activity.day(day)] if self._paged() else [])
+        self.reports = Reports(self.home.reports_folder, self.home.reports_path,
+                               WorkFacts(Projects(self.home.reports_folder / "projects.md"), self.tasks, self.evidence, self.goals, self.meetings, self.debriefs,
+                                         self.finished, self.emails, doing=self.checkins.doing_on),
+                               lambda prompt, schema: ollama_json(args.model, prompt, schema), copy=self._copy_draft, note=self.presence.note, on_start=self._report_started)
         self.earlier = EarlierTalks(self.convo, self.show_page) if self._paged() else None
-        for module in (self.earlier, self.debriefs, self.wrapup, self.planner, self.sorter, self.emails, self.checkins, self.reviews, self.results, self.finished, self.evidence, self.goals, self.reminders, self.tasks, self.meetings, self.routines, self.behaviour, self.thinking, self.filing, self.web):  # an answer to a check-in comes first
+        for module in (self.earlier, self.debriefs, self.wrapup, self.reports, self.planner, self.sorter, self.emails, self.checkins, self.reviews, self.results, self.finished, self.evidence, self.goals, self.reminders, self.tasks, self.meetings, self.routines, self.behaviour, self.thinking, self.filing, self.web):  # an answer to a check-in comes first
             if module:
                 self.toolbox.register(module)
         self.call_watch = Calls(self._not_calls)    # is another app using the microphone?
@@ -983,8 +993,8 @@ class Assistant:
         self._show_talks(reload=self.convo.talk.kind == "checkins")
 
     def _email_links(self, said):
-        """What goes under an answer in the quick bar: drafts to review, or links to the emails it's about. Or ''."""
-        return self.sorter and self.sorter.shown(said) or (self.emails.links(said) if self.emails else "")
+        """What goes under an answer in the quick bar: drafts and reports to review, or links to the emails it's about. Or ''."""
+        return self.sorter and self.sorter.shown(said) or self.reports and self.reports.shown(said) or (self.emails.links(said) if self.emails else "")
 
     def _copy_draft(self, text):
         """Puts a draft on the clipboard, if that's on. False when it isn't."""
@@ -1882,7 +1892,9 @@ class Assistant:
         """Reminders, tasks, goals, routines and memory work here as they do when you speak. True if the request
         was one of those. A request with a text or a picture never is, and the web comes after this."""
         text = (req.get("instruction") or "").strip()
-        if not text or req.get("context") or req.get("images") or req.get("action"):
+        if text and req.get("context") and not req.get("images") and self.reports and self.reports.gives_layout(text):
+            text = f"{text}\n{req['context']}"  # the attached text is what a report has to look like
+        elif not text or req.get("context") or req.get("images") or req.get("action"):
             return False
         self.presence.set("thinking", "Working out what to do")
         typed = [m for m in (self.goals, self.planner, self.filing, self.finished, self.reviews, self.wrapup) if m]  # their answers may have a layout here
@@ -1938,10 +1950,12 @@ class Assistant:
         if reminder_request(heard) and not repeats:
             return self._new_reminder(heard)
         files = bool(self.filing and self.filing.meant(text))
+        if self.reports and self.reports.gives_layout(text):
+            return self.toolbox.use_tools(text, only=[self.reports])
         if len(text) >= 300 and not files:
             return None
         writing = WRITING.search(text) or THEN_ASKS.search(text)
-        about_goals = (self.planner, self.reviews, self.results, self.finished, self.goals, self.thinking, self.sorter)
+        about_goals = (self.reports, self.planner, self.reviews, self.results, self.finished, self.goals, self.thinking, self.sorter)
         modules = [m for m in self.toolbox.modules if m is not self.web and (
             files if m is self.filing and (writing or len(text) >= 300) else len(text) < 300 and (
             m in about_goals or not writing) and (m is not self.behaviour or LASTING.search(text)))]
@@ -2971,6 +2985,9 @@ class Assistant:
 
     def _debrief_started(self):
         self.presence.set("thinking", "Noting what came out of the meeting")
+
+    def _report_started(self):
+        self.presence.set("thinking", "Working on your report")
 
     # ---------------------------------------------------------- your emails (see emails.py)
     def _report_emails(self, text):

@@ -49,6 +49,8 @@ The project is a handful of Python files plus whatever you download:
 | `evidence.py` | Evidence for your goals: what you did, the result and where the proof is (keep it next to the others) |
 | `planning.py` | Plans for your goals: steps with dates, checked against your hours (keep it next to the others) |
 | `reviews.py` | The weekly review of your goals (keep it next to the others) |
+| `reports.py` | Drafts of your timesheet, your status report and any other report that you give a format for (keep it next to the others) |
+| `workfacts.py` | What you did in a period, and how many hours went where, for those reports (keep it next to the others) |
 | `results.py` | The goal results file, for your appraisal form (keep it next to the others) |
 | `calls.py` | Notices when you're in a call, so it stays quiet (keep it next to the others) |
 | `checkins.py` | What it raises on its own during the day, and what you answer (keep it next to the others) |
@@ -710,6 +712,43 @@ It also lists **what you worked on**, from the documents that changed in your fo
 
 The model only sorts the lines of `goals.md` into objectives, items, measures and the rest. Titles, weightages and dates are copied from your text. A date that isn't certain (*Q3*, *5/6/2027*) is kept in your words. Everything stays on your computer.
 
+### Your timesheet and status report
+
+Say or type *"draft my timesheet"* or *"draft my status report for last week"*. The draft appears under the answer in the quick bar, goes on the clipboard, and is kept in `reports/drafts`. The first table of a timesheet is copied as cells, so it pastes into Excel or a web form. It's only a draft: the assistant can't reach your company's systems, and it sends nothing.
+
+**Where the hours come from.** The first one that's there wins:
+
+1. **What you say:** *"I spent three hours on Northwind yesterday"*, or after a draft, *"Tuesday was only two hours for Contoso"*. It replaces everything about that project on that day.
+2. **Your calendar:** meetings that you accepted. Two at the same time count once. Your own blocks aren't counted and aren't named, unless they belong to a project.
+3. **An estimate, marked with a ~:** what's left of the working day, divided over the tasks you finished, the documents you worked on, the evidence you logged and what you said you were doing that day.
+
+A day of which nothing is known isn't filled up. It tells you which hours are missing, and those notes are at the end of the file too.
+
+**Projects and codes.** A project is recognized by its name in a title, by the project of a task, or by the folder of a document. When it can't tell, it asks about one entry at a time: *"Which project is Vendor call for?"* Answer *"Northwind"*, *"that's not work"* or *"skip"*, and it remembers that. *"The code for Northwind is NW-4711"* works too. It's all in `reports/projects.md`, one line for each project, which you can also edit or paste.
+
+**The status report** has a summary, what you finished, what went on, decisions, risks and delays, and what's next. The lists are made by code from what's noted: tasks, evidence, documents, [meeting debriefs](#after-a-meeting) and what others owe you. Only the summary is written by the model, and one with a number or name that isn't in the facts is thrown away. Read it before you use it all the same. *"Draft a status report about Northwind"* keeps it to one project.
+
+**Your own format.** The two formats are only a start. Say what should change (*"put the risks first"*, *"round to half hours"*, *"add a section about training"*), or paste the layout that you have to use: *"Use this format for my timesheet: Date | Customer | WBS | Task | Hours"*. You see the new format first, and it's used after your yes. *"Make a monthly customer update with what was delivered and what's coming"* makes a new kind of report. A format is a small text file in `reports`:
+
+```
+# Timesheet
+
+Covers: a week
+Hours a day: 8
+Round to: a quarter of an hour
+
+## Hours
+| Project | Code | Mon | Tue | Wed | Thu | Fri | Hours |
+
+## Issues
+What's late, and what I'm waiting for
+```
+
+The model reads each new heading or column once and decides which facts go there. If a part asks for something that isn't noted, such as a budget or a rating, it's left for you to write. If something ends up under the wrong heading, say in a few words below it what belongs there.
+
+- **Which days:** *"this week"*, *"last week"*, *"for December"*, *"the week of January 6"*. Without that, it takes this week from Thursday on, and last week before that.
+- *"Undo that"* takes back the last change of hours, a project or a format. A draft that you edited is kept under another name when it's made again.
+
 ### Tasks
 
 A light to-do list, by voice. Say it any way you like: the model picks what to do, and the app works out which task you mean, makes the change and tells you exactly what it did. Each task has a status (to do, in progress, blocked or done), a priority (high, normal or low), and can have a project and a due date.
@@ -976,6 +1015,8 @@ Assistant/
   plans.json            the hours a week you gave each plan, and new due dates
   reviews.json          the day of the last weekly review
   goal-results.md       everything you did for your goals, for your appraisal form (made when you ask)
+  reports/              the formats of your reports, projects.md with your projects and codes, and the drafts
+  reports.json          hours that you told, and how it reads the parts of your formats
   tasks.json            your task list
   debriefs.json         what you told after meetings: decisions, and which tasks and follow-ups came from them
   wrapup.json           the last day you wrapped up, and the top three you agreed on

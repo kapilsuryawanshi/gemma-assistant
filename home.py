@@ -115,6 +115,8 @@ class Home:
         self.reviews_path = self.root / "reviews.json"
         self.wrapup_path = self.root / "wrapup.json"
         self.results_path = self.root / "goal-results.md"
+        self.reports_path = self.root / "reports.json"
+        self.reports_folder = self.root / "reports"
         self.checkins_path = self.root / "checkins.json"
         self.routines_path = self.root / "routines.json"
         self.face_settings_path = self.root / "face.json"
