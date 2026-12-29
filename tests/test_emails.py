@@ -255,6 +255,13 @@ def test_after_the_update_it_goes_back_once(e):
     assert e.fetch() == 0
 
 
+def test_the_update_after_that_only_looks_in_more_places(e):
+    arrives(e, mail("Hello, all is fine here."))
+    e._change(lambda data: data.update(look=2))
+    e.box.append(mail("One that was filed", conversation="c2", folder="Reference", at=datetime.now() - timedelta(days=5)))
+    assert e.fetch() == 1 and e.asked[-1][0] < datetime.now() - timedelta(days=6)
+
+
 # ---------------------------------------------------------------- follow-ups
 
 def waits(e, days=5):
@@ -612,19 +619,33 @@ class Items:
         return next((i for i in self.items if f"'<{i.EntryID}>'" in text), None)
 
 
-def fake_outlook(inbox, sent=(), archive=(), folders=None):
-    def folder(items, subs=(), name=""):
-        return types.SimpleNamespace(Name=name, StoreID="s", Items=Items(list(items)), Folders=list(subs), DefaultItemType=0)
-    folders = folders or {}
-    boxes = {6: folder(inbox, [folder(items, name=name) for name, items in folders.items()]), 5: folder(sent)}
-    everything = {i.EntryID: i for i in [*inbox, *sent, *(i for items in folders.values() for i in items)]}
+def fake_outlook(inbox, sent=(), archive=(), folders=None, beside=None, deleted=(), data_file=(), shared=()):
+    """folders: {name: emails} in the inbox, beside: next to it. data_file and shared are other stores."""
+    everything = {}
+
+    def folder(items, subs=(), name="", store="s"):
+        everything.update({i.EntryID: i for i in items})
+        return types.SimpleNamespace(Name=name, EntryID=f"folder {store} {name}", StoreID=store, Items=Items(list(items)), Folders=list(subs), DefaultItemType=0)
+
+    def a_store(id, root, kind, path, defaults):
+        def default(n):
+            if n not in defaults:
+                raise ComError(-2147221233)
+            return defaults[n]
+        return types.SimpleNamespace(StoreID=id, DisplayName=id, ExchangeStoreType=kind, FilePath=path, GetRootFolder=lambda: root, GetDefaultFolder=default)
+    boxes = {6: folder(inbox, [folder(items, name=name) for name, items in (folders or {}).items()], "Inbox"), 5: folder(sent, name="Sent"), 3: folder(deleted, name="Deleted")}
+    root = folder([], [*boxes.values(), folder([], [folder(archive, name="2026")], "Archive"), *(folder(items, name=name) for name, items in (beside or {}).items())])
+    stores = {"s": a_store("s", root, 0, "x.ost", boxes)}
+    boxes[6].Store = stores["s"]
+    for id, items, kind, path in (("Projects", data_file, 3, r"C:\Projects.pst"), ("Team", shared, 1, "")):
+        stores[id] = a_store(id, folder([], [folder(items, name="Customer", store=id)], store=id), kind, path, {})
 
     def get(id, store):
         if id not in everything:
             raise ComError(-2147221233)
         return everything[id]
-    root = folder([], [*boxes.values(), folder([], [folder(archive)])])
-    session = types.SimpleNamespace(GetDefaultFolder=boxes.get, GetItemFromID=get, GetStoreFromID=lambda id: types.SimpleNamespace(GetRootFolder=lambda: root))
+    session = types.SimpleNamespace(GetDefaultFolder=boxes.get, GetItemFromID=get, GetStoreFromID=stores.__getitem__, Stores=list(stores.values()),
+                                    CurrentUser=types.SimpleNamespace(Address="ME@example.org"))
     return types.SimpleNamespace(GetNamespace=lambda name: session)
 
 
@@ -666,6 +687,28 @@ def test_the_action_folder_is_read_further_back():
     app = fake_outlook([Item("old", at(4))], folders={"Action": [Item("b", at(4))], "Reference": [Item("c", at(4))]})
     got = outlook_mail.answer({**READ, "back": "2027-01-01 00:00"}, app)
     assert [m["id"] for m in got["mails"]] == ["b"]
+
+
+def test_emails_filed_before_they_were_read():
+    mine = Item("mine", at(6, 7))
+    mine.SenderEmailAddress = "me@example.org"
+    app = fake_outlook([], beside={"Reference": [Item("a", at(6)), mine]}, data_file=[Item("b", at(6, 8))], shared=[Item("not yours", at(6))],
+                       deleted=[Item("deleted", at(6))], archive=[Item("c", at(6, 10))])
+    got = outlook_mail.answer(READ, app)
+    assert [(m["id"], m["folder"], m["box"]) for m in got["mails"]] == [("mine", "Reference", "sent"), ("b", "Projects/Customer", "in"), ("a", "Reference", "in"), ("c", "Archive/2026", "in")]
+
+
+def test_a_slow_outlook_still_gives_the_inbox(monkeypatch):
+    monkeypatch.setattr(outlook_mail, "MOST_SECONDS", -1)
+    got = outlook_mail.answer(READ, fake_outlook([Item("a", at(6))], beside={"Reference": [Item("b", at(6))]}))
+    assert [m["id"] for m in got["mails"]] == ["a"]
+
+
+@pytest.mark.parametrize("where", ["data_file", "shared"])
+def test_showing_one_that_was_filed_in_another_mailbox(where):
+    filed = Item("moved", at(1))
+    outlook_mail.answer({"do": "show", "id": "old number", "store": "s", "mid": "<moved>"}, fake_outlook([], **{where: [filed]}))
+    assert filed.shown
 
 
 def test_outlook_saying_no_is_not_a_broken_email():

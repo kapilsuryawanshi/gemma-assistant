@@ -35,7 +35,7 @@ from toolbox import Tool
 READ_AGAIN = timedelta(minutes=5)
 READ_LATER = timedelta(hours=1)       # ... when Outlook can't be read at all on this computer
 FURTHEST_BACK = timedelta(days=7)     # how far back it looks the first time, and after the assistant was off for a while
-LOOK = 2                              # raised when it looks at emails in another way: then it goes back once more
+LOOK = 3                              # raised when it looks at emails in another way: then it goes back once more
 OVERLAP = timedelta(minutes=15)       # an email can arrive a bit later than its time says
 KEEP = timedelta(days=60)             # how long it knows an email that no task or follow-up needs
 NEWEST, OLDER = 3500, 1200            # characters of an email that the model gets, and of what it answers to
@@ -401,13 +401,14 @@ class Emails:
         return len(new)
 
     def _look_again(self):
-        """After an update that looks at emails in another way: forgets which ones it looked at, once."""
-        if self._load().get("look") == LOOK:
+        """After an update that looks at emails in another way: goes back once, also over those it looked at in the
+        first version. Since the second it only looks in more places."""
+        if (look := self._load().get("look", 1)) == LOOK:
             return
 
         def change(data):
             needed = {t.get("email") for t in self.tasks.store.load()} | {w["key"] for w in data["waiting"]}
-            data.update(look=LOOK, since="", mails={k: m for k, m in data["mails"].items() if k in needed})
+            data.update(look=LOOK, since="", mails={k: m for k, m in data["mails"].items() if look > 1 or k in needed})
         self._change(change)
 
     def _moved(self, key, mail):
