@@ -1347,7 +1347,7 @@ class Face:
                  on_ask=None, on_bar_quiet=None, on_bar_cancel=None, camera_index=0,
                  settings_path=SETTINGS_FILE, on_bar_mic=None, on_bar_open=None, name="Assistant",
                  ask_key_label="Ctrl+Alt+Space", hide_from_capture=False, on_visible=None,
-                 on_bar_reads=None, bar_reads=True, on_bar_room=None, on_bar_new=None, page_path=None,
+                 on_bar_reads=None, bar_reads=True, on_bar_room=None, on_bar_new=None, on_bar_talk=None,
                  on_bar_voice=None):
         self.model = FaceModel()
         self.on_error = on_error
@@ -1372,12 +1372,15 @@ class Face:
         # the quick bar (only when the assistant passes on_ask): see quickbar.py
         self.on_ask, self.on_bar_quiet, self.on_bar_cancel = on_ask, on_bar_quiet, on_bar_cancel
         self.on_bar_reads, self.bar_reads = on_bar_reads, bar_reads  # in its plus menu: read answers aloud?
-        self.on_bar_new, self.page_path = on_bar_new, page_path  # its New button; the page about the conversation
+        self.on_bar_new = on_bar_new        # its New button
+        self.on_bar_talk = on_bar_talk      # its list of conversations: (action, id, value). None: there's no list
         self.on_bar_voice = on_bar_voice    # the bar shows your last spoken question and its answer
         self.on_bar_room = on_bar_room      # the bar asks how much of the context window is left
         self.on_bar_open = on_bar_open      # called each time the bar opens
         self.on_bar_mic = on_bar_mic        # the bar's mic icon: on_bar_mic(True), (False), or (False, True) to drop it
         self.bar_open = threading.Event()   # set while the quick bar is showing
+        self.bar_ready = threading.Event()  # set once there is one
+        self.bar_capture_hidden = False     # Windows leaves the quick bar out of screenshots
         self.camera_index = camera_index    # the webcam the quick bar uses (--camera)
         # screenshots: leave the face out of them (see the module docstring)
         self.hide_from_capture = hide_from_capture
@@ -1453,6 +1456,18 @@ class Face:
     def toggle_bar(self):
         """Open or close the bar, like clicking the face."""
         self.cmds.put(("bar", "toggle", ()))
+
+    def bar_open_for_voice(self):
+        """You've started talking: open the bar without taking the keyboard, and show your words."""
+        self.cmds.put(("bar", "open_for_voice", ()))
+
+    def bar_conversations(self, state, exchanges=None):
+        """The list of conversations, and the one that's selected (see QuickBar.conversations)."""
+        self.cmds.put(("bar", "conversations", (state, exchanges)))
+
+    def bar_said(self, text):
+        """The answer to "new conversation" and the like, which isn't part of a conversation."""
+        self.cmds.put(("bar", "said", (text,)))
 
     def bar_stream(self, fragment):
         self.cmds.put(("bar", "stream", (fragment,)))
@@ -1684,11 +1699,13 @@ class Face:
                                on_quiet=self.on_bar_quiet, open_flag=self.bar_open,
                                on_reads=self.on_bar_reads, reads=self.bar_reads,
                                on_mic=self.on_bar_mic, on_open=self.on_bar_open, camera=camera, name=self.name,
-                               on_new=self.on_bar_new, page_path=self.page_path,
+                               on_new=self.on_bar_new, on_talk=self.on_bar_talk,
                                on_room=self.on_bar_room, on_voice=self.on_bar_voice,
                                settings_path=size_file)
             except Exception as e:
                 self.on_error(f"[face] quick bar unavailable: {e}")
+            else:
+                self.bar_ready.set()
 
         def release(_e):
             state["held"] = False
@@ -1759,6 +1776,8 @@ class Face:
             self.capture_hidden = on and ok
             if bubble is not None:
                 bubble.exclude_from_capture(on)
+            if bar is not None:
+                bar.exclude_from_capture(on)
 
         if not self.visible:  # mapped once, off-screen, to get its window handle
             root.geometry("+-32000+-32000")
@@ -1834,6 +1853,7 @@ class Face:
                     self.on_visible()
                 if bar is not None and bar.shown:
                     bar.place()  # the face appeared or disappeared: move the bar to match
+            self.bar_capture_hidden = bool(bar is not None and bar.capture_hidden)
             if bubble is not None and bubble.visible and bar is not None and bar.shown:
                 bubble.close()  # the quick bar shows the conversation itself
             # where the face is, for blacking it out of screenshots when Windows can't leave it out

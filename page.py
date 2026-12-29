@@ -1,7 +1,7 @@
-"""The window with the page about the conversation (conversation.md): it follows along while you talk.
+"""The window with the page about the conversation: it follows along while you talk, and when you pick another one.
 
-Only the file is read here, so the window can't get in the way of the assistant. When the conversation is over,
-the page stays readable until the next one has a page. Use it only from the face window's thread.
+Only the file is read here, so the window can't get in the way of the assistant. Use it only from the face
+window's thread.
 """
 
 import os
@@ -15,7 +15,6 @@ from formatted import MUTED, Formatted
 BG, BORDER, TEXT, ACCENT = "#10131A", "#343B49", "#E6EAF0", "#6EE1FF"
 LOOK_EVERY = 700        # ms between two looks at the file
 EMPTY = "Nothing here yet. While you talk, what the conversation comes to is written down here, at quiet moments."
-OVER = "This conversation is over. Its page is with the earlier ones."
 
 
 def open_outside(path):
@@ -39,7 +38,6 @@ class PageWindow(Formatted):
         foot = tk.Frame(w, bg=BG, padx=18, pady=10)
         foot.pack(side="bottom", fill="x")
         self.file_link = self._link(foot, "Open the file", lambda: self._outside(self.path))
-        self._link(foot, "Earlier conversations", lambda: self._outside(self.path.with_name("conversations"))).pack(side="right")
         self.status = tk.Label(w, bg=BG, fg=MUTED, font=font(9), anchor="w", justify="left", padx=18)
         self.status.pack(side="bottom", fill="x")
         box = tk.Frame(w, bg=BG)
@@ -68,9 +66,15 @@ class PageWindow(Formatted):
         except OSError as e:  # no program for this kind of file, for example
             self.status.configure(text=f"Couldn't open it: {e.strerror or e}")
 
+    def follow(self, path):
+        """Another conversation, or this one has its first page now. path: None when there's no page yet."""
+        if path != self.path:
+            self.path = path
+            if self.job is not None:  # (it's open)
+                self.look()
+
     def open(self, beside=None):
         """beside: the quick bar's window, to sit to the left of."""
-        self.text = None  # so an old page from an earlier talk doesn't come back
         self.look()
         w = self.win
         if beside is not None and w.state() == "withdrawn":
@@ -93,7 +97,7 @@ class PageWindow(Formatted):
             self.win.after_cancel(self.job)
         self.job = self.win.after(LOOK_EVERY, self.look)
         try:
-            text = self.path.read_text(encoding="utf-8").strip()
+            text = self.path.read_text(encoding="utf-8").strip() if self.path else ""
         except FileNotFoundError:
             text = ""
         except (OSError, UnicodeDecodeError):
@@ -104,9 +108,6 @@ class PageWindow(Formatted):
             self.status.configure(text="")
         else:
             self.file_link.pack_forget()
-            if self.text:
-                self.status.configure(text=OVER)
-                return
         if text != self.text:
             self.text = text
             self._write(text or f"_{EMPTY}_")

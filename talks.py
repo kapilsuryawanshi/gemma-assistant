@@ -328,7 +328,7 @@ class Talks(Conversation):
         """Goes on with this one. False if it isn't there."""
         with self.lock:
             talk = self.find(id)
-            if not talk:
+            if talk is None:
                 return False
             if talk is not self.talk:
                 self._read_page(talk)
@@ -352,8 +352,8 @@ class Talks(Conversation):
     def rename(self, id, title):
         title = " ".join(title.split())[:80]
         with self.lock:
-            talk = self.find(id) or (self.talk if id is None else None)
-            if not talk or not title:
+            talk = self.talk if id is None else self.find(id)
+            if talk is None or not title:
                 return False
             talk.title = title
             if talk.doc:
@@ -372,7 +372,7 @@ class Talks(Conversation):
     def delete(self, id):
         with self.lock:
             talk = self.find(id)
-            if not talk:
+            if talk is None:
                 return False
             self._put_away(talk)
             if talk is self.talk:
@@ -388,14 +388,15 @@ class Talks(Conversation):
         lost; at a quiet moment, the model puts it all under fewer headings and writes one introduction."""
         with self.lock:
             talk, other = self.find(id), self.find(into)
-            if not talk or not other or talk is other:
+            if talk is None or other is None or talk is other:
                 return False
             self._read_page(talk)
             self._read_page(other)
             if talk.doc:
                 other.doc = together(other.doc, talk.doc)
                 other.untidy = True
-            pairs = sorted(_pairs(talk.turns) + _pairs(other.turns), key=lambda p: said_at(p[0]))
+            older, newer = sorted((talk, other), key=lambda t: t.last)
+            pairs = sorted(_pairs(older.turns) + _pairs(newer.turns), key=lambda p: said_at(p[0]))
             other.turns = [t for p in pairs for t in p]
             other.started, other.last = min(talk.started, other.started), max(talk.last, other.last)
             other.undo = None
@@ -417,7 +418,7 @@ class Talks(Conversation):
         with self.lock:
             pair, talk = self.last_exchange(), self.talk
             other = self.find(to)
-            if not pair or to and (not other or other is talk):
+            if not pair or to and (other is None or other is talk):
                 return False
             batch = pair[0].get("batch")
             if pair[0].get("noted") and talk.undo and talk.undo.get("batch") == batch:
@@ -450,7 +451,7 @@ class Talks(Conversation):
     # ---- the conversation with what the assistant brings up by itself
     def checkins(self):
         talk = next((t for t in self.all if t.kind == "checkins"), None)
-        return talk or Talk(kind="checkins")
+        return Talk(kind="checkins") if talk is None else talk
 
     def add_own(self, kind, text):
         """What it said by itself."""
@@ -480,14 +481,15 @@ class Talks(Conversation):
             return True
 
     # ---- during a talk
-    def add(self, user, assistant, talk=None, aside=False, attached=False, images=None, shown=None):
+    def add(self, user, assistant, talk=None, aside=False, attached=False, images=None, shown=None, sources=""):
         """talk: the conversation it belongs to, if that may not be the one going on any more. aside: it's a command,
-        and not for the page. attached: a text or a picture came with it. shown: your words without that text."""
+        and not for the page. attached: a text or a picture came with it. shown: your words without that text.
+        sources: where the answer came from, only to look at."""
         now = datetime.now()
         stamp = {"time": f"{now:%a %H:%M}", "date": f"{now:%Y-%m-%d}", **({"aside": True, "noted": True} if aside else {}),
                  **({"attached": True} if attached else {})}
         with self.lock:
-            talk = talk or self.talk
+            talk = self.talk if talk is None else talk
             if talk.id and not any(t is talk for t in self.all):
                 return  # you deleted it meanwhile
             if not talk:
@@ -498,7 +500,7 @@ class Talks(Conversation):
                         t["content"] += PICTURE_WAS
             talk.turns += [{"role": "user", "content": user, **stamp, **({"images": list(images)} if images else {}),
                             **({"shown": shown} if shown and shown != user else {})},
-                           {"role": "assistant", "content": assistant, **stamp}]
+                           {"role": "assistant", "content": assistant, **stamp, **({"shown": f"{assistant}\n\n{sources}"} if sources else {})}]
             talk.last, talk.failed = time.time(), 0
             first = not talk.id
             self._keep(talk)
@@ -513,7 +515,7 @@ class Talks(Conversation):
         """What the model gets word for word: the last few messages, and all that aren't on the page yet. The first
         one stays the same until the page changes, so Ollama can reuse what it has read (see Conversation)."""
         with self.lock:
-            turns = [t for t in (talk or self.talk).turns if not t.get("old")][-MAX_HISTORY:]
+            turns = [t for t in (self.talk if talk is None else talk).turns if not t.get("old")][-MAX_HISTORY:]
         out = []
         for t in turns:
             if t["role"] == "assistant" and is_recital(t["content"]):
@@ -527,7 +529,8 @@ class Talks(Conversation):
         """[(what you said, or "" if it spoke up by itself, the answer)] in this conversation, to look back at."""
         with self.lock:
             pairs = _pairs(self.talk.turns)
-        return [("" if self._unasked(p[0]) else p[0].get("shown") or p[0]["content"], p[1]["content"]) for p in pairs if len(p) == 2]
+        return [("" if self._unasked(p[0]) else p[0].get("shown") or p[0]["content"], p[1].get("shown") or p[1]["content"])
+                for p in pairs if len(p) == 2]
 
     def so_far(self, keep=None):
         """The page, for the model. keep(lines): the ones to use."""
@@ -619,7 +622,7 @@ class Talks(Conversation):
                 self._tidy(talk, cancel)
             elif what == "journal":
                 self._journal(talk, cancel)
-            if talk:
+            if talk and what != "journal":
                 talk.failed = 0
         except Interrupted:
             raise

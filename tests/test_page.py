@@ -15,8 +15,8 @@ def bar(tmp_path, monkeypatch):
         pytest.skip("needs a screen")
     root.withdraw()
     monkeypatch.setattr(quickbar, "bring_to_front", lambda _win: None)
-    b = quickbar.QuickBar(root, root, on_submit=lambda _r: None, on_new=lambda: b.ended.append(1), page_path=tmp_path / "conversation.md")
-    b.ended = []
+    b = quickbar.QuickBar(root, root, on_submit=lambda _r: None, on_talk=lambda *a: b.did.append(a), page_path=tmp_path / "conversation.md")
+    b.did = []
     b.open()
     yield b
     root.destroy()
@@ -33,12 +33,10 @@ def test_the_page_follows_along(bar):
     bar.page.look()
     assert text(bar) == "Trip\nStarted today.\nDates\n\u2022  Leaving: May 11\n\u2022  Back later\n\nFood\n\u2022  None"
     assert "title" in bar.page.out.tag_names("1.0") and "b" in bar.page.out.tag_names("4.4")
-    bar.page_path.unlink()  # the conversation is over: it can still be read
-    bar.page.look()
-    assert "May 11" in text(bar) and bar.page.status.cget("text") == page.OVER
-    bar.page.close()
-    bar.show_page()
-    assert "May 11" not in text(bar)
+    bar.page.follow(None)  # another conversation, without a page yet
+    assert page.EMPTY in text(bar) and not bar.page.file_link.winfo_manager()
+    bar.page.follow(bar.page_path)
+    assert "May 11" in text(bar)
 
 
 def test_points_under_another_one_are_indented(bar):
@@ -55,11 +53,13 @@ def test_a_closed_window_stops_looking(bar):
     assert bar.page.job is None and bar.page.win.state() == "withdrawn"
 
 
-def test_only_pressing_new_ends_the_conversation(bar):
-    bar.new()
-    assert not bar.ended
+def test_only_pressing_new_starts_a_conversation(bar):
+    bar.close()
+    bar.last_used = -99999
+    bar.open()
+    assert not bar.did
     bar._new_pressed()
-    assert bar.ended
+    assert bar.did == [("new", None, None)]
 
 
 def test_no_link_without_pages(bar):

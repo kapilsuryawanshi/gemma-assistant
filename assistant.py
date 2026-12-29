@@ -828,13 +828,13 @@ class Assistant:
     def _paged(self):
         return isinstance(getattr(self, "convo", None), Talks)
 
-    def _bar_messages(self, question, answer, attached=False, talk=None, aside=False, shown=None):
+    def _bar_messages(self, question, answer, attached=False, talk=None, aside=False, shown=None, sources=""):
         """Keeps an exchange in the quick bar. See Talks.add for the rest."""
         if not self._paged():
             self.ask_history = self.ask_history + [question, answer]
             return
         self.convo.add(self._without_note(question["content"]), answer["content"], talk=talk, aside=aside, attached=attached,
-                       images=question.get("images"), shown=shown)
+                       images=question.get("images"), shown=shown, sources=sources)
         self._show_talks()
 
     @staticmethod
@@ -842,12 +842,12 @@ class Assistant:
         """A message without the app's note in front."""
         return text.split("\n\n", 1)[1] if text.startswith("[") and "\n\n" in text else text
 
-    def _add(self, text, answer, aside=False):
+    def _add(self, text, answer, aside=False, sources=""):
         """Keeps an exchange by voice, without the quick bar. aside: a command, which isn't for the page."""
         if not self._paged():
             self.convo.add(text, answer)
         elif not (aside and self._was_about_talks()):
-            self.convo.add(text, answer, aside=aside)
+            self.convo.add(text, answer, aside=aside, sources=sources)
             self._show_talks(reload=True)
 
     def _add_own(self, kind, text):
@@ -1628,7 +1628,8 @@ class Assistant:
         if reply.strip():
             # The bar's conversation.
             attached = bool(req.get("context") or req.get("images"))
-            self._bar_messages(msg, {"role": "assistant", "content": reply.strip()}, attached, talk=self.ask_talk, shown=shown)
+            self._bar_messages(msg, {"role": "assistant", "content": reply.strip()}, attached, talk=self.ask_talk, shown=shown,
+                               sources=found.source_list() if found and not stopped else "")
             if not stopped and self.toolbox.about(reply):
                 self.offered = (shown, reply, time.time())  # a "yes" next may mean: do what you offered
             if req.get("voice") and not stopped and not attached and not self.args.no_learn:
@@ -1779,8 +1780,8 @@ class Assistant:
         about_talks = self._was_about_talks()
         if about_talks:  # "new conversation": it shows that one now, and this isn't part of it
             self.keep_quiet = True
-            self._show_talks(reload=True)
             face.bar_said(answer)
+            self._show_talks(reload=True)
         else:
             face.bar_stream(answer)
             if not self.keep_quiet:
@@ -2210,7 +2211,7 @@ class Assistant:
             return
         self.presence.note(f"[web] {found.source_list()}")
         self.answers.append("\n\n" + found.source_list())  # for the quick bar, which shows this answer when it's opened
-        self._add(text, reply)
+        self._add(text, reply, sources=found.source_list())
         if not self.args.no_learn:
             # what a page says isn't something to remember about you
             self.background.put(("learn", text, "(answered from the internet)"))
