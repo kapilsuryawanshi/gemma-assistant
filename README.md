@@ -61,6 +61,7 @@ The project is a handful of Python files plus whatever you download:
 | `toolbox.py` | Function calling: how reminders and other features offer the model things it can do |
 | `filing.py` | The files in the folders you let it manage: which one you mean, and what's to be done with it (keep it next to the others) |
 | `workfolder.py` | What it can do in those folders, and nothing else: no deleting, no overwriting, nothing outside them (keep it next to the others) |
+| `bulknames.py` | New names for many files at once: what they become (keep it next to the others) |
 | `fileindex.py` | The list of all files in those folders, kept up to date while files change (keep it next to the others) |
 | `filehistory.py` | On which days each file was changed (keep it next to the others) |
 | `filedates.py` | Which days you mean in a question about files (keep it next to the others) |
@@ -743,6 +744,7 @@ Give it one or more folders, and it can make, rename, sort, read and search the 
 
 - **Make files:** *"Create a file called shopping with milk and eggs"*, *"write a checklist for a design review and save it as review checklist"*, *"save that as migration plan"* (its last answer), *"add try CQRS to the ideas file"*, *"make a folder for travel"*. It makes text files (`.md` unless you name another kind), not Word or PDF files.
 - **Rename:** *"Rename the ideas file to architecture ideas"*. The extension stays, so the file still opens.
+- **Rename many at once:** *"Prefix all files with the date of creation in format yyyy-mm-dd_"*, *"replace spaces with underscores in all file names in Projects"*, *"add the prefix draft_ to all PDFs"*, *"remove the date prefix from all files"*. This includes subfolders. It shows what the names will be and waits for your yes. Files that start with a date already are skipped, in whatever way it's written. The date of creation is the one Windows keeps: for a file that was copied, that's the day of the copy, so ask for the *modified date* if you'd rather have that.
 - **Move:** *"Put all the invoices in the Finance folder"*, *"move the packing list to Travel"*. A folder that isn't there is made.
 - **Sort everything:** *"Organize my files"* sorts the loose files by subject, going by their names; *"by type"* and *"by date"* work too. It says what it would do first, and waits for your yes. Files that are in a folder already stay there.
 - **Read:** *"What does the Northwind budget say about travel?"*, *"summarize the meeting notes"*. Text, Word, PowerPoint and PDF files; long ones are read in parts.
