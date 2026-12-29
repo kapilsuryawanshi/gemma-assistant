@@ -42,7 +42,7 @@ class Presence:
         key = pretty_key(app.args.ask_key)
         self.face = Face(face_scale, on_error=self.note, on_ask=app.on_ask, on_bar_quiet=app.stop_speaking,
                          on_bar_cancel=app.on_bar_cancel, on_bar_mic=app.on_bar_mic, on_bar_open=app.on_bar_open,
-                         on_bar_reads=app.on_bar_reads, bar_reads=app.bar_reads,
+                         on_bar_reads=app.on_bar_reads, bar_reads=app.bar_reads, on_bar_room=app.on_bar_room,
                          camera_index=app.args.camera,
                          settings_path=face_settings, name=name,
                          ask_key_label=key, on_visible=self.refresh_menu,

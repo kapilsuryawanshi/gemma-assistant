@@ -56,6 +56,23 @@ class Conversation:
     def recent_text(self, n=6):
         return "\n".join(f"{t['role']}: {t['content']}" for t in self.turns[-n:])
 
+    def forget(self, about):
+        """Leaves out the exchanges and the sentences of the summary that about(text) is true for: what you asked to
+        forget must not come back from here, nor get into the journal."""
+        with self.lock:
+            keep, i = [], 0
+            while i < len(self.turns):
+                n = 2 if [t["role"] for t in self.turns[i:i + 2]] == ["user", "assistant"] else 1
+                if not any(about(t["content"]) for t in self.turns[i:i + n]):
+                    keep += self.turns[i:i + n]
+                i += n
+            summary = " ".join(s for s in self.sentences() if not about(s))
+            changed = len(keep) != len(self.turns) or summary != " ".join(self.sentences())
+            if changed:
+                self.turns, self.summary = keep, summary
+        if changed:
+            self.save()
+
     def sentences(self):
         """The summary, one sentence at a time."""
         return re.split(r"(?<=[.!?])\s+", self.summary) if self.summary else []
@@ -116,6 +133,8 @@ class Conversation:
             return
         entries = self._journal_entries(old, cancel)  # before anything is saved: an interruption redoes it all
         with self.lock:
+            if self.turns[:len(old)] != old:
+                return  # you had something forgotten meanwhile: it's done again without that
             self.summary = out.get("summary", self.summary).strip()
             self.turns = self.turns[len(old):]
         self.save()

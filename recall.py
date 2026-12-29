@@ -158,15 +158,16 @@ _WHEN = re.compile(
     r"(?:\d+|a|one|two|three|four|five|six|a few) (?:minutes?|hours?|days?|weeks?|months?)\b|"
     r"\d{1,2}(?::\d\d)? ?[ap]\.?m\b\.?|\d{1,2}(?:st|nd|rd|th)\b|(?:today|tomorrow|tonight|yesterday)\b|"
     r"(?<=this |next |last )(?:week|month|year)\b)", re.I)
-_KIN = {"son": "son", "boy": "son", "daughter": "daughter", "girl": "daughter", "wife": "wife", "husband": "husband",
+KIN = {"son": "son", "boy": "son", "daughter": "daughter", "girl": "daughter", "wife": "wife", "husband": "husband",
         "mother": "mother", "mum": "mother", "mom": "mother", "father": "father", "dad": "father",
         "brother": "brother", "sister": "sister", "grandmother": "grandmother", "grandma": "grandmother",
         "grandfather": "grandfather", "grandpa": "grandfather", "uncle": "uncle", "aunt": "aunt"}
-_SOMEONE = {*_KIN, "kid", "child", "children", "parent", "partner", "friend", "family", "cousin", "name", "named", "called"}
+_SOMEONE = {*KIN, "kid", "child", "children", "parent", "partner", "friend", "family", "cousin", "name", "named", "called"}
 
 
-def _kin(text):
-    return {_KIN[w] for w in words(text) & _KIN.keys()}
+def relatives(text):
+    """Which relatives it names: your son, your mother."""
+    return {KIN[w] for w in words(text) & KIN.keys()}
 
 
 def _core(text):
@@ -204,7 +205,7 @@ class Likeness:
 
     @staticmethod
     def _score(a, b, meaning):
-        if _kin(a) and _kin(b) and not _kin(a) & _kin(b):
+        if relatives(a) and relatives(b) and not relatives(a) & relatives(b):
             return 0.0  # your son and your daughter are both sick: two things
         if len(a) < 80 and len(b) < 80 and _days(a) and _days(b) and not _days(a) & _days(b):
             return 0.0  # the dentist on the 18th and the doctor on the 20th

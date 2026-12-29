@@ -540,7 +540,7 @@ def tidy_report(text):
 
 # ================================================================ what the model can call
 
-_ABOUT = re.compile(r"\broutines?\b|\bschedul\w*|\brecurring\b|\bregularly\b|\bperiodic\w*|\bfrom now on\b|\bmonitor\w*|"
+_ABOUT = re.compile(r"\broutines?\b|(?<!'s )(?<!sleep )(?<!sleeping )(?<!school )\bschedul\w*|\brecurring\b|\bregularly\b|\bperiodic\w*|\bfrom now on\b|\bmonitor\w*|"
                     r"\bkeep (?:an eye|track|tabs|watch)\b|\bwatch (?:over|out|for|my)\b|\bstop (?:asking|telling|checking)\b", re.I)
 _CHORE = r"^\s*(?:(?:please|hey|okay|ok|so|and|can you|could you|would you)[\s,]+)*"
 _LIST = re.compile(_CHORE + r"(?:(?:what are|list|show(?: me)?|read(?: out)?|tell me|what(?: are)?)\s+(?:all\s+)?(?:of\s+)?"

@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 
 from care import CARE_ITEM_SCHEMA, Care, care_instructions
 from ollama_client import Interrupted, ollama_chat, ollama_json
-from recall import Likeness, NoteSearch, about_someone
+from recall import KIN, Likeness, NoteSearch, about_someone, relatives
 
 MAX_TOPICS_PER_TURN = 3       # memory files loaded for one question when the chat model has to pick them
 NOTES_PER_TOPIC = 25          # ... and the newest notes from each
@@ -137,6 +137,33 @@ def note_matches(words, note):
     return bool(words) and all(any(same_word(w, h) for h in have) for w in words)
 
 
+# "my uncle's sleeping time": the kind of thing it is, which the note itself often doesn't say
+KIND_WORDS = frozenset("""time times timing timings schedule schedules routine habit habits detail details date dates info information
+    fact facts when where what's how""".split())
+SAME_NOTE = 0.74              # this alike (see Likeness), a note is what "forget ..." is about (measured: tests/eval_forget.py)
+MAYBE_NOTE = 0.6              # ... and this alike, it may be: then it asks
+
+
+def _stem(word):
+    """sleeps, sleeping: sleep."""
+    for ending in ("ing", "ed", "es", "s"):
+        if word.endswith(ending) and len(word) - len(ending) >= 3:
+            word = word[:-len(ending)]
+            break
+    return word[:-1] if len(word) > 3 and (word.endswith("e") or word[-1] == word[-2]) else word
+
+
+def subject_words(phrase):
+    """What a phrase is about, in stems: 'the sleeping time of my uncle' is {sleep, uncl}."""
+    words = [w for w in forget_words(phrase) if w not in VAGUE_WORDS]
+    return {_stem(w) for w in words if w not in KIND_WORDS} or {_stem(w) for w in words}
+
+
+def says(subject, text):
+    """Are all these words (from subject_words) in the text?"""
+    return bool(subject) and subject <= {_stem(w) for w in plain_words(text)}
+
+
 class Memory:
     """Skill-style memory: an index that's always read, topic files loaded only when relevant."""
 
@@ -257,8 +284,9 @@ class Memory:
             line = "More about them:" if t == MORE_CORE else f"Notes on {t[:-3].replace('-', ' ')}:"
             notes = []
             for f in reversed(self._notes(t)):  # if there isn't room for all, the newest matter most
-                if fact_text(f) in wanted and len(for_prompt(f)) <= budget:
-                    notes.insert(0, for_prompt(f))
+                note = for_prompt(f).replace("Asked to remember:", "In the user's own words:")  # (not sorted yet)
+                if fact_text(f) in wanted and len(note) <= budget:
+                    notes.insert(0, note)
                     budget -= len(notes[0]) + 1
             if notes:
                 out.append(" ".join([line, *notes]))
@@ -513,6 +541,8 @@ class Memory:
         if not there():
             return []
         intro = f"The user asked you to remember this: {note.partition(': ')[2]}. Turn it into one or more facts."
+        if (user := self.home.user_name()) != "the user":
+            intro += f" 'I' and 'my' are {user}: write whose it is, like \"{user}'s sister ...\", never just \"The sister ...\"."
         try:
             out = ollama_json(self.model, self._classify_prompt(intro, leave_out=note), self._fact_schema(), cancel)
         except Interrupted:
@@ -527,13 +557,67 @@ class Memory:
         self._drop_general(note)
         return saved
 
-    def forget(self, phrase):
+    def _by_meaning(self, subject, notes):
+        """For when no note has the words: (the notes that are meant, the ones that may be)."""
+        wanted = subject_words(subject)
+        if len(wanted) > 1 and (found := {n for n in notes if says(wanted, fact_text(n))}):
+            return found, []
+        scores = [s[0] for s in self.care.likeness.scores([fact_text(n) for n in notes], [subject])]
+        if self.search.ready:
+            if found := {n for n, score in zip(notes, scores)
+                         if score >= SAME_NOTE and relatives(subject) <= relatives(fact_text(n))}:  # (not your birthday for hers)
+                return found, []
+            least = MAYBE_NOTE
+        else:  # compared by their words only
+            least = 0.3
+        best = max(scores, default=0)
+        return set(), [n for n, score in zip(notes, scores) if score >= max(least, best - 0.03)][:3]
+
+    def notes_about(self, phrase):
+        """The notes about exactly this, to read out: it's surer than an answer by a small model, which may say
+        there are none, or take a note about somebody else. None: that has to be answered from the notes that fit."""
+        wanted, kin = subject_words(phrase), relatives(phrase)
+        core, topics = self.home.read_index()
+        notes = core + [n for t in topics for n in self.home.topic_facts(t)]
+        if not wanted:
+            return None
+        family = {_stem(w) for w in KIN if KIN[w] in kin}  # (your mum is in the note as mother)
+        found = [n for n in notes if says(wanted - family, fact_text(n)) and kin <= relatives(fact_text(n))] if wanted - family \
+            else [n for n in notes if kin <= relatives(fact_text(n))]
+        if kin and not wanted - family:  # "Sister Clara lives in Madrid": then also what's noted about Clara
+            named = "|".join(re.escape(w) for w in KIN if KIN[w] in kin)
+            names = {m[1] for n in found for m in re.finditer(
+                rf"\b(?i:{named})(?:'s name is| is named| is called| named| called|,)? ([A-Z][a-z]+)\b", fact_text(n))}
+            found = [n for n in notes if n in found or names & set(re.findall(r"\w+", fact_text(n)))]
+        elif not found:
+            sure, maybe = self._by_meaning(phrase, notes)
+            found = [n for n in notes if n in sure]
+            if not found and any(kin <= relatives(fact_text(n)) for n in maybe):
+                return None
+        if not found and any(re.search(r"\b(?:kids?|child|children|parents?|siblings?|twins?)\b", n, re.I) for n in notes):
+            return None  # "Two kids, Leo and Ada": the son may be in there
+        return found if found or kin else None
+
+    def mentions(self, phrase, notes=()):
+        """A function that tells whether a text is about what was just forgotten."""
+        wanted, notes = subject_words(phrase), [fact_text(n) for n in notes]
+        keys = [subject_words(n) - {_stem(w) for w in plain_words(self.home.user_name())} for n in notes]
+
+        def about(text):
+            if says(wanted, text) or any(len(k) > 1 and says(k, text) for k in keys):
+                return True
+            return bool(notes) and len(text) < 300 and max(self.care.likeness.scores([text], notes)[0]) >= SAME_NOTE
+        return about
+
+    def forget(self, phrase, notes=None):
         """Remove the notes that contain every meaningful word of the phrase, and return them. A
         phrase that names nothing ("it", "everything") removes nothing. The notes are saved to
         forgotten.json first, so unforget() can put them back; if that fails, nothing is removed.
         What it was going to ask you about it goes too (self.stopped_asking says what), with the notes
-        that say the same thing in other words."""
-        words, self.stopped_asking = forget_words(phrase), []
+        that say the same thing in other words. If no note has the words, it goes by meaning. When that isn't
+        certain, nothing is removed and self.maybe has the notes that come close.
+        notes: exactly these, after you said yes to them."""
+        words, self.stopped_asking, self.maybe = forget_words(phrase), [], []
         if not words:
             return []
         # "my son's fever, he's fine now" is about the fever
@@ -541,12 +625,19 @@ class Memory:
         subject = re.sub(r"(?:[\s,]+(?:now|please|again|any ?more|okay))+$", "", subject, flags=re.I)
         asking = [it["about"] for it in self.care.open_items()
                   if note_matches(forget_words(subject), it["about"])] + self.care.matching(subject)
+        exactly = notes
         with self.lock:
             core, topics = self.home.read_index()
             files = {None: core, **{t: self.home.topic_facts(t) for t in topics}}  # None = core facts
             notes = [f for facts in files.values() for f in facts]
             # "forget about my son" when it asks about his fever: not that you have a son, or what he's called
             meant = set() if asking and about_someone(subject) else {f for f in notes if note_matches(words, f)}
+            if exactly is not None:
+                meant = set(exactly) & set(notes)
+            elif not meant and not asking:
+                meant, self.maybe = self._by_meaning(subject, notes)
+                if self.maybe:
+                    return []
             if asking:
                 also = set(self.care.alike([fact_text(f) for f in notes], asking))
                 meant |= {f for f in notes if fact_text(f) in also}

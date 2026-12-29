@@ -260,6 +260,12 @@ def _short(text, n):
     return text if len(text) <= n else text[:n - 1].rstrip() + "\u2026"
 
 
+def _thousands(tokens):
+    """Tokens the way context windows are named: 8192 is 8k, 2500 is 2.4k."""
+    k = tokens / 1024
+    return f"{k:.0f}k" if k >= 10 or k == int(k) else f"{k:.1f}k"
+
+
 def pick_screen_area(root, font, done):
     """Dim the main screen, let the user drag over an area, then call done(picture or None, error).
     Hide your own window first; this waits a moment so it's gone before the dimming starts."""
@@ -416,7 +422,7 @@ class Tooltip:
         tip.overrideredirect(True)
         tip.attributes("-topmost", True)  # the bar is always on top, so the tip must be too
         tip.configure(bg=BORDER)
-        self.label = tk.Label(tip, text=self.text, bg=CARD, fg=TEXT, font=self.font, padx=7, pady=3)
+        self.label = tk.Label(tip, text=self.text, justify="left", bg=CARD, fg=TEXT, font=self.font, padx=7, pady=3)
         self.label.pack(padx=1, pady=1)
         tip.update_idletasks()
         w = self.widget
@@ -559,7 +565,8 @@ class QuickBar:
     """The window. Create it and call its methods only from the tkinter thread."""
 
     def __init__(self, root, anchor, on_submit, on_cancel=None, on_quiet=None, open_flag=None,
-                 on_mic=None, camera=None, name="Assistant", settings_path=None, on_reads=None, reads=True, on_open=None):
+                 on_mic=None, camera=None, name="Assistant", settings_path=None, on_reads=None, reads=True, on_open=None,
+                 on_room=None):
         self.root, self.anchor = root, anchor          # anchor: the face window it sits next to
         self.name = name                               # the assistant's name, for the labels
         self.camera = camera                           # a shared Camera, or None for no camera
@@ -571,6 +578,7 @@ class QuickBar:
         self.on_submit, self.on_cancel, self.on_quiet = on_submit, on_cancel, on_quiet
         self.settings_path = settings_path             # where the bar's size is remembered (None: not)
         self.on_open = on_open                         # called each time it opens
+        self.on_room = on_room                         # asks what's left of the context window (see check_room)
         self.open_flag = open_flag                     # threading.Event, set while the bar shows
         self.context, self.source, self.images = None, None, []   # images: [[label, base64, sent]]
         self.context_sent = False      # the attached text already went to the model in this conversation
@@ -645,6 +653,8 @@ class QuickBar:
         self._button(head, "\u00d7", self.close, small=True).pack(side="right")
         self._button(head, "New", self.new, small=True).pack(side="right", padx=(0, 6))
         tk.Label(head, text="Esc to close", bg=BG, fg=MUTED, font=self.font(8)).pack(side="right", padx=(0, 10))
+        self.room = tk.Label(head, bg=BG, fg=MUTED, font=self.font(8))  # what's left of the context window
+        self.room_tip = Tooltip(self.room, "", self.font(9))
 
         self.attach_box = tk.Frame(body, bg=BG)
         self.attach_box.pack(fill="x", pady=(6, 0))
@@ -787,6 +797,31 @@ class QuickBar:
         if self.shown:
             self.place()
 
+    # ------------------------------------------------------------ what's left of the context window
+    def check_room(self):
+        """Ask how much of the context window the next request leaves free; show_room gets the answer."""
+        if self.on_room is None or not self.shown or self.busy:
+            return
+        text = self.context if self.context and not self.context_sent else ""
+        self.on_room({"new": self.fresh, "spoken": list(self.unsent_voice), "text": text,
+                      "pictures": sum(not im[2] for im in self.images)})
+
+    def show_room(self, left, room, tight=False):
+        """left: free tokens of the room there is (None: not known, so nothing is shown). tight: there's
+        hardly any left for a question and its answer."""
+        if not room:
+            self.room.pack_forget()
+            return
+        left = max(0, left)
+        self.room.configure(text=f"{_thousands(left)} of {_thousands(room)} left", fg=WARN if tight else MUTED)
+        self.room_tip.set_text(
+            f"Context window: about {left:,} of {room:,} tokens are free for your next question and its answer.\n"
+            f"The rest is {self.name}'s instructions, your notes and this conversation.\n"
+            + ("It's nearly full: New clears the conversation, or pick a larger one in the tray menu." if tight else
+               "When it fills up, the oldest messages are left out."))
+        if not self.room.winfo_manager():
+            self.room.pack(side="left", padx=(10, 0))
+
     def _hide_heard(self):
         if self.heard_box.winfo_manager():
             self.heard_box.pack_forget()
@@ -819,6 +854,7 @@ class QuickBar:
             return
         self.voice_shown = True
         self.unsent_voice.append(self.last_voice)
+        self.check_room()
         self.question, answer = self.last_voice
         self._begin("Said out loud")
         self.stream(answer)
@@ -837,6 +873,7 @@ class QuickBar:
             self.open_flag.set()
         if self.on_open:
             self.on_open()
+        self.check_room()
         self.place()  # before it appears, so it never shows up somewhere else first
         self.win.deiconify()
         self.place()
@@ -926,6 +963,7 @@ class QuickBar:
         for i, (label, _b64, sent) in enumerate(self.images):
             self._card(f"Picture: {label}", "in the conversation" if sent else "",
                        lambda i=i: self._remove_image(i))
+        self.check_room()
         if self.shown:
             self.place()
 

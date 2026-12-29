@@ -40,6 +40,7 @@ def app(monkeypatch):
                                 reset=cancelled.clear, wait=lambda: log.append("waited"))
     face = SimpleNamespace(bar_stream=lambda f: log.append(("write", f)), bar_done=lambda stopped: log.append("written"),
                            bar_speaking=lambda on: log.append(("speaking", on)), bar_error=lambda _m: log.append("error"),
+                           bar_check_room=lambda: a.room_checks.append("waited" in log),
                            bar_status=lambda s: a.statuses.append(s), bubble_thinking=lambda: a.statuses.append("bubble"))
     a.presence = SimpleNamespace(face=face, set=lambda *_: None, note=lambda *_: None, react=lambda *_: None)
     a.args, a.name = SimpleNamespace(model="m", ask_tokens=9999, checkin=30), "Jarvis"
@@ -49,7 +50,7 @@ def app(monkeypatch):
     a._checkin_gap, a._save_setting = lambda: 60, lambda *kv: log.append(kv)
     a.ask_history, a.ask_cancel, a.abort_followup = [], threading.Event(), threading.Event()
     a.bar_reads, a.copy_on = True, True
-    a.copied, a.statuses = [], []
+    a.copied, a.statuses, a.room_checks = [], [], []
     a.copy_reply = a.copied.append
     a.stream = ["Hi Sam. ", "Thursday works."]
     monkeypatch.setattr(assistant, "stream_chat", lambda *_a, **_k: iter(a.stream))
@@ -61,6 +62,11 @@ def test_an_answer_is_read_while_it_is_written(app):
     app.handle_ask({"instruction": "q"})
     assert app.log == [("write", "Hi Sam. "), ("speaking", True), ("say", "Hi Sam."), ("write", "Thursday works."),
                        "written", ("say", "Thursday works."), "waited", ("speaking", False)]
+
+
+def test_what_is_left_of_the_context_window_is_updated_before_it_is_read_out(app):
+    app.handle_ask({"instruction": "q"})
+    assert app.room_checks == [False] and len(app.ask_history) == 2
 
 
 def test_the_answer_is_copied_ready_to_paste(app):

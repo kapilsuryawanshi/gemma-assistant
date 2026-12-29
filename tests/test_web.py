@@ -574,3 +574,10 @@ def test_where_you_live(talk, home):
     talk.home.read_index.return_value = (["Name is Kapil."], [])
     talk.home.load_settings.return_value = {"weather_place": "Goa"}
     assert talk._weather_place() == "Goa"
+
+
+def test_what_it_remembers_is_not_on_the_internet(talk, net):
+    talk.memory.notes_about.return_value = None
+    talk.handle_text("Do you remember who won the match we saw today?")
+    assert not net.searched and "I don't have live data." in " ".join(said(talk))
+    assert not talk._for_the_web({"instruction": "Do you remember my wife's birthday?"})

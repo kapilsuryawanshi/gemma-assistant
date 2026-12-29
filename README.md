@@ -1,11 +1,11 @@
 # A local voice assistant
 
-A voice assistant that runs on your own computer. Say **"Hey Jarvis"** (or hold **Right Ctrl** in any app), speak, and it answers out loud. For text work and longer back-and-forth (reply to an email, summarize, fix grammar, work through a problem) there's also a **quick bar**: a chat panel next to the face, with pictures and the camera. The model and your voice stay on your computer; it only goes online to [search the web or read a page](#the-internet), when you ask for that or when your question needs it:
+A voice assistant that runs on your own computer. Hold **Right Ctrl** in any app (or turn on the wake word and say **"Hey Jarvis"**), speak, and it answers out loud. For text work and longer back-and-forth (reply to an email, summarize, fix grammar, work through a problem) there's also a **quick bar**: a chat panel next to the face, with pictures and the camera. The model and your voice stay on your computer; it only goes online to [search the web or read a page](#the-internet), when you ask for that or when your question needs it:
 
 - **Ollama** runs the `gemma4:e2b` model, which does the thinking and can also transcribe your speech.
 - **Whisper** (via `faster-whisper`) can transcribe your speech instead.
 - **Piper** gives it a natural-sounding voice.
-- **openWakeWord** listens for the wake word, on the CPU.
+- **openWakeWord** listens for the wake word, on the CPU, if you turn it on.
 
 The assistant's **name is a setting** (default **Jarvis**). It's used in every window title, menu and label ("Ask Jarvis", "Quit Jarvis"), and in its personality file. See [Choosing a name](#choosing-a-name).
 
@@ -177,7 +177,7 @@ To use a different voice (for example the American `en_US-lessac-medium`, the ea
 ### Step 6 – Whisper and wake word models (automatic)
 
 - With `--stt whisper`, which both launchers use, `faster-whisper` downloads the `base.en` model (about 150 MB) from Hugging Face the first time it runs. It runs on the CPU, which leaves the GPU free for the language model.
-- With the wake word on (the default), the assistant downloads three small model files (about 2 MB in all) into a **`wakewords`** folder next to `assistant.py` the first time: `hey_jarvis_v0.1.onnx`, `melspectrogram.onnx` and `embedding_model.onnx`. After that it works offline. (openWakeWord 0.6 no longer includes these files itself; they come from its v0.5.1 release on GitHub.) If the download is blocked, download those three files from the **Assets** list of openWakeWord's v0.5.1 release on GitHub (<https://github.com/dscripka/openWakeWord/releases>) and save them in the `wakewords` folder.
+- Unless you start with `--wake none`, the assistant downloads three small model files (about 2 MB in all) into a **`wakewords`** folder next to `assistant.py` the first time: `hey_jarvis_v0.1.onnx`, `melspectrogram.onnx` and `embedding_model.onnx`. After that it works offline. (openWakeWord 0.6 no longer includes these files itself; they come from its v0.5.1 release on GitHub.) If the download is blocked, download those three files from the **Assets** list of openWakeWord's v0.5.1 release on GitHub (<https://github.com/dscripka/openWakeWord/releases>) and save them in the `wakewords` folder.
 
 ### Step 7 – Start the assistant
 
@@ -204,7 +204,7 @@ Press **Ctrl+C** in the terminal to quit.
 python assistant.py --stt whisper --voice en_GB-alan-medium.onnx
 ```
 
-When you see `Jarvis is ready`, say **"Hey Jarvis"** or hold **Right Ctrl** and talk.
+When you see `Jarvis is ready`, hold **Right Ctrl** and talk. (To say **"Hey Jarvis"** instead, turn on [the wake word](#the-wake-word) first.)
 
 ### Choosing a name
 
@@ -214,7 +214,7 @@ The name is used in every title and label: the face window, "Ask Jarvis" in the 
 - **Or edit** `Assistant/settings.json` directly: `{"name": "Friday"}`, then restart.
 - In `soul.md`, the personality file, `{name}` stands for the name, so you never need to change it there.
 
-The wake word is a separate setting, because each wake phrase needs its own trained model (see below). If the name and the wake word don't match, the assistant mentions it at startup.
+The wake word is a separate setting, because each wake phrase needs its own trained model (see below). If the wake word is on and doesn't match the name, the assistant mentions it at startup.
 
 ### Startup options
 
@@ -238,8 +238,8 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 | Option | Default | What it does |
 |---|---|---|
 | `--name NAME` | `Jarvis` | The assistant's name, used in every title and label. Remembered in `settings.json`. |
-| `--wake MODEL` | `hey_jarvis` | Wake word: an openWakeWord model name (`hey_jarvis`, `alexa`, `hey_mycroft`, …), the path to your own `.onnx` model, or `none` to turn it off |
-| `--wake-debug` | off | Print the wake word detector's score every second, to check that it hears you and to pick a threshold |
+| `--wake MODEL` | `hey_jarvis` | Wake word: an openWakeWord model name (`hey_jarvis`, `alexa`, `hey_mycroft`, …), the path to your own `.onnx` model, or `none` to do without it. It only listens once you [turn it on in the tray menu](#the-wake-word). |
+| `--wake-debug` | off | Listen for the wake word, and print the detector's score every second, to check that it hears you and to pick a threshold |
 | `--wake-threshold N` | `0.5` | How sure the detector must be (0–1). Raise it (e.g. `0.7`) for fewer false wake-ups, lower it if it misses you |
 | `--model NAME` | the one picked in the tray menu last time, else `gemma4:e2b` | Which Ollama model to start with |
 | `--tool-model NAME` | same as `--model` | Another Ollama model for picking which function to call (see [Adding functions](#adding-functions)) |
@@ -282,7 +282,7 @@ python assistant.py --list-mics
 - **Voice file not found**: the `.onnx` and `.onnx.json` files must be in the project folder, or you must pass a full path with `--voice`.
 - **"The assistant that's already running doesn't answer"**: it hangs. Quit it from the tray icon, or end its Python process in Task Manager, and start again.
 - **The first reply is slow**: Ollama loads the model into memory on first use. After that it stays loaded (`keep_alive: -1`).
-- **Is the wake word on?** Look for `[wake] ready: say "Hey Jarvis"` near the top of the console. If you see `[wake] WAKE WORD OFF: …` instead, the rest of that line says why.
+- **Is the wake word on?** It's off until you tick **Listen for "Hey Jarvis"** in the tray menu. Then look for `[wake] ready: say "Hey Jarvis"` near the top of the console when it starts. If you see `[wake] WAKE WORD OFF: …` instead, the rest of that line says why.
 - **"openWakeWord isn't installed"**: run `pip install openwakeword` (in the same Python or venv the launcher uses), or start with `--wake none`. Right Ctrl works either way.
 - **"couldn't download …"**: download the file named in the message from openWakeWord's v0.5.1 release on GitHub and save it in the `wakewords` folder.
 - **The wake word fires by itself** (TV, music, meetings): raise `--wake-threshold` to `0.6`–`0.75`, or untick **Listen for "Hey Jarvis"** in the tray menu for a while.
@@ -311,7 +311,7 @@ The assistant was written for Windows. On other systems it runs, but with some l
 
 | Action | Result |
 |---|---|
-| **Say "Hey Jarvis"**, then your request | The face perks up, you hear the high beep, and it records what you say until you pause (about 1.5 seconds). You can say it in one breath ("Hey Jarvis, what's on my reminders?") or wait for the beep. If you say nothing within about 5 seconds, it goes back to listening for the wake word. |
+| **Say "Hey Jarvis"**, then your request (off by default, see [The wake word](#the-wake-word)) | The face perks up, you hear the high beep, and it records what you say until you pause (about 1.5 seconds). You can say it in one breath ("Hey Jarvis, what's on my reminders?") or wait for the beep. If you say nothing within about 5 seconds, it goes back to listening for the wake word. |
 | **Hold Right Ctrl**, speak, release | It transcribes what you said, thinks, and replies out loud. There's no waiting for silence. Releasing the key sends it. |
 | **Tap Right Ctrl** | Stops it mid-sentence |
 | **Double-tap Right Ctrl** | Turns do-not-disturb on or off (no check-ins, routines or welcome-backs; reminders still fire) |
@@ -326,7 +326,7 @@ Other details:
 
 ### Hands-free mode
 
-This is **off by default**: when the assistant has finished speaking, the mic stays closed, and you answer with Right Ctrl or the wake word.
+This is **off by default**: when the assistant has finished speaking, the mic stays closed, and you answer with Right Ctrl (or the wake word, if it's on).
 
 - **Turning it on:** right-click the tray icon and tick **Hands-free: listen for my reply after speaking**. It then chimes when it's done and listens for about 6 seconds, after each answer. Untick it to turn it off again, also while it's listening. Your choice is remembered in `settings.json`.
 - **The wake word has its own switch**, **Listen for "Hey Jarvis"**, in the same menu.
@@ -365,6 +365,7 @@ A model can only read so much at once: your words, its instructions, your goals 
 - Right-click the tray icon and open **Context window**: **Ollama's default**, **4k**, **8k**, **16k** or **32k**. Sizes that are too large for the model aren't listed.
 - It's for the model in use, and it's remembered for each model in `settings.json`. The model is loaded again, so it takes a moment.
 - **A larger one uses more graphics memory.** What doesn't fit runs on the processor, which is much slower. Go up one step at a time; `ollama ps` shows how much of the model is on the graphics card.
+- **What's left** is at the top of the quick bar, such as *5.1k of 8k left*: about how much is free for your next question and its answer, after the instructions, your notes and the conversation. Hover over it for the details. It turns yellow when it's nearly full: press **New** or pick a larger window.
 - **For conversations with `gemma4:e2b`, 8k is a good start.** The instructions, your goals, notes and the conversation nearly fill 4k. When they don't fit, the oldest messages are left out, so there's room to finish the answer, and the console says so once. If an answer still stops halfway, it tells you.
 - With `--stt ollama` this is turned off, because Ollama would load the model again for everything you say. Set the context length in Ollama instead. (The launchers use Whisper.)
 
@@ -403,9 +404,11 @@ While it's on, whenever you talk to the face (wake word, Right Ctrl, or answerin
 
 ### The wake word
 
+This is **off by default**: the mic isn't listening for it. Right-click the tray icon and tick **Listen for "Hey Jarvis"** to turn it on, and untick it to turn it off. Your choice is remembered in `settings.json`.
+
 - **What it listens for:** `hey_jarvis` by default, one of openWakeWord's ready-made models. Others that come ready-made include `alexa` and `hey_mycroft` (`--wake alexa`).
 - **When it listens:** only while the assistant is idle. It stops while you hold Right Ctrl and while it's thinking or speaking, so it can't wake itself up, and the mic is free for the hands-free reply after it speaks. It keeps listening in do-not-disturb mode, because it's you calling it.
-- **Turning it off for a while:** right-click the tray icon and untick **Listen for "Hey Jarvis"**. To turn it off at startup, use `--wake none`.
+- **Doing without it:** with `--wake none` it isn't loaded at all, and it isn't in the tray menu.
 - **Where it runs:** on the CPU. It uses a few percent of one core and never touches the GPU, so the language model keeps the whole card.
 - **Privacy:** the audio is checked on your computer, 80 ms at a time, and nothing is kept until the wake word is heard.
 - **The quick bar:** saying the wake word while the quick bar is open sends your words to the bar, the same as holding Right Ctrl.
@@ -686,8 +689,10 @@ The assistant remembers you across sessions:
 - **Voice commands:**
   - *"Remember that my sister's name is Priya"*. It's saved at once, in your words, in `general.md`. When it's quiet, the model turns it into a fact under the topic where it belongs.
   - *"Forget about Priya"* removes the notes that mention Priya. Every meaningful word you say has to be in a note, as a whole word, so *"forget that I work with Kafka"* leaves your other work notes alone. When one note is removed, it reads it back to you; the console always lists what was removed.
+  - **Other words work too:** *"forget about my uncle's sleeping time"* finds *"Sam's uncle sleeps at 2 p.m."*, and *"delete the note about…"* or *"remove … from your memory"* do the same. When it isn't sure which note you mean, it reads out the closest one and asks before removing it. When it finds nothing, it says so. What was forgotten also leaves the current conversations, so it isn't learned again or written in the journal. Journal lines that were already written stay.
   - *"Undo that"*, within 10 minutes, or *"restore that memory"*, any time in the next 30 days, brings back what was last forgotten. Say it again to go one step further back.
   - *"Forget it"*, *"forget that"* and *"forget everything"* don't say which note you mean, so they remove nothing.
+  - *"What do you remember about my sister?"* reads out the notes about her as they are, and it says so when there are none.
   - *"What do you know about me?"*
 - **Only relevant memories are sent.**
   - The first 8 core facts in `memory.md` are always in its context. Keep the most important ones on top (name, where you live, job, close family); the others are searched like all other notes.
@@ -734,7 +739,7 @@ A short, dated record of what happened, one file per day in `journal/`. It's pla
 ```
 Assistant/
   settings.json         the assistant's name ({"name": "Jarvis"}), the speech bubble and clipboard
-                        choices ("hands_free", "speech_bubble", "copy_reply", "read_quick_bar"), the model you picked ("model"), its context window ("context"), "thinking"
+                        choices ("wake_word", "hands_free", "speech_bubble", "copy_reply", "read_quick_bar"), the model you picked ("model"), its context window ("context"), "thinking"
                         and when memory was last tidied
   soul.md               its mission, who it is and how it talks ({name} = its name; edit to change its personality)
   soul-backups/         soul.md as it was before each rule you added by voice
