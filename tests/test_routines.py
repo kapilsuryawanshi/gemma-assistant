@@ -434,7 +434,7 @@ def test_it_says_so_when_it_keeps_failing(app):
 def test_all_sources_can_be_read(app):
     app.reminders.add(datetime.now() + timedelta(hours=1), "stretch")
     app.home.add_journal("Talked about the garden")
-    app.convo.lock, app.convo.turns = threading.Lock(), []
+    app.convo.not_journaled = lambda day: []
     app.memory = types.SimpleNamespace(select_topics=lambda text: [], notes_block=lambda topics: "")
     app.routine(uses=["tasks", "reminders", "journal", "memory"])
     facts = app._routine_facts(app.routines.store.get(1), datetime.now())

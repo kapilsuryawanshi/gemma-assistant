@@ -1347,7 +1347,7 @@ class Face:
                  on_ask=None, on_bar_quiet=None, on_bar_cancel=None, camera_index=0,
                  settings_path=SETTINGS_FILE, on_bar_mic=None, on_bar_open=None, name="Assistant",
                  ask_key_label="Ctrl+Alt+Space", hide_from_capture=False, on_visible=None,
-                 on_bar_reads=None, bar_reads=True, on_bar_room=None):
+                 on_bar_reads=None, bar_reads=True, on_bar_room=None, on_bar_new=None, page_path=None):
         self.model = FaceModel()
         self.on_error = on_error
         self.name = name                    # the assistant's name: window titles and menu labels
@@ -1371,6 +1371,7 @@ class Face:
         # the quick bar (only when the assistant passes on_ask): see quickbar.py
         self.on_ask, self.on_bar_quiet, self.on_bar_cancel = on_ask, on_bar_quiet, on_bar_cancel
         self.on_bar_reads, self.bar_reads = on_bar_reads, bar_reads  # its speaker icon: read answers aloud?
+        self.on_bar_new, self.page_path = on_bar_new, page_path  # its New button; the page about the conversation
         self.on_bar_room = on_bar_room      # the bar asks how much of the context window is left
         self.on_bar_open = on_bar_open      # called each time the bar opens
         self.on_bar_mic = on_bar_mic        # the bar's mic icon: on_bar_mic(True/False)
@@ -1481,6 +1482,10 @@ class Face:
     def bar_partial(self, text):
         """What you've said so far, shown in the bar while you're still talking."""
         self.cmds.put(("bar", "partial", (text,)))
+
+    def show_page(self):
+        """Open the page about the conversation (page.py)."""
+        self.cmds.put(("bar", "show_page", ()))
 
     def bar_speaking(self, on):
         """Reading aloud started or stopped (the bar says how to stop it)."""
@@ -1673,6 +1678,7 @@ class Face:
                                on_quiet=self.on_bar_quiet, open_flag=self.bar_open,
                                on_reads=self.on_bar_reads, reads=self.bar_reads,
                                on_mic=self.on_bar_mic, on_open=self.on_bar_open, camera=camera, name=self.name,
+                               on_new=self.on_bar_new, page_path=self.page_path,
                                on_room=self.on_bar_room,
                                settings_path=size_file)
             except Exception as e:

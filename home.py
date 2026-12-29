@@ -128,12 +128,14 @@ class Home:
         self.root = Path(root)
         self.memories = self.root / "memories"
         self.journal = self.root / "journal"
-        for d in (self.root, self.memories, self.journal):
+        self.pages = self.root / "conversations"
+        for d in (self.root, self.memories, self.journal, self.pages):
             d.mkdir(parents=True, exist_ok=True)
         self.settings_path = self.root / "settings.json"
         self.soul_path = self.root / "soul.md"
         self.index_path = self.root / "memory.md"
         self.conversation_path = self.root / "conversation.json"
+        self.page_path = self.root / "conversation.md"
         self.reminders_path = self.root / "reminders.json"
         self.tasks_path = self.root / "tasks.json"
         self.goals_path = self.root / "goals.md"

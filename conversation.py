@@ -53,6 +53,11 @@ class Conversation:
             self.turns.append({"role": "assistant", "content": assistant, "time": stamp, "date": day})
         self.save()
 
+    def not_journaled(self, day):
+        """What was said on a day (YYYY-MM-DD) and isn't in the journal yet."""
+        with self.lock:
+            return [t for t in self.turns if t.get("date") == day]
+
     def recent_text(self, n=6):
         return "\n".join(f"{t['role']}: {t['content']}" for t in self.turns[-n:])
 

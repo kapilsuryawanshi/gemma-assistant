@@ -1,0 +1,61 @@
+"""The window with the page about the conversation, and the link to it in the quick bar. Needs a screen."""
+import pytest
+
+tk = pytest.importorskip("tkinter")
+
+import page  # noqa: E402
+import quickbar  # noqa: E402
+
+
+@pytest.fixture
+def bar(tmp_path, monkeypatch):
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("needs a screen")
+    root.withdraw()
+    monkeypatch.setattr(quickbar, "bring_to_front", lambda _win: None)
+    b = quickbar.QuickBar(root, root, on_submit=lambda _r: None, on_new=lambda: b.ended.append(1), page_path=tmp_path / "conversation.md")
+    b.ended = []
+    b.open()
+    yield b
+    root.destroy()
+
+
+def text(bar):
+    return bar.page.out.get("1.0", "end-1c")
+
+
+def test_the_page_follows_along(bar):
+    bar.show_page()
+    assert page.EMPTY in text(bar) and not bar.page.file_link.winfo_manager()
+    bar.page_path.write_text("# Trip\n\n_Started today._\n\n## Dates\n\n- **Leaving:** May 11\n- Back later\n\n## Food\n\n- None\n", encoding="utf-8")
+    bar.page.look()
+    assert text(bar) == "Trip\nStarted today.\nDates\n\u2022  Leaving: May 11\n\u2022  Back later\n\nFood\n\u2022  None"
+    assert "title" in bar.page.out.tag_names("1.0") and "b" in bar.page.out.tag_names("4.4")
+    bar.page_path.unlink()  # the conversation is over: it can still be read
+    bar.page.look()
+    assert "May 11" in text(bar) and bar.page.status.cget("text") == page.OVER
+    bar.page.close()
+    bar.show_page()
+    assert "May 11" not in text(bar)
+
+
+def test_a_closed_window_stops_looking(bar):
+    bar.show_page()
+    bar.page.close()
+    assert bar.page.job is None and bar.page.win.state() == "withdrawn"
+
+
+def test_only_pressing_new_ends_the_conversation(bar):
+    bar.new()
+    assert not bar.ended
+    bar._new_pressed()
+    assert bar.ended
+
+
+def test_no_link_without_pages(bar):
+    b = quickbar.QuickBar(bar.root, bar.root, on_submit=lambda _r: None)
+    assert not hasattr(b, "page_link")
+    b.show_page()
+    assert b.page is None
