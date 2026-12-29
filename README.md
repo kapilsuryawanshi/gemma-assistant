@@ -166,6 +166,7 @@ What `requirements.txt` installs:
 | `pystray`, `Pillow` | Tray icon (optional; the assistant runs without it) |
 | `opencv-python` | The camera in the quick bar (optional) |
 | `pypdfium2` | Reading PDF files in the quick bar (optional) |
+| `tkinterdnd2` | Dragging files onto the quick bar (optional) |
 | `onnxruntime-gpu` *(commented out)* | Only if you want Piper on an NVIDIA GPU (`--piper-cuda`) |
 
 `winsound` (for the beeps) is part of Python on Windows and isn't installed with pip.
@@ -464,14 +465,14 @@ You talk to it like you do to the face, and it answers in writing as well as out
 - **The + menu** at the left of the box attaches a file, part of the screen or the camera, and sets whether answers are read aloud.
 - **Esc** closes the bar.
 - **Paste a long text** (more than a few lines) and it becomes the text to work on. **Paste a picture** and it's attached.
-- **Attach a file or picture** (+ menu): a [Word, PowerPoint or PDF file](#word-powerpoint-and-pdf-files), a text file (`.txt`, `.md`, `.csv`, `.eml`, …) or a picture. You can also copy a file in Explorer and press **Ctrl+V** in the bar.
+- **Attach files or pictures** (+ menu, or drag them from Explorer onto the bar): a [Word, PowerPoint or PDF file](#word-powerpoint-and-pdf-files), a text file (`.txt`, `.md`, `.csv`, `.eml`, …) or a picture. You can also copy files in Explorer and press **Ctrl+V** in the bar. Each one shows as a card in the text box, with a cross to take it off, and there can be up to 5 files and 4 pictures at once. Follow-ups can be about any of them. If something is wrong with a file, the bar says so under the box.
 - **Capture part of the screen** (+ menu): the screen dims; drag over the part you want, and it's attached as a picture (main screen only).
 - **Camera** (+ menu): a small live preview opens in the bar. While it's on, every request you send takes a fresh picture of what the camera sees, so you just say your question. Your message in the conversation is marked *[camera 21:30:05]*. Press **Turn off** beside the preview to stop; closing the bar turns it off too, so the camera light never stays on behind it.
 - **Make it bigger:** drag the diagonal grip in the bar's top-left corner up and to the left. The bar stays anchored above the face, so it grows away from it: wider, and with a taller conversation log. Double-click the grip to go back to the normal size. The size is remembered in `quickbar.json` in the assistant's folder.
 
 **The conversation**
 
-- Like a chat panel, the log sits at the top of the bar, with the attachments and the text box below it. Each request and its answer are added at the bottom of the log, so you can keep going: "make it friendlier", "now in Spanish", "add a line about the budget".
+- Like a chat panel, the log sits at the top of the bar, with the text box and its attachments below it. Each request and its answer are added at the bottom of the log, so you can keep going: "make it friendlier", "now in Spanish", "add a line about the budget".
 - The log grows with the conversation, and a **scroll bar** appears once it's longer than the bar can show. If you scroll up to reread something, it stays put while a new answer is written.
 - **What goes to the model** with every request: [the page](#your-conversation-as-a-page) about this conversation, at least the last 3 exchanges, and all that isn't on the page yet (10 exchanges at most, and fewer if the context window is too small for them).
 - **Document** (at the top) opens that page, so you can read along while it's being written.

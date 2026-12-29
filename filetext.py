@@ -359,7 +359,8 @@ def _pdf(path):
     try:
         import pypdfium2 as pdfium
     except ImportError:
-        raise Unreadable("Reading PDF files needs a package. Run: pip install pypdfium2") from None
+        raise Unreadable("Reading PDF files needs a package that isn't installed yet. In a terminal, run: python -m pip install pypdfium2  "
+                         "Then attach the file again.") from None
     try:
         pdf = pdfium.PdfDocument(path)
     except pdfium.PdfiumError as e:

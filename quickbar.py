@@ -11,19 +11,20 @@ quickbar.py - the quick bar: a small panel next to the assistant's face, for wri
                       or Enter while you talk, stops and sends in one go.
     Right Ctrl ...... hold it while you talk (or say the wake word): your words are sent when you're
                       done, unless something was in the box already. Then they wait for Enter too.
-    Plus icon ....... a menu: attach a text file or a picture, capture part of the screen (drag over
+    Plus icon ....... a menu: attach files (documents, texts, pictures), capture part of the screen (drag over
                       it), turn the camera on, and whether answers are read aloud.
     Camera .......... (needs opencv-python) a small preview appears, and while it's on, every
                       request you send takes a fresh picture of what it sees. Closing the bar
                       turns it off.
     Esc ............. drops what you're saying, stops the voice, or closes the bar
-    Paste ........... a long text becomes the text to work on; a copied picture is attached
+    Paste ........... a long text becomes the text to work on; a copied picture or file is attached
+    Drag and drop ... files from Explorer, anywhere on the bar (needs tkinterdnd2)
     Resize .......... drag the grip in the top-left corner (up and left = bigger); double-click
                       it to go back to the normal size. The size is remembered (quickbar.json).
 Hover over an icon to see what it does.
 
 The bar holds a small conversation, laid out like a chat panel: the log at the top, then the
-attachments and the text box. Each request and its answer are added at the bottom of the
+text box, with a card in it for each attachment. Each request and its answer are added at the bottom of the
 log, which gets a scroll bar once it's long. The last 10 exchanges (KEEP_EXCHANGES) go to the
 model with every request, so follow-ups like "make it friendlier" just work. What's on the page about
 the conversation doesn't go along a second time (talks.py); Document, at the top, shows that page (page.py).
@@ -32,8 +33,8 @@ Ctrl+F searches them.
 What you say goes to the one that's selected, with its name at the top, until you pick another one or press
 New. "Move this question", under the last answer, puts it in another conversation. Holding Right Ctrl or
 saying the wake word opens the bar, without taking the keyboard from the app you're in.
-Attachments are sent once and then stay in the conversation; the attached text is sent again if
-it's about to drop out of the last 10 exchanges. Remove one with its x.
+Attachments are sent once and then stay in the conversation; an attached text is sent again
+when a question needs it and it isn't in the messages that go along any more. Remove one with its x.
 Answers are read aloud while they're written; the plus menu turns that off (and on again), and it's
 remembered. Esc or a tap of Right Ctrl stops the voice, and the text keeps coming. The finished
 answer is put on the clipboard (the tray menu can turn that off); to copy part of it, select it with
@@ -66,6 +67,7 @@ from tkinter import font as tkfont
 
 import filetext
 from formatted import Formatted
+from longtext import joined_texts
 from onscreen import LIVE_SECONDS, WORKING, WordByWord, work_area
 from talklist import TalkList, cut
 
@@ -95,6 +97,7 @@ LOG_MAX_LINES = 18          # the conversation log grows up to this many lines, 
 DEFAULT_COLS = 52           # the box's and the log's width in characters (normal size)
 LONG_PASTE = 280            # pasted text longer than this becomes "the text to work on"
 MAX_IMAGES = 4
+MAX_FILES = 5               # attached at the same time, besides the pictures
 MAX_FILE_CHARS = 200_000
 MAX_DOCUMENT_CHARS = 1_000_000   # of a Word, PowerPoint or PDF file: about 400 pages
 TEXT_FILES = (".txt", ".md", ".csv", ".log", ".json", ".py", ".xml", ".html", ".htm", ".ini",
@@ -651,10 +654,10 @@ class QuickBar(Formatted):
         self.capture_hidden = self.hide_capture = False  # is it, and should it be, left out of screenshots
         self.on_room = on_room                         # asks what's left of the context window (see check_room)
         self.open_flag = open_flag                     # threading.Event, set while the bar shows
-        self.context, self.source, self.images = None, None, []   # images: [[label, base64, sent]]
-        self.source_size = ""          # "12 pages", for a document
-        self.context_sent = False      # the attached text already went to the model in this conversation
-        self._just_sent = (False, [])  # what the request now being answered sent for the first time
+        self.texts = []                # what's attached: see _add_text. "sent": it's in this conversation already
+        self.problems = []             # with the files being attached (see _open_files)
+        self.images = []               # [[label, base64, sent, a small one for its card]]
+        self._just_sent = ([], [])     # the texts and pictures that the request now being answered sent for the first time
         self.dictating, self.dictation_base = False, ""   # Right Ctrl held: live words in the box
         self.reveal = WordByWord(root, self._draw_partial)  # they appear one by one
         self.last_voice = None         # your last spoken question and its answer (see voice)
@@ -748,8 +751,6 @@ class QuickBar(Formatted):
 
         if self.side is not None:  # what's left when the list is higher than the conversation
             tk.Frame(body, bg=BG).pack(fill="both", expand=True)
-        self.attach_box = tk.Frame(body, bg=BG)
-        self.attach_box.pack(fill="x", pady=(6, 0))
 
         # the camera preview (shown only while the camera is on)
         self.cam_box = tk.Frame(body, bg=BG)
@@ -776,16 +777,18 @@ class QuickBar(Formatted):
         # While the mic icon records, the text sits above the icons (see _mic_paint).
         self.type_box = box = RoundedBox(body, scale=self.k)
         box.pack(fill="x", pady=(8, 0))
+        self.attach_box = tk.Frame(box, bg=PANEL)  # the cards of what's attached, above the text (see _refresh_attachments)
+        self.attach_box.columnconfigure((0, 1), weight=1, uniform="cards")
         pad = round(box.PAD * self.k)
         self.plus_button = self._icon_button(box, icon_plus, "Attach, capture, camera", self._plus_pressed)
-        self.plus_button.grid(row=1, column=0, sticky="s", padx=(pad, 0), pady=pad)
+        self.plus_button.grid(row=2, column=0, sticky="s", padx=(pad, 0), pady=pad)
         box.columnconfigure(1, weight=1)
         self.mic_button = None
         if self.on_mic is not None:
             self.mic_button = self._icon_button(box, icon_mic, "", None)
             self.mic_button.bind("<ButtonPress-1>", self._mic_press, add="+")
             self.mic_button.bind("<ButtonRelease-1>", self._mic_release, add="+")
-            self.mic_button.grid(row=1, column=2, sticky="s", padx=(0, pad), pady=pad)
+            self.mic_button.grid(row=2, column=2, sticky="s", padx=(0, pad), pady=pad)
             self.wave = SoundWave(box, self.mic_level, self.k)
             self.send_button = self._icon_button(box, icon_send, "Stop and send", self._mic_send)
             self.send_button.set_look(fg=ON_ACCENT, bg=ACCENT, hover_bg="#B5F0FF")
@@ -800,7 +803,8 @@ class QuickBar(Formatted):
         self.input.bind("<<Paste>>", self._paste)
         self.input.bind("<<Modified>>", self._input_changed)
         self.input.bind("<Configure>", self._fit_input)
-        self.hint = tk.Label(self.input, text=f"Ask {self.name} a question or start a task\u2026", bg=PANEL,
+        self.hint_text = f"Ask {self.name} a question or start a task\u2026"
+        self.hint = tk.Label(self.input, text=self.hint_text, bg=PANEL,
                              fg=MUTED, font=self.font(11), bd=0, padx=0, pady=0, cursor="xterm")
         self.hint.bind("<ButtonPress-1>", lambda _e: self._focus())
         self.hint.place(x=8, y=4, bordermode="outside")  # (a little to the right of the cursor)
@@ -846,6 +850,7 @@ class QuickBar(Formatted):
         self._fit_width()
         if self.side is not None:
             self._show_list()
+        self.drops = self._accept_drops()
 
     # ------------------------------------------------------------ the text box
     def _focus(self):
@@ -901,7 +906,7 @@ class QuickBar(Formatted):
         """Ask how much of the context window the next request leaves free; show_room gets the answer."""
         if self.on_room is None or not self.shown or self.busy:
             return
-        text = self.context if self.context and not self.context_sent else ""
+        text = joined_texts(self._texts(sent=False))[0]
         self.on_room({"new": self.fresh, "spoken": list(self.unsent_voice), "text": text,
                       "pictures": sum(not im[2] for im in self.images)})
 
@@ -943,9 +948,8 @@ class QuickBar(Formatted):
     def _load(self, exchanges, other):
         """Shows what was said in the conversation that's selected now. other: it's another one than before."""
         if other:  # what you attached and didn't send yet comes along; the rest was for the other one
-            if self.context_sent:
-                self.context = self.source = None
-            self.context_sent, self._just_sent = False, (False, [])
+            self.texts = [t for t in self.texts if not t["sent"]]
+            self._just_sent = ([], [])
             self.images = [im for im in self.images if not im[2]]
             self._refresh_attachments()
         elif not self.told and self.result and exchanges and self.result.strip().startswith(exchanges[-1][1].strip()):
@@ -972,7 +976,8 @@ class QuickBar(Formatted):
         self.res_status.configure(text="")
         self._fit()
         o.see("end")
-        self.clear_note()
+        if other or self.told:  # (it's loaded again each time the bar opens, also after you've picked a file: what's wrong
+            self.clear_note()   # with that file has to stay)
         if not self.told and not exchanges and self.page_path and os.path.exists(self.page_path):
             self.told = "What was said before isn't here word for word, but the AI knows its page: click Document to read it."
         if self.told:
@@ -1050,14 +1055,14 @@ class QuickBar(Formatted):
         """Show the bar. With text (a selection), start over with that text to work on."""
         if self.side is not None:  # the conversation that's selected goes on, however long ago it was
             if text:
-                self._set_context(text, source)
+                self._add_text(text, source)
             self._show()
             return
         if text:
             # newly selected text joins the conversation; after a long break it starts a new one
             if not self.busy and (not self.exchanges or time.time() - self.last_used > CONTINUE_SECONDS):
                 self.new()
-            self._set_context(text, source)
+            self._add_text(text, source)
         elif not self.busy and time.time() - self.last_used > CONTINUE_SECONDS:
             self.new(keep_attachments=True)  # it's been a while: a fresh conversation, same attachments
             self.voice_shown = False
@@ -1177,14 +1182,20 @@ class QuickBar(Formatted):
         w.geometry(f"+{x}+{max(8, y)}")
 
     # ------------------------------------------------------------ what to work on
-    def _set_context(self, text, source, size=""):
-        self.context, self.source, self.source_size = text, source, size
-        self.context_sent = False
+    def _add_text(self, text, source, size=None):
+        """Attaches a text. size: what a file's card says under its name, such as "12 pages"; None: it's no file, but
+        something you selected or pasted, and that takes the place of the one before it."""
+        name = source or "clipboard"
+        others = [t for t in self.texts if t["size"] is not None and t["name"] != name]
+        if size is not None and len(others) >= MAX_FILES:
+            self.problems.append(f"Up to {MAX_FILES} files at a time, so {name} isn't attached.")
+            return
+        self.texts = [t for t in self.texts if (t["name"] != name if size is not None else t["size"] is not None)]
+        self.texts.append({"text": text, "name": name, "size": size, "sent": False})
         self._refresh_attachments()
 
-    def _clear_context(self):
-        self.context = self.source = None
-        self.context_sent = False
+    def _remove_text(self, t):
+        self.texts = [x for x in self.texts if x is not t]
         self._refresh_attachments()
 
     def _add_image(self, img, label):
@@ -1192,38 +1203,93 @@ class QuickBar(Formatted):
             self.warn(f"Up to {MAX_IMAGES} pictures at a time.")
             return
         w, h = img.size
-        self.images.append([f"{label} \u00b7 {w}\u00d7{h}", image_to_b64(img), False])
+        small = None
+        if ImageTk is not None:
+            view = img.convert("RGB")
+            view.thumbnail((round(30 * self.k), round(30 * self.k)))
+            small = ImageTk.PhotoImage(view, master=self.win)
+        self.images.append([f"{label} \u00b7 {w}\u00d7{h}", image_to_b64(img), False, small])
         self._refresh_attachments()
 
     def _remove_image(self, i):
         del self.images[i]
         self._refresh_attachments()
 
-    def _card(self, text, detail, on_remove):
-        card = tk.Frame(self.attach_box, bg=CARD, padx=8, pady=5)
-        card.pack(fill="x", pady=(4, 0))
-        tk.Label(card, text=text, bg=CARD, fg=TEXT, font=self.font(9), anchor="w").pack(side="left")
+    def _card(self, badge, name, detail, on_remove, sent=False):
+        """One attachment, in the text box: what kind it is, its name and size, and a cross to take it off."""
+        card = tk.Frame(self.attach_box, bg=CARD, padx=6, pady=5, highlightthickness=1, highlightbackground=BORDER)
+        if isinstance(badge, str):
+            tk.Label(card, text=badge, bg=BORDER, fg=MUTED if sent else ACCENT, font=self.font(8, "bold"), padx=4, pady=5).pack(side="left")
+        else:
+            tk.Label(card, image=badge, bg=CARD, bd=0).pack(side="left")
         self._button(card, "\u00d7", on_remove, small=True).pack(side="right")
-        if detail:
-            tk.Label(card, text=detail, bg=CARD, fg=MUTED, font=self.font(8)).pack(side="right", padx=(0, 6))
+        words = tk.Frame(card, bg=CARD)
+        words.pack(side="left", fill="x", expand=True, padx=(7, 2))
+        room = self._card_width() - round(80 * self.k)
+        for text, color, size in ((name, SOFT if sent else TEXT, 9), ("in the conversation" if sent else detail, MUTED, 8)):
+            tk.Label(words, text=cut(text, tkfont.Font(font=self.font(size)), room), bg=CARD, fg=color, font=self.font(size),
+                     anchor="w", pady=0, bd=0).pack(fill="x")
+        Tooltip(words, f"{name}\n{detail}", self.font(9))
+        for label in words.winfo_children():
+            Tooltip(label, f"{name}\n{detail}", self.font(9))
+        return card
+
+    def _card_width(self):
+        """Two next to each other in the box."""
+        return max(150, (self.width_box.winfo_reqwidth() - round(2 * self.type_box.PAD * self.k)) // 2 - 4)
 
     def _refresh_attachments(self):
         for child in self.attach_box.winfo_children():
             child.destroy()
-        if self.context:
-            where = _short(self.source or "clipboard", 28)
-            words = f"{len(self.context.split()):,} words"
-            if self.source_size:
-                words = f"{self.source_size} \u00b7 {words}"
-            self._card(where if self.source_size else f"From {where}: \u201c{_short(self.context, 34)}\u201d",
-                       words + (" \u00b7 in the conversation" if self.context_sent else ""),
-                       self._clear_context)
-        for i, (label, _b64, sent) in enumerate(self.images):
-            self._card(f"Picture: {label}", "in the conversation" if sent else "",
-                       lambda i=i: self._remove_image(i))
+        cards = []
+        for t in self.texts:
+            kind = os.path.splitext(t["name"])[1][1:].upper()[:4] if t["size"] is not None else ""
+            detail = " \u00b7 ".join(filter(None, [t["size"], f"{len(t['text'].split()):,} words"]))
+            name = t["name"] if t["size"] is not None else f"\u201c{_short(t['text'], 60)}\u201d"
+            cards.append(self._card(kind or "TEXT", name, detail if t["size"] is not None else f"{detail} from {t['name']}",
+                                    lambda t=t: self._remove_text(t), t["sent"]))
+        for i, (label, _b64, sent, small) in enumerate(self.images):
+            name, _, size = label.rpartition(" \u00b7 ")
+            cards.append(self._card(small or "IMG", name, size, lambda i=i: self._remove_image(i), sent))
+        for i, card in enumerate(cards):
+            card.grid(row=i // 2, column=i % 2, sticky="ew", padx=(0, 6), pady=(0, 5))
+        if cards:
+            pad = round(self.type_box.PAD * self.k)
+            self.attach_box.grid(row=0, column=0, columnspan=4, sticky="ew", padx=(pad + 2, pad), pady=(pad + 2, 0))
+        else:
+            self.attach_box.grid_remove()
         self.check_room()
         if self.shown:
             self.place()
+
+    # files dragged onto the bar
+    def _accept_drops(self):
+        """Files can be dropped anywhere on the bar. Without the package for it (tkinterdnd2), everything else works."""
+        try:
+            from tkinterdnd2 import COPY, DND_FILES, TkinterDnD
+            TkinterDnD._require(self.root)
+            self.win.drop_target_register(DND_FILES)
+        except Exception:  # not installed, or not for this computer
+            return False
+
+        def over(_event):
+            self.type_box.edge(ACCENT)
+            self.hint.configure(text="Drop it here to attach it")
+            return COPY
+
+        def left(_event=None):
+            self.type_box.edge(WARN if self.dictating else BORDER)
+            self.hint.configure(text=self.hint_text)
+
+        def drop(event):
+            left()
+            paths = self.root.tk.splitlist(event.data)
+            self.win.after_idle(lambda: self._open_files(paths))  # (the other program waits until this returns)
+            return COPY
+        self.win.dnd_bind("<<DropEnter>>", over)
+        self.win.dnd_bind("<<DropLeave>>", left)
+        self.win.dnd_bind("<<Drop>>", drop)
+        return True
 
     def _enter(self, event):
         if event.state & 0x0001:  # Shift+Enter: a new line
@@ -1250,37 +1316,46 @@ class QuickBar(Formatted):
                 self._add_image(img, "pasted picture")
                 return "break"
             if isinstance(img, list) and img:  # files copied in Explorer
-                self._open_file(img[0])
+                self._open_files(img)
                 return "break"
         try:
             clip = self.win.clipboard_get()
         except tk.TclError:
             return "break"
         if len(clip) > LONG_PASTE or clip.strip().count("\n") >= 2:
-            self._set_context(clip, "pasted text")  # long text: it's the thing to work on
+            self._add_text(clip, "pasted text")  # long text: it's the thing to work on
             return "break"
         if self.dictating:
             return "break"  # your words would overwrite it (see _key)
         return None  # a short paste goes into the instruction as usual
 
     def _attach(self):
-        path = filedialog.askopenfilename(
-            parent=self.win, title=f"Attach a file for {self.name}",
+        paths = filedialog.askopenfilenames(
+            parent=self.win, title=f"Attach files for {self.name}",
             filetypes=[("Documents, text and pictures", " ".join("*" + e for e in filetext.KINDS + TEXT_FILES + IMAGE_FILES)),
                        ("All files", "*.*")])
         self._show()  # the file dialog takes focus away
-        if path:
+        self._open_files(paths)
+
+    def _open_files(self, paths):
+        """Attaches these files. What's wrong with any of them is said under the box."""
+        self.clear_note()
+        self.problems = []
+        for path in paths or ():
             self._open_file(path)
+        if self.problems:
+            self.warn("\n".join(self.problems))
+        if self.shown and paths:
+            self._focus()
 
     def _open_file(self, path):
         """Attaches a file: its text, or the picture."""
-        self.clear_note()
         name = os.path.basename(path)
         ext = os.path.splitext(name)[1].lower()
         try:
             if ext in IMAGE_FILES:
                 if Image is None:
-                    self.warn("Pictures need Pillow (pip install Pillow).")
+                    self.problems.append("Pictures need Pillow (pip install Pillow).")
                 else:
                     self._add_image(Image.open(path), name)
                 return
@@ -1290,32 +1365,32 @@ class QuickBar(Formatted):
             with open(path, "rb") as fh:
                 raw = fh.read(MAX_FILE_CHARS * 4)
             if b"\0" in raw[:4096]:
-                self.warn(f"{self.name} can read Word, PowerPoint, PDF and text files, and pictures, and {name} is none of "
+                self.problems.append(f"{self.name} can read Word, PowerPoint, PDF and text files, and pictures, and {name} is none of "
                           "those. Copy the text and paste it here.")
                 return
-            self._set_context(raw.decode("utf-8", errors="replace")[:MAX_FILE_CHARS], name)
+            self._add_text(raw.decode("utf-8", errors="replace")[:MAX_FILE_CHARS], name, "")
         except Exception as e:
-            self.warn(f"Couldn't open {name}: {e}")
+            self.problems.append(f"Couldn't open {name}: {e}")
 
     def _open_document(self, path, name):
         try:
             found = filetext.read(path)
         except filetext.Unreadable as e:
-            self.warn(str(e))
+            self.problems.append(str(e))
             return
         if found.pictures:  # a short scan: it's looked at
             if len(self.images) + len(found.pictures) > MAX_IMAGES:
-                self.warn(f"{name} is a scan of {found.size}, and up to {MAX_IMAGES} pictures fit at a time. Remove some first.")
+                self.problems.append(f"{name} is a scan of {found.size}, and up to {MAX_IMAGES} pictures fit at a time. Remove some first.")
                 return
             for number, page in enumerate(found.pictures, 1):
                 self._add_image(page, f"{_short(name, 28)}, page {number}")
             return
         size = [found.size, f"{found.images} picture{'s' if found.images > 1 else ''} not read" if found.images else ""]
-        self._set_context(found.text[:MAX_DOCUMENT_CHARS], name, " \u00b7 ".join(filter(None, size)) or "Word")
+        self._add_text(found.text[:MAX_DOCUMENT_CHARS], name, " \u00b7 ".join(filter(None, size)))
         if len(found.text) > MAX_DOCUMENT_CHARS:
-            self.warn(f"{name} is very long, so only the first {100 * MAX_DOCUMENT_CHARS // len(found.text)}% is attached.")
+            self.problems.append(f"{name} is very long, so only the first {100 * MAX_DOCUMENT_CHARS // len(found.text)}% is attached.")
         elif found.missing:
-            self.warn(found.missing)
+            self.problems.append(found.missing)
 
     def _capture(self):
         if ImageGrab is None:
@@ -1348,7 +1423,7 @@ class QuickBar(Formatted):
         self.clear_note()
         self.cam_photo = None
         self.cam_view.configure(image="", text="Starting\u2026")
-        self.cam_box.pack(fill="x", pady=(8, 0), after=self.attach_box)
+        self.cam_box.pack(fill="x", pady=(8, 0), before=self.width_box)
         if not self.cam_ticking:
             self.cam_ticking = True
             self._camera_tick()
@@ -1396,7 +1471,7 @@ class QuickBar(Formatted):
             return
         instruction = text or self.input.get("1.0", "end").strip()
         shown = instruction      # as you typed it, for the conversation log
-        attached = bool(self.context or self.images or self._camera_live())
+        attached = bool(self.texts or self.images or self._camera_live())
         if not (instruction or attached):
             self.warn("Select or paste the text to work on first, or say what you want.")
             return
@@ -1404,32 +1479,35 @@ class QuickBar(Formatted):
             self.warn(f"Your attachments are still here. Type or say what {self.name} should do with them.")
             return
         # Earlier exchanges go with every request (the assistant keeps them), so attachments are
-        # sent once. "file" is always there, for when the text is needed and isn't in those any more.
-        resend = bool(self.context) and not self.context_sent
-        context = self.context if resend else None
+        # sent once. "files" has all texts, for when one is needed that isn't in those any more.
+        new_texts = [t for t in self.texts if not t["sent"]]
+        context, source = joined_texts(self._texts(sent=False))
         new_images = [im for im in self.images if not im[2]]
         images = [im[1] for im in new_images]
         frame, problem = self._camera_picture()   # camera on: a fresh picture with every request
         if frame is not None:
             images.append(frame)
             shown = (shown + " " if shown else "") + f"[camera {datetime.now():%H:%M:%S}]"
-        self._send({"action": None, "instruction": instruction, "context": context,
-                    "source": self.source if context else None, "file": (self.context, self.source) if self.context else None,
-                    "images": images, "new": self.fresh, "voice": self.dictated and not text}, shown, sent=(resend, new_images))
+        self._send({"action": None, "instruction": instruction, "context": context or None, "source": source or None,
+                    "files": self._texts(),
+                    "images": images, "new": self.fresh, "voice": self.dictated and not text}, shown, sent=(new_texts, new_images))
         if problem:
             self.warn(problem)
 
-    def _send(self, request, shown="", sent=(False, [])):
-        """sent: (whether the attached text goes with this request, the pictures sent for the
-        first time), so they're marked as in the conversation (and unmarked if it fails)."""
+    def _texts(self, sent=None):
+        """[(text, where it's from)] of what's attached. sent: only what the conversation has already, or hasn't yet."""
+        return [(t["text"], t["name"]) for t in self.texts if sent is None or t["sent"] == sent]
+
+    def _send(self, request, shown="", sent=([], [])):
+        """sent: (the texts, the pictures) that go along for the first time, so they're marked as in the conversation (and unmarked if it fails)."""
         request["spoken"], self.unsent_voice = self.unsent_voice, []
         self.last_voice = None  # the conversation goes on here now
         self.question = shown
         self.fresh = self.dictated = False
-        ctx_sent, imgs = sent
-        self._just_sent = (ctx_sent, list(imgs))
-        if ctx_sent:
-            self.context_sent = True
+        texts, imgs = sent
+        self._just_sent = (list(texts), list(imgs))
+        for t in texts:
+            t["sent"] = True
         for im in imgs:
             im[2] = True
         self.action = None
@@ -1546,12 +1624,12 @@ class QuickBar(Formatted):
         """The text box while the mic icon records (sound wave, stop, send), or as it normally is."""
         pad = round(self.type_box.PAD * self.k)
         if self.mic_on:
-            self.input.grid(row=0, column=0, columnspan=4, sticky="ew", padx=pad, pady=(pad, 0))
-            self.wave.grid(row=1, column=1, sticky="ew", padx=pad, pady=pad)
-            self.send_button.grid(row=1, column=3, sticky="s", padx=(0, pad), pady=pad)
+            self.input.grid(row=1, column=0, columnspan=4, sticky="ew", padx=pad, pady=(pad, 0))
+            self.wave.grid(row=2, column=1, sticky="ew", padx=pad, pady=pad)
+            self.send_button.grid(row=2, column=3, sticky="s", padx=(0, pad), pady=pad)
             self.wave.start()
         else:
-            self.input.grid(row=1, column=1, columnspan=1, sticky="ew", padx=(0, 0 if self.mic_button else pad),
+            self.input.grid(row=2, column=1, columnspan=1, sticky="ew", padx=(0, 0 if self.mic_button else pad),
                             pady=pad)
         if self.mic_button is not None:  # (the same button, so that letting go of it is still noticed)
             self.mic_button.icon = icon_stop if self.mic_on else icon_mic
@@ -1677,11 +1755,12 @@ class QuickBar(Formatted):
             self.stop()
         self.fresh = True
         if not keep_attachments:
-            self.context, self.source, self.images = None, None, []
-        self.context_sent = False
+            self.texts, self.images = [], []
+        for t in self.texts:
+            t["sent"] = False
         for im in self.images:
             im[2] = False  # a new conversation: they're sent again with the next request
-        self._just_sent = (False, [])
+        self._just_sent = ([], [])
         self.action, self.result, self.question = None, "", ""
         self.exchanges = 0
         self.unsent_voice = []
@@ -1716,7 +1795,7 @@ class QuickBar(Formatted):
 
     def _show_log(self):
         if not self.res.winfo_manager():
-            self.res.pack(fill="x", before=self.attach_box)  # above the attachments and the box
+            self.res.pack(fill="x", before=self.cam_box if self.cam_box.winfo_manager() else self.width_box)  # above the box
             self.win.update_idletasks()  # the log needs its real width before _fit counts its lines
 
     def _write_question(self, q):
@@ -1808,10 +1887,10 @@ class QuickBar(Formatted):
 
     def _unsend(self):
         """No answer was kept, so the model never saw these attachments: send them again next time."""
-        ctx, imgs = self._just_sent
-        self._just_sent = (False, [])
-        if ctx:
-            self.context_sent = False
+        texts, imgs = self._just_sent
+        self._just_sent = ([], [])
+        for t in texts:
+            t["sent"] = False
         for im in imgs:
             im[2] = False
         if not self.exchanges:
