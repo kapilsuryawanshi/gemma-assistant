@@ -10,6 +10,7 @@ import talks
 from document import Document, grouped, shorten, update
 from ollama_client import Interrupted
 from talks import EarlierTalks, Talks
+from web import Web
 
 PAGE = """# Trip to Portugal
 
@@ -388,3 +389,45 @@ def test_words_can_be_added_while_the_page_is_being_written(app, monkeypatch):
     monkeypatch.setattr(talks, "ollama_json", slow)
     app.convo.compact()
     assert [t["content"] for t in app.convo.waiting()] == ["c", "re c"]
+
+
+# ---- together with searching the web by itself (see web.py)
+
+@pytest.fixture
+def online(app):
+    """After a talk about the trip that's only on the page by now, and one last exchange about trams."""
+    app.web, app.searched, app.picked_from = Web(note=lambda *_: None), [], []
+    app.web.search_for = lambda text, history=(): app.searched.append((text, [m["content"] for m in history])) or "found"
+    app.toolbox = types.SimpleNamespace(modules=[app.web], use_tools=lambda text, only=None, **_: app.picked_from.append(only))
+    app._for_the_web, app.ask_cancel = (lambda req: True), threading.Event()
+    app.convo.answers.append({"title": "Trip", "new": [{"section": "Trip", "text": t} for t in (
+        "**Meera:** can't have peanuts", "**Flights:** cost 640 euros, to Lisbon", "**Tomas:** away until June 3")]})
+    say(app.convo, "a", "b", "c")
+    work(app.convo)
+    say(app.convo, "the trams in Porto")
+    return app
+
+
+@pytest.mark.parametrize("text, here", [
+    ("What food can't Meera have?", True), ("When is Tomas away?", True), ("How much did the flights cost?", True),
+    ("How much do flights to Lisbon cost now?", False), ("What's the weather in Lisbon today?", False),
+    ("Who is the president of France?", False), ("Search the web for flights to Lisbon", False)])
+def test_what_is_on_the_page_is_not_searched_for(online, text, here):
+    assert online._from_this_talk(text) == here
+    online._pick_tool(text)
+    assert online.picked_from == [[] if here else None]
+    if here:
+        assert not online.searched and online._web_in_bar({"instruction": text}) is None and len(online.picked_from) == 1
+
+
+def test_go_search_the_web_is_about_what_you_were_just_talking_about(online):
+    recent = online.convo.just_now()
+    assert online.web.must("Go search the web", recent) and "the trams in Porto" in [m["content"] for m in recent]
+    online.convo.now[0] += 11 * 60  # the talk is over
+    online.convo.rest()
+    assert online.convo.just_now() == [] and not online._from_this_talk("When is Tomas away?")
+
+
+def test_a_question_about_a_search_result_goes_to_the_web(online):
+    online.web.used = assistant.datetime.now()
+    assert not online._from_this_talk("What does the second one say about flights to Lisbon?")

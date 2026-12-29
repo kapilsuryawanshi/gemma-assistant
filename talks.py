@@ -22,6 +22,7 @@ import document
 from conversation import MAX_HISTORY, Conversation
 from document import Document
 from home import write_safely
+from memory import plain_words, same_word
 from ollama_client import Interrupted, context_room, ollama_json
 from toolbox import Tool
 from wording import is_recital
@@ -40,6 +41,13 @@ _CONTINUE = re.compile(r"\b(?:continue|carry on|go(?:ing)? on|pick(?:ing)? up|re
                        r"where (?:we|were we|did we)|left off|earlier (?:talk|conversation|chat|document)|(?:last|previous) (?:talk|conversation|chat|document))\b", re.I)
 _SHOW = re.compile(r"^\W*(?:(?:please|can you|could you|jarvis)\W+)*(?:open|show(?: me)?|let me see|display)\b.{0,20}\b"
                    r"(?:conversation|talk|chat)(?:'s)? (?:document|page|notes)\b", re.I)
+
+
+# Words that don't say what a question is about
+_SMALL_WORDS = frozenset("""a an the and or of in on at to for with from by about into as is are was were be been being has have had do does did
+    it its this that these those he she they his her their him them i me my we us our you your who what which when where why how much many
+    long far old often time day date kind part place now again there here not no can could will would should shall may get got getting going go
+    doing done tell know say said please""".split())
 
 
 class Talk:
@@ -152,6 +160,12 @@ class Talks(Conversation):
         doc = self.talk.doc
         text = doc.markdown(keep=keep) if doc else ""
         return text if "\n- " in text else ""
+
+    def came_up(self, text):
+        """How much of what this question is about came up in this talk, from 0 to 1."""
+        asked = {w for w in plain_words(text) if w not in _SMALL_WORDS}
+        there = set(plain_words(" ".join([self.so_far(), *(m["content"] for m in self.messages())])))
+        return sum(any(same_word(w, t) for t in there) for w in asked) / len(asked) if asked else 0.0
 
     def not_journaled(self, day):
         with self.lock:
