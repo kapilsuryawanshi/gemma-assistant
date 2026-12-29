@@ -448,7 +448,7 @@ def test_it_shows_what_is_left_of_the_context_window(root, monkeypatch):
     assert b.room.cget("text") == "100% used" and b.room.cget("fg") == quickbar.WARN
     b.show_room(None, None)
     assert not showing(b.room)
-    b._set_context("a long text", "Outlook")
+    b._add_text("a long text", "Outlook")
     assert asked[-1]["text"] == "a long text"
     b.question = "Shorten it"
     b._begin()
@@ -506,18 +506,90 @@ def test_long_speech_shows_its_newest_words(bar):
     assert shown.startswith("\u2026word") and shown.endswith("word1999") and len(shown) <= quickbar.HEARD_MAX_CHARS
 
 
-def test_a_document_shows_its_size_and_a_scan_becomes_pictures(bar, monkeypatch, tmp_path):
+def cards(bar):
+    """The words on each card in the text box."""
+    def words(w):
+        return ([w.cget("text")] if w.winfo_class() == "Label" and w.cget("text") else []) + [t for c in w.winfo_children() for t in words(c)]
+    return [words(c) for c in bar.attach_box.winfo_children()] if showing(bar.attach_box) else []
+
+
+def found(text="", size="", **more):
+    return quickbar.filetext.FileText(text, size, **more)
+
+
+def test_attachments_are_cards_in_the_text_box(bar, monkeypatch, tmp_path):
     from PIL import Image
-    found = quickbar.filetext.FileText("The offer in full", "3 pages", images=2)
-    monkeypatch.setattr(quickbar.filetext, "read", lambda _: found)
-    bar._open_file(str(tmp_path / "Offer.pdf"))
-    card = [w.cget("text") for w in bar.attach_box.winfo_children()[0].winfo_children() if w.winfo_class() == "Label"]
-    assert bar.context == "The offer in full" and card[0] == "Offer.pdf" and "3 pages \u00b7 2 pictures not read \u00b7 4 words" in card
-    found = quickbar.filetext.FileText("", "2 pages", pictures=[Image.new("RGB", (9, 9))] * 2)
-    bar._open_file(str(tmp_path / "Scan.pdf"))
-    assert [im[0].split(" \u00b7")[0] for im in bar.images] == ["Scan.pdf, page 1", "Scan.pdf, page 2"]
+    files = {"Offer.pdf": found("The offer in full", "3 pages", images=2), "Plan.docx": found("The plan"),
+             "Scan.pdf": found(size="2 pages", pictures=[Image.new("RGB", (9, 9))] * 2)}
+    monkeypatch.setattr(quickbar.filetext, "read", lambda path: files[path.rpartition("/")[2]])
+    assert cards(bar) == []
+    bar._open_files([str(tmp_path / "Offer.pdf"), str(tmp_path / "Plan.docx")])
+    assert bar._texts() == [("The offer in full", "Offer.pdf"), ("The plan", "Plan.docx")]
+    assert [c[0] for c in cards(bar)] == ["PDF", "DOCX"] and cards(bar)[0][1] == "Offer.pdf" and cards(bar)[0][2].startswith("3 pages")
+    bar._open_files([str(tmp_path / "Offer.pdf")])   # the same one again
+    assert [t["name"] for t in bar.texts] == ["Plan.docx", "Offer.pdf"]
+    bar._open_files([str(tmp_path / "Scan.pdf")])
+    assert [im[0].split(" \u00b7")[0] for im in bar.images] == ["Scan.pdf, page 1", "Scan.pdf, page 2"] and len(cards(bar)) == 4
+    requests = []
+    bar.on_submit = requests.append
+    bar.submit("Compare them")
+    assert requests[0]["context"] == "### File: Plan.docx\nThe plan\n\n### File: Offer.pdf\nThe offer in full"
+    assert requests[0]["source"] == "Plan.docx and Offer.pdf" and len(requests[0]["images"]) == 2
+    assert all("in the conversation" in c for c in cards(bar))
+    bar.error("no")   # there's no answer, so they go along again
+    assert not any("in the conversation" in c for c in cards(bar)) and not any(t["sent"] for t in bar.texts)
 
 
-def test_a_file_that_cant_be_read_says_why(bar, tmp_path):
-    bar._open_file(str(tmp_path / "Old.doc"))
-    assert "save it as .docx" in bar.note.cget("text") and bar.context is None
+def test_a_new_selection_takes_the_place_of_the_last_one_but_not_of_a_file(bar):
+    bar._add_text("a file", "a.txt", "")
+    bar._add_text("one", "Outlook")
+    bar._add_text("two", "Word")
+    assert bar._texts() == [("a file", "a.txt"), ("two", "Word")]
+
+
+def test_up_to_five_files_besides_the_pictures(bar, tmp_path):
+    from PIL import Image
+    paths = [tmp_path / f"{i}.txt" for i in range(6)]
+    for path in paths:
+        path.write_text("x")
+    Image.new("RGB", (9, 9)).save(tmp_path / "shot.png")
+    bar._open_files([*map(str, paths), str(tmp_path / "shot.png")])
+    assert [t["name"] for t in bar.texts] == [f"{i}.txt" for i in range(5)] and len(cards(bar)) == 6
+    assert "Up to 5 files" in bar.note.cget("text") and "5.txt" in bar.note.cget("text")
+
+
+def test_what_is_wrong_with_a_file_stays_when_the_conversation_is_loaded_again(root, monkeypatch, tmp_path):
+    """The bar opens again after the file dialog, and that loads the conversation. It wiped the message."""
+    monkeypatch.setattr(quickbar, "bring_to_front", lambda _win: None)
+    state = {"list": [("a", "Plan", 1, "")], "current": "a", "name": "Plan", "page": None, "movable": False}
+    todo = []
+    b = quickbar.QuickBar(root, root, on_submit=print, on_talk=lambda *_: None, on_open=lambda: todo.append(state))
+    b.open()
+    b.conversations(todo.pop(), [("q", "a")])
+    (tmp_path / "Note.txt").write_text("hello")
+    monkeypatch.setattr(quickbar.filedialog, "askopenfilenames", lambda **_: (str(tmp_path / "Old.doc"), str(tmp_path / "Note.txt")))
+    b._attach()
+    b.conversations(todo.pop(), [("q", "a")])
+    assert "save it as .docx" in b.note.cget("text") and showing(b.note)
+    assert b._texts() == [("hello", "Note.txt")] and len(cards(b)) == 1
+    b.conversations({**state, "current": "b"}, [("q", "a")])
+    assert not showing(b.note) and len(cards(b)) == 1   # another conversation: what wasn't sent comes along
+
+
+def test_files_can_be_dropped_on_the_bar(bar, tmp_path):
+    pytest.importorskip("tkinterdnd2")
+    if not bar.drops:
+        pytest.skip("not for this computer")
+    path = tmp_path / "my notes.txt"
+    path.write_text("dropped")
+    tcl, over = bar.root.tk, str(bar.input)
+    x, y = bar.input.winfo_rootx() + 5, bar.input.winfo_rooty() + 5
+    kinds = "text/uri-list"
+    tcl.call("set", "tkdnd::generic::_dropped_data", (str(path),))
+    tcl.call("tkdnd::generic::HandleEnter", over, ".", kinds, kinds, "copy", "copy")
+    tcl.call("tkdnd::generic::HandlePosition", over, ".", 0, x, y)
+    assert "Drop it here" in bar.hint.cget("text")
+    tcl.eval(f"proc tkdnd::generic::GetDroppedData {{args}} {{ return [list {{{path}}}] }}")
+    tcl.call("tkdnd::generic::HandleDrop", over, ".", 0, x, y, 0)
+    assert pump(bar.win, lambda: bar.texts) and bar._texts() == [("dropped", "my notes.txt")]
+    assert "Ask Assistant" in bar.hint.cget("text")

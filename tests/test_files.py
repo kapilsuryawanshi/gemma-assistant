@@ -157,6 +157,16 @@ def test_parts_break_at_headings_and_lose_nothing():
     assert "".join(longtext.split("x" * 5000, 2000)) == "x" * 5000
 
 
+def test_several_files_keep_their_names_in_every_part():
+    text, source = longtext.joined_texts([("# A\n" + "aa " * 900, "a.docx"), ("bb " * 900, "b.docx")])
+    assert source == "a.docx and b.docx"
+    parts = longtext.split(text, 1500)
+    assert all(p.startswith("### File: ") for p in parts)
+    assert parts[1].startswith("### File: a.docx\n# A (continued)\n")
+    assert all("b.docx" in p and "# A" not in p.partition("b.docx")[2] for p in parts if "bb" in p)
+    assert longtext.joined_texts([("x", "a")]) == ("x", "a")
+
+
 def test_notes_leave_out_parts_with_nothing_and_halve_what_doesnt_fit():
     seen, steps = [], []
 
@@ -200,7 +210,7 @@ def bar(home, monkeypatch):
 
 
 def ask(a, question, text, first):
-    a.handle_ask({"instruction": question, "context": text if first else None, "source": "Offer.docx", "file": (text, "Offer.docx")})
+    a.handle_ask({"instruction": question, "context": text if first else None, "source": "Offer.docx", "files": [(text, "Offer.docx")]})
     return a.sent[-1][-1]["content"]
 
 
@@ -229,3 +239,9 @@ def test_stopping_while_it_reads(bar, monkeypatch):
     bar.handle_ask({"instruction": "What does it cost?", "context": "Some words. " * 2000, "source": "Offer.docx"})
     bar.presence.face.bar_done.assert_called_once_with(True)
     assert not bar.sent and not bar.ask_history
+
+
+def test_only_the_file_that_is_missing_goes_along_again(bar):
+    ask(bar, "Summarize", "Short offer", True)
+    bar.handle_ask({"instruction": "Compare", "files": [("Short offer", "Offer.docx"), ("The plan", "Plan.docx")]})
+    assert "--- Text from Plan.docx ---\nThe plan" in bar.sent[-1][-1]["content"] and "Short offer" not in bar.sent[-1][-1]["content"]

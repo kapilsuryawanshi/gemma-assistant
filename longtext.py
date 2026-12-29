@@ -16,15 +16,27 @@ NOTHING = "NOTHING"
 
 # where a text can be split, the best places first: a heading, slide or page, an empty line, a line, a sentence, a word
 PLACES = (r"\n(?=#{1,6} |\[Page \d)", r"\n\s*\n", r"\n", r"(?<=[.!?]) ", " ")
+_FILE = re.compile(r"^#{3} File: .+$", re.M)   # see joined_texts
 _WHERE = re.compile(r"^(?:#{1,6} .+|\[Page \d+\])$", re.M)
+
+
+def joined_texts(texts):
+    """(one text, where it's from) for [(text, where it's from)]. With more than one, each has its name above it."""
+    if len(texts) < 2:
+        return texts[0] if texts else ("", "")
+    names = [name or "a text" for _, name in texts]
+    return ("\n\n".join(f"### File: {name}\n{text.strip()}" for (text, _), name in zip(texts, names)),
+            f"{', '.join(names[:-1])} and {names[-1]}")
 
 
 def split(text, size):
     """The text in parts of at most this many characters. Each one starts with the heading or page it's under."""
-    parts, where = [], ""
+    parts, where, file = [], "", ""
     while text := text.strip("\n"):
         if where and not _WHERE.match(text):
             text = f"{where} (continued)\n{text}"
+        if file and not _FILE.match(text):
+            text = f"{file}\n{text}"
         cut = len(text)
         if cut > size:
             # (not too early: a heading at the top would make a very small part)
@@ -32,7 +44,9 @@ def split(text, size):
                         if (spots := [m.end() for m in re.finditer(place, text[:size + 1]) if m.end() > size // 2])), size)
         part, text = text[:cut].strip("\n"), text[cut:]
         parts.append(part)
-        where = next((m[0].removesuffix(" (continued)") for m in reversed([*_WHERE.finditer(part)])), where)[:200]
+        file = next((m[0] for m in reversed([*_FILE.finditer(part)])), file)[:200]
+        where = next((m[0].removesuffix(" (continued)") for m in reversed([*_WHERE.finditer(part)])
+                      if not _FILE.match(m[0])), "" if _FILE.search(part) else where)[:200]
     return parts
 
 

@@ -122,14 +122,14 @@ def test_the_list_can_be_hidden_and_stays_hidden(bar):
 
 
 def test_what_you_attached_goes_to_the_one_you_pick_unless_it_was_sent(bar):
-    bar._set_context("a long text", "Outlook")
+    bar._add_text("a long text", "Outlook")
     show(bar, "b", [])
-    assert bar.context == "a long text"
+    assert bar._texts() == [("a long text", "Outlook")]
     bar.submit("Summarize")
     bar.stream("Short.")
     bar.done()
     show(bar, "a", [])
-    assert bar.context is None
+    assert bar.texts == []
 
 
 def test_talking_opens_it_and_a_mistake_closes_it_again(bar):

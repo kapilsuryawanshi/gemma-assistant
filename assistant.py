@@ -130,7 +130,7 @@ from goals import Goals
 from home import HOME_FOLDER, Home, default_home
 from activity import days_asked, told
 from longspeech import LongSpeech
-from longtext import needs_text, part_size, take_notes
+from longtext import joined_texts, needs_text, part_size, take_notes
 from meetings import WORK_HOURS, Meetings, related_to
 from memory import Memory, fact_text, for_prompt, forget_words, split_fact, stamp_now
 from models import (DEFAULT_MODEL, Models, context_label, context_size, load, load_context_sizes, room_for, same_model,
@@ -873,13 +873,15 @@ class Assistant:
     def _look_again(self, req):
         """A text you attached earlier isn't sent word for word any more, or never was because it's too long. When
         this request needs it, it goes along again."""
-        text, source = req.get("file") or ("", "")
+        files = req.get("files") or []
         question = (req.get("instruction") or "").strip()
-        if not text or not question or req.get("context") or req.get("images"):
+        if not files or not question or req.get("context") or req.get("images"):
             return
         sent = self._bar_history(self.text_system_prompt(), {"role": "user", "content": question})
-        if any(text.strip() in m["content"] for m in sent):
+        missing = [f for f in files if not any(f[0].strip() in m["content"] for m in sent)]
+        if not missing:
             return
+        text, source = joined_texts(missing)
         before = self.convo.messages() if self._paged() else self.ask_history
         last = [next((self._without_note(m["content"]) for m in reversed(before) if m["role"] == role), "") for role in ("user", "assistant")]
         self.presence.set("thinking", "Working out what to do")
