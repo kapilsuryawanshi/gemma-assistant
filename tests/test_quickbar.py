@@ -408,3 +408,9 @@ def test_suggestions_go_with_new_and_come_with_a_spoken_answer(bar):
     assert not offered(bar)
     bar.suggest(["Why?"])  # too late
     assert not offered(bar)
+
+
+def test_long_speech_shows_its_newest_words(bar):
+    bar._show_heard(" ".join(f"word{i}" for i in range(2000)))
+    shown = bar.heard.cget("text")
+    assert shown.startswith("\u2026word") and shown.endswith("word1999") and len(shown) <= quickbar.HEARD_MAX_CHARS
