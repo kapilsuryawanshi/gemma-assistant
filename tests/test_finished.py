@@ -1,7 +1,10 @@
 """Finished documents as evidence, and the documents in the weekly review. All names are invented."""
 
-from dataclasses import dataclass
+import os
+import time
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -9,6 +12,7 @@ import goals
 import tasks
 from checkins import Checkins
 from evidence import Evidence, spoken_place
+from filing import Filing
 from finished import Finished, title_of, workdays_after
 from planning import Planner
 from reviews import Reviews
@@ -28,6 +32,7 @@ class Change:
     days: tuple
     last: datetime
     at_once: bool = False
+    entry: object = None
 
 
 class Folder:
@@ -328,3 +333,47 @@ def test_typed_it_has_a_layout(say):
 def test_where_the_proof_is_can_be_said_aloud():
     assert spoken_place(r"C:\Users\ab\Work\Northwind\runbook.docx") == "the file runbook.docx in Northwind"
     assert spoken_place("in the mail from Priya") == "in the mail from Priya"
+
+
+# ================================================================ with the real index
+
+def dated(say, place, made, changed):
+    """A file made and last changed on these days before today, both at 3 pm or the given (day, minute)."""
+    def at(ago, minute=0):
+        return datetime(TODAY.year, TODAY.month, TODAY.day, 15) - timedelta(days=ago) + timedelta(minutes=minute)
+    made, changed = at(*made), at(*changed)
+    say.d.add(place, 0)
+    say.d.files[place] = replace(say.d.files[place], kind="created", days=tuple(sorted({made.date(), changed.date()})), last=max(made, changed),
+                                 entry=SimpleNamespace(made=made.timestamp(), changed=changed.timestamp()))
+
+
+def test_a_file_that_was_copied_here_is_no_work(say):
+    dated(say, "runbook.docx", made=(3,), changed=(200,))
+    assert suggested(say) == [] and say.f.worked_on(TODAY - timedelta(days=6)) == ""
+
+
+@pytest.mark.parametrize("minutes, fits", [(0, False), (90, True)])
+def test_written_in_one_day(say, minutes, fits):
+    dated(say, "runbook.docx", made=(3,), changed=(3, minutes))
+    assert bool(suggested(say)) == fits
+
+
+def test_with_the_real_files(say, tmp_path):
+    work = tmp_path / "files"
+    (work / "Northwind").mkdir(parents=True)
+    path = work / "Northwind" / "cutover runbook.md"
+    path.write_text("Steps for the weekend", encoding="utf-8")
+    say.today = date.today()
+    ago = time.time() - 6 * 86400
+    os.utime(path, (ago, ago))
+    say.f.filing = Filing([work])
+    say.f.look(asked=True)
+    assert any("Steps for the weekend" in p for p in say.prompts)
+    [r] = say.f.waiting()
+    assert r["path"] == str(path) and os.path.exists(r["path"])
+    assert "cutover runbook" in say.f.worked_on(date.today() - timedelta(days=8))
+    say.f.ask()
+    say("yes")
+    path.rename(work / "handover.md")
+    say.f.filing = Filing([work])
+    assert not say.f.look_due() and say.e.all()[0]["where"].endswith("handover.md")

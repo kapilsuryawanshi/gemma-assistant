@@ -32,6 +32,7 @@ QUIET_DAYS = 2           # working days without a change before a document count
 ASK_TIMES = 2            # a suggestion that got no answer this often isn't brought up any more
 AT_ONCE = 3              # most documents in one question, when you ask for them
 JUDGED_WHEN_ASKED = 8    # most documents the model looks at while you wait
+WRITING = timedelta(minutes=10)   # changed this long after it was made: it was written here, not only received
 READ_CHARS = 1200        # how much of a document the model sees
 SPOKEN, SHOWN = 6, 30    # most documents named in one answer, aloud and on the screen
 KEEP_DAYS = 400          # how long an answer is remembered
@@ -75,16 +76,30 @@ def workdays_after(day, today):
     return sum((day + timedelta(days=n)).weekday() < 5 for n in range(1, (today - day).days + 1))
 
 
+def _worked(change):
+    """(the days it was worked on, when it was last, was it changed after it was made). A file that's copied to the
+    folder is new there, but keeps its old time: the day it arrived is no day of work."""
+    entry = change.entry
+    if not entry or not entry.made:
+        return set(change.days), change.last, change.kind == "modified" or len(change.days) > 1
+    days, changed, made = set(change.days), datetime.fromtimestamp(entry.changed), datetime.fromtimestamp(entry.made)
+    if made > changed + timedelta(minutes=1) and len(days) > 1:
+        days.discard(made.date())
+    return days, changed, len(days) > 1 or change.kind == "modified" or changed - made > WRITING
+
+
 class Work:
     """One document: a file, or several that are versions or a PDF of the same one."""
 
     def __init__(self, changes):
-        self.changes = sorted(changes, key=lambda c: c.last, reverse=True)
+        worked = {c.place: _worked(c) for c in changes}
+        self.changes = sorted(changes, key=lambda c: worked[c.place][1], reverse=True)
+        self.times = {last.isoformat() for _, last, _ in worked.values()}
         # the PDF is the export: the document itself is what can be read best, and what you know it by
         self.main = next((c for c in self.changes if not c.name.lower().endswith(".pdf")), self.changes[0])
         self.title = title_of(self.main.name)
-        self.days = sorted({d for c in changes for d in c.days})
-        self.last = self.changes[0].last
+        self.days = sorted(set().union(*(days for days, _, _ in worked.values())))
+        self.last = worked[self.changes[0].place][1]
         self.kind = KIND_OF[_extension(self.main.name)]
         self.folder = self.main.place.rpartition("/")[0]
         self.path = str(Path(self.main.root, *self.main.place.split("/")))
@@ -93,7 +108,7 @@ class Work:
         self.only_pdf = self.main.name.lower().endswith(".pdf")
         self.not_final = bool(_NOT_FINAL.search(re.sub(r"[_-]+", " ", self.changes[0].name)))
         self.final = bool(_FINAL.search(names)) and not self.not_final
-        self.edited = len(self.days) > 1 or any(c.kind == "modified" for c in changes)
+        self.edited = len(self.days) > 1 or any(edited for _, _, edited in worked.values())
 
     @property
     def called(self):
@@ -144,7 +159,7 @@ class Finished:
     @staticmethod
     def _is(record, work):
         """Is this record about this document? Also when it was moved, renamed or saved as a new version."""
-        return (record["path"] == work.path or record["last"] in {c.last.isoformat() for c in work.changes}
+        return (record["path"] == work.path or record["last"] in work.times
                 or record["title"].lower() == work.title.lower() and os.path.dirname(record["path"]) == os.path.dirname(work.path))
 
     # ================================================================ which documents
@@ -433,10 +448,10 @@ class Finished:
     # ================================================================ the week
     def worked_on(self, since, until=None):
         """What you worked on in these days, by folder, for the weekly review. '' if there's nothing."""
-        works = [w for w in self._works(since, until) if not w.only_pdf or w.edited]
+        until = until or self.today()
+        works = [w for w in self._works(since, until) if (not w.only_pdf or w.edited) and any(since <= d <= until for d in w.days)]
         if not works:
             return ""
-        until = until or self.today()
 
         def effort(w):
             return sum(since <= d <= until for d in w.days)

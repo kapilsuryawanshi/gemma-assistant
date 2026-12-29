@@ -137,7 +137,7 @@ def world(model, folder):
         called.extend(name for name, _ in calls[:1])
         return calls
     box = Toolbox(tools)
-    for module in (p, c, r, f, e, g, t, Filing(folder / "work")):
+    for module in (p, c, r, f, e, g, t, Filing([folder / "work"])):
         box.register(module)
     return f, d, box, called
 
