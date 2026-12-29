@@ -812,6 +812,7 @@ python emails.py
 The first reads a few recent emails, or says what's wrong. The second shows which tasks and follow-ups it would make of your emails of the last two days, **without saving anything**. Newsletters and automatic replies are skipped, but not when a tool writes that someone mentioned you, answered you or needs your approval.
 
 - **An email asks you for something:** that becomes a task by itself, with the day if the email names one. The next check-in says which ones are new. If one isn't yours, say *"that's not for me"*. It doesn't come back.
+- **Announcements, tips and news give no tasks,** also when they say *"be careful"* or *"consider"*. It first decides whether there's something definite for you to do. An email that asks for more than three things becomes one task, to go through that email.
 - **You promised something** in an email you sent (*"I'll send you the plan tomorrow"*): that becomes a task too.
 - **You asked someone for something:** it waits for the answer in that conversation. Without one, it tells you after two working days, or after the day you named, and offers to open your email. *"I already got it"* ends that.
 - **You wrote back** to an email that a task came from: it asks whether the task is done. It never ticks one off by itself.

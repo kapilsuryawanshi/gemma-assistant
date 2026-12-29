@@ -73,6 +73,38 @@ RECEIVED = [
     ("Hi Kapil,\n\nJust so you know, we moved the workshop to room 12. The agenda stays the same.\n\nPriya", [], {"subject": "Workshop"}),
     ("Kapil,\n\nplease don't forget to complete the security training. The deadline is January 31.\n\nCompliance", [("training", "2027-01-31")], {"sender": "Compliance Team", "subject": "Training"}),
 ]
+# To everybody: advice and news give no tasks, a real request does
+EVERYBODY = {"me": "", "to": [{"name": "All Employees", "address": "all@example.org", "copy": False}], "sender": "Info Desk"}
+RECEIVED += [
+    ("Dear colleagues,\n\nContoso Travel, which books our business trips, told us that somebody got into one of their systems. Names, addresses and card numbers of travellers may have been seen. Contoso Travel will send a letter to those affected.\n\nWe tell you this so that you can protect yourself:\n\n- Be alert to strange calls and messages about your trips. Do not open attachments from senders you don't know.\n- Check your card statements regularly for payments you didn't make.\n- Consider asking your bank for a new card.\n- Consider changing the password of your travel account and turning on two-step sign-in.\n- Report any misuse to your bank right away.\n\nPlease contact travel@example.org if you notice something or have questions.\n\nYour Travel Team", [], {**EVERYBODY, "subject": "Data incident at Contoso Travel"}),
+    ("Hello everyone,\n\nIt's icy this week. Wear good shoes, leave home earlier, and use the main entrance. Keep your phone charged and drive carefully.\n\nFacilities", [], {**EVERYBODY, "subject": "Winter safety"}),
+    ("Dear all,\n\nOur tips of the month: take a short break every hour, set up your screen at eye level, drink enough water, and plan your lunch.\n\nHealth Team", [], {**EVERYBODY, "subject": "Healthy working from home"}),
+    ("Dear all,\n\nFrom February 1 the new travel policy applies. Book trains instead of flights for distances under 300 miles, and use the booking portal for hotels. You can read the full policy on the intranet.\n\nFinance", [], {**EVERYBODY, "subject": "New travel policy"}),
+    ("Hi everyone,\n\nOctober is security month. Lock your screen when you leave your desk, use a password manager, and think before you click. We recommend reviewing your privacy settings.\n\nIT Security", [], {**EVERYBODY, "subject": "Security month"}),
+    ("Dear all,\n\nPlease enter your vacation plans for 2027 in the HR portal by January 15.\n\nHR", [("vacation", "2027-01-15")], {**EVERYBODY, "subject": "Vacation plans 2027"}),
+    ("Dear colleagues,\n\nAll employees have to complete the anti-bribery training by January 29. It takes 30 minutes. Managers get a list of who hasn't finished.\n\nCompliance", [("training", "2027-01-29")], {**EVERYBODY, "subject": "Mandatory training"}),
+    ("Hello,\n\nYour password expires in 5 days. Please change it before January 11, otherwise you can't sign in any more.\n\nIT Service", [("password", "2027-01-11")], {**EVERYBODY, "subject": "Password change"}),
+    ("Dear all,\n\nThe garage closes from January 11 to 15 for repairs. Please use the lot on Main Street and allow extra time. Consider sharing rides.\n\nFacilities", [], {**EVERYBODY, "subject": "Parking garage"}),
+    ("Hi all,\n\nThe new expense tool is live. Take photos of receipts right away, check the category before you submit, and use the help button if you're stuck.\n\nFinance", [], {**EVERYBODY, "subject": "Tips for the new expense tool"}),
+    ("Dear colleagues,\n\nThe vendor recalls the black laptop chargers handed out in 2025. Stop using them, and return yours to the service desk by January 20.\n\nIT Service", [("charger", "2027-01-20")], {**EVERYBODY, "subject": "Recall of chargers"}),
+    ("Hello,\n\nOpen enrollment ends on January 22. Choose your health plan in the benefits portal by then. If you don't choose, you have no coverage in 2027.\n\nBenefits Team", [("plan", "2027-01-22")], {**EVERYBODY, "subject": "Benefits enrollment"}),
+    ("Dear all,\n\nWash your hands often, stay at home when you feel ill, and think about getting a flu shot at your doctor.\n\nHealth Team", [], {**EVERYBODY, "subject": "Flu season"}),
+    ("Hi all,\n\nWe'd like to hear from you. Please fill in the engagement survey by Friday, it takes five minutes.\n\nHR", [("survey", "2027-01-08")], {**EVERYBODY, "subject": "Survey"}),
+    # advice with a request in it, and one with very many requests
+    ("Hi Kapil,\n\nsome general advice first: keep the slides short, avoid jargon, and speak slowly. Also, please send me your final slides by Friday so that I can upload them.\n\nMarta",
+     [("slides", "2027-01-08")], {"sender": "Marta Diaz", "subject": "Conference talk"}),
+    ("Hi Kapil,\n\nfor the kick-off please:\n1. send me the price list\n2. update the network diagram\n3. book a workshop room\n4. invite the vendor\n5. prepare the agenda\n\nTom",
+     [("5 points", None)], {"sender": "Tom Berg", "subject": "Kick-off"}),
+    # added after the wording was settled
+    ("Hi all,\n\nthe release went live last night, thanks to everyone. The next one is planned for March. Kapil, can you send me the list of open defects before our call on Monday?\n\nTom",
+     [("defects", "2027-01-11")], {"sender": "Tom Berg", "subject": "Release"}),
+    ("Dear all,\n\nsome reminders for the holidays: take your laptop home, switch off the lights, and set your out-of-office message. Happy holidays!\n\nFacilities", [], {**EVERYBODY, "subject": "Holidays"}),
+    ("Dear customer,\n\na flaw was found in version 7 of our gateway. We advise all customers to watch their logs, limit access to the admin page and plan the update to version 8. Your account manager will call you.\n\nContoso Support",
+     [], {**EVERYBODY, "subject": "Security bulletin"}),
+    ("Hello everyone,\n\nthe results of the last quarter are out: revenue grew by 6 percent. Thank you for your hard work, and keep it up!\n\nThe Board", [], {**EVERYBODY, "subject": "Results"}),
+    ("Dear shareholder of the employee plan,\n\nplease vote on the proposals before January 25. You need the control number from your letter.\n\nPlan Services", [("vot", "2027-01-25")], {**EVERYBODY, "subject": "Your vote"}),
+    ("Hi all,\n\nplease send me your slides for the team meeting by tomorrow noon.\n\nPriya", [("slides", "2027-01-07")], {"me": "", "to": [{"name": "Architecture Team", "address": "arch@example.org", "copy": False}], "subject": "Team meeting"}),
+]
 # An email of yours: what you're waiting for (words, from whom, day), and what you promised (words, day)
 SENT = [
     ("Hi Priya,\n\nCould you send me the firewall rules for the test environment? I need them by Friday.\n\nThanks,\nKapil", [("firewall", "Priya", "2027-01-08")], []),
