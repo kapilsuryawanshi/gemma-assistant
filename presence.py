@@ -130,6 +130,10 @@ class Presence:
             self.state, self.label, self.t0 = state, label, time.time()
         self._update_icon()
 
+    def show_state(self):
+        """What the tray icon says about the state has changed, not the state itself."""
+        self._update_icon()
+
     def _update_icon(self):
         shown = "dnd" if (self.app.dnd and self.state == "idle") else self.state
         if self.face:
@@ -138,7 +142,8 @@ class Presence:
             self.icon.icon = self._image(shown)
             self.icon.title = f"{self.app.name} - " + (
                 "do not disturb" if shown == "dnd" else
-                "working" if shown == "thinking" and self.label != THINKING else shown)
+                "working" if shown == "thinking" and self.label != THINKING else
+                f"quiet while {self.app.in_call} uses the microphone" if shown == "idle" and self.app.in_call else shown)
 
     def react(self, name):
         """A short facial expression: 'happy', 'confused' or 'wake'."""
