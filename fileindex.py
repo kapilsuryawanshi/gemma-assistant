@@ -12,7 +12,8 @@ import threading
 import time
 
 AGAIN_AFTER = 60          # seconds between looks when nothing tells it about changes
-AGAIN_ANYWAY = 3600       # ... and when something does, just to be sure
+AGAIN_ANYWAY = 600        # ... and when something does, just to be sure: network drives don't tell everything
+SURE = 60                 # seconds: when you ask and the last look is older, it looks again, also when it was told about changes
 SAVE_AFTER = 10           # seconds in which changes to the history are saved together
 QUICK = 1.5               # seconds: when a look takes less, it looks right when you ask
 FRESH = 3                 # seconds in which it doesn't look again
@@ -53,10 +54,10 @@ class FileIndex:
         if wait:
             if not self.ready.is_set():
                 self.ready.wait(WAIT)
-            elif not self._told() and time.time() - self.looked > max(FRESH, 5 * self.took):
+            elif time.time() - self.looked > max(SURE if self._told() else FRESH, 5 * self.took):
                 if self.took < QUICK:
                     self.look()
-                else:
+                elif not self._told():
                     self.wake.set()
         with self.lock:
             if self.listed is None:

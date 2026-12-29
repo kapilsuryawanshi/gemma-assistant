@@ -202,15 +202,31 @@ def test_windows_tells_what_changes(tree, tmp_path, monkeypatch):
         while not check({e.place for e in index.entries()}) and time.time() < end:
             time.sleep(0.05)
         assert check({e.place for e in index.entries()})
-    put(tree, "12/30/new.txt")
-    settles(lambda p: "12/30/new.txt" in p)
-    os.rename(tree / "12", tree / "Dec")
-    settles(lambda p: "Dec/30/new.txt" in p and "12/30/new.txt" not in p)
-    os.remove(tree / "Dec/30/new.txt")
-    settles(lambda p: "Dec/30/new.txt" not in p)
+    # (all in new folders: Wine, where this can be tried without Windows, says nothing about ones that were there)
+    put(tree, "13/30/new.txt")
+    settles(lambda p: "13/30/new.txt" in p)
+    os.rename(tree / "13/30/new.txt", tree / "13/30/newer.txt")
+    settles(lambda p: "13/30/newer.txt" in p and "13/30/new.txt" not in p)
+    put(tree, "13/30/more.txt")
+    settles(lambda p: "13/30/more.txt" in p)
+    os.remove(tree / "13/30/newer.txt")
+    settles(lambda p: "13/30/newer.txt" not in p)
+    os.rename(tree / "13", tree / "Dec")
+    settles(lambda p: "Dec/30/more.txt" in p and "13/30/more.txt" not in p)
     f.close()
     time.sleep(1.5)
     os.rename(tree, tmp_path / "gone")  # it let go of the folder
+
+
+def test_it_looks_again_when_nothing_was_told_for_a_while(tree):
+    folders = WorkFolders([tree])
+    index = FileIndex(folders, watch=False)
+    index.watched = set(folders.roots)
+    index.look()
+    put(tree, "12/untold.txt")
+    assert "12/untold.txt" not in {e.place for e in index.entries()}
+    index.looked -= fileindex.SURE + 1
+    assert "12/untold.txt" in {e.place for e in index.entries()}
 
 
 # ---------------------------------------------------------------- on which days a file changed
