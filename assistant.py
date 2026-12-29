@@ -64,6 +64,7 @@ It speaks up on its own
   - Reminders: "remind me in 20 minutes to stretch", "remind me at 3 pm to call the vendor",
     "cancel my reminder to stretch", "move the vendor reminder to 4 pm".
   - Routines: "every weekday at 9, go through my tasks and tell me what matters most".
+  - Tells you what's on your Outlook calendar, finds free time, and briefs you before a meeting (meetings.py).
   - Tasks: "add fix the login page to my tasks", "I finished the login page", "what's due today?".
 
 It can use the internet when you ask (web.py; --no-web turns that off)
@@ -129,6 +130,7 @@ from goals import Goals
 from home import HOME_FOLDER, Home, default_home
 from activity import days_asked, told
 from longspeech import LongSpeech
+from meetings import WORK_HOURS, Meetings, related_to
 from memory import Memory, fact_text, for_prompt, forget_words, split_fact, stamp_now
 from models import (DEFAULT_MODEL, Models, context_label, context_size, load, load_context_sizes, room_for, same_model,
                     set_context_size, spoken_name, starting_model, unload)
@@ -146,7 +148,7 @@ from routines import REPEATS, REPORT_SCHEMA, Routines, is_reminder, report_messa
 from single import SingleInstance
 from suggest import confirms, suggestions
 from talks import EarlierTalks, Talks
-from tasks import Tasks
+from tasks import Tasks, spoken_day
 from thinking import Thinking
 from toolbox import Toolbox
 from wakeword import WakeWord
@@ -378,6 +380,8 @@ def spoken_note(note):
 
 
 class Assistant:
+    meetings = None  # your Outlook calendar (see meetings.py), where that can be read
+
     def __init__(self, args):
         self.args = args
         script_dir = Path(__file__).resolve().parent
@@ -423,13 +427,17 @@ class Assistant:
         self.reviews = Reviews(self.home.reviews_path, self.goals, self.tasks, self.evidence, self.planner)
         self.results = Results(self.home.results_path, self.goals, self.evidence, self.tasks,
                                later=lambda: self.background.put(("results",)))
-        self.routines = Routines(self.home.routines_path, run=lambda i: self.jobs.put(("proactive", "routine", (i, True))))
+        if sys.platform == "win32" and not args.no_calendar:
+            self.meetings = Meetings(settings=saved.get("calendar"), save=lambda s: self._save_setting("calendar", s), hours=work_hours(args.work_hours),
+                                     next_task=self._task_for_free_time, related=self._related_to_meeting, note=self.presence.note)
+        self.routines = Routines(self.home.routines_path, run=lambda i: self.jobs.put(("proactive", "routine", (i, True))),
+                                 calendar=bool(self.meetings))
         self.checkins = Checkins(self.home.checkins_path, self.tasks, self.reminders, self.memory.care,
                                  notes=self._notes_for_checkins,
                                  personalize=lambda text: personalize(text, self.home.user_name()),
                                  spoken_today=lambda: self.routines.spoken_today() if self.routines else [],
                                  recent=lambda: self.convo.messages()[-4:],
-                                 goals=self.goals, evidence=self.evidence, reviews=self.reviews)
+                                 goals=self.goals, evidence=self.evidence, reviews=self.reviews, meetings=self.meetings)
         self.behaviour = Behaviour(self.home)  # how you ask it to behave, in soul.md
         self.thinking = Thinking(bool(saved.get("thinking", False)), save=lambda on: self._save_setting("thinking", on),
                                  able=lambda: bool(self.models.able(args.model, "thinking")))
@@ -437,7 +445,7 @@ class Assistant:
                                                 write=lambda prompt, schema: ollama_json(args.tool_model or args.model, prompt, schema),
                                                 place=self._weather_place, keep_place=lambda place: self._save_setting("weather_place", place))
         self.earlier = EarlierTalks(self.convo, self.show_page) if self._paged() else None
-        for module in (self.earlier, self.planner, self.checkins, self.reviews, self.results, self.evidence, self.goals, self.reminders, self.tasks, self.routines, self.behaviour, self.thinking, self.web):  # an answer to a check-in comes first
+        for module in (self.earlier, self.planner, self.checkins, self.reviews, self.results, self.evidence, self.goals, self.reminders, self.tasks, self.meetings, self.routines, self.behaviour, self.thinking, self.web):  # an answer to a check-in comes first
             if module:
                 self.toolbox.register(module)
         self.call_watch = Calls(self._not_calls)    # is another app using the microphone?
@@ -1357,6 +1365,8 @@ class Assistant:
         pending = self.reminders.pending()
         if pending and (own or REMINDER_CUE.search(said)):
             ctx.append("Reminders set: " + "; ".join(f"{r['when']} {r['what']}" for r in pending[:5]))
+        if self.meetings and not own and (day := self.meetings.block(said)):
+            ctx.append(day)
         if not own:  # the assistant's own check-ins never ask about the past
             if past := self.past_block(said):
                 ctx.append(past)
@@ -1513,6 +1523,8 @@ class Assistant:
         pending = self.reminders.pending()
         if pending:
             ctx.append("Reminders set: " + "; ".join(f"{r['when']} {r['what']}" for r in pending[:5]))
+        if self.meetings and not context and (day := self.meetings.block(instruction)):
+            ctx.append(day)
         if past := self.past_block(instruction):
             ctx.append(past)
         parts = ["[" + " | ".join(ctx) + "]"]
@@ -2474,7 +2486,7 @@ class Assistant:
             self._said_yes_to_call()
             return True
         now, wait = time.time(), random.uniform(*CALL_AGAIN_MINUTES)
-        reminder = "reminder" in kind
+        reminder = "reminder" in kind or kind == "meeting"  # tied to a time
         if reminder:
             self.reminder_hold = now + REMIND_AGAIN_MINUTES * 60
         self.called = (now, "routine" if kind == "repeating reminder" else kind, detail)
@@ -2512,6 +2524,8 @@ class Assistant:
         detail: for a reminder, the reminder; for a routine, (its id, started by hand?)."""
         if kind == "routine":
             return self._run_routine(*detail)
+        if kind == "meeting":
+            return self._brief_meeting(detail)
         if kind == "reminder":
             if not self._remind(detail):
                 return False
@@ -2599,6 +2613,49 @@ class Assistant:
         self.next_checkin = time.time() + self._checkin_gap()
         return bool(reply) and not self.speaker.cancelled.is_set()
 
+    # ---------------------------------------------------------- your calendar (see meetings.py)
+    def _task_for_free_time(self):
+        """What to use free time for: the task that matters most, in a sentence. '' when nothing is due soon."""
+        today = datetime.now().date()
+        tasks = self.checkins._due_tasks(today) or self.checkins._coming_up(today)
+        if not tasks:
+            return ""
+        t = tasks[0]
+        goal = f" for {self.goals.name(t['goal'])}" if self.goals.ready and self.goals.get(t["goal"] or "") else ""
+        due = datetime.strptime(t["due"], "%Y-%m-%d").date()
+        when = f"{'which was due' if due < today else 'due'} {spoken_day(due, today)}"
+        return f"What I'd do first{goal} is {t['title']}, {when}."
+
+    def _related_to_meeting(self, title):
+        name = self.home.user_name()
+        notes = self._notes_for_checkins()
+        open_ones = set(self._not_closed([text for _, text in notes]))
+        return related_to(title, self.tasks.store.load(), [n for n in notes if n[1] in open_ones], datetime.now().date(),
+                          say=lambda text: personalize(text, name))
+
+    def _queue_briefing(self):
+        """A meeting with others starts in ten minutes: a word about it, once you've said yes. It's tied to its
+        time like a reminder, so without a yes it tries once more. Never during another meeting."""
+        if self.dnd or self._quiet_now() or self.args.no_proactive or time.time() < self.reminder_hold or self.on_a_call():
+            return False
+        if not (events := self.meetings.to_brief()):
+            return False
+        self.meetings.calling(events)
+        self.jobs.put(("proactive", "meeting", events))
+        return True
+
+    def _brief_meeting(self, events):
+        if not (events := self.meetings.still_on(events)) or not self.may_start("meeting", events):
+            return False
+        text = self.meetings.briefing(events)
+        self.meetings.briefed(events)
+        self.presence.note("[calendar] briefing before a meeting")
+        self.say_fixed(text)
+        self._add_own("meeting", text)
+        self.last_proactive = self.last_interaction = time.time()
+        self.next_checkin = time.time() + self._checkin_gap()
+        return not self.speaker.cancelled.is_set()
+
     # ---------------------------------------------------------- routines (see routines.py)
     def _queue_routine(self, returned):
         """Starts the routine that's due, if this is a good moment. Reminders, the daily greeting and
@@ -2626,6 +2683,9 @@ class Assistant:
         if "reminders" in routine["uses"]:
             facts["reminders"] = "\n".join(f"- {r['what']}, {spoken_when(reminder_time(r), now)}"
                                            for r in self.reminders.pending()[:10])
+        if "calendar" in routine["uses"] and self.meetings:
+            facts["calendar"] = "\n".join(f"- {line}" for line in self.meetings.lines(today, today + timedelta(days=7 if re.search(r"\bweek", routine["activity"], re.I) else 1), now)
+                                          ) or "(Outlook can't be read right now: say that)"
         if "journal" in routine["uses"]:
             facts["journal"] = "\n".join(f"{d:%A, %B %d}: " + " ".join(lines) for d, lines in self._days_notes(since, today, 3000))[-3000:]
         if "memory" in routine["uses"]:
@@ -2956,6 +3016,8 @@ class Assistant:
                     self.ask_end_queued = True  # a quick-bar conversation left alone: it's over
                     self.jobs.put(("ask_end",))
                 now = time.time()
+                if self.meetings:
+                    self.meetings.keep_fresh()
                 if idle > self.args.away * 60:
                     self.away = True
                     self.away_minutes = int(idle / 60)
@@ -2963,6 +3025,11 @@ class Assistant:
                 returned = self.away and idle < 5
                 if returned:
                     self.away = False
+                if self.meetings:
+                    if not (self.busy.is_set() or self.talking.is_set() or self.wake_listening.is_set()) and self.jobs.empty() and self._queue_briefing():
+                        continue
+                    if self.meetings.in_meeting():
+                        continue  # greetings, routines and check-ins wait until it's over
                 if (self.busy.is_set() or self.talking.is_set() or not self.jobs.empty()
                         or self.wake_listening.is_set() or self.bar_is_open() and now - self.last_activity < BAR_IN_USE):
                     continue  # (no check-ins while you're talking or using the quick bar)
@@ -2987,6 +3054,13 @@ class Assistant:
 
 
 # ================================================================ entry point
+
+def work_hours(text):
+    """'8-17' -> (8, 17). What makes no sense gives the usual hours."""
+    m = re.fullmatch(r"\s*(\d{1,2})\s*-\s*(\d{1,2})\s*", text or "")
+    hours = (int(m[1]), int(m[2])) if m else WORK_HOURS
+    return hours if hours[0] < hours[1] < 24 else WORK_HOURS
+
 
 def main():
     ap = argparse.ArgumentParser(description="A local, always-available voice assistant")
@@ -3020,6 +3094,8 @@ def main():
     ap.add_argument("--no-proactive", action="store_true", help="Never speak up unprompted (except reminders)")
     ap.add_argument("--no-learn", action="store_true", help="Don't learn memories automatically")
 
+    ap.add_argument("--no-calendar", action="store_true", help="Never read your Outlook calendar")
+    ap.add_argument("--work-hours", default="{}-{}".format(*WORK_HOURS), help="Where it looks for free time in your calendar, e.g. 9-18 (default %(default)s)")
     ap.add_argument("--no-web", action="store_true", help="Never use the internet: no searching and no reading of web pages")
     ap.add_argument("--searxng", default="", help="Address of your own SearXNG to search with, e.g. http://localhost:8888 "
                     "(default: Tavily, which needs no account; it stays the backup)")
