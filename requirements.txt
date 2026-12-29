@@ -26,6 +26,9 @@ opencv-python>=4.8     # reads frames from the webcam (--camera N picks which on
 ddgs>=9.10             # the backup for searching, when Tavily (which needs no package) does not answer
 trafilatura>=2.0       # takes the main text out of a web page
 
+# --- PDF files in the quick bar (optional; Word and PowerPoint files need no package) ---
+pypdfium2>=4.30        # takes the text out of a PDF, on this computer
+
 # --- Optional: run Piper on an NVIDIA GPU (only with --piper-cuda) ---
 # onnxruntime-gpu>=1.17
 

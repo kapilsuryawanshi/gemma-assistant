@@ -36,6 +36,8 @@ The project is a handful of Python files plus whatever you download:
 | `wording.py` | Greetings, and cleaning up text before it's spoken |
 | `onscreen.py` | Shared by the bubble and the quick bar: your words appearing one by one (keep it next to the others) |
 | `suggest.py` | The three things you could ask next, under an answer in the quick bar (keep it next to the others) |
+| `filetext.py` | Takes the text out of Word, PowerPoint and PDF files (keep it next to the others) |
+| `longtext.py` | Reads a text that's too long for the context window in parts (keep it next to the others) |
 | `streams.py` | Opens and closes the microphone and the speakers safely (keep it next to the others) |
 | `face.py` | The animated face window (keep it next to `assistant.py`) |
 | `quickbar.py` | The quick bar, the chat panel for written answers (keep it next to the others) |
@@ -160,6 +162,7 @@ What `requirements.txt` installs:
 | `faster-whisper` | Whisper speech-to-text (`--stt whisper`) |
 | `pystray`, `Pillow` | Tray icon (optional; the assistant runs without it) |
 | `opencv-python` | The camera in the quick bar (optional) |
+| `pypdfium2` | Reading PDF files in the quick bar (optional) |
 | `onnxruntime-gpu` *(commented out)* | Only if you want Piper on an NVIDIA GPU (`--piper-cuda`) |
 
 `winsound` (for the beeps) is part of Python on Windows and isn't installed with pip.
@@ -456,7 +459,7 @@ You talk to it like you do to the face, and it answers in writing as well as out
 - **The + menu** at the left of the box attaches a file, part of the screen or the camera, and sets whether answers are read aloud.
 - **Esc** closes the bar.
 - **Paste a long text** (more than a few lines) and it becomes the text to work on. **Paste a picture** and it's attached.
-- **Attach a file or picture** (+ menu): a text file (`.txt`, `.md`, `.csv`, `.eml`, …) or a picture. For a PDF or Word file, copy its text and paste it.
+- **Attach a file or picture** (+ menu): a [Word, PowerPoint or PDF file](#word-powerpoint-and-pdf-files), a text file (`.txt`, `.md`, `.csv`, `.eml`, …) or a picture. You can also copy a file in Explorer and press **Ctrl+V** in the bar.
 - **Capture part of the screen** (+ menu): the screen dims; drag over the part you want, and it's attached as a picture (main screen only).
 - **Camera** (+ menu): a small live preview opens in the bar. While it's on, every request you send takes a fresh picture of what the camera sees, so you just say your question. Your message in the conversation is marked *[camera 21:30:05]*. Press **Turn off** beside the preview to stop; closing the bar turns it off too, so the camera light never stays on behind it.
 - **Make it bigger:** drag the diagonal grip in the bar's top-left corner up and to the left. The bar stays anchored above the face, so it grows away from it: wider, and with a taller conversation log. Double-click the grip to go back to the normal size. The size is remembered in `quickbar.json` in the assistant's folder.
@@ -467,7 +470,7 @@ You talk to it like you do to the face, and it answers in writing as well as out
 - The log grows with the conversation, and a **scroll bar** appears once it's longer than the bar can show. If you scroll up to reread something, it stays put while a new answer is written.
 - **What goes to the model** with every request: [the page](#your-conversation-as-a-page) about this conversation, at least the last 3 exchanges, and all that isn't on the page yet (10 exchanges at most, and fewer if the context window is too small for them).
 - **Document** (at the top) opens that page, so you can read along while it's being written.
-- **Attachments** (selected text, a file, a picture) are sent once and stay part of the conversation. The text is sent again just before it would drop out of the last 10 exchanges. Only the newest picture is sent again with follow-ups, to keep answers quick.
+- **Attachments** (selected text, a file, a picture) are sent once and stay part of the conversation. If a text isn't in the messages that go to the model any more, the assistant looks in it again when your question needs that, as long as its card is in the bar. Only the newest picture is sent again with follow-ups, to keep answers quick.
 - **The list on the left** has all your conversations, the one you used last at the top. Click one to go on with it: its last exchanges come back in the log, and its page goes along with what you ask. The icon next to the grip hides the list, and that's remembered.
 - **You choose the conversation, not a timer.** What you say or type goes to the one that's selected, also days later, until you pick another one, press **New** or say *"new conversation"* (or *"start a new conversation about the garden"*). Pressing Ctrl+Alt+Space with text selected adds that text to it.
 - **Point at a conversation** and click the three dots (or right-click it) to **Rename**, **Merge into** another one, or **Delete** it. Merging puts everything from both pages on one page, and at a quiet moment the model gives it one introduction, and fewer headings when there are many. What you delete or merge is kept in `conversations/deleted` for 30 days: to get a page back, move its `.md` file to the `conversations` folder and start the assistant again.
@@ -493,7 +496,16 @@ You talk to it like you do to the face, and it answers in writing as well as out
 
 **Pictures** (a captured area, a pasted screenshot, the camera) only work if the model can read images. If it can't, the bar shows Ollama's error message.
 
-**Long texts.** Ollama only gives the model a limited amount of text at once (its *context length*). If you paste something long, the bar warns you, and the model may ignore part of it. To allow more, pick a larger size under **Context window** in the tray menu (see [The context window](#the-context-window)).
+### Word, PowerPoint and PDF files
+
+Attach one and ask, for example *"what are the risks and gaps in this proposal?"* or *"what does it say about payment terms?"*. The file is read on your computer, and its text only goes to your local model.
+
+- **What it reads:** headings, lists, tables, text boxes, charts (their numbers) and SmartArt. In Word also footnotes, comments and tracked changes (as if they were accepted), in PowerPoint also the speaker notes. It knows the slide or page number of everything, so you can ask where something is.
+- **What it can't read:** diagrams and other pictures. The card says how many there are. To ask about one, use **Capture part of the screen**.
+- **Scanned PDFs** have no text. One of up to 4 pages is attached as pictures; a longer one is refused. If only some pages are scans, the bar says which ones are missing.
+- **Protected files** (a password, or a company label that encrypts them) can only be opened by Office itself, and the old `.doc` and `.ppt` formats need to be saved as `.docx` or `.pptx` first. The bar tells you.
+
+**Long texts.** Ollama only gives the model a limited amount of text at once (its *context length*). A file or pasted text that doesn't fit is read in parts: the bar shows *"Reading part 2 of 7…"*, the model takes notes on your question from each part, and answers from those. That takes longer, and a detail can be missed. It's meant for questions and summaries: a whole long file can't be translated or rewritten this way. A follow-up such as *"make it shorter"* uses the last answer, and one that needs something else from the file reads it again. To have more fit at once, pick a larger size under **Context window** in the tray menu (see [The context window](#the-context-window)).
 
 **The camera** needs `opencv-python` (`pip install opencv-python`); use `--camera 1` if the wrong camera opens. Frames never leave your computer. No check-ins happen while you're using the bar; once you've left it alone for 5 minutes, they can.
 

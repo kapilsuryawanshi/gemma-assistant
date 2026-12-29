@@ -128,10 +128,11 @@ from goals import Goals
 from home import HOME_FOLDER, Home, default_home
 from journal import journal_window, write_entries
 from longspeech import LongSpeech
+from longtext import needs_text, part_size, take_notes
 from memory import Memory, fact_text, for_prompt, forget_words, split_fact, stamp_now
 from models import (DEFAULT_MODEL, Models, context_label, context_size, load, load_context_sizes, room_for, same_model,
                     set_context_size, spoken_name, starting_model, unload)
-from ollama_client import (OLLAMA, CutOff, Interrupted, TooLong, all_on_graphics_card, context_room, context_sizes,
+from ollama_client import (OLLAMA, CutOff, Interrupted, TooLong, all_on_graphics_card, chars_per_token, context_room, context_sizes,
                            last_answer, ollama_chat, ollama_json, ollama_tools, read_ahead, stream_chat, tokens,
                            what_went_wrong)
 from onscreen import THINKING, WORKING
@@ -363,6 +364,8 @@ REMINDER_CUE = re.compile(r"\b(?:remind\w*|today|tonight|tomorrow|schedule|plans
 REPLY_ROOM = 400
 TURN_ROOM = 1000     # what you say, with the notes and other background that go with it
 PICTURE_ROOM = 300
+TEXT_REPLY_ROOM = 1000   # for the answer about an attached text
+NOTES_ROOM = 2500        # for the notes about a text that was read in parts, at most
 
 
 def asks_memory(text):
@@ -820,10 +823,66 @@ class Assistant:
         """About how many tokens go along with the next request in the quick bar, before what you say."""
         system = self.text_system_prompt()
         spoken = [{"role": role, "content": text} for said in bar["spoken"] for role, text in zip(("user", "assistant"), said)]
-        attached = {"role": "user", "content": bar["text"], "images": [None] * bar["pictures"]}
+        text = bar["text"]
+        if text and (room := self._too_long(text, system)):  # then only the notes about it go along
+            text = text[:self._notes_size(room, system)]
+        attached = {"role": "user", "content": text, "images": [None] * bar["pictures"]}
         history = self._bar_history(system, attached, ([] if bar["new"] else self.ask_history) + spoken)
         messages = [{"role": "system", "content": system}, *history, attached]
         return tokens(self.args.model, messages) + PICTURE_ROOM * sum(len(m.get("images") or ()) for m in messages)
+
+    # ---------------------------------------------------------- an attached text that's too long (see longtext.py)
+    def _too_long(self, text, system):
+        """The size of the context window, if this text doesn't fit in it with the rest. Otherwise None, also when
+        Ollama doesn't say how large it is."""
+        room = context_room(self.args.model)
+        free = room and room - TEXT_REPLY_ROOM - TURN_ROOM - tokens(self.args.model, [{"role": "system", "content": system}])
+        return room if room and tokens(self.args.model, [{"role": "user", "content": text}]) * 1.1 > free else None
+
+    def _notes_size(self, room, system):
+        """How many characters of notes about a long text fit in this window."""
+        free = room - TEXT_REPLY_ROOM - TURN_ROOM - tokens(self.args.model, [{"role": "system", "content": system}])
+        return int(max(400, min(NOTES_ROOM, free)) * chars_per_token.get(self.args.model, 3.8) * 0.9)
+
+    def _read_in_parts(self, req, room):
+        """Reads the attached text with the question next to it. Puts the notes in the request instead of the text."""
+        face, model = self.presence.face, self.args.model
+
+        def ask(prompt, most):
+            return ollama_chat(model, [{"role": "user", "content": prompt}], temperature=0, cancel=self.ask_cancel, most=most)
+
+        def progress(number, count):
+            self.presence.note(f"[text] reading part {number} of {count}")
+            face.bar_status(f"Reading part {number} of {count}\u2026")
+        self.presence.set("thinking", "Reading a long text")
+        source = req.get("source") or "a text"
+        notes = take_notes(ask, req["context"], source, (req.get("instruction") or "").strip() or "What does it say?",
+                           part_size(room, chars_per_token.get(model, 3.8)), self._notes_size(room, self.text_system_prompt()), progress)
+        req.update(context=notes or "(There's nothing about this in the text.)", in_parts=True)
+
+    def _look_again(self, req):
+        """A text you attached earlier isn't sent word for word any more, or never was because it's too long. When
+        this request needs it, it goes along again."""
+        text, source = req.get("file") or ("", "")
+        question = (req.get("instruction") or "").strip()
+        if not text or not question or req.get("context") or req.get("images"):
+            return
+        sent = self._bar_history(self.text_system_prompt(), {"role": "user", "content": question})
+        if any(text.strip() in m["content"] for m in sent):
+            return
+        before = self.convo.messages() if self._paged() else self.ask_history
+        last = [next((self._without_note(m["content"]) for m in reversed(before) if m["role"] == role), "") for role in ("user", "assistant")]
+        self.presence.set("thinking", "Working out what to do")
+        try:
+            again = needs_text(lambda prompt, schema: ollama_json(self.args.model, prompt, schema, self.ask_cancel),
+                               source or "a text", question, last)
+        except Interrupted:
+            return  # (you pressed Stop, see handle_ask)
+        except Exception as e:
+            self.presence.note(f"[text] {e}")
+            again = True
+        if again:
+            req.update(context=text, source=source)
 
     # ---------------------------------------------------------- the conversation as a page (see talks.py)
     def _paged(self):
@@ -1511,7 +1570,12 @@ class Assistant:
         elif not action:
             parts.append("Help me with this.")
         if context:
-            parts.append(f"--- Text from {source} ---\n{context.strip()}\n--- End of text ---")
+            if req.get("in_parts"):
+                parts.append(f"{source} is too long to give you at once, so you've read it in parts. Answer from the notes you took. "
+                             f"When they don't say something, say that you didn't find it in {source}. Don't mention the notes.\n"
+                             f"--- Your notes from {source} ---\n{context.strip()}\n--- End of notes ---")
+            else:
+                parts.append(f"--- Text from {source} ---\n{context.strip()}\n--- End of text ---")
         if images:
             parts.append(f"({len(images)} picture{'s' if len(images) > 1 else ''} attached.)")
         msg = {"role": "user", "content": "\n\n".join(parts)}
@@ -1543,6 +1607,12 @@ class Assistant:
         found = self._ordered_in_bar(req)
         if not found and self._command_in_bar(req):
             return
+        if not found:
+            self._look_again(req)
+            if self.ask_cancel.is_set():
+                face.bar_done(True)
+                self.presence.set("idle")
+                return
         found = found or self._web_in_bar(req)
         if found is True:
             return
@@ -1555,19 +1625,30 @@ class Assistant:
         so_far = self.convo.messages() if self._paged() else self.ask_history
         before = next((m["content"][-300:] for m in reversed(so_far) if m["role"] == "user"), "")
         about = " ".join(filter(None, [req.get("instruction"), (req.get("context") or "")[:2000]]))
+        words = len((req.get("context") or "").split())
         topics = {} if found else self.memory.select_topics(about, before)
         if topics:
             self.presence.note(f"[memory] using {self.memory.describe(topics)}")
+        system = self.text_system_prompt()
+        if req.get("context") and not found and (room := self._too_long(req["context"], system)):
+            try:
+                self._read_in_parts(req, room)
+            except Interrupted:
+                face.bar_done(True)
+                self.presence.set("idle")
+                return
+            except Exception as e:
+                self._bar_failed(e)
+                return
         msg = {"role": "user", "content": (req.get("instruction") or "").strip()} if found else self.ask_message(req, topics)
         shown = req.get("instruction") or ASK_LABELS.get(req.get("action"), "help with this")
-        extra = (f", {len(req['context'].split())} words of text" if req.get("context") else "") + \
+        extra = (f", {words} words of text" if words else "") + \
                 (f", {len(req['images'])} picture(s)" if req.get("images") else "")
         self.presence.note(f"You (quick bar): {shown[:120]}{extra}")
         self.last_interaction = time.time()
         self.next_checkin = time.time() + self._checkin_gap()
 
         # The bar's own little conversation goes along (New resets it).
-        system = self.text_system_prompt()
         sent = msg
         if not found and (shot := self._screen_result(self.voice_shot if req.get("voice") else None)):  # only with this question
             sent = {**msg, "content": msg["content"] + SCREENSHOT, "images": [*msg.get("images", ()), shot]}
@@ -1579,7 +1660,7 @@ class Assistant:
         pictures = sum(len(m.get("images") or []) for m in messages)
         approx = sum(len(m["content"]) for m in messages) // 4 + 300 * pictures
         size = context_size(self.args.model)
-        if approx > (size * 85 // 100 if size else self.args.ask_tokens):
+        if not context_room(self.args.model) and approx > (size * 85 // 100 if size else self.args.ask_tokens):
             face.bar_warn(f"That's a lot of text (about {approx:,} tokens). If the answer ignores part of "
                           "it, pick a larger context window in the tray menu.")
         if req.get("images") and self.model_sees_pictures() is False:
@@ -1608,15 +1689,7 @@ class Assistant:
         except CutOff:
             face.bar_warn(self.cut_off_help())
         except Exception as e:
-            self.presence.note(f"[quick bar] {e}")
-            hint = (" This model may not be able to read pictures." if req.get("images") else "")
-            wrong = (what_went_wrong(e, self.args.model) if isinstance(e, requests.RequestException) or "not found" in str(e)
-                     else f"{e}{hint}")
-            face.bar_error(self.too_long_help(e) if isinstance(e, TooLong) else wrong)
-            self.speaker.interrupt()
-            self._end_reading()
-            self.presence.set("idle")
-            self.presence.react("confused")
+            self._bar_failed(e, " This model may not be able to read pictures." if req.get("images") else "")
             return
         stopped = self.ask_cancel.is_set()
         if found and reply.strip() and not stopped:
@@ -1651,6 +1724,17 @@ class Assistant:
             if not stopped:
                 self.presence.react("happy")
                 self.copy_reply(reply)
+
+    def _bar_failed(self, e, hint=""):
+        """There's no answer in the quick bar: says why."""
+        self.presence.note(f"[quick bar] {e}")
+        wrong = (what_went_wrong(e, self.args.model) if isinstance(e, requests.RequestException) or "not found" in str(e)
+                 else f"{e}{hint}")
+        self.presence.face.bar_error(self.too_long_help(e) if isinstance(e, TooLong) else wrong)
+        self.speaker.interrupt()
+        self._end_reading()
+        self.presence.set("idle")
+        self.presence.react("confused")
 
     def _command_in_bar(self, req):
         """Reminders, tasks, goals, routines and memory work here as they do when you speak. True if the request

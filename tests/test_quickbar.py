@@ -504,3 +504,20 @@ def test_long_speech_shows_its_newest_words(bar):
     bar._draw_partial(" ".join(f"word{i}" for i in range(2000)))
     shown = typed(bar)
     assert shown.startswith("\u2026word") and shown.endswith("word1999") and len(shown) <= quickbar.HEARD_MAX_CHARS
+
+
+def test_a_document_shows_its_size_and_a_scan_becomes_pictures(bar, monkeypatch, tmp_path):
+    from PIL import Image
+    found = quickbar.filetext.FileText("The offer in full", "3 pages", images=2)
+    monkeypatch.setattr(quickbar.filetext, "read", lambda _: found)
+    bar._open_file(str(tmp_path / "Offer.pdf"))
+    card = [w.cget("text") for w in bar.attach_box.winfo_children()[0].winfo_children() if w.winfo_class() == "Label"]
+    assert bar.context == "The offer in full" and card[0] == "Offer.pdf" and "3 pages \u00b7 2 pictures not read \u00b7 4 words" in card
+    found = quickbar.filetext.FileText("", "2 pages", pictures=[Image.new("RGB", (9, 9))] * 2)
+    bar._open_file(str(tmp_path / "Scan.pdf"))
+    assert [im[0].split(" \u00b7")[0] for im in bar.images] == ["Scan.pdf, page 1", "Scan.pdf, page 2"]
+
+
+def test_a_file_that_cant_be_read_says_why(bar, tmp_path):
+    bar._open_file(str(tmp_path / "Old.doc"))
+    assert "save it as .docx" in bar.note.cget("text") and bar.context is None
