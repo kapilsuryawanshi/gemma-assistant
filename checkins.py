@@ -134,17 +134,18 @@ def note_day(text, noted, today):
 
 class Checkins:
     def __init__(self, path, tasks, reminders=None, care=None, notes=None, personalize=None, spoken_today=None,
-                 goals=None, evidence=None, reviews=None, recent=None):
+                 goals=None, evidence=None, reviews=None, recent=None, meetings=None):
         """notes() gives the memory notes as (day noted 'YYYY-MM-DD' or '', text), newest last.
         personalize(text) turns 'Kapil's' into 'your'. spoken_today() gives (time, name, text) for
         what the scheduled jobs said today. recent() gives the last messages of the
-        conversation."""
+        conversation. meetings: your calendar (meetings.py)."""
         self.path, self.goals, self.evidence, self.reviews = Path(path), goals, evidence, reviews
         self.tasks, self.reminders, self.care = tasks, reminders, care
         self.notes = notes or (lambda: [])
         self.personalize = personalize or (lambda text: text)
         self.spoken_today = spoken_today or (lambda: [])
         self.recent = recent or (lambda: [])
+        self.meetings = meetings
         self.lock = threading.RLock()
         self.asked = None      # (topic, what was said, when) until you answer
         self.answering = None  # the same, while your answer is handled
@@ -404,7 +405,7 @@ class Checkins:
             if len(items) < BRIEF_ITEMS and not self._quiet(data, f"task:{t['title']}", now):
                 day = spoken_day(date.fromisoformat(t["due"]), today)
                 items.append(f"{t['title']}, for {self.goals.name(t['goal'])}, due {day}")
-        said = []
+        said = [line] if self.meetings and (line := self.meetings.day_line(now)) else []
         if items:
             said.append(f"Here's what matters today: {'; '.join(items[:BRIEF_ITEMS])}"
                         + (f"; and {left} more that {'is' if left == 1 else 'are'} due" if left > 0 else "") + ".")
