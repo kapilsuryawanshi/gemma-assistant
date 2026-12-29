@@ -74,8 +74,8 @@ def _check(r):
         raise failure(r.text, r.status_code)
 
 
-def ollama_chat(model, messages, schema=None, temperature=None, cancel=None):
-    """One chat call. Returns parsed JSON when a schema is given.
+def ollama_chat(model, messages, schema=None, temperature=None, cancel=None, most=None):
+    """One chat call. Returns parsed JSON when a schema is given. most: the longest reply, in tokens.
 
     With a cancel event (background memory work only), the reply is streamed and the call
     stops as soon as the event is set. Closing the connection makes Ollama drop the request,
@@ -88,6 +88,8 @@ def ollama_chat(model, messages, schema=None, temperature=None, cancel=None):
         body["options"]["temperature"] = 0
     if temperature is not None:
         body["options"]["temperature"] = temperature
+    if most is not None:
+        body["options"]["num_predict"] = most
     if cancel is None:
         r = requests.post(f"{OLLAMA}/api/chat", json=body, timeout=180)
         _check(r)

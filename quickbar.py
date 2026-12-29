@@ -63,6 +63,7 @@ from datetime import datetime
 from tkinter import filedialog
 from tkinter import font as tkfont
 
+import filetext
 from formatted import Formatted
 from onscreen import LIVE_SECONDS, WORKING, WordByWord, work_area
 from talklist import TalkList, cut
@@ -94,6 +95,7 @@ DEFAULT_COLS = 52           # the box's and the log's width in characters (norma
 LONG_PASTE = 280            # pasted text longer than this becomes "the text to work on"
 MAX_IMAGES = 4
 MAX_FILE_CHARS = 200_000
+MAX_DOCUMENT_CHARS = 1_000_000   # of a Word, PowerPoint or PDF file: about 400 pages
 TEXT_FILES = (".txt", ".md", ".csv", ".log", ".json", ".py", ".xml", ".html", ".htm", ".ini",
               ".yaml", ".yml", ".eml")
 IMAGE_FILES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")
@@ -649,6 +651,7 @@ class QuickBar(Formatted):
         self.on_room = on_room                         # asks what's left of the context window (see check_room)
         self.open_flag = open_flag                     # threading.Event, set while the bar shows
         self.context, self.source, self.images = None, None, []   # images: [[label, base64, sent]]
+        self.source_size = ""          # "12 pages", for a document
         self.context_sent = False      # the attached text already went to the model in this conversation
         self._just_sent = (False, [])  # what the request now being answered sent for the first time
         self.dictating, self.dictation_base = False, ""   # Right Ctrl held: live words in the box
@@ -668,7 +671,6 @@ class QuickBar(Formatted):
         self.out_lines = 0
         self.last_used = 0.0
         self.exchanges = 0       # answered requests in this conversation
-        self.context_at = 0      # the exchange count when the attached text was last sent
         family = "Segoe UI" if os.name == "nt" else "DejaVu Sans"
         self.font = lambda size, weight="normal": (family, size, weight)
         try:
@@ -945,7 +947,7 @@ class QuickBar(Formatted):
         elif not self.told and self.result and exchanges and self.result.strip().startswith(exchanges[-1][1].strip()):
             return  # it's all there already, with what you could ask next
         self.busy, self.result, self.question, self.end_status = False, "", "", ""
-        self.exchanges = self.context_at = len(exchanges)
+        self.exchanges = len(exchanges)
         self._drop_suggestions()
         self.res_buttons.pack_forget()
         self.log_bar.pack_forget()
@@ -1162,8 +1164,8 @@ class QuickBar(Formatted):
         w.geometry(f"+{x}+{max(8, y)}")
 
     # ------------------------------------------------------------ what to work on
-    def _set_context(self, text, source):
-        self.context, self.source = text, source
+    def _set_context(self, text, source, size=""):
+        self.context, self.source, self.source_size = text, source, size
         self.context_sent = False
         self._refresh_attachments()
 
@@ -1198,7 +1200,9 @@ class QuickBar(Formatted):
         if self.context:
             where = _short(self.source or "clipboard", 28)
             words = f"{len(self.context.split()):,} words"
-            self._card(f"From {where}: \u201c{_short(self.context, 34)}\u201d",
+            if self.source_size:
+                words = f"{self.source_size} \u00b7 {words}"
+            self._card(where if self.source_size else f"From {where}: \u201c{_short(self.context, 34)}\u201d",
                        words + (" \u00b7 in the conversation" if self.context_sent else ""),
                        self._clear_context)
         for i, (label, _b64, sent) in enumerate(self.images):
@@ -1232,6 +1236,9 @@ class QuickBar(Formatted):
             if Image is not None and isinstance(img, Image.Image):
                 self._add_image(img, "pasted picture")
                 return "break"
+            if isinstance(img, list) and img:  # files copied in Explorer
+                self._open_file(img[0])
+                return "break"
         try:
             clip = self.win.clipboard_get()
         except tk.TclError:
@@ -1246,11 +1253,15 @@ class QuickBar(Formatted):
     def _attach(self):
         path = filedialog.askopenfilename(
             parent=self.win, title=f"Attach a file for {self.name}",
-            filetypes=[("Text and pictures", " ".join("*" + e for e in TEXT_FILES + IMAGE_FILES)),
+            filetypes=[("Documents, text and pictures", " ".join("*" + e for e in filetext.KINDS + TEXT_FILES + IMAGE_FILES)),
                        ("All files", "*.*")])
         self._show()  # the file dialog takes focus away
-        if not path:
-            return
+        if path:
+            self._open_file(path)
+
+    def _open_file(self, path):
+        """Attaches a file: its text, or the picture."""
+        self.clear_note()
         name = os.path.basename(path)
         ext = os.path.splitext(name)[1].lower()
         try:
@@ -1260,15 +1271,38 @@ class QuickBar(Formatted):
                 else:
                     self._add_image(Image.open(path), name)
                 return
+            if filetext.is_document(path):
+                self._open_document(path, name)
+                return
             with open(path, "rb") as fh:
                 raw = fh.read(MAX_FILE_CHARS * 4)
             if b"\0" in raw[:4096]:
-                self.warn(f"{self.name} can read text files and pictures for now, and {name} is neither. "
-                          "For a PDF or Word file, copy the text and paste it here.")
+                self.warn(f"{self.name} can read Word, PowerPoint, PDF and text files, and pictures, and {name} is none of "
+                          "those. Copy the text and paste it here.")
                 return
             self._set_context(raw.decode("utf-8", errors="replace")[:MAX_FILE_CHARS], name)
         except Exception as e:
             self.warn(f"Couldn't open {name}: {e}")
+
+    def _open_document(self, path, name):
+        try:
+            found = filetext.read(path)
+        except filetext.Unreadable as e:
+            self.warn(str(e))
+            return
+        if found.pictures:  # a short scan: it's looked at
+            if len(self.images) + len(found.pictures) > MAX_IMAGES:
+                self.warn(f"{name} is a scan of {found.size}, and up to {MAX_IMAGES} pictures fit at a time. Remove some first.")
+                return
+            for number, page in enumerate(found.pictures, 1):
+                self._add_image(page, f"{_short(name, 28)}, page {number}")
+            return
+        size = [found.size, f"{found.images} picture{'s' if found.images > 1 else ''} not read" if found.images else ""]
+        self._set_context(found.text[:MAX_DOCUMENT_CHARS], name, " \u00b7 ".join(filter(None, size)) or "Word")
+        if len(found.text) > MAX_DOCUMENT_CHARS:
+            self.warn(f"{name} is very long, so only the first {100 * MAX_DOCUMENT_CHARS // len(found.text)}% is attached.")
+        elif found.missing:
+            self.warn(found.missing)
 
     def _capture(self):
         if ImageGrab is None:
@@ -1357,9 +1391,8 @@ class QuickBar(Formatted):
             self.warn(f"Your attachments are still here. Type or say what {self.name} should do with them.")
             return
         # Earlier exchanges go with every request (the assistant keeps them), so attachments are
-        # sent once. The text is sent again if it's about to drop out of the last KEEP_EXCHANGES.
-        resend = bool(self.context) and (not self.context_sent or
-                                         self.exchanges - self.context_at >= KEEP_EXCHANGES - 1)
+        # sent once. "file" is always there, for when the text is needed and isn't in those any more.
+        resend = bool(self.context) and not self.context_sent
         context = self.context if resend else None
         new_images = [im for im in self.images if not im[2]]
         images = [im[1] for im in new_images]
@@ -1368,7 +1401,7 @@ class QuickBar(Formatted):
             images.append(frame)
             shown = (shown + " " if shown else "") + f"[camera {datetime.now():%H:%M:%S}]"
         self._send({"action": None, "instruction": instruction, "context": context,
-                    "source": self.source if context else None,
+                    "source": self.source if context else None, "file": (self.context, self.source) if self.context else None,
                     "images": images, "new": self.fresh, "voice": self.dictated and not text}, shown, sent=(resend, new_images))
         if problem:
             self.warn(problem)
@@ -1383,7 +1416,7 @@ class QuickBar(Formatted):
         ctx_sent, imgs = sent
         self._just_sent = (ctx_sent, list(imgs))
         if ctx_sent:
-            self.context_sent, self.context_at = True, self.exchanges
+            self.context_sent = True
         for im in imgs:
             im[2] = True
         self.action = None
@@ -1635,7 +1668,7 @@ class QuickBar(Formatted):
             im[2] = False  # a new conversation: they're sent again with the next request
         self._just_sent = (False, [])
         self.action, self.result, self.question = None, "", ""
-        self.exchanges, self.context_at = 0, 0
+        self.exchanges = 0
         self.unsent_voice = []
         self.input.delete("1.0", "end")
         self.out.configure(state="normal")
