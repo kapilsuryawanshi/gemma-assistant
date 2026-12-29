@@ -695,7 +695,7 @@ class Emails:
         """It said this aloud."""
         now = now or datetime.now()
         if topic.kind == "brief" or topic.kind == "mail" and "waiting:" not in topic.key:
-            titles = self._change(self._all_told)
+            titles = self._now_told()
             self.told_tasks = (titles, now + ANSWER_WITHIN) if titles and topic.kind == "mail" else None
         elif topic.kind == "mail":
             id = int(topic.key.rsplit(":", 1)[1])
@@ -711,6 +711,13 @@ class Emails:
                 self._latest = (key, now) if key else self._latest
         elif topic.kind == "task" and topic.task:
             self._change(lambda data: (data.get("replied") or {}).pop(topic.task["title"], None))
+
+    def _now_told(self):
+        """You've heard which tasks are new. Returns their titles; 'all of these' is about them now."""
+        titles = self._change(self._all_told)
+        if titles:
+            self.tasks.show([t for t in self._open_tasks() if t["title"] in titles])
+        return titles
 
     def _all_told(self, data):
         titles = [t["title"] for t in self._open_tasks() if t["title"] in data["untold"]]
@@ -795,6 +802,7 @@ class Emails:
         self._change(self._all_told)
         if not tasks:
             return self._looked_at(data) + self._state()
+        self.tasks.show(tasks)
         self.tasks.latest = (tasks[0]["title"], tasks[0]["project"]) if len(tasks) == 1 else self.tasks.latest
         more = f"; and {len(tasks) - MOST_SAID} more" if len(tasks) > MOST_SAID else ""
         return f"You have {_count(len(tasks), 'open task')} from your emails: {'; '.join(self._task_line(t, data) for t in tasks[:MOST_SAID])}{more}." + self._state()
@@ -898,6 +906,7 @@ class Emails:
             self.asked_for = datetime.now()
             return f"There {'is' if len(self.queue) == 1 else 'are'} {_count(len(self.queue), 'new email')}. I'll tell you what they need from you once I've read them."
         if new := self.new_tasks_line():
+            self._now_told()
             return new
         return "Nothing has come in since I last looked. " + self.email_tasks()
 
@@ -919,7 +928,7 @@ class Emails:
 
     def told(self):
         """The new tasks were said aloud, after you asked."""
-        titles = self._change(self._all_told)
+        titles = self._now_told()
         self.told_tasks = (titles, datetime.now() + ANSWER_WITHIN) if titles else None
 
     def emails_to_tasks(self, on=None):
