@@ -1377,6 +1377,7 @@ class Face:
         self.on_bar_voice = on_bar_voice    # the bar shows your last spoken question and its answer
         self.on_bar_room = on_bar_room      # the bar asks how much of the context window is left
         self.on_bar_open = on_bar_open      # called each time the bar opens
+        self.mic_rms = 0.0                  # how loud the microphone is, for the bar's sound wave
         self.on_bar_mic = on_bar_mic        # the bar's mic icon: on_bar_mic(True), (False), or (False, True) to drop it
         self.bar_open = threading.Event()   # set while the quick bar is showing
         self.bar_ready = threading.Event()  # set once there is one
@@ -1435,6 +1436,7 @@ class Face:
 
     def mic_level(self, rms):
         self.model.mic_level(rms)
+        self.mic_rms = rms
 
     def show(self):
         self.cmds.put("show")
@@ -1701,7 +1703,7 @@ class Face:
                                on_mic=self.on_bar_mic, on_open=self.on_bar_open, camera=camera, name=self.name,
                                on_new=self.on_bar_new, on_talk=self.on_bar_talk,
                                on_room=self.on_bar_room, on_voice=self.on_bar_voice,
-                               settings_path=size_file)
+                               settings_path=size_file, mic_level=lambda: self.mic_rms)
             except Exception as e:
                 self.on_error(f"[face] quick bar unavailable: {e}")
             else:

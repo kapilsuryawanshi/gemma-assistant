@@ -41,8 +41,8 @@ It can see your screen when you talk (off unless you turn it on)
 Written answers: the quick bar (quickbar.py)
   Ctrl+Alt+Space (any app)  opens a panel next to the face, with your selected text in it
   Click the tray icon ..... opens or closes it; so does clicking the face
-  Type in its text box (Enter sends), or click its mic icon, talk, and click again. Holding the
-  icon, or Right Ctrl, while you talk works too. Its plus icon attaches a file, part of the screen
+  Type in its text box (Enter sends), or click its mic icon and talk: stop to edit your words
+  first, or send them right away. Holding Right Ctrl while you talk sends them. Its plus icon attaches a file, part of the screen
   or the camera. Answers are written into the bar, ready to copy, and read aloud as they're written
   (the plus menu turns that off).
   Esc or a tap of Right Ctrl stops the voice.
