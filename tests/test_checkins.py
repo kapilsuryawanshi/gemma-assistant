@@ -211,7 +211,7 @@ def heard(home):
     a.home, a.next_checkin = home, 0
     a.presence = types.SimpleNamespace(note=lambda *_, **__: None, set=lambda *_: None, face=None)
     a.speaker = types.SimpleNamespace(cancelled=threading.Event())
-    a.convo = types.SimpleNamespace(add=lambda *turn: said.append(turn[1]), messages=lambda: [], needs_compaction=lambda: False)
+    a.convo = types.SimpleNamespace(add=lambda *turn: said.append(turn[1]), messages=lambda: [], needs_compaction=lambda: False, day=lambda day: [])
     a.memory = types.SimpleNamespace(forgot_just_now=lambda: False, care=Care(home), recent_topics=[],
                                      select_topics=lambda *_, **__: [])
     a.reminders, a.tasks = assistant.Reminders(home, "test-model"), tasks.Tasks(home.tasks_path)
@@ -361,6 +361,7 @@ def test_the_notes_for_check_ins(heard):
     heard.home.write_index(["[2026-12-01 10:00] Name is Kapil."], {"work.md": "Work"})
     heard.home.write_topic("work.md", ["[2026-12-02 10:00] Works with Kafka."])
     yesterday = date.today() - timedelta(days=1)
+    heard.home.journal.mkdir()
     (heard.home.journal / f"{yesterday}.md").write_text("# x\n\n- 09:30 Talked about the demo.\n", encoding="utf-8")
     assert heard._notes_for_checkins() == sorted([("2026-12-01 10:00", "Name is Kapil."),
         ("2026-12-02 10:00", "Works with Kafka."), (f"{yesterday} 09:30", "Talked about the demo.")])
