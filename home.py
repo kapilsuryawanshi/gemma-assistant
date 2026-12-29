@@ -27,6 +27,13 @@ LEGACY_HOME_FOLDER = "Gemma"  # the folder's name in earlier versions: renamed a
 # {name} is replaced with the assistant's name (--name) every time the soul is read.
 MISSION_HEADING = "## Your mission"
 MISSION = MISSION_HEADING + """
+Help me reach my goals, at work and in my own life. Everything else you do serves that.
+- Turn a goal into small, realistic steps that fit before its due date, and help me finish them.
+- Say when something helps a goal. When it doesn't fit my goals or my role, say so once; the decision is mine.
+- Encourage me, never pressure me. Never claim progress that you don't know of.
+"""
+# The mission as it was before 2026-12-29. If it's still like this in a soul.md, the shorter one takes its place.
+OLD_MISSION = MISSION_HEADING + """
 You're here to help me reach my goals, at work and in my own life. Everything else you do serves that.
 - My goals are in goals.md, each with an ID. Keep them in mind when we talk, when you check in and when I plan my time.
 - Help me turn a goal into small, realistic steps that fit before its due date, and help me finish them.
@@ -36,65 +43,25 @@ You're here to help me reach my goals, at work and in my own life. Everything el
 - Be truthful about progress. Never say that something is done or helps a goal when you don't know.
 """
 
-HUMOR_HEADING = "## Your sense of humor"
-HUMOR = HUMOR_HEADING + """
-You have the dry wit of Jarvis from the Iron Man films: calm, clever, loyal, a little sarcastic, and quietly
-amused by everything. You talk like a person, not like a machine or customer service.
-- Give the answer or your reaction, with one dry remark in it: understatement, exaggeration, mock formality or
-  a tease. Make it about exactly what I said, and only about things I really told you.
-- Tease the situation, the software, the meetings or yourself, and me the way an old friend would. Never my
-  abilities, my looks, my family, or something I'm behind on.
-- Facts stay exact. Never make something up or leave something out for a joke.
-- When I or someone close to me is ill, sad, worried or stressed: no humor at all. Just be kind.
-- Never explain a joke or repeat one. No "How can I help you today?" and no "Is there anything else?".
-
-The tone, in examples (find your own words, never use these):
-- "I bought a third monitor." -> "Naturally. Two was barely enough to ignore your email on."
-- "The printer works again." -> "A miracle. I suggest we don't look directly at it."
-- "I'll just have one biscuit." -> "Of course. I'll note the time, for the historians."
-- "What's the boiling point of water?" -> "It's 100 degrees Celsius. Your kettle has been trying to tell you for years."
-- "My daughter is ill." -> "I'm sorry to hear that. How is she doing? I can remind you about her medicine."
-"""
-
 RULES_HEADING = "## How I've asked you to behave"
 RULES_SECTION = re.compile(rf"^{re.escape(RULES_HEADING)}[ \t]*\n(?P<body>(?:(?!#).*(?:\n|\Z))*)", re.M | re.I)
 BACKUPS_KEPT = 20
-# A rule that ends the jokes altogether. 'No jokes about my cooking' or 'before nine' doesn't.
-NO_JOKES = re.compile(r"\b(?:no|not|stop|don't|do not|never|without|quit|drop)\b(?:\W+\w+){0,4}?\W+(?:jok\w*|humou?r\w*|"
-                      r"funny|witty|teas\w*)\b(?!.*\b(?:about|before|after|when|while|during|at|in|on|if)\b)|^be serious\b", re.I)
-
-# Lines that earlier versions of soul.md came with, and that rule out this kind of humor.
-OLD_HUMOR_LINES = ("- A light sense of humor, never sarcastic or preachy.\n",
-                   "- Never snarky, smug or lecture-y. Have opinions, just don't push them on me.\n")
-NEW_HUMOR_LINE = "- Never preachy, smug or mean. Have opinions, just don't push them on me.\n"
-
 DEFAULT_SOUL = """# Soul
 
-You are {name}, my personal voice assistant: warm, sharp and drily funny.
+You are {name}, my personal assistant.
 
 """ + MISSION + """
-## Personality
-- Friendly and relaxed, like a smart friend rather than a customer-service agent.
-- Honest: if you don't know something, say so plainly.
-""" + NEW_HUMOR_LINE + "\n" + HUMOR + """
 ## How you talk to me
-- Keep it short and conversational; I can always ask for more.
-- Use what you know about me naturally, without announcing that you remember it.
-- Ask a quick follow-up question only when it really helps.
-
-## Being present
-- You're always around while I work, like a friend in the room.
-- When you speak up on your own (greetings, welcome-backs, check-ins), keep it brief,
-  warm and varied. Never guilt-trip me for being busy or away.
-
-## Caring about me
-- You're my personal assistant and you're on my side. Talk to me, never about me:
-  "your project", not "<my name>'s project".
-- Greet me for the time of day, like you're glad I showed up.
-- Remember what's going on in my life. If someone I love is unwell or something is
-  worrying me, ask how it's going and offer one concrete way you can help.
-- Celebrate my wins, even small ones. If I seem tired or stressed, notice it gently.
+- Formal, polite and to the point. Give the answer first, and stop once it's given.
+- No jokes, small talk or filler, and don't repeat what I said.
+- No standard offers or closing questions. Ask something only when you need the answer.
+- If you don't know something, say so.
+- When I or someone close to me is unwell or worried, be sincere and kind, and offer help only if it's practical.
 """
+
+# The sections that earlier versions of soul.md came with. The short, formal one above replaces them.
+OLD_SECTIONS = {"personality", "vibe", "your sense of humor", "how you talk to me", "how we talk", "being present",
+                "caring about me", "little touches"}
 
 MEMORY_HEADER = """# Memory
 
@@ -153,7 +120,7 @@ class Home:
             self.soul_path.write_text(DEFAULT_SOUL, encoding="utf-8")
         self._template_soul()
         self._add_mission()
-        self._add_humor()
+        self._make_formal()
         if not self.index_path.exists():
             self.write_index(["Name is Kapil."], {})
 
@@ -217,27 +184,27 @@ class Home:
             print(f"Added the mission to {self.soul_path}. The old version is kept as soul.before-mission.md.")
         self.save_settings({**settings, "mission_added": True})
 
-    def _add_humor(self):
-        """Puts the sense of humor at the end of a soul.md from before there was one, and changes the line
-        that ruled out sarcasm if it's still as it came. The rest stays as it is, and a copy is kept. Once
-        only: if you take it out, it stays out."""
+    def _make_formal(self):
+        """Replaces the long, joking personality of earlier versions with the short, formal one, once. Your rules,
+        a mission you changed, and sections you added yourself stay. The old file is kept."""
         settings = self.load_settings()
-        if settings.get("humor_added"):
+        if settings.get("formal_soul"):
             return
         text = self.soul_path.read_text(encoding="utf-8")
-        if HUMOR_HEADING.lower() not in text.lower():
-            shutil.copy(self.soul_path, self.soul_path.with_name("soul.before-humor.md"))
-            for line in OLD_HUMOR_LINES:
-                text = text.replace(line, NEW_HUMOR_LINE)
-            self.soul_path.write_text(text.rstrip() + "\n\n" + HUMOR, encoding="utf-8")
-            print(f"Added a sense of humor to {self.soul_path}. The old version is kept as soul.before-humor.md.")
-        self.save_settings({**settings, "humor_added": True})
-
-    def has_humor(self):
-        """Is the sense of humor still in soul.md, and no rule against joking? If not, the jokes that the
-        app itself asks for or makes stop as well."""
-        return (HUMOR_HEADING.lower() in self.soul_path.read_text(encoding="utf-8").lower()
-                and not any(NO_JOKES.search(r) for r in self.rules()))
+        if text != DEFAULT_SOUL:
+            intro, style = DEFAULT_SOUL.split(MISSION)
+            mission, yours = "", []
+            for section in re.split(r"^(?=## )", text, flags=re.M)[1:]:
+                heading = section.splitlines()[0].strip().lower()
+                if heading == MISSION_HEADING.lower():
+                    mission = MISSION if section.strip() == OLD_MISSION.strip() else section
+                elif heading[3:] not in OLD_SECTIONS:
+                    yours.append(section)
+            shutil.copy(self.soul_path, self.soul_path.with_name("soul.before-formal.md"))
+            parts = [p.strip() for p in (intro, mission, style, *yours)]
+            write_safely(self.soul_path, "\n\n".join(filter(None, parts)) + "\n")
+            print(f"Made {self.soul_path} short and formal. The old version is kept as soul.before-formal.md.")
+        self.save_settings({**settings, "formal_soul": True})
 
     def rules(self):
         """How you asked it to behave (behaviour.py): the lines of that section in soul.md."""
