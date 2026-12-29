@@ -45,6 +45,7 @@ The project is a handful of Python files plus whatever you download:
 | `start_assistant.sh` | Linux/macOS launcher |
 | `tasks.py` | The task list (keep it next to the others) |
 | `goals.py` | Your goals: reads `goals.md`, gives each goal an ID, and knows which one is meant (keep it next to the others) |
+| `finished.py` | Documents you finished, suggested as evidence, and what you worked on in a week (keep it next to the others) |
 | `evidence.py` | Evidence for your goals: what you did, the result and where the proof is (keep it next to the others) |
 | `planning.py` | Plans for your goals: steps with dates, checked against your hours (keep it next to the others) |
 | `reviews.py` | The weekly review of your goals (keep it next to the others) |
@@ -54,6 +55,7 @@ The project is a handful of Python files plus whatever you download:
 | `meetings.py` | Your Outlook calendar: what's on it, when you're free, and briefings before meetings (keep it next to the others) |
 | `outlook.py` | Reads the calendar of classic Outlook, and nothing else (keep it next to the others) |
 | `emails.py` | Your Outlook emails: makes tasks of what they ask of you, and follows up on yours (keep it next to the others) |
+| `triage.py` | What to do with what others want from you: compares it with your goals, and drafts replies and reminders (keep it next to the others) |
 | `outlook_mail.py` | Reads the emails in classic Outlook, and opens one there (keep it next to the others) |
 | `toolbox.py` | Function calling: how reminders and other features offer the model things it can do |
 | `filing.py` | The files in the folders you let it manage: which one you mean, and what's to be done with it (keep it next to the others) |
@@ -655,8 +657,18 @@ What the assistant is for: helping you reach your goals, such as the objectives 
 - **Finished tasks** that count towards a goal are logged when you finish them. If a finished task has no goal but seems to fit one, it asks.
 - **On weekdays after 4 pm**, one [check-in](#check-ins) asks whether anything else moved a goal forward.
 - **Ask or change:** *"What evidence do I have?"* (it also names the goals with none), *"what evidence do I have for goal 2?"*, *"the proof for the design review is on SharePoint"*, *"remove the last evidence"*, or *"undo that"* right after logging.
-- Only words you said are stored. It's all in `evidence.json`, which you can edit.
+- Only words you said are stored, and the names of documents you agreed to. It's all in `evidence.json`, which you can edit.
+- **Finished documents** in [the folders it manages](#managing-your-folders) are suggested as evidence. See below.
 - Like tasks, this works in the quick bar too.
+
+**Documents as evidence.** When you've worked on a document and then left it alone for two working days, it's probably finished. If it also fits one of your goals, a check-in asks: *"The document Northwind runbook hasn't changed since Tuesday. Is it finished, and shall I log it as evidence for G1.1?"*
+
+- **Your answer:** *"yes"*, *"yes, the customer approved it"* (that's kept as the result), *"no, it's for goal 2"*, *"not yet"* (it asks again after you've worked on it some more) or *"no"* (it never suggests that one again). *"Undo that"* right after takes it out again.
+- **It asks once a day at most**, on weekdays from 1 pm. The proof is the place of the file, so you don't have to say it, and it's kept up to date when you move or rename the file within a month. If you already logged the work but not the proof, it asks whether the document is the proof.
+- **Ask for them yourself:** *"Which of my documents can be evidence for my goals?"* names up to three at a time. Answer with *"all of them"* or *"only the first"*.
+- **What counts:** Word, PowerPoint, Excel, Visio and other diagram files, PDF and text files. Names with *final* or *approved*, or a PDF next to the document, are a sign that it's finished, and *draft* or *template* that it isn't. Versions of a document count as one. A PDF on its own, a file that was only added and never changed, and many files that arrive at once are left out, because they're probably not your work.
+- **The goal is a guess** by the small model, from the name, the folder and the first lines, so check it before you say yes. Excel files and diagrams are judged by their names only.
+- *"Stop suggesting documents as evidence"* turns it off.
 
 **Planning.** Say *"let's plan goal 2"*, or type it in the quick bar:
 
@@ -669,7 +681,9 @@ The steps become normal tasks that count towards the goal, so finishing one also
 
 **The morning.** The first [check-in](#check-ins) of the day names up to three tasks that matter most: first what's due or overdue, by priority and then by the weightage of the goal. If there's room, it adds goal tasks due within a week. *"What matters today?"* gives the same list.
 
-**Weekly review.** On Friday from 3 pm, or on Monday morning if that didn't happen, a check-in goes over your week. You can also ask: *"let's do my weekly review"*. It says what you did for which goal, which goal has had nothing for four weeks (the one with the highest weightage), what's late and what's coming up. If a plan slipped, it works out new dates and sets them after your yes. Otherwise it offers to plan a goal that has no plan.
+**Weekly review.** On Friday from 3 pm, or on Monday morning if that didn't happen, a check-in goes over your week. You can also ask: *"let's do my weekly review"*. It says what you did for which goal, which goal has had nothing for four weeks (the one with the highest weightage), what's late and what's coming up. If a plan slipped, it works out new dates and sets them after your yes. Otherwise it asks about a finished document, or offers to plan a goal that has no plan.
+
+It also lists **what you worked on**, from the documents that changed in your folders: *"In your files, you worked on 5 documents: in Northwind, runbook and cutover plan; ..."* The ones you worked on most days come first. For only that part, ask *"what did I work on this week?"* or *"what did I work on last week?"*. In the quick bar you get the full list.
 
 **Results for your appraisal.** Say *"create my goal results"* at the end of the year, or any time before to see where you stand. Typing it in the quick bar works too. It writes `goal-results.md` in its folder:
 
@@ -800,6 +814,27 @@ What to know about it:
 - **Emails are strangers' text.** The model reads them in a separate call in which it can only fill in a form, so an email can't make it do anything. The worst it can do is put a strange task on your list.
 - **Outlook may ask for permission** when a program reads who sent an email or what it says. Normally it doesn't, as long as your antivirus is up to date, but a company can set it otherwise. Then the assistant stops reading by itself, so that the question doesn't keep coming back, and *"check my email"* tries again.
 
+### Deciding what an action deserves
+
+Not everything that lands on your list is worth your time. Say *"sort my actions"* and it goes through what others want from you, one by one: tasks from your emails, and from meetings once those are noted. For each one it says which of your [goals](#goals) it seems to support, or that it supports none, and suggests what to do. **You decide; nothing changes before that.**
+
+| Say | What happens |
+|---|---|
+| *"yes"* | It does what it suggested |
+| *"do it"* | It stays on your list, for today if it has no day |
+| *"do it quickly"* | It joins the quick ones, for things that take minutes. At the end it adds up the time and, with your [calendar](#your-outlook-calendar), says when you have room for them today |
+| *"schedule it"*, *"Thursday"* | It gets a day. Without one it proposes the working day with the fewest tasks, before it's needed |
+| *"delegate it to Tom"* | It's marked as being with Tom. After two working days a check-in asks whether it's done |
+| *"ignore it"* | It's taken off your list |
+| *"skip"*, *"why?"*, *"undo that"*, *"that's enough for now"* | Leaves it open, explains, takes back the last decision, or stops |
+
+- **People who owe you an answer** come after that, once it's late: *"remind"*, *"wait until Monday"* or *"drop it"*. Any time: *"send Tom a reminder about the quote"*.
+- **Drafts:** a decision about something that a person asked for comes with a reply: that you're on it and by when, that it'll be later, that Tom takes over (and a request to Tom), or a polite no (not for a survey). A reminder is drafted too. The draft is shown in the sidebar with a link to the email, and it's on your clipboard, unless you've turned that off. **It never sends anything:** open the email, choose Reply, paste and check it.
+- **Working on drafts:** *"show my drafts"*, *"read me the draft"*, *"make it shorter"*, *"say that I need the settings first"*, *"copy draft 2"*. Where only you know the answer there's a gap, such as `[your answer]`. A draft goes away once you've written to that person in the same conversation, when the task is done, or after two weeks.
+- **One at a time:** *"delegate the supplier list to Tom"*, *"does the survey support my goals?"*, *"what have I delegated?"*, *"what are my quick ones?"*.
+- **By itself:** a check-in tells you, at most once a day, that actions are waiting for a decision, and asks whether to go through them.
+- **The suggestion is an estimate.** The model reads only the title of the action and the subject of the email, and judges the kind of work, the size, the goal and your role. Fixed rules make the suggestion of that: leisure and surveys are ignored, minutes are done quickly, office work that anybody could do is delegated, and what's needed within two working days is done now. Without goals in `goals.md` it can't compare, and says so.
+
 ### Routines (scheduled jobs)
 
 Give the assistant a role, or something to keep an eye on, and it does that regularly on its own. Say what to do and how often:
@@ -905,11 +940,13 @@ Assistant/
   goals-outline.md      how it read your goals, to check (written again each time)
   goals.json            the same for the app, including goals you removed and their IDs
   evidence.json         what you did for your goals, and where the proof is
+  finished.json         which documents it looked at as evidence, and what you answered
   goal-plans.md         the plans for your goals, with dates (written by the assistant)
   plans.json            the hours a week you gave each plan, and new due dates
   reviews.json          the day of the last weekly review
   goal-results.md       everything you did for your goals, for your appraisal form (made when you ask)
   tasks.json            your task list
+  triage.json           what it thinks of the actions others want from you, and the drafts of replies and reminders
   file-history.json     on which days the files in your folders were changed (names, not what's in them)
   emails.json           which emails your tasks came from, and whose answers you are waiting for (not what the emails say)
   checkins.json         what it asked you about, and what you said you were doing
@@ -975,6 +1012,7 @@ python tests/eval_thinking.py gemma4:e2b                # turning thinking on an
 python tests/eval_web.py                                 # the internet; add --live to really search
 python tests/eval_memory.py                              # finding the right memory notes
 python tests/eval_calendar.py                            # the calendar, with made-up meetings
+python tests/eval_triage.py                              # what it suggests for made-up actions (--voice: spoken decisions, --drafts: changing a draft)
 python tests/eval_emails.py                              # what it makes of emails, made-up ones (--voice: questions about them)
 python tests/eval_filing.py                              # managing your folders, with made-up files
 python tests/eval_goals.py                               # goals: reading a form, correcting it, linking tasks, talking
