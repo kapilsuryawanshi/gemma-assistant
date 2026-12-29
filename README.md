@@ -478,8 +478,10 @@ You talk to it like you do to the face, and it answers in writing as well as out
 - **Document** (at the top) opens that page, so you can read along while it's being written.
 - **Attachments** (selected text, a file, a picture) are sent once and stay part of the conversation. If a text isn't in the messages that go to the model any more, the assistant looks in it again when your question needs that, as long as its card is in the bar. Only the newest picture is sent again with follow-ups, to keep answers quick.
 - **The list on the left** has all your conversations, the one you used last at the top. Click one to go on with it: its last exchanges come back in the log, and its page goes along with what you ask. The icon next to the grip hides the list, and that's remembered.
+- **Search** with the box above the list, or press **Ctrl+F**. It looks for all your words in the names, the pages and the last messages of every conversation, and shows the piece they're in. Click a result, or press **Enter** for the first one. **Esc** brings the whole list back.
+- **Pin and folders** are in the menu of a conversation (point at it and click the three dots, or right-click it). **Pin** keeps it at the top. **Move to folder** puts it in a folder, or in a new one. Click a folder to fold it; its own menu starts a new conversation in it, renames it, or removes it, which puts its conversations back in the list. A folder is there as long as something is in it. This only changes the list: the files stay in the `conversations` folder.
 - **You choose the conversation, not a timer.** What you say or type goes to the one that's selected, also days later, until you pick another one, press **New** or say *"new conversation"* (or *"start a new conversation about the garden"*). Pressing Ctrl+Alt+Space with text selected adds that text to it.
-- **Point at a conversation** and click the three dots (or right-click it) to **Rename**, **Merge into** another one, or **Delete** it. Merging puts everything from both pages on one page, and at a quiet moment the model gives it one introduction, and fewer headings when there are many. What you delete or merge is kept in `conversations/deleted` for 30 days: to get a page back, move its `.md` file to the `conversations` folder and start the assistant again.
+- **The same menu** lets you **Rename** a conversation, merge it into another one (**Merge into**), or **Delete** it. Merging puts everything from both pages on one page, and at a quiet moment the model gives it one introduction, and fewer headings when there are many. What you delete or merge is kept in `conversations/deleted` for 30 days: to get a page back, move its `.md` file to the `conversations` folder and start the assistant again.
 - **Asked in the wrong conversation?** Click **Move this question…** under the answer, or say *"move that to a new conversation"*. The question and its answer go to a new conversation or the one you pick, and what they added to the page here is taken off it again.
 - **Commands** such as reminders and tasks show in the log, but not on the page.
 - **Check-ins** have a conversation of their own, with everything the assistant brings up by itself. When it has asked you something and you answer within 3 minutes, the answer goes there. After that, the bar goes back to the conversation you were in.
@@ -842,7 +844,7 @@ Assistant/
   routines.json         what it does regularly on a schedule
   care.json             things going on in your life it will ask about (a sick child, an exam)
   face.json             whether the face is showing, and its size, frame shape, keep-on-top and position
-  quickbar.json         the quick bar's size, if you've resized it, and whether its list is hidden
+  quickbar.json         the quick bar's size, if you've resized it, whether its list is hidden, and which folders are folded
 ```
 
 All of these are plain text, and you can edit them any time:

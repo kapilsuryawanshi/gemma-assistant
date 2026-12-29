@@ -800,3 +800,60 @@ def test_what_is_only_on_this_page_does_not_go_to_another_conversation(two, text
     two.talk.doc = Document("Garden", [("Tomatoes", ["**Budget:** 20 euros."])])
     next(t for t in two.all if t is not two.talk).doc = Document("Trip", [("Money", ["**Budget:** 900 euros."])])
     assert EarlierTalks(two, None).about(text) is asks
+
+
+# ---- pins, folders and search
+
+def test_pins_and_folders_are_kept(two):
+    trip, laptop = (next(t for t in two.all if t.name == n) for n in ("Trip to Portugal", "Slow laptop"))
+    assert two.pin(trip.id) and two.put_in(trip.id, " Home ") and two.put_in(laptop.id, "home") and not two.pin("nope")
+    again = two.make()
+    assert {(t.name, t.pinned, t.folder) for t in again.all} == {("Trip to Portugal", True, "Home"), ("Slow laptop", False, "Home")}
+    assert again.rename_folder("Home", "House") and {t.folder for t in again.all} == {"House"}
+    assert again.rename_folder("House", "") and not again.rename_folder("House", "") and {t.folder for t in two.make().all} == {""}
+    assert len(two.make().all) == 2
+
+
+def test_merging_keeps_the_pin_and_the_folder(two):
+    trip, laptop = (next(t for t in two.all if t.name == n) for n in ("Trip to Portugal", "Slow laptop"))
+    two.pin(trip.id)
+    two.put_in(trip.id, "Home")
+    two.merge(trip.id, laptop.id)
+    assert two.talk is laptop and laptop.pinned and laptop.folder == "Home"
+
+
+def test_a_new_one_in_a_folder(two):
+    two.new(folder="Home")
+    assert two.talk.folder == "Home" and not two.talk
+    say(two, "e")
+    assert two.make().talk.folder == "Home"
+    two.new()
+    assert two.talk.folder == ""
+
+
+def test_searching_names_pages_and_messages(two):
+    trip, laptop = (next(t for t in two.all if t.name == n) for n in ("Trip to Portugal", "Slow laptop"))
+    say(two, "Is the caf\u00e9 near the station in Porto open?")
+    two.checkins()
+    two.add_own("checkin", "How is Porto?")
+    assert two.search("portugal") == [(trip.id, "")]
+    assert two.search("MAY 11") == [(trip.id, "May 11")]
+    assert two.search("cafe porto") == [(laptop.id, "Is the caf\u00e9 near the station in Porto open?")]
+    assert {id for id, _ in two.search("porto")} == {laptop.id, two.checkins().id}
+    assert two.search("station")[0][1] == "\u2026near the station in Porto open?"
+    assert two.search("  ") == [] and two.search("porto zebra") == []
+    two.rename(laptop.id, "Portugal, later")
+    trip.last += 99
+    assert [id for id, _ in two.search("portugal")] == [trip.id, laptop.id]
+
+
+def test_the_list_in_the_bar_can_search_and_file(shown):
+    say(shown.convo, "Where is Porto?")
+    id, picked = shown.convo.talk.id, shown.picked
+    assert shown.on_bar_talk("search", None, "porto") == [(id, "Where is Porto?")]
+    shown.on_bar_talk("pin", id, True)
+    shown.on_bar_talk("folder", id, "Home")
+    shown.on_bar_talk("rename_folder", "Home", "House")
+    assert shown.convo.talk.pinned and shown.convo.talk.folder == "House" and shown.picked == picked  # you're still in the same one
+    shown.on_bar_talk("new", None, "House")
+    assert shown.convo.talk.folder == "House" and not shown.convo.talk

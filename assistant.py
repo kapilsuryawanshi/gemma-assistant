@@ -956,7 +956,7 @@ class Assistant:
         reload = reload or talk is not self.shown_talk
         self.shown_talk, page = talk, self.convo.page_file()
         face.bar_conversations({
-            "list": [(t.id, t.name, t.last, t.kind) for t in self.convo.listing()], "current": talk.id, "name": talk.name,
+            "list": [(t.id, t.name, t.last, t.kind, t.pinned, t.folder) for t in self.convo.listing()], "current": talk.id, "name": talk.name,
             "page": page, "movable": bool(self.convo.last_exchange())}, self.convo.exchanges() if reload else None)
 
     def _choose_talk(self, starting=True):
@@ -972,14 +972,21 @@ class Assistant:
             self.convo.leave_checkins(ANSWER_SECONDS)
 
     def on_bar_talk(self, action, id=None, value=None):
-        """You did something in the list of conversations (called from the face window's thread)."""
+        """You did something in the list of conversations (called from the face window's thread). For a search, it returns
+        what was found."""
         convo = self.convo
-        self.picked = self.last_activity = time.time()
-        if action != "rename":
-            self._no_suggestions()
+        self.last_activity = time.time()
+        if action == "search":
+            return convo.search(value)
+        if action not in ("pin", "folder", "rename_folder"):  # (those only change the list)
+            self.picked = time.time()
+            if action != "rename":
+                self._no_suggestions()
         try:
-            {"select": lambda: convo.select(id), "new": convo.new, "rename": lambda: convo.rename(id, value),
-             "delete": lambda: convo.delete(id), "merge": lambda: convo.merge(id, value), "move": lambda: convo.move_last(id)}[action]()
+            {"select": lambda: convo.select(id), "new": lambda: convo.new(folder=value or ""), "rename": lambda: convo.rename(id, value),
+             "delete": lambda: convo.delete(id), "merge": lambda: convo.merge(id, value), "move": lambda: convo.move_last(id),
+             "pin": lambda: convo.pin(id, value), "folder": lambda: convo.put_in(id, value),
+             "rename_folder": lambda: convo.rename_folder(id, value)}[action]()
         except OSError as e:
             self.presence.note(f"[conversation] {e}")
             self.presence.face.bar_warn(f"That didn't work: {e.strerror or e}")
