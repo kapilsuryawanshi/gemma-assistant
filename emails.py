@@ -34,8 +34,8 @@ from toolbox import Tool
 
 READ_AGAIN = timedelta(minutes=5)
 READ_LATER = timedelta(hours=1)       # ... when Outlook can't be read at all on this computer
-FIRST_LOOK = timedelta(days=1)        # how far back it looks the very first time
-FURTHEST_BACK = timedelta(days=7)     # ... and after the assistant was off for a while
+FURTHEST_BACK = timedelta(days=7)     # how far back it looks the first time, and after the assistant was off for a while
+LOOK = 2                              # raised when it looks at emails in another way: then it goes back once more
 OVERLAP = timedelta(minutes=15)       # an email can arrive a bit later than its time says
 KEEP = timedelta(days=60)             # how long it knows an email that no task or follow-up needs
 NEWEST, OLDER = 3500, 1200            # characters of an email that the model gets, and of what it answers to
@@ -74,6 +74,9 @@ _COURTESY = re.compile(r"^\W*(?:(?:and|also|so|just|please|kindly)\s+)*(?:let (?
 # ... and a promise is about what's still to come: 'I have updated chapter 3' isn't one
 _AHEAD = re.compile(r"\b(?:will|shall|going to|let me|plan(?:ning)? to|intend to|(?:have|need|want|try|happy) to|can|should|'ll|(?:i'm|i am) \w+ing)\b|'ll\b", re.I)
 _LINK = "[{}](email:{})"
+# Tools that write to you by name often send their emails the way newsletters are sent
+_PERSONAL = re.compile(r"\b(?:mention(?:ed|s) you|assign(?:ed|s) (?:\w+ ){0,4}to you|assigned you|(?:asked|invited|reminded) you|answered|replied|commented|"
+                       r"(?:waiting for|needs|requires|request(?:s|ed)?) your|your (?:approval|review|action|response)|approval|overdue)\b", re.I)
 
 # Where the email it answers to begins
 _OLDER = re.compile(r"^\s*(?:-{3,}\s*(?:Original Message|Forwarded message)\s*-{3,}|_{20,}|From:\s.+\n(?:.*\n){0,2}?\s*(?:Sent|Date|To):\s.*|"
@@ -277,6 +280,21 @@ def find_sent(mail, name, ask_model):
     return asked, promised
 
 
+def skipped(mail):
+    """Why this email isn't for the model, or ''."""
+    if mail.get("broken"):
+        return "it can't be read"
+    if mail.get("auto"):
+        return "an automatic reply"
+    if mail.get("bulk") and not in_action_folder(mail) and not _PERSONAL.search(f"{mail['subject']}\n{mail['text'][:NEWEST]}"):
+        return "a newsletter"
+    return ""
+
+
+def in_action_folder(mail):
+    return bool(outlook_mail.ACTION_FOLDER.search(mail.get("folder", "")))
+
+
 def _items(answer):
     return [{k: str(v or "") for k, v in i.items()} for i in answer.get("items") or [] if isinstance(i, dict)]
 
@@ -349,26 +367,26 @@ class Emails:
         try:
             last = datetime.strptime(data.get("since", ""), "%Y-%m-%d %H:%M")
         except ValueError:
-            first = now - FIRST_LOOK
-            while first.weekday() > 4:  # on a Monday, also Friday's
-                first -= timedelta(days=1)
-            return first
+            return now - FURTHEST_BACK
         return max(min(last, now) - OVERLAP, now - FURTHEST_BACK)
 
     def fetch(self, now=None):
         """Reads the new emails into the queue. Returns how many there are. Raises MailError."""
         with self.reading:
             now = now or datetime.now()
+            self._look_again()
             data = self._load()
             since = self._since(data, now)
-            stamp = f"{since:%Y-%m-%d %H:%M}"
-            known = [m["id"] for m in data["mails"].values() if m["at"] >= stamp] + [m["id"] for m in list(self.queue)]
-            got = self.read(since, known)
+            back = now - FURTHEST_BACK  # for an email that you put in your action folder days later
+            stamp = f"{min(since, back):%Y-%m-%d %H:%M}"
+            known = {m["id"]: m.get("folder", "") for m in [*data["mails"].values(), *self.queue] if m["at"] >= stamp}
+            got = self.read(since, known, back)
             with self.lock:
                 have, new = {*self._load()["mails"], *(self._key(m) for m in self.queue)}, []
                 for m in got["mails"]:
                     if (key := self._key(m)) in have:  # it's only somewhere else now
-                        continue
+                        if not self._moved(key, m):
+                            continue
                     have.add(key)
                     new.append(m)
                 self.queue = sorted(self.queue + new, key=lambda m: m["at"])
@@ -382,6 +400,27 @@ class Emails:
             self.paused = ""
             self._keep_settings()
         return len(new)
+
+    def _look_again(self):
+        """After an update that looks at emails in another way: forgets which ones it looked at, once."""
+        if self._load().get("look") == LOOK:
+            return
+
+        def change(data):
+            needed = {t.get("email") for t in self.tasks.store.load()} | {w["key"] for w in data["waiting"]}
+            data.update(look=LOOK, since="", mails={k: m for k, m in data["mails"].items() if k in needed})
+        self._change(change)
+
+    def _moved(self, key, mail):
+        """An email it knows is in another folder. Does it have to be looked at again? Only when you put it with what you
+        have to do, and there's no task for it."""
+        def change(data):
+            if not (old := data["mails"].get(key)):
+                return False  # it's still in the queue
+            again = in_action_folder(mail) and not in_action_folder(old) and mail["conversation"] not in {m["conversation"] for m in data["made"]}
+            old.update({k: mail[k] for k in ("id", "store")}, folder=mail.get("folder", ""))
+            return again
+        return self._change(change)
 
     def _went_wrong(self, e):
         if self.trouble != e.why:
@@ -436,7 +475,7 @@ class Emails:
                 raise
             with self.lock:
                 self.queue = [m for m in self.queue if m is not mail]
-        if not self.queue and self.asked_for:
+        if not self.queue and not self.more and self.asked_for:
             since, self.asked_for = self.asked_for, None
             self.on_checked(self._news(since))
 
@@ -446,7 +485,7 @@ class Emails:
         other = mail.get("from") if mail["box"] == "in" else next(iter(mail.get("to") or []), None)
         kept = {"id": mail["id"], "store": mail["store"], "mid": mail.get("mid", ""), "box": mail["box"], "at": mail["at"],
                 "subject": subject_of(mail["subject"]), "who": person(other["name"], other["address"]) if other else "someone",
-                "conversation": mail["conversation"], "bulk": bool(mail.get("bulk"))}
+                "conversation": mail["conversation"], "bulk": bool(skipped(mail)), "folder": mail.get("folder", "")}
 
         def change(data):
             data["mails"][key] = kept
@@ -460,7 +499,7 @@ class Emails:
 
     def look_at(self, mail, ask_model):
         """One email: makes the tasks and the follow-ups that come from it."""
-        if mail.get("broken") or mail.get("bulk") or mail.get("auto"):
+        if skipped(mail):
             self._record(mail)
             return
         name = self.name()
@@ -469,6 +508,8 @@ class Emails:
         if mail["box"] == "in":
             news = [(w, ask_model(*ask_answered(mail, name, *newest(mail["text"]), w["what"]))) for w in self._waiting_on(mail)]
             actions = find_actions(mail, name, ask_model)
+            if not actions and in_action_folder(mail):  # you decided that there's something to do
+                actions = [{"title": title_of(f"handle the email from {mail['who']} about {subject_of(mail['subject'])}"), "due": None}]
             key = self._record(mail)
             for w, says in news:
                 self._heard_back(w, says, mail, key)
@@ -752,7 +793,7 @@ class Emails:
         tasks = sorted((t for t in self._open_tasks() if t.get("email")), key=lambda t: (t["due"] or "9999"))
         self._change(self._all_told)
         if not tasks:
-            return "There are no open tasks from your emails." + self._state()
+            return self._looked_at(data) + self._state()
         self.tasks.latest = (tasks[0]["title"], tasks[0]["project"]) if len(tasks) == 1 else self.tasks.latest
         more = f"; and {len(tasks) - MOST_SAID} more" if len(tasks) > MOST_SAID else ""
         return f"You have {_count(len(tasks), 'open task')} from your emails: {'; '.join(self._task_line(t, data) for t in tasks[:MOST_SAID])}{more}." + self._state()
@@ -855,7 +896,22 @@ class Emails:
         if self.queue:
             self.asked_for = datetime.now()
             return f"There {'is' if len(self.queue) == 1 else 'are'} {_count(len(self.queue), 'new email')}. I'll tell you what they need from you once I've read them."
-        return "There are no new emails. " + (self.new_tasks_line() or "Nothing new is needed from you.")
+        if new := self.new_tasks_line():
+            return new
+        return "Nothing has come in since I last looked. " + self.email_tasks()
+
+    def _looked_at(self, data):
+        """What to say when no email asks for anything: on what that's based."""
+        first = f"{self.now - FURTHEST_BACK:%Y-%m-%d %H:%M}"
+        mails = sorted((m for m in data["mails"].values() if m["box"] == "in" and m["at"] >= first), key=lambda m: m["at"])
+        read, left_out = [m for m in mails if not m["bulk"]], sum(m["bulk"] for m in mails)
+        still = f" I still have to read {_count(len(self.queue), 'email')}." if self.queue else ""
+        if not read:
+            said = "I haven't read any emails to you from the last 7 days yet." if still else "I found no emails to you from the last 7 days to read"
+            return (said if still else said + (f", apart from {_count(left_out, 'newsletter or automatic message') if left_out == 1 else f'{left_out} newsletters and automatic messages'}." if left_out else ".")) + still
+        m = read[-1]
+        return (f"I've read {_count(len(read), 'email')} to you from the last 7 days, and found nothing in {'it' if len(read) == 1 else 'them'} that's still open for you. "
+                f"The latest is {m['subject']}, from {m['who']}, {_on(date.fromisoformat(m['at'][:10]), self.now.date())}. Meeting invitations aren't included.") + still
 
     def _news(self, since):
         return self.new_tasks_line() or "I've read your new emails. None of them needs anything from you."
@@ -997,9 +1053,9 @@ def main():
         if mail.get("broken"):
             continue
         mail["who"] = person(mail["from"]["name"], mail["from"]["address"])
-        print(f"\n{mail['at']}  " + (f"from {mail['who']}" if mail["box"] == "in" else "sent by you") + f": {subject_of(mail['subject'])}")
-        if mail["bulk"] or mail["auto"]:
-            print("   (a newsletter or an automatic reply: skipped)")
+        print(f"\n{mail['at']}  " + (f"[{mail['folder']}] " if mail.get("folder") else "") + (f"from {mail['who']}" if mail["box"] == "in" else "sent by you") + f": {subject_of(mail['subject'])}")
+        if why := skipped(mail):
+            print(f"   (skipped: {why})")
             continue
         try:
             if mail["box"] == "in":
@@ -1009,6 +1065,8 @@ def main():
         except Exception as e:
             print(f"   the model didn't work: {e}")
             continue
+        if mail["box"] == "in" and not tasks and in_action_folder(mail):
+            tasks = [{"title": "handle this email (you put it in a folder for actions)", "due": None}]
         for t in tasks:
             print(f"   TASK: {t['title']}" + (f"  (due {t['due']})" if t["due"] else ""))
         for a in asked:

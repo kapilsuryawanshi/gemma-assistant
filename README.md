@@ -769,7 +769,7 @@ On Windows it reads the inbox and the sent emails of **classic Outlook**, on you
 python outlook_mail.py
 python emails.py
 ```
-The first reads a few recent emails, or says what's wrong. The second shows which tasks and follow-ups it would make of your emails of the last two days, **without saving anything**. Newsletters and automatic replies are skipped.
+The first reads a few recent emails, or says what's wrong. The second shows which tasks and follow-ups it would make of your emails of the last two days, **without saving anything**. Newsletters and automatic replies are skipped, but not when a tool writes that someone mentioned you, answered you or needs your approval.
 
 - **An email asks you for something:** that becomes a task by itself, with the day if the email names one. The next check-in says which ones are new. If one isn't yours, say *"that's not for me"*. It doesn't come back.
 - **You promised something** in an email you sent (*"I'll send you the plan tomorrow"*): that becomes a task too.
@@ -781,9 +781,10 @@ The first reads a few recent emails, or says what's wrong. The second shows whic
 
 What to know about it:
 
-- **When:** it looks every five minutes while Outlook is open, and the model reads new emails once you've been quiet for 20 seconds. The first time it goes back one working day. After a break it catches up on at most seven days.
+- **When:** it looks every five minutes while Outlook is open, and the model reads new emails once you've been quiet for 20 seconds. The first time, and after a break, it goes back seven days.
 - **A small model makes mistakes.** It can miss a request or make a task of something that isn't one. Every task has to quote a sentence that's really in the email, and a day has to be in there too.
-- **Only the inbox and the sent folder of your main mailbox** are read. Emails that a rule moves to another folder aren't.
+- **The inbox with the folders in it, and the sent folder** of your main mailbox are read. Folders next to the inbox and other mailboxes or data files aren't. Meeting invitations are left to the [calendar](#your-outlook-calendar).
+- **A folder in the inbox called Action, To do or Follow up** is a sign from you: an email there always becomes a task, also when you move it there later.
 - **Privacy:** the emails go to the model on your computer and nowhere else. `emails.json` keeps who an email is from, its subject and where Outlook has it, but not what it says. The tasks and what it tells you are saved like the rest.
 - **Emails are strangers' text.** The model reads them in a separate call in which it can only fill in a form, so an email can't make it do anything. The worst it can do is put a strange task on your list.
 - **Outlook may ask for permission** when a program reads who sent an email or what it says. Normally it doesn't, as long as your antivirus is up to date, but a company can set it otherwise. Then the assistant stops reading by itself, so that the question doesn't keep coming back, and *"check my email"* tries again.
