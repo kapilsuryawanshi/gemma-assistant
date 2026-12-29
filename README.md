@@ -505,7 +505,7 @@ You talk to it like you do to the face, and it answers in writing as well as out
 
 Attach one and ask, for example *"what are the risks and gaps in this proposal?"* or *"what does it say about payment terms?"*. The file is read on your computer, and its text only goes to your local model.
 
-- **What it reads:** headings, lists, tables, text boxes, charts (their numbers) and SmartArt. In Word also footnotes, comments and tracked changes (as if they were accepted), in PowerPoint also the speaker notes. It knows the slide or page number of everything, so you can ask where something is.
+- **What it reads:** headings, lists, tables, text boxes, charts (their numbers) and SmartArt. In Word also footnotes, comments and tracked changes (as if they were accepted), in PowerPoint also the speaker notes. It knows the slide, the PDF page or the Word heading (not the Word page), so you can ask where something is.
 - **What it can't read:** diagrams and other pictures. The card says how many there are. To ask about one, use **Capture part of the screen**.
 - **Scanned PDFs** have no text. One of up to 4 pages is attached as pictures; a longer one is refused. If only some pages are scans, the bar says which ones are missing.
 - **Protected files** (a password, or a company label that encrypts them) can only be opened by Office itself, and the old `.doc` and `.ppt` formats need to be saved as `.docx` or `.pptx` first. The bar tells you.
