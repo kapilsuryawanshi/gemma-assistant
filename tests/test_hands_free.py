@@ -13,7 +13,7 @@ import assistant
 def app(monkeypatch):
     a = object.__new__(assistant.Assistant)
     a.running, a.hands_free, a.hearing = True, False, None
-    a.jobs, a.talking, a.abort_followup = queue.Queue(), threading.Event(), threading.Event()
+    a.jobs, a.talking, a.abort_followup, a.bg_cancel = queue.Queue(), *(threading.Event() for _ in range(3))
     a.args = SimpleNamespace(mic=None, no_ready_beep=True)
     a.states, a.saved, a.handled, a.replies, a.listened = [], {}, [], [], []
     a.presence = SimpleNamespace(set=lambda state, *_: a.states.append(state), note=lambda *_: None,

@@ -1,5 +1,6 @@
 """The conversation as a page: how it's kept up to date, when a talk is over, and going on with an earlier one."""
 import json
+import queue
 import threading
 import types
 
@@ -7,7 +8,7 @@ import pytest
 
 import assistant
 import talks
-from document import Document, grouped, shorten, update
+from document import Document, about_it, grouped, shorten, update
 from ollama_client import Interrupted
 from talks import EarlierTalks, Talks
 from web import Web
@@ -362,7 +363,7 @@ def test_the_quick_bar_shares_the_page_but_not_the_messages(app):
         bar_says(app, word, attached=i == 0)
     assert len(app._bar_history("")) == 12 and app.convo.messages() == []
     work(app.convo)
-    assert "Kapil: a\n" in app.convo.prompts[0] and "[note]" not in app.convo.prompts[0]
+    assert "User: a\n" in app.convo.prompts[0] and "[note]" not in app.convo.prompts[0]
     sent = app._bar_history("")
     # what was attached, and the last three exchanges
     assert [m["content"][-1] for m in sent[::2]] == ["a", "d", "e", "f"] and set(sent[0]) == {"role", "content"}
@@ -441,3 +442,85 @@ def test_the_bar_counts_its_room_again_when_the_page_is_put_away(app):
     app.ask_history[0]["old"] = True  # it's on the page
     assert app.convo.rest(now=True)
     assert asked[-1] == 2  # without the page, it goes along word for word again
+
+
+# ---- talking on without a pause
+
+@pytest.fixture
+def busy(app):
+    """In the middle of a turn, with three exchanges that aren't on the page yet."""
+    app.busy, app.talking, app.wake_listening, app.bg_cancel = (threading.Event() for _ in range(4))
+    app.jobs, app.reading_out, app.read_due = queue.Queue(), False, False
+    app.busy.set()
+    say(app.convo, "a", "b", "c")
+    return app
+
+
+def test_the_page_catches_up_while_an_answer_is_read_out(busy):
+    busy._catch_up()
+    assert len(busy.convo.waiting()) == 6  # the model is still busy with the answer
+    busy.speaker = types.SimpleNamespace(wait=busy._catch_up)
+    busy._read_out()
+    assert not busy.convo.waiting() and busy.convo.so_far() and busy.read_due and not busy.reading_out
+    assert [m["content"] for m in busy.convo.messages()][::2] == ["a", "b", "c"]
+
+
+def test_it_also_catches_up_right_after_an_answer(busy):
+    busy.busy.clear()
+    busy._catch_up()
+    assert not busy.convo.waiting()
+
+
+@pytest.mark.parametrize("what", ["talking", "wake_listening", "jobs"])
+def test_you_go_first(busy, what):
+    busy.reading_out = True
+    busy.jobs.put(("ask", {})) if what == "jobs" else getattr(busy, what).set()
+    busy._catch_up()
+    assert len(busy.convo.waiting()) == 6
+
+
+def test_two_exchanges_wait_for_a_quiet_moment(busy):
+    busy.convo.talk.turns = busy.convo.talk.turns[:4]
+    busy.reading_out = True
+    busy._catch_up()
+    assert len(busy.convo.waiting()) == 4 and busy.convo.needs_compaction()
+
+
+def test_talking_stops_it_and_it_is_done_later(busy):
+    busy.reading_out = True
+    busy.convo.answers.append(Interrupted())
+    busy._catch_up()
+    assert len(busy.convo.waiting()) == 6 and not busy.convo.so_far()
+    busy._catch_up()
+    assert not busy.convo.waiting()
+
+
+def test_a_long_talk_without_a_pause_leaves_nothing_out(busy):
+    busy.speaker = types.SimpleNamespace(wait=busy._catch_up)
+    for i in range(30):
+        said = {t["content"] for t in busy.convo.turns if t["role"] == "user" and not t.get("noted")}
+        assert said <= {m["content"] for m in busy.convo.messages()} and len(busy.convo.messages()) <= 12
+        busy._read_out()
+        say(busy.convo, f"n{i}")
+
+
+# ---- what the page says, not who said it
+
+@pytest.mark.parametrize("line, page", [
+    ("**Hotels:** The AI suggested that about 100 euros a night is enough.", "**Hotels:** About 100 euros a night is enough."),
+    ("**Memory:** Jarvis recommended two sticks of 16 GB.", "**Memory:** Two sticks of 16 GB."),
+    ("**AI:** Use the error table.", "Use the error table."),
+    ("**Kapil:** How do you say good morning?", ""),
+    ("**Hotels:** The user asked about hotels.", ""),
+    ("**Roles:** Kapil does the architecture, Jarvis the notes.", "**Roles:** Kapil does the architecture, AI the notes."),
+    ("**Wake word:** it's 'Hey Jarvis'.", "**Wake word:** it's 'Hey Jarvis'."),
+    ("**Kapil:** needs a visa.", "**Kapil:** needs a visa."),
+    ("**Budget:** 900 euros.", "**Budget:** 900 euros.")])
+def test_a_line_says_what_is_so_and_not_who_said_it(line, page):
+    assert about_it(line, "Kapil", "Jarvis") == page
+
+
+def test_the_model_does_not_see_the_name_of_the_assistant(convo):
+    say(convo, "a", "b")
+    work(convo)
+    assert "User: a\nAI: re a" in convo.prompts[0] and "Jarvis" not in convo.prompts[0]

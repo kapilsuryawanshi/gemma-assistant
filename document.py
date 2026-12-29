@@ -16,6 +16,7 @@ LONGEST = 5000          # characters. A longer page gets its longest section sho
 SAID_CHARS = 1500       # of one message, such as a long text in the quick bar, that the model sees
 MAX_EDITS = 12          # in one go
 MOST_SECTIONS = 6       # with more, the lines are put under fewer headings: a small model makes one for each detail
+AI = "AI"               # what the assistant is called on the page, whatever its name is
 LABEL = re.compile(r"^\*\*[^*]+\*\*\s*")
 
 
@@ -23,6 +24,23 @@ def _same_point(old, new):
     """Is the new line about what the old one is about: the same label, or mostly the same words?"""
     (a, old), (b, new) = ((m[0] if (m := LABEL.match(ln)) else "", set(re.findall(r"\w+", LABEL.sub("", ln).lower()))) for ln in (old, new))
     return bool(a) and a.lower().strip() == b.lower().strip() or len(old & new) >= 0.5 * len(old)
+
+
+def about_it(text, user, name):
+    """A line that says what is so, and not who said it ("Jarvis suggested that X" becomes "X"). "" for one that
+    only says that something was asked. The model is told to write it like that, and forgets it now and then."""
+    text = re.sub(rf"(?<!hey )\b{re.escape(name)}\b", AI, text, flags=re.I)
+    label = m[0] if (m := LABEL.match(text)) else ""
+    who = rf"(?:the )?(?:{re.escape(user)}|user|{AI}|assistant)"
+    said = text[len(label):]
+    if re.match(rf"{who} (?:has |also )*(?:asked|asks|greeted|thanked|wondered)\b", said, re.I) or (
+            re.fullmatch(rf"\*\*{who}:?\*\*:?\s*", label, re.I) and said.endswith("?")):
+        return ""
+    said = re.sub(rf"^{who} (?:has |also |then )*(?:said|says|explained|explains|noted|notes|mentioned|mentions|stated|states|confirmed|"
+                  r"confirms|answered|replied|suggested|suggests|recommended|recommends|advised|advises)(?: that\b|:)?\s+", "", said, flags=re.I)
+    if re.fullmatch(rf"\*\*(?:the )?(?:{AI}|assistant):?\*\*:?\s*", label, re.I):
+        label = ""
+    return label + (said[:1].upper() + said[1:] if said != text[len(label):] else said)
 
 
 class Document:
@@ -121,7 +139,8 @@ def update(ask, doc, said, user, name):
 
     ask(prompt, schema) calls the model. said: [(who, words)]."""
     count = len(doc.lines())
-    conversation = "\n".join(f"{who}: {words if len(words) <= SAID_CHARS else words[:SAID_CHARS] + ' ...'}" for who, words in said)
+    called = {user: "User", name: AI}
+    conversation = "\n".join(f"{called.get(who, who)}: {words if len(words) <= SAID_CHARS else words[:SAID_CHARS] + ' ...'}" for who, words in said)
     schema = {"type": "object", "required": ["new", "title"], "properties": {
         "new": {"type": "array", "maxItems": MAX_EDITS, "items": {
             "type": "object", "required": ["section", "text"], "properties": {"section": {"type": "string"}, "text": {"type": "string"}}}},
@@ -134,9 +153,9 @@ def update(ask, doc, said, user, name):
                 "type": "object", "required": ["line", "text"], "properties": {"line": number, "text": {"type": "string"}}}},
             **schema["properties"]}
     prompt = (
-        f"You keep one document about a conversation between {user} and their assistant {name}. It holds what the "
-        f"conversation came to so far, by subject, so that {name} can go on from it without the conversation "
-        f"itself, and {user} can read it later.\n\n"
+        f"You keep one document with what came out of a conversation between a user ({user}) and an AI. It reads like "
+        "notes on the subjects themselves: someone who wasn't there can use it, and doesn't notice that it was a "
+        "conversation.\n\n"
         + (f"The document now, with a number for each line:\n<document>\n{doc.numbered()}\n</document>\n\n" if count else "The document is still empty.\n\n") +
         f"The newest part of the conversation:\n<conversation>\n{conversation}\n</conversation>\n\n"
         "Work the newest part into the document, so that it's right and complete again. Return:\n"
@@ -148,18 +167,20 @@ def update(ask, doc, said, user, name):
         "the document already, otherwise a new short heading.\n"
         "- 'title': two to six words for what the whole conversation is about. "
         + (f"It's '{doc.title}' now. Keep that, unless another big subject was added: then name both.\n\n" if doc.title else "\n\n") +
-        f"Write down: facts, names, numbers, dates, what {user} wants and why, decisions, open questions, and the "
-        f"useful content of {name}'s answers (every name that was recommended, steps, explanations, options), short but "
-        "with the details.\n"
-        "Leave out: greetings, thanks, jokes, and who said or asked what. When there's nothing worth keeping, the "
-        "lists stay empty, which is fine.\n"
+        "Write down: facts, names, numbers, dates (from when until when), wishes, decisions, who does what, open "
+        "questions, and above all the useful content of the AI's answers (every name that was recommended, steps, "
+        "explanations, options), short but with the details.\n"
+        "Leave out: greetings, thanks and jokes. When there's nothing worth keeping, the lists stay empty, which is fine.\n"
+        "Say what is so, not who said, asked or suggested it: not 'The user asked about hotels and the AI suggested "
+        "100 euros a night', but '**Hotels:** about 100 euros a night.'\n"
         "Each line is one point in a short full sentence that starts with a **bold** label of one to three words, "
         "such as '**Budget:** at most 900 euros for the two of them.'"
     )
     out = ask(prompt, schema)
-    # a small model can start to copy the conversation ("**Kapil:** And please? **Jarvis:** Por favor.")
-    copied = re.compile(rf"\*\*{re.escape(name)}:\*\*|^\W*{re.escape(user)}:\W.*\?$", re.I)
-    changes, new = ([e for e in out.get(kind) or [] if not copied.search(str(e.get("text")))] for kind in ("changes", "new"))
+    # a small model can start to copy the conversation ("**User:** And please? **AI:** Por favor.")
+    copied = re.compile(rf"\*\*(?:{re.escape(user)}|user):?\*\*.*\*\*(?:{re.escape(name)}|{AI}):?\*\*", re.I)
+    changes, new = ([{**e, "text": about_it(" ".join(str(e.get("text") or "").split()), user, name)} for e in out.get(kind) or []
+                     if not copied.search(str(e.get("text")))] for kind in ("changes", "new"))
     return doc.edited(out.get("title"), changes, new)
 
 
