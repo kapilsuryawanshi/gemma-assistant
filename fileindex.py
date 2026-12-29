@@ -113,7 +113,7 @@ class FileIndex:
             if entry == old and not inside:
                 return
             found = self.found
-            if deep and (old is None or old.is_folder or not entry):
+            if deep and (old.is_folder if old else entry and entry.is_folder):
                 below = place + "/"
                 found = {p: e for p, e in found.items() if not p.startswith(below)}
             else:
