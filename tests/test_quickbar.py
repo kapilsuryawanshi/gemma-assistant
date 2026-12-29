@@ -369,3 +369,42 @@ def test_it_shows_what_is_left_of_the_context_window(root, monkeypatch):
     b.check_room()
     b.new()
     assert asked[-1]["new"] and asked[-1]["text"] == ""
+
+
+def offered(bar):
+    return [b.cget("text") for b in bar.next_box.winfo_children()] if showing(bar.next_box) else []
+
+
+def test_a_click_on_a_suggestion_sends_it(bar):
+    bar.spoken("Explain.")
+    bar.stream("Because.")
+    bar.suggest(["Too early?"])
+    assert not offered(bar)  # it's still being written
+    bar.done()
+    bar.suggest(["Why?", "Since when?"])
+    assert offered(bar) == ["Why?", "Since when?"] and "Why?" not in log(bar)
+    bar.next_box.winfo_children()[1].invoke()
+    assert bar.sent == ["Explain.", "Since when?"] and not offered(bar)
+    assert "Since when?" in log(bar) and "Why?" not in log(bar)
+
+
+def test_a_suggestion_leaves_your_draft_alone(bar):
+    bar.show_typing()
+    bar.voice("How high is it?", "8,849 metres.")
+    bar._set_input("half a thought")
+    bar.suggest(["Why?"])
+    bar.next_box.winfo_children()[0].invoke()
+    assert bar.sent == ["Why?"] and bar.input.get("1.0", "end").strip() == "half a thought"
+
+
+def test_suggestions_go_with_new_and_come_with_a_spoken_answer(bar):
+    asked = []
+    bar.on_voice = lambda *said: asked.append(said)
+    bar.voice("How high is it?", "8,849 metres.")
+    assert asked == [("How high is it?", "8,849 metres.")]
+    bar.suggest(["Why?"])
+    assert offered(bar)
+    bar.new()
+    assert not offered(bar)
+    bar.suggest(["Why?"])  # too late
+    assert not offered(bar)

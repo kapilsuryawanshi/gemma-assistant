@@ -33,6 +33,7 @@ The project is a handful of Python files plus whatever you download:
 | `models.py` | The tray menu's list of models, and switching between them |
 | `wording.py` | Greetings, and cleaning up text before it's spoken |
 | `onscreen.py` | Shared by the bubble and the quick bar: your words appearing one by one (keep it next to the others) |
+| `suggest.py` | The three things you could ask next, under an answer in the quick bar (keep it next to the others) |
 | `streams.py` | Opens and closes the microphone and the speakers safely (keep it next to the others) |
 | `face.py` | The animated face window (keep it next to `assistant.py`) |
 | `quickbar.py` | The quick bar, the chat panel for written answers (keep it next to the others) |
@@ -471,6 +472,7 @@ You talk to it like you do to the face, and it answers in writing as well as out
 - **As long as it needs to be:** a quick question gets a short answer, a request to explain or plan gets a fuller one. When you ask it to write, fix, rewrite, summarize or translate something, you get just the finished result, ready to copy, with no "Sure, here is…" in front.
 - **Formatting:** answers can use **bold**, `code`, lists, short headings and code blocks, shown once the answer is complete. Drafts meant to be pasted and sent (an email, a message) stay plain text.
 - **Copying it:** the finished answer is on the clipboard, ready to paste, unless you untick **Copy replies to the clipboard** in the tray menu. To copy part of it, select it with the mouse and press **Ctrl+C**.
+- **What you could ask next:** once an answer is written, up to three suggestions appear under it, such as *"How do they handle message ordering?"*, or *"Make it more casual"* under a text it wrote. Click one to send it. They go away with your next request, and the ones you don't click are never part of the conversation, the page or the journal. The model writes them while the answer is read aloud, and stops when you start talking or send something, so they don't hold up your next question. After a "thanks" or a plain "Okay, I'll remind you" there are none.
 - **Stop** (only there while it's writing) stops the answer.
 - The face shows that it's thinking, then smiles when the answer is done.
 

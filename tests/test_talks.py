@@ -449,7 +449,7 @@ def test_the_bar_counts_its_room_again_when_the_page_is_put_away(app):
 @pytest.fixture
 def busy(app):
     """In the middle of a turn, with three exchanges that aren't on the page yet."""
-    app.busy, app.talking, app.wake_listening, app.bg_cancel = (threading.Event() for _ in range(4))
+    app.busy, app.talking, app.wake_listening, app.suggesting, app.bg_cancel = (threading.Event() for _ in range(5))
     app.jobs, app.reading_out, app.read_due = queue.Queue(), False, False
     app.busy.set()
     say(app.convo, "a", "b", "c")
@@ -471,7 +471,7 @@ def test_it_also_catches_up_right_after_an_answer(busy):
     assert not busy.convo.waiting()
 
 
-@pytest.mark.parametrize("what", ["talking", "wake_listening", "jobs"])
+@pytest.mark.parametrize("what", ["talking", "wake_listening", "suggesting", "jobs"])
 def test_you_go_first(busy, what):
     busy.reading_out = True
     busy.jobs.put(("ask", {})) if what == "jobs" else getattr(busy, what).set()

@@ -30,6 +30,15 @@ def no_network(monkeypatch):
     monkeypatch.setattr(assistant, "all_on_graphics_card", lambda model: False)
 
 
+@pytest.fixture(autouse=True)
+def suggest(monkeypatch):
+    """No test gets suggestions for what to ask next without asking for them: this is the real one."""
+    real = assistant.Assistant._suggest
+    monkeypatch.setattr(assistant.Assistant, "_suggest", lambda *_: None)
+    monkeypatch.setattr(assistant.Assistant, "_no_suggestions", lambda _: None)
+    return real
+
+
 @pytest.fixture
 def home(tmp_path):
     """An empty Assistant folder, thrown away after the test."""
