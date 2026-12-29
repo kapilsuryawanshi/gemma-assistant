@@ -445,7 +445,11 @@ You talk to it like you do to the face, and it answers in writing as well as out
 **Using it**
 
 - **Type** in the box at the bottom. **Enter** sends, **Shift+Enter** starts a new line, and the box grows as you write.
-- **Talk:** click the **microphone** at the right of the box, say what you want, and click it again (or press **Enter**). Holding it down while you talk works too, and so do **Right Ctrl** and the wake word. While it records the icon is red, and your words appear in the box one by one. When you're done they're sent. If you had typed something first, they're added to it and wait for **Enter**. **Esc** drops what you were saying.
+- **Talk:** click the **microphone** at the right of the box (or hold it down) and say what you want. Your words appear in the box one by one, with a sound wave under them that shows it hears you. Then either:
+  - click the **square** (or let go, if you were holding) to stop. Your words wait in the box, so you can edit them, and **Enter** sends them.
+  - click the **arrow**, or press **Enter** while you talk, to stop and send in one go.
+  - press **Esc** to drop what you were saying.
+- **Right Ctrl and the wake word** send your words as soon as you're done. If you had typed something first, they're added to it and wait for **Enter**.
 - **Just say what you want,** for example "reply saying Thursday 2 pm works, Friday doesn't", "summarize this" or "fix the grammar".
 - **The + menu** at the left of the box attaches a file, part of the screen or the camera, and sets whether answers are read aloud.
 - **Esc** closes the bar.

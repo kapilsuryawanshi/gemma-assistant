@@ -110,28 +110,56 @@ def test_holding_the_mic_records_until_you_let_go(bar):
     assert bar.mic == [True, False]
 
 
-def test_a_click_records_until_the_next_click(bar):
+def test_after_a_click_your_words_wait_to_be_edited(bar):
     bar._mic_press()
     bar.now[0] += 0.1
     bar._mic_release()
     assert bar.mic == [True] and bar.mic_on
+    assert showing(bar.wave) and showing(bar.send_button)
     bar.now[0] += 5
-    bar._mic_press()
+    bar._mic_press()  # the stop button now
     bar._mic_release()
-    assert bar.mic == [True, False] and not bar.mic_on
+    assert bar.mic == [True, False] and not showing(bar.wave) and not showing(bar.send_button)
     bar.spoken("Summarize this.")
-    assert bar.sent == ["Summarize this."]
-
-
-def test_enter_ends_the_recording_and_never_sends_half_heard_words(bar):
-    bar._mic_press()
-    bar.partial("summarize th")
+    assert bar.sent == [] and typed(bar) == "Summarize this."
     bar._enter(key())
-    assert bar.mic == [True, False]
-    bar._enter(key())  # still being written out
-    assert bar.sent == []
-    bar.spoken("Summarize this.")
     assert bar.sent == ["Summarize this."]
+    bar.stream("Done.")
+    bar.done()
+    bar.spoken("Shorter.")  # Right Ctrl, after that: sent as always
+    assert bar.sent[1:] == ["Shorter."]
+
+
+def test_letting_go_of_the_mic_leaves_your_words_to_edit(bar):
+    bar._mic_press()
+    bar.now[0] += 2
+    bar._mic_release()
+    bar.spoken("Summarize this.")
+    assert bar.sent == [] and typed(bar) == "Summarize this."
+
+
+@pytest.mark.parametrize("draft", ["", "Reply that"])
+def test_the_arrow_stops_and_sends(bar, draft):
+    bar._set_input(draft)
+    bar._mic_press()
+    bar.partial("thursday")
+    bar.send_button.command()
+    assert bar.mic == [True, False] and bar.sent == []  # not the half-heard words
+    bar.spoken("Thursday works.")
+    assert bar.sent == [f"{draft} Thursday works.".strip()]
+
+
+def test_enter_sends_while_you_talk_or_just_after(bar):
+    bar._mic_press()
+    bar._enter(key())
+    assert bar.mic == [True, False] and bar.sent == []
+    bar.spoken("One.")
+    bar.done()
+    bar._mic_press()
+    bar._mic_stop()
+    bar._enter(key())  # stopped, but the words are still being written out
+    bar.spoken("Two.")
+    assert bar.sent == ["One.", "Two."]
 
 
 def test_esc_drops_what_you_are_saying(bar):
