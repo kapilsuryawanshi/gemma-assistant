@@ -529,7 +529,7 @@ class Debriefs:
         if item["kind"] == "theirs" and _MYSELF.search(text) and not _said_name(item["who"], text):
             item.update(kind="mine", who="")
             item.pop("result", None)
-        if item["kind"] in ("mine", "theirs") and item["due"] == old.get("due") and (day := parse_due(text, self.now.date())) and day >= self.now.date():
+        if item["kind"] in ("mine", "theirs") and item["due"] in (None, old.get("due")) and (day := parse_due(text, self.now.date())) and day >= self.now.date():
             item.update(due=day.isoformat(), due_said=spoken_day(day, self.now.date()))
 
     # ================================================================ what was noted before

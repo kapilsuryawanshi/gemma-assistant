@@ -14,6 +14,7 @@ Two things about emails that the calendar doesn't have:
                       learn.microsoft.com/office/vba/outlook/how-to/security/security-behavior-of-the-outlook-object-model)
     Emails move       An email's own number in Outlook can change when it goes to another folder or an archive. So its
                       internet ID, which stays the same, is kept too, and opening looks for that one if needed.
+                      New emails are looked for in all your folders, because you may have filed them already.
 """
 
 import json
@@ -34,6 +35,13 @@ MAIL_ITEMS = 0           # olMailItem: what a mail folder holds
 PROPERTY = "http://schemas.microsoft.com/mapi/proptag/"
 MESSAGE_ID, HEADERS, TO_ME, CC_ME = "0x1035001F", "0x007D001F", "0x0057000B", "0x0058000B"
 ASKING = "[reading protected fields]"   # written to stderr before the first one, so that a question can be recognized
+READ_ONE = "[read one]"                 # ... and after the first email: it wasn't a question, it's only slow
+MOST_SECONDS = 25                       # for finding the new emails in all folders; the inbox and its folders come first
+NOT_FILED = (3, 4, 5, 16, 19, 20, 21, 22, 23)   # deleted, outbox, sent, drafts, conflicts and other sync problems, junk
+PUBLIC = 2                              # olExchangePublicFolder
+NOT_EXCHANGE = 3                        # olNotExchange: a data file, among others
+# A folder in the inbox where you put what you have to do something about
+ACTION_FOLDER = re.compile(r"(?:^|/)[\W\d_]*(?:actions?|action (?:required|needed|items?)|to[- ]?do|follow[- ]?ups?|(?:needs|for) (?:action|follow[- ]?up))[\W\d_]*$", re.I)
 
 WHY = {  # what's said when it doesn't work
     "windows": "I can only read the emails in Outlook on Windows.",
@@ -60,11 +68,12 @@ class MailError(Exception):
 
 # ================================================================ for the assistant
 
-def read(since, known=(), seconds=SECONDS, most=MOST_READ):
-    """The emails that came into the inbox and that were sent since a moment, oldest first.
-    known: the 'id' of those that needn't be read again.
+def read(since, known=None, back=None, seconds=SECONDS, most=MOST_READ):
+    """The emails that came into the inbox (and those filed in a folder or a data file) and that were sent since a moment, oldest first.
+    known: {'id': 'folder'} of those that needn't be read again, unless they're in another folder now.
+    back: from when on in a folder for actions, where you may put an email days after it came.
     Returns {"mails": [...], "more": bool}: with more, there are newer ones that didn't fit."""
-    got = _ask({"do": "read", "since": f"{since:%Y-%m-%d %H:%M}", "known": list(known), "most": most}, seconds)
+    got = _ask({"do": "read", "since": f"{since:%Y-%m-%d %H:%M}", "back": f"{min(back or since, since):%Y-%m-%d %H:%M}", "known": dict(known or {}), "most": most}, seconds)
     return {"mails": got["mails"], "more": got["more"]}
 
 
@@ -90,7 +99,7 @@ def _ask(request, seconds):
     try:
         done = outlook.run_apart(__file__, request, seconds)
     except subprocess.TimeoutExpired as e:
-        asks = ASKING.encode() in (e.stderr or b"")
+        asks = ASKING.encode() in (e.stderr or b"") and READ_ONE.encode() not in (e.stderr or b"")
         raise MailError("asks" if asks else "busy", f"no answer in {seconds} seconds") from None
     except OSError as e:
         raise MailError("failed", str(e)) from e
@@ -148,7 +157,52 @@ def _open_fields(item, at, store):
             "conversation": str(item.ConversationID or ""), "kind": str(item.MessageClass)}
 
 
-def _new_ones(folder, stamp, since, known):
+def _tried(get, otherwise=None):
+    """What Outlook gives, or otherwise when it doesn't have that. Raises when Outlook refuses or is gone."""
+    try:
+        return get()
+    except Exception as e:
+        if outlook._why(e) != "failed":
+            raise
+        return otherwise
+
+
+def _with_folders(top, name="", but=()):
+    """Yields (folder, its name) for a folder and the mail folders in it. but: the EntryIDs of those to leave out."""
+    todo = [(top, name)]
+    while todo:
+        parent, path = todo.pop(0)
+        yield parent, path
+        for folder in _tried(lambda: list(parent.Folders), []):
+            if _tried(lambda: folder.DefaultItemType) == MAIL_ITEMS and str(folder.EntryID) not in but:
+                todo.append((folder, f"{path}/{folder.Name}".strip("/")))
+
+
+def _mail_folders(session):
+    """Yields (folder, its name): the inbox, which is called "", the folders in it, and then every other place where an
+    email can be filed: the other folders of your mailbox, and your data files. Not other people's mailboxes."""
+    inbox = session.GetDefaultFolder(INBOX)
+    yield from _with_folders(inbox)
+    home = inbox.Store
+    others = [s for s in _tried(lambda: list(session.Stores), []) if s.StoreID != home.StoreID and _is_data_file(s)]
+    for store in [home, *others]:
+        mine = store is home
+        root = _tried(store.GetRootFolder)
+        if root is None:
+            continue
+        but = {str(f.EntryID) for n in NOT_FILED if (f := _tried(lambda: store.GetDefaultFolder(n))) is not None}
+        if mine:
+            but.add(str(inbox.EntryID))
+        folders = _with_folders(root, "" if mine else str(store.DisplayName), but)
+        next(folders)  # the top itself holds no emails
+        yield from folders
+
+
+def _is_data_file(store):
+    return _tried(lambda: store.ExchangeStoreType) == NOT_EXCHANGE and str(_tried(lambda: store.FilePath, "")).lower().endswith(".pst")
+
+
+def _new_ones(folder, stamp, since, known, name=""):
     """The emails in a folder since then, newest first: what isn't protected. (The emails themselves aren't
     held on to: a mail server only lets a program have a few hundred open at a time.)"""
     items = folder.Items
@@ -161,8 +215,8 @@ def _new_ones(folder, stamp, since, known):
             at = outlook._plain(getattr(item, stamp))
             if at < since:
                 break
-            if str(item.MessageClass).upper().startswith("IPM.NOTE") and str(item.EntryID) not in known:  # not an invitation or a delivery report
-                out.append(_open_fields(item, at, store))
+            if str(item.MessageClass).upper().startswith("IPM.NOTE") and known.get(str(item.EntryID)) != name:  # not an invitation or a delivery report
+                out.append({**_open_fields(item, at, store), "folder": name})
         except Exception as e:
             if outlook._why(e) != "failed":
                 raise
@@ -174,15 +228,30 @@ def _new_ones(folder, stamp, since, known):
 
 
 def read_mails(session, request):
-    since, known = datetime.strptime(request["since"], "%Y-%m-%d %H:%M"), set(request["known"])
-    found = []
-    for box, number, stamp in (("in", INBOX, "ReceivedTime"), ("sent", SENT, "SentOn")):
-        found += [(box, meta) for meta in _new_ones(session.GetDefaultFolder(number), stamp, since, known)]
+    since, known = datetime.strptime(request["since"], "%Y-%m-%d %H:%M"), request["known"]
+    back = datetime.strptime(request["back"], "%Y-%m-%d %H:%M")
+    found, until = [], time.monotonic() + MOST_SECONDS
+    for folder, name in _mail_folders(session):
+        if name and time.monotonic() > until:
+            sys.stderr.write("not all folders were looked at: Outlook is slow\n")
+            break
+        try:
+            found += [("in", meta) for meta in _new_ones(folder, "ReceivedTime", back if ACTION_FOLDER.search(name) else since, known, name)]
+        except Exception as e:
+            if not name or outlook._why(e) != "failed":
+                raise  # (one folder that can't be read doesn't hide the inbox)
+    found += [("sent", meta) for meta in _new_ones(session.GetDefaultFolder(SENT), "SentOn", since, known)]
     found.sort(key=lambda f: f[1]["at"])
     mails = []
     for box, meta in found[:request["most"]]:
         try:
-            mails.append(_full(session.GetItemFromID(meta["id"], meta["store"]), box, meta))
+            item = session.GetItemFromID(meta["id"], meta["store"])
+            if box == "in" and meta["folder"] and _from_you(session, item):
+                box = "sent"  # one of yours, filed with the rest
+            mails.append(_full(item, box, meta))
+            if len(mails) == 1:
+                sys.stderr.write(READ_ONE + "\n")
+                sys.stderr.flush()
         except Exception as e:
             if outlook._why(e) != "failed":
                 raise
@@ -192,14 +261,25 @@ def read_mails(session, request):
     return {"mails": mails, "more": len(found) > request["most"]}
 
 
+def _from_you(session, item):
+    _guarded()
+    you = str(_tried(lambda: session.CurrentUser.Address, "") or "").lower()
+    return bool(you) and str(_tried(lambda: item.SenderEmailAddress, "") or "").lower() == you
+
+
 def _find(session, request):
-    """The email itself. If it isn't where it was, it's looked for in that mailbox. Raises MailError('gone')."""
+    """The email itself. If it isn't where it was, it's looked for in that mailbox, and then in the others. Raises MailError('gone')."""
     try:
         item = session.GetItemFromID(request["id"], request["store"])
     except Exception as e:
         if outlook._why(e) != "failed":
             raise
         item = _look_for(session, request["store"], request["mid"])
+        if item is None and request["mid"]:
+            others = [s for s in _tried(lambda: list(session.Stores), []) if s.StoreID != request["store"] and _tried(lambda: s.ExchangeStoreType) != PUBLIC]
+            for store in sorted(others, key=lambda s: not _is_data_file(s)):  # (another mailbox can be slow)
+                if (item := _look_for(session, store.StoreID, request["mid"])) is not None:
+                    break
     if item is None:
         raise MailError("gone")
     return item

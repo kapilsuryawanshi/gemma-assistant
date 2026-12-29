@@ -258,7 +258,7 @@ def test_another_day(d):
 
 def test_a_change_that_the_model_calls_new(d):
     tell(d)
-    d.answers = [[change("add", 0, "to_do", "update the design document", "Kapil", due="January 14")]]
+    d.answers = [[change("add", 0, "to_do", "update the design document", "Kapil", due="by January 14")]]
     d.command("No, the design document is due on January 14", NOW)
     assert [t["due"] for t in d.tasks.store.load()] == ["2027-01-14"]
 
