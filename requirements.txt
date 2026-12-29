@@ -19,6 +19,9 @@ faster-whisper>=1.0.0  # local Whisper "base.en" model, runs on the CPU
 pystray>=0.19.5        # system-tray icon showing idle / listening / thinking / speaking
 Pillow>=10.0           # draws the tray icon
 
+# --- Your Outlook calendar (optional, Windows only; for classic Outlook, which has to be open) ---
+pywin32>=306; sys_platform == "win32"
+
 # --- Camera in the quick bar (optional; everything else works without it) ---
 opencv-python>=4.8     # reads frames from the webcam (--camera N picks which one)
 

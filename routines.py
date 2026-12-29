@@ -36,7 +36,7 @@ _REMIND_ME = re.compile(r"\bremind me\b", re.I)
 
 SOURCES = {  # what a routine can look at, and how that's said
     "tasks": "your tasks", "reminders": "your reminders", "journal": "our recent conversations",
-    "memory": "what I remember about you"}
+    "memory": "what I remember about you", "calendar": "your calendar"}  # (the calendar only if it can read that)
 _OUTSIDE = {  # what it would need for some jobs, but doesn't have
     "internet": "look things up on the internet", "email_or_messages": "read your email or messages",
     "calendar": "see your calendar", "files_or_apps": "look into files or other apps",
@@ -505,7 +505,7 @@ def report_messages(routine, facts, assistant_name, user, now, rules=()):
         f"schedule, and it's time to do it. What you write in 'say' is read aloud to {user}.\n"
         "- Speak to them directly as 'you', formally and to the point, in one to three short sentences. No jokes, lists or markdown.\n"
         "- Use only the facts below for anything about their life, work, tasks or plans. Never make up a task, "
-        "a name, a date or a number. You have no internet, email or calendar, and no news or weather.\n"
+        f"a name, a date or a number. You have no internet{', email or calendar' if 'calendar' not in facts else ' or email'}, and no news or weather.\n"
         "- Name tasks by their title: 'The invoice was due yesterday', never just 'you have two overdue tasks'. "
         "Leave out what the job doesn't ask about.\n"
         "- If there's a lot, name the two that matter most (overdue first, then due today, then high priority). "
@@ -592,8 +592,11 @@ def _listed(value):
 class Routines:
     """The routine commands, and what's due. run(id) starts one right away."""
 
-    def __init__(self, path, run=None):
+    def __init__(self, path, run=None, calendar=False):
+        """calendar: can it read your calendar?"""
         self.store = RoutineStore(path)
+        self.sources = [s for s in SOURCES if calendar or s != "calendar"]
+        self.outside = {k: v for k, v in _OUTSIDE.items() if not (calendar and k == "calendar")}
         self.run = run
         self.asked = ("", datetime.now(), [])  # what was said, when, and the routines the model's numbers refer to
         self.waiting = None                    # a question that's still open: (kind, details, until when)
@@ -703,21 +706,20 @@ class Routines:
                  "only_if": _true(only_if_something) or bool(uses and _ONLY_IF.search(said))}
         return self._set_up(draft, str(when or ""), said, now)
 
-    @staticmethod
-    def _missing(said, activity, needs=None, uses=()):
+    def _missing(self, said, activity, needs=None, uses=()):
         """Why it can't do this job, or None if it can."""
         what = []
         for text in (said, activity):
             asks = _ASKS.search(text)  # 'remind me to check my email' is fine, 'check my email and remind me' isn't
-            what += [name for pattern, name in _NEEDS if (m := pattern.search(text)) and not (asks and asks.start() < m.start())]
+            what += [name for pattern, name in _NEEDS if name in self.outside and (m := pattern.search(text)) and not (asks and asks.start() < m.start())]
         # The model also names things that aren't needed. It's believed when it found nothing of its own to look at.
         if not (_ASKS.search(said) or _ASKS.search(activity) or uses):
-            what += [n for n in _listed(needs) if n in _OUTSIDE]
+            what += [n for n in _listed(needs) if n in self.outside]
         if not what:
             return None
-        cannot = " or ".join(_OUTSIDE[w] for w in dict.fromkeys(what))
+        cannot = " or ".join(self.outside[w] for w in dict.fromkeys(what))
         return (f"I can't do that one, because I have no way to {cannot}. I haven't set anything up. On a schedule I can "
-                "go through your tasks, reminders, our conversations and my notes about you, or ask or remind you of something.")
+                f"go through your {'calendar, ' if 'calendar' in self.sources else ''}tasks, reminders, our conversations and my notes about you, or ask or remind you of something.")
 
     @staticmethod
     def _name(name, activity):
@@ -725,10 +727,9 @@ class Routines:
         name = re.sub(r"\s+routine$", "", name, flags=re.I)
         return " ".join((name or activity).split()[:6]).lower()
 
-    @staticmethod
-    def _uses(activity, said, looks_at):
+    def _uses(self, activity, said, looks_at):
         """What to look at: what the model picked, and what the words clearly call for."""
-        uses = {s for s in _listed(looks_at) if s in SOURCES}
+        uses = {s for s in _listed(looks_at) if s in self.sources}
         text = f"{activity} {said}"
         if re.search(r"\b(?:tasks?|to-?dos?|to do list|overdue|priorit\w+|backlog)\b", text, re.I):
             uses.add("tasks")
@@ -736,7 +737,9 @@ class Routines:
             uses.add("reminders")
         elif not re.search(r"\b(?:plan\w*|agenda|today|tomorrow|day|week|ahead|upcoming|coming up)\b", activity, re.I):
             uses.discard("reminders")  # small models add it to 'remind me to take my vitamins'
-        return [s for s in SOURCES if s in uses]
+        if re.search(r"\b(?:calendar|agenda|meetings|appointments|my (?:day|schedule))\b", text, re.I) and "calendar" in self.sources:
+            uses.add("calendar")
+        return [s for s in self.sources if s in uses]
 
     @staticmethod
     def _invented(when, said):
@@ -945,10 +948,10 @@ class Routines:
                                   True),
                      "when": ("string", "How often and at what time, in the user's own words, like 'every weekday at "
                               "9 am' or 'every 2 hours between 9 and 5'. Empty if they didn't say.", True),
-                     "looks_at": ({"type": "array", "items": {"type": "string", "enum": list(SOURCES)}},
+                     "looks_at": ({"type": "array", "items": {"type": "string", "enum": self.sources}},
                                   "What you need to look at for it. tasks: the to-do list. journal: what you talked "
-                                  "about. memory: facts about the user. Empty for just asking or saying something.", True),
-                     "needs": ({"type": "array", "items": {"type": "string", "enum": list(_OUTSIDE)}},
+                                  "about. memory: facts about the user. " + ("calendar: their meetings. " if "calendar" in self.sources else "") + "Empty for just asking or saying something.", True),
+                     "needs": ({"type": "array", "items": {"type": "string", "enum": list(self.outside)}},
                                "What you would have to read or control yourself to do it, but can't. Weather, news and "
                                "prices need internet. Empty if you only ask or remind the user.", True),
                      "only_if_something": ("boolean", "True only if the user wants to hear from you just when there is "

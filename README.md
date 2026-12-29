@@ -48,6 +48,8 @@ The project is a handful of Python files plus whatever you download:
 | `reviews.py` | The weekly review of your goals (keep it next to the others) |
 | `results.py` | The goal results file, for your appraisal form (keep it next to the others) |
 | `checkins.py` | What it raises on its own during the day, and what you answer (keep it next to the others) |
+| `meetings.py` | Your Outlook calendar: what's on it, when you're free, and briefings before meetings (keep it next to the others) |
+| `outlook.py` | Reads the calendar of classic Outlook, and nothing else (keep it next to the others) |
 | `toolbox.py` | Function calling: how reminders and other features offer the model things it can do |
 | `web.py` | The internet: searching, reading pages, and opening them in your browser (keep it next to the others) |
 | `single.py` | Makes sure only one assistant runs at a time (keep it next to the others) |
@@ -261,6 +263,8 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 | `--no-proactive` | off | Never speak up on its own (reminders and the routines you set up still do) |
 | `--no-learn` | off | Don't learn memories from conversations automatically |
 
+| `--no-calendar` | off | Never read your [Outlook calendar](#your-outlook-calendar) |
+| `--work-hours H-H` | `8-17` | Where it looks for free time in your calendar, e.g. `9-18` |
 | `--no-web` | off | Never use the internet: no searching, no reading of pages |
 | `--searxng URL` | – | Search with your own [SearXNG](https://docs.searxng.org/) instead, e.g. `http://localhost:8888`. Tavily and `ddgs` stay the backup. |
 | `--timings` | off (launchers turn it on) | Print how long transcription and the first words took |
@@ -544,7 +548,7 @@ You talk to it like you do to the face, and it answers in writing as well as out
 It helps you run your day: it looks at your tasks, reminders and memory, asks about what matters, and keeps track of what you answer.
 
 - **It asks first.** It only says *"Hey Kapil?"* and listens for about six seconds. It goes on when you say yes (*"yes"*, *"yeah, go ahead"*, *"what's up?"*). If you don't answer, say no, or it hears other talk, such as a meeting, it stays quiet and tries again 10 to 15 minutes later. You can also answer within three minutes with Right Ctrl or the wake word. [Reminders](#reminders) and [routines](#routines-scheduled-jobs) ask first too, and one yes is enough for everything that's waiting.
-- **The first one of the day** comes about ten minutes after the greeting. It says what matters today (tasks that are overdue or due, then [goal](#goals) tasks for this week, the next two reminders, something for today from memory) and asks what you'll start with.
+- **The first one of the day** comes about ten minutes after the greeting. It says what matters today (your [meetings](#your-outlook-calendar), tasks that are overdue or due, then [goal](#goals) tasks for this week, the next two reminders, something for today from memory) and asks what you'll start with.
 - **After that**, each one is about a single thing, the most pressing first: a task that's due or overdue, what you said you were doing (*"Earlier you were working on the budget slides. How did that go?"*), something from memory, someone who's unwell, a task that's in progress or blocked, or what you're working on. It doesn't raise the same thing twice in a day, except a high-priority task that's due (every three hours). When there's nothing to ask, it's a short friendly check-in as before.
 - **Answer in your own words**, right away or within three minutes: *"yes, done"*, *"not yet, move it to Friday"*, *"I'm stuck on it"*, *"remind me about it at 4"*. It updates the task and tells you exactly what it changed. What you say you're doing is noted, and it asks later how it went.
 - **To stop it:** *"not today"* leaves something alone until tomorrow, and *"stop asking me about that"* for good.
@@ -679,6 +683,26 @@ To keep searches off Tavily, run your own SearXNG, add `json` to `search: format
 
 **Pages are strangers' text.** The model answers from them in a separate call that has no functions and none of your notes, so a page can't make it change your tasks or tell it anything about you. Addresses on your own computer or network are never read, and nothing from a page is saved to memory as a fact about you.
 
+### Your Outlook calendar
+
+On Windows it reads the calendar of **classic Outlook**, on your own computer. It only reads: it can't add, move, cancel or answer a meeting, and says so when you ask.
+
+**Setting it up:** run `python -m pip install -r requirements.txt` once more (it adds `pywin32`), keep Outlook open, and check it with:
+```bash
+python outlook.py
+```
+That prints your next seven days and the names of your other calendars, or says what's wrong.
+
+- **Your day:** *"What's on my calendar today?"*, *"do I have any meetings on Monday?"*, *"what does next week look like?"*, *"when is the design review?"*, *"what's my next meeting?"*. Then *"and on Friday?"* goes on with the same question.
+- **Free time:** *"When am I free tomorrow?"*, *"am I free at 3?"*, *"find me two hours to work on my goals this week"*. When you ask about time for goals or tasks today or tomorrow, it also names the task that matters most. It looks between 8 AM and 5 PM (`--work-hours`), unless you name a time. Entries you're shown as *free* or *working elsewhere* for don't count as busy, and all-day entries are mentioned but don't fill the day.
+- **Before a meeting:** about ten minutes before a meeting with other people it says when and where it is, up to two open tasks that go with it, and something from its notes. It calls *"Hey Kapil?"* first, and once more if there's no yes. Turn it off with *"stop briefing me before meetings"*.
+- **During a meeting** that you've accepted, greetings, routines and check-ins wait until it's over. Reminders still ask. Blocks you made for yourself and meetings over four hours don't count.
+- **The first check-in of the day** starts with your meetings and your longest free stretch, and a [routine](#routines-scheduled-jobs) can look at the calendar too: *"every weekday at 8, tell me which meetings I have"*.
+- **Other calendars:** it starts with your main one. *"What other calendars do I have?"*, *"use my Personal calendar too"* and *"stop reading my Personal calendar"* change that. Your choice is kept in `settings.json`.
+- **When Outlook is closed** it answers from what it read in the last twelve hours, and says so. It never starts Outlook.
+- **Privacy:** the calendar is read every five minutes and kept in memory only. What it tells you is part of the conversation, which is saved like the rest. It reads titles, times, places and whether you accepted; not who's invited or what the invitation says, because Outlook may show a security question for those.
+- **The new Outlook** can't be read, because it doesn't let other programs in. A company can also block it for classic Outlook; `python outlook.py` then tells you.
+
 ### Routines (scheduled jobs)
 
 Give the assistant a role, or something to keep an eye on, and it does that regularly on its own. Say what to do and how often:
@@ -693,7 +717,7 @@ It tells you what it set up and when it runs first. If you gave no time, it pick
 
 - **Manage them:** *"What are my routines?"*, *"move the evening journal to 9 pm"*, *"pause the morning review"*, *"resume it"*, *"do the morning review now"*, *"remove the water break"* (it asks first).
 - **Schedules it knows:** every day, weekday, weekend or named days; every other Friday, every 3 days; the 1st, the last day or the first Monday of every month; every so many minutes or hours (15 minutes at least), all day or between two times. You can say *"starting Monday"*. It can't end one by itself on a given day.
-- **What it can look at:** your tasks, your reminders, the journal of what you talked about, and its memory notes. It has no access there to the internet, email, your calendar, files or other apps, so for *"tell me the weather every morning"* it says it can't, and sets nothing up.
+- **What it can look at:** your tasks, your reminders, your [Outlook calendar](#your-outlook-calendar) where it can read that, the journal of what you talked about, and its memory notes. It has no access there to the internet, email, files or other apps, so for *"tell me the weather every morning"* it says it can't, and sets nothing up.
 - **It never changes anything by itself.** If something should change, it asks (*"Shall I mark the invoice as done?"*), and your *"yes"* does it.
 - **It asks first**, like a [check-in](#check-ins): *"Hey Kapil?"*, and it goes on only after a yes. Otherwise it tries again 10 to 15 minutes later. It doesn't call you when there's nothing to say. A repeating reminder (*"remind me every day…"*) tries again after 2 minutes, like any other [reminder](#reminders), and is never skipped. A routine you start by hand doesn't ask.
 - **When it speaks:** one thing at a time. Reminders come first, then the daily greeting or welcome back, then routines, then check-ins. A routine waits until nobody has spoken for a minute, and a check-in waits its full time after a routine that spoke. Do-not-disturb and being away hold routines back. Quiet hours hold back only those without a set time, such as *"every hour"*.
@@ -767,7 +791,7 @@ A short, dated record of what happened, one file per day in `journal/`. It's pla
 ```
 Assistant/
   settings.json         the assistant's name ({"name": "Jarvis"}), the speech bubble and clipboard
-                        choices ("wake_word", "hands_free", "speech_bubble", "copy_reply", "read_quick_bar"), the model you picked ("model"), its context window ("context"), "thinking"
+                        choices ("wake_word", "hands_free", "speech_bubble", "copy_reply", "read_quick_bar"), the model you picked ("model"), its context window ("context"), "thinking", the calendars it reads ("calendar")
                         and when memory was last tidied
   soul.md               its mission, who it is and how it talks ({name} = its name; edit to change its personality)
   soul-backups/         soul.md as it was before each rule you added by voice
@@ -850,5 +874,6 @@ python tests/eval_behaviour.py gemma4:e2b               # rules for how it behav
 python tests/eval_thinking.py gemma4:e2b                # turning thinking on and off
 python tests/eval_web.py                                 # the internet; add --live to really search
 python tests/eval_memory.py                              # finding the right memory notes
+python tests/eval_calendar.py                            # the calendar, with made-up meetings
 python tests/eval_goals.py                               # goals: reading a form, correcting it, linking tasks, talking
 ```
