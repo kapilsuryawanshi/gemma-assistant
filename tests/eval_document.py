@@ -133,7 +133,6 @@ def assistant_with(kind, folder):
     a.memory.core_block.return_value = "What you know about them: Name is Kapil."
     a.memory.care.not_closed = list
     a.convo = (Talks if kind == "document" else Conversation)(a.home, MODEL, a.presence, a.name)
-    a.convo._journal_entries = lambda *_: []  # the same for both, and it's not what this is about
     return a
 
 

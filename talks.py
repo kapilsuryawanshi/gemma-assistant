@@ -22,6 +22,7 @@ import time
 from datetime import datetime
 
 import document
+from activity import Activity
 from conversation import MAX_HISTORY, Conversation, said_at
 from document import Document
 from home import write_safely
@@ -35,9 +36,7 @@ NOTE_AT = 4              # this many new messages are worked into the page at a 
 BEHIND_AT = 6            # with this many, it isn't put off until it's quiet: it's done as soon as the model is free
 NOTE_AFTER = 60          # seconds of quiet after which it's done for fewer
 NOTED_AT_ONCE = 8
-JOURNAL_AT = 6           # messages that are on the page and no longer sent go in the journal this many at a time
-JOURNAL_AFTER = 600      # seconds of quiet after which the rest goes in too
-JOURNAL_CHARS = 1500     # of one message; it can be a long text from the quick bar
+LEFT_AFTER = 600         # seconds after which what it brought up by itself won't be answered any more
 SHOWN = 40               # messages that are kept to look back at in the quick bar
 TRY_AGAIN = 60           # seconds, after the model failed
 TRIES = 3
@@ -82,8 +81,8 @@ def _named(about):
 
 class Talk:
     """One conversation: its page, and its last messages. A message is marked "noted" when it's on the page (or
-    doesn't belong there), "old" when it isn't sent word for word any more, and "journaled" when it's been looked
-    at for the journal. "aside": a command, such as a reminder, which is no part of the page."""
+    doesn't belong there), and "old" when it isn't sent word for word any more. "aside": a command, such
+    as a reminder, which is no part of the page."""
 
     def __init__(self, turns=(), page="", file=None, started=None, last=0.0, lists=None, id=None, title="", kind=""):
         """title: the name you gave it. kind: "checkins", or nothing."""
@@ -152,6 +151,7 @@ class Talks(Conversation):
         for d in (self.folder, self.deleted):
             d.mkdir(parents=True, exist_ok=True)
         self.all, self.talk = [], Talk()
+        self.activity = Activity(home.root / "activity")
         self._load()
 
     @property
@@ -187,6 +187,15 @@ class Talks(Conversation):
         if came or data.get("turns") is not None:
             self.home.page_path.unlink(missing_ok=True)  # (each page has one file now)
         self._clear_deleted()
+        if not self.activity.folder.exists():
+            self._first_log()
+
+    def _first_log(self):
+        """From before there was an activity log: what's on a page already, but didn't get into the journal any more."""
+        self.activity.folder.mkdir(parents=True)
+        for talk in self.all:
+            self.log_words(talk.id, talk.name, [(said_at(t), t.get("shown") or t["content"]) for t in talk.turns if t["role"] == "user" and
+                                                t.get("noted") and not t.get("journaled") and not t.get("aside") and not self._unasked(t)])
 
     def _from_before(self, data):
         """From before you could choose a conversation: the one that went on, and the ones it was putting away."""
@@ -194,7 +203,7 @@ class Talks(Conversation):
         for talk in found:
             for t in talk.turns:
                 if t.pop("bar", None):
-                    t["journaled"] = True  # the quick bar wrote its own lines in the journal
+                    t["journaled"] = True  # the quick bar wrote its own lines in the journal there was (see _first_log)
             talk.last = talk.last or (said_at(talk.turns[-1]).timestamp() if talk.turns else time.time())
             if talk.file and (same := next((t for t in self.all if t.file == talk.file), None)):
                 self.all.remove(same)
@@ -406,6 +415,7 @@ class Talks(Conversation):
             self._write_page(other)
             self._save(other)
             self._put_away(talk)
+            self.log(self.activity.merged, id, into)
         return self.select(into)
 
     def last_exchange(self):
@@ -426,6 +436,8 @@ class Talks(Conversation):
             if pair[0].get("noted") and talk.undo and talk.undo.get("batch") == batch:
                 talk.doc = Document.parse(talk.undo["page"])
                 talk.doc.lists = set(talk.undo["lists"])
+                if talk.undo.get("logged"):
+                    self.log(self.activity.put_back, talk.id, talk.undo["logged"])
                 for t in talk.turns:
                     if t.get("batch") == batch and not t.get("aside"):
                         for mark in ("noted", "old", "batch"):
@@ -555,41 +567,37 @@ class Talks(Conversation):
             return any(same_word(w, t) for w in asked for t in there)
         return bool(self.talk is not None and on(self.talk)) and not any(on(t) for t in self.earlier())
 
-    def not_journaled(self, day):
+    def not_logged(self, day):
         with self.lock:
-            turns = [t for talk in self.all for t in talk.turns if t.get("date") == day and not t.get("journaled")]
+            turns = [t for talk in self.all for t in talk.turns if t.get("date") == day and not t.get("noted")]
         return sorted(turns, key=said_at)
+
+    def day(self, day):
+        """The conversations of a day, with the names they have now."""
+        return [{**e, "name": talk.name} if (talk := self.find(e["id"])) else e for e in super().day(day)]
 
     def forget(self, about):
         """Leaves out the exchanges that about(text) is true for, in all conversations, and the lines of the page of
-        this one: what you asked to forget must not come back from here, nor get into the journal. Other pages stay
-        as they are."""
+        this one: what you asked to forget must not come back from here, nor from the activity log. Other pages
+        stay as they are."""
         with self.lock:
             for talk in self.all:
                 pairs = _pairs(talk.turns)
                 kept = [t for p in pairs if not any(about(t["content"]) for t in p) for t in p]
                 lines = talk is self.talk and any(about(ln) for ln in talk.doc.lines())
-                if len(kept) == len(talk.turns) and not lines and not (talk.undo and about(talk.undo["page"])):
+                if len(kept) == len(talk.turns) and not lines and not (talk.undo and about(f"{talk.undo['page']} {talk.undo.get('logged')}")):
                     continue
                 talk.turns, talk.undo = kept, None
                 if lines:
                     talk.doc = talk.doc.without(about)
                     self._write_page(talk)
                 self._save(talk)
+            self.log(self.activity.forget, about)
         self._changed()
 
     # ---- the work for quiet moments
     def _from_you(self, turns):
         return any(t["role"] == "user" and not self._unasked(t) for t in turns)
-
-    def _unasked(self, turn):
-        return turn["role"] == "user" and turn["content"].startswith(f"({self.name} spoke up on its own")
-
-    def _for_journal(self, talk):
-        # (a check-in waits for your answer)
-        rest = talk is not self.talk and not talk.kind or time.time() - talk.last > JOURNAL_AFTER
-        new = [t for t in talk.turns if not t.get("journaled") and (rest or t.get("old"))]
-        return new if rest or len(new) >= JOURNAL_AT else []
 
     def _work(self, only=None):
         """(a conversation, what there is to do for it), or None. The one that's going on is first."""
@@ -601,8 +609,8 @@ class Talks(Conversation):
                     return talk, "note"
                 if talk.untidy and talk.doc and not only:
                     return talk, "tidy"
-            if not only and self._for_journal(talk):
-                return talk, "journal"
+                if waiting and not self._from_you(waiting) and not only and time.time() - talk.last > LEFT_AFTER:
+                    return talk, "left"
         return None
 
     def needs_compaction(self):
@@ -621,19 +629,21 @@ class Talks(Conversation):
         return len(waiting) >= BEHIND_AT and self._from_you(waiting)
 
     def compact(self, cancel=None, catch_up=False):
-        """One step: a few messages worked into a page, or into the journal. An interruption changes nothing.
+        """One step: a few messages worked into a page. An interruption changes nothing.
         catch_up: only the page of the talk that's going on."""
         with self.lock:
             talk, what = self._work(self.talk if catch_up else None) or (None, None)
             waiting = talk.waiting() if talk else []
         try:
             if what == "note":
-                self._note_down(talk, waiting[:NOTED_AT_ONCE], cancel)
+                day = waiting[0].get("date")  # (one day at a time, for the activity log)
+                turns = next((waiting[:i] for i, t in enumerate(waiting) if t.get("date") != day), waiting)
+                self._note_down(talk, turns[:NOTED_AT_ONCE], cancel)
             elif what == "tidy":
                 self._tidy(talk, cancel)
-            elif what == "journal":
-                self._journal(talk, cancel)
-            if talk and what != "journal":
+            elif what == "left":
+                self._left(talk, waiting)
+            if talk:
                 talk.failed = 0
         except Interrupted:
             raise
@@ -650,8 +660,11 @@ class Talks(Conversation):
         said = [(user if t["role"] == "user" else self.name, t["content"]) for t in turns
                 if not self._unasked(t) and not (t["role"] == "assistant" and is_recital(t["content"]))]
         doc = before = talk.doc
+        new, gone = [], []
         if self._from_you(turns):  # what the assistant brings up itself is known already
-            doc = document.grouped(ask, document.update(ask, doc, said, user, self.name))
+            doc = document.update(ask, doc, said, user, self.name)
+            new, gone = document.news(before, doc)
+            doc = document.grouped(ask, doc)
             room = context_room(self.model)  # in a small window, the page mustn't take the place of the answer
             self.sent = min(document.LONGEST, room) if room else document.LONGEST
             doc = document.shorten(ask, doc, self.sent)
@@ -665,6 +678,8 @@ class Talks(Conversation):
                 t.update(noted=True, batch=batch)
             self._age(talk)
             self._write_page(talk)
+            if self._from_you(turns) and (new or doc):
+                talk.undo["logged"] = self.log(self.activity.add, said_at(turns[0]), said_at(turns[-1]), talk.id, talk.name, new, gone)
             self._save(talk)
         self._changed()
         self.presence.note(f"[conversation] page updated: {talk.name}, {len(doc.lines())} lines")
@@ -676,8 +691,7 @@ class Talks(Conversation):
         for i, t in enumerate(talk.turns[:-KEEP]):
             if t.get("noted") and i not in (newest - 1, newest):
                 t["old"] = True
-        done = [t.get("old") and t.get("journaled") for t in talk.turns[:-SHOWN]]
-        talk.turns = [t for i, t in enumerate(talk.turns) if i >= len(done) or not done[i]]
+        talk.turns = [t for t in talk.turns[:-SHOWN] if not t.get("old")] + talk.turns[-SHOWN:]
 
     def _tidy(self, talk, cancel):
         """After two pages were put together: fewer headings, and one introduction."""
@@ -691,23 +705,13 @@ class Talks(Conversation):
             self._save(talk)
         self._changed()
 
-    def _journal(self, talk, cancel):
+    def _left(self, talk, turns):
+        """It spoke up and you didn't answer: that's nothing for the page."""
         with self.lock:
-            turns = self._for_journal(talk)[:NOTED_AT_ONCE]
-            alone = not self._from_you(talk.waiting())  # it spoke up, and you didn't answer
-        entries = self._journal_entries([{**t, "content": t["content"][:JOURNAL_CHARS]} for t in turns], cancel)
-        with self.lock:
-            if not all(any(t is x for x in talk.turns) for t in turns):
-                return  # you had some of it forgotten: it's done again without that
             for t in turns:
-                t["journaled"] = True
-                if alone:
-                    t["noted"] = True
+                t["noted"] = True
             self._age(talk)
-        self._save(talk)
-        for when, entry in entries:
-            self.home.add_journal(entry, when)
-            self.presence.note(f"[journal] + {entry}")
+            self._save(talk)
 
     # ---- going on with another one by voice
     def earlier(self):

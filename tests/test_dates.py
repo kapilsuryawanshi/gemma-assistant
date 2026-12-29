@@ -4,7 +4,7 @@ from datetime import date, datetime
 
 import pytest
 
-from journal import journal_window
+from activity import days_asked
 from memory import split_fact
 from wording import ago, part_of_day
 
@@ -28,11 +28,11 @@ def day(month, number, year=2026):
     ("What did I tell you earlier?", day(12, 23)),
 ])
 def test_single_days(text, expected):
-    assert journal_window(text, TODAY) == expected
+    assert days_asked(text, TODAY) == expected
 
 
 def test_days_ago_stops_at_sixty():
-    assert journal_window("What did I say 400 days ago?", TODAY) == day(10, 24)
+    assert days_asked("What did I say 400 days ago?", TODAY) == day(10, 24)
 
 
 @pytest.mark.parametrize("text, first, last", [
@@ -44,7 +44,7 @@ def test_days_ago_stops_at_sixty():
     ("What did I say in the last few days?", date(2026, 12, 19), date(2026, 12, 22)),
 ])
 def test_ranges(text, first, last):
-    assert journal_window(text, TODAY) == (first, last)
+    assert days_asked(text, TODAY) == (first, last)
 
 
 @pytest.mark.parametrize("text, expected", [
@@ -54,7 +54,7 @@ def test_ranges(text, first, last):
     ("What did we talk about on Wednesday?", day(12, 16)),
 ])
 def test_weekdays_mean_the_most_recent_one(text, expected):
-    assert journal_window(text, TODAY) == expected
+    assert days_asked(text, TODAY) == expected
 
 
 @pytest.mark.parametrize("text, expected", [
@@ -66,15 +66,15 @@ def test_weekdays_mean_the_most_recent_one(text, expected):
     ("What did I say on December 24?", day(12, 24, 2025)),  # still to come this year: last year's
 ])
 def test_calendar_dates(text, expected):
-    assert journal_window(text, TODAY) == expected
+    assert days_asked(text, TODAY) == expected
 
 
 def test_a_date_that_does_not_exist_gives_nothing():
-    assert journal_window("What did I say on November 31?", TODAY) is None
+    assert days_asked("What did I say on November 31?", TODAY) is None
 
 
 def test_yesterday_crosses_the_new_year():
-    assert journal_window("What did I say yesterday?", date(2027, 1, 1)) == day(12, 31)
+    assert days_asked("What did I say yesterday?", date(2027, 1, 1)) == day(12, 31)
 
 
 @pytest.mark.parametrize("text", [
@@ -83,7 +83,7 @@ def test_yesterday_crosses_the_new_year():
     "What did you mean?",                   # about the past, but no day
 ])
 def test_other_questions_have_no_window(text):
-    assert journal_window(text, TODAY) is None
+    assert days_asked(text, TODAY) is None
 
 
 # Known bugs, found while writing these tests. Each one says what should happen; strict means the
@@ -98,9 +98,9 @@ def test_other_questions_have_no_window(text):
     pytest.param("What did I say on February 29?", date(2025, 1, 10), day(2, 29, 2024),
                  id="february-29-not-found-in-other-years"),
 ])
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="known bug in journal_window")
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="known bug in days_asked")
 def test_known_bugs(text, today, expected):
-    assert journal_window(text, today) == expected
+    assert days_asked(text, today) == expected
 
 
 @pytest.mark.parametrize("stamp, expected", [

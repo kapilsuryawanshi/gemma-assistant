@@ -101,7 +101,7 @@ def test_forgetting_in_the_bar(app):
     app.presence.face.bar_stream, app.ask_cancel, app.bar_reads = shown.append, threading.Event(), False
     app.handle_ask({"instruction": "forget about sleeping time of my uncle."})
     assert shown[0].startswith("Okay, I've forgotten 1 thing") and NAP not in notes(app)
-    assert not app.ask_history  # or the journal would write it down
+    assert not app.ask_history  # or the activity log would have it
     app.handle_ask({"instruction": "forget about my trip to Japan"})
     assert shown[1] == assistant.NOT_FOUND
 
