@@ -36,6 +36,9 @@ the mouse and press Ctrl+C.
 Answers can use simple formatting (**bold**, `code`, lists, headings, ``` code blocks): it's
 shown once the answer is complete. Copy copies the text as the model wrote it.
 
+Under the newest answer, up to three things you could ask next (suggest.py): a click sends one. They go
+away with your next request, and are no part of the conversation.
+
 The assistant's name (shown in the bar's labels) comes from the assistant: see --name.
 Pictures need a model that can see images; if it can't, the bar shows Ollama's error.
 Everything here runs in the face window's tkinter thread: face.Face passes calls in.
@@ -561,7 +564,7 @@ class QuickBar(Formatted):
 
     def __init__(self, root, anchor, on_submit, on_cancel=None, on_quiet=None, open_flag=None,
                  on_mic=None, camera=None, name="Assistant", settings_path=None, on_reads=None, reads=True, on_open=None,
-                 on_room=None, on_new=None, page_path=None):
+                 on_room=None, on_new=None, page_path=None, on_voice=None):
         self.root, self.anchor = root, anchor          # anchor: the face window it sits next to
         self.name = name                               # the assistant's name, for the labels
         self.camera = camera                           # a shared Camera, or None for no camera
@@ -573,6 +576,7 @@ class QuickBar(Formatted):
         self.on_submit, self.on_cancel, self.on_quiet = on_submit, on_cancel, on_quiet
         self.settings_path = settings_path             # where the bar's size is remembered (None: not)
         self.on_open = on_open                         # called each time it opens
+        self.on_voice = on_voice                       # called when it shows your last spoken question and its answer
         self.on_new = on_new                           # called when you press New
         self.page_path, self.page = page_path, None    # the page about the conversation, and its window (page.py)
         self.on_room = on_room                         # asks what's left of the context window (see check_room)
@@ -763,6 +767,7 @@ class QuickBar(Formatted):
         tk.Frame(self.res, bg=BORDER, height=1).pack(fill="x", pady=(12, 4))  # divides it from the box
         self.stop_button = self._button(self.res_buttons, "Stop", self.stop)  # (while it's writing)
         self.stop_button.pack(side="left")
+        self.next_box = tk.Frame(self.res, bg=BG)  # what you could ask next (see suggest)
         self._fit_width()
         self.show_typing(self.typing)
 
@@ -858,6 +863,8 @@ class QuickBar(Formatted):
         self.stream(answer)
         self.done()
         self.res_status.configure(text="Your last spoken question")
+        if self.on_voice:
+            self.on_voice(self.question, answer)
 
     def toggle(self):
         if self.shown:
@@ -1097,11 +1104,12 @@ class QuickBar(Formatted):
         return image_to_b64(frame), None
 
     # ------------------------------------------------------------ sending
-    def submit(self):
+    def submit(self, text=None):
+        """Send what's in the text box, or this text (a suggestion you clicked)."""
         if self.busy:
             self.warn(f"{self.name} is still answering. Press Stop first, or wait a moment.")
             return
-        instruction = self.input.get("1.0", "end").strip()
+        instruction = text or self.input.get("1.0", "end").strip()
         shown = instruction      # as you typed it, for the conversation log
         attached = bool(self.context or self.images or self._camera_live())
         if not (instruction or attached):
@@ -1368,6 +1376,7 @@ class QuickBar(Formatted):
         self._fit()
         self._refresh_attachments()
         self.clear_note()
+        self._drop_suggestions()
         self.res.pack_forget()
         if self.shown:
             self.place()
@@ -1378,6 +1387,7 @@ class QuickBar(Formatted):
         self.busy = True
         self.result = ""
         self.clear_note()
+        self._drop_suggestions()
         q = self.question if len(self.question) <= 400 else self.question[:399].rstrip() + "\u2026"
         o = self.out
         if not self.res.winfo_manager():
@@ -1510,6 +1520,33 @@ class QuickBar(Formatted):
         self.res_buttons.pack_forget()
         self._fit()
         self.place()
+
+    # ------------------------------------------------------------ what you could ask next
+    def suggest(self, prompts):
+        """Shows these under the newest answer. A click sends one, like any other request."""
+        if self.busy or not self.result or not self.res.winfo_manager():
+            return  # you've gone on already
+        self._drop_suggestions()
+        width = max(300, self.width_box.winfo_reqwidth() - 24)
+        for text in prompts:
+            b = self._button(self.next_box, text, lambda text=text: self._pick(text), small=True)
+            b.configure(fg=ACCENT, anchor="w", justify="left", wraplength=width, pady=3)
+            b.pack(fill="x", pady=(4, 0))
+        if prompts:
+            self.next_box.pack(fill="x", pady=(6, 0), after=self.log_box)
+        if self.shown:
+            self.place()
+
+    def _pick(self, text):
+        draft = self.input.get("1.0", "end-1c")  # (sending empties the box, and this isn't what was in it)
+        self.submit(text)
+        if draft.strip():
+            self._set_input(draft)
+
+    def _drop_suggestions(self):
+        for child in self.next_box.winfo_children():
+            child.destroy()
+        self.next_box.pack_forget()
 
     # ------------------------------------------------------------ formatting
     def _format_answer(self):

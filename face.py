@@ -1347,7 +1347,8 @@ class Face:
                  on_ask=None, on_bar_quiet=None, on_bar_cancel=None, camera_index=0,
                  settings_path=SETTINGS_FILE, on_bar_mic=None, on_bar_open=None, name="Assistant",
                  ask_key_label="Ctrl+Alt+Space", hide_from_capture=False, on_visible=None,
-                 on_bar_reads=None, bar_reads=True, on_bar_room=None, on_bar_new=None, page_path=None):
+                 on_bar_reads=None, bar_reads=True, on_bar_room=None, on_bar_new=None, page_path=None,
+                 on_bar_voice=None):
         self.model = FaceModel()
         self.on_error = on_error
         self.name = name                    # the assistant's name: window titles and menu labels
@@ -1372,6 +1373,7 @@ class Face:
         self.on_ask, self.on_bar_quiet, self.on_bar_cancel = on_ask, on_bar_quiet, on_bar_cancel
         self.on_bar_reads, self.bar_reads = on_bar_reads, bar_reads  # its speaker icon: read answers aloud?
         self.on_bar_new, self.page_path = on_bar_new, page_path  # its New button; the page about the conversation
+        self.on_bar_voice = on_bar_voice    # the bar shows your last spoken question and its answer
         self.on_bar_room = on_bar_room      # the bar asks how much of the context window is left
         self.on_bar_open = on_bar_open      # called each time the bar opens
         self.on_bar_mic = on_bar_mic        # the bar's mic icon: on_bar_mic(True/False)
@@ -1498,6 +1500,10 @@ class Face:
     def bar_room(self, left, room, tight=False):
         """The answer to that (see QuickBar.show_room)."""
         self.cmds.put(("bar", "show_room", (left, room, tight)))
+
+    def bar_suggest(self, prompts):
+        """What you could ask next: shown under the newest answer, and a click sends one."""
+        self.cmds.put(("bar", "suggest", (prompts,)))
 
     def set_capture_hidden(self, on):
         """Leave the face out of screenshots (on), or let it be captured again (off)."""
@@ -1679,7 +1685,7 @@ class Face:
                                on_reads=self.on_bar_reads, reads=self.bar_reads,
                                on_mic=self.on_bar_mic, on_open=self.on_bar_open, camera=camera, name=self.name,
                                on_new=self.on_bar_new, page_path=self.page_path,
-                               on_room=self.on_bar_room,
+                               on_room=self.on_bar_room, on_voice=self.on_bar_voice,
                                settings_path=size_file)
             except Exception as e:
                 self.on_error(f"[face] quick bar unavailable: {e}")

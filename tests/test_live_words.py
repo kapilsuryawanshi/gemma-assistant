@@ -162,6 +162,7 @@ def test_live_words_use_the_quicker_transcription(app):
 def reader(app, monkeypatch):
     """The app with a read_ahead that goes on until it's stopped. app.stopped: how each one ended."""
     app.args.stt, app.busy, app.wake_listening = "whisper", threading.Event(), threading.Event()
+    app.suggesting = threading.Event()
     app.reading_ahead, app.read_due, app.read_bar = threading.Lock(), True, False
     app.system_prompt, app._history = lambda: "s", lambda _s: []
     app.stopped, app.on_card = [], False
