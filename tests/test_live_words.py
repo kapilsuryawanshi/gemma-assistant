@@ -9,6 +9,7 @@ import pytest
 
 import assistant
 from audio import capture_speech
+from longspeech import LongSpeech
 
 SECOND = np.zeros((assistant.MIC_RATE, 1), dtype=np.int16)
 
@@ -38,7 +39,7 @@ def app(monkeypatch):
     a.abort_followup, a.bg_cancel = threading.Event(), threading.Event()
     a.jobs = assistant.queue.Queue()
     a.ptt = SimpleNamespace(frames=[])
-    a.transcribe = lambda audio, _model: f"{len(audio) // assistant.MIC_RATE} seconds"
+    a.transcribe = LongSpeech(lambda audio, _model: f"{len(audio) // assistant.MIC_RATE} seconds")
     yield a
     a.running = False
 
@@ -149,7 +150,7 @@ def test_live_words_use_the_quicker_transcription(app):
 
         def live(self, *_):
             return "quick"
-    app.transcribe = Whisper()
+    app.transcribe = LongSpeech(Whisper())
     app.on_wake([SECOND])
     assert wait_for(lambda: ("quick",) in app.presence.face.said("bubble_heard"))
     app.address_names, app.handle_text = lambda: ["jarvis"], lambda *_: None

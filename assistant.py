@@ -125,6 +125,7 @@ from evidence import Evidence
 from goals import Goals
 from home import HOME_FOLDER, Home, default_home
 from journal import journal_window, write_entries
+from longspeech import LongSpeech
 from memory import Memory, fact_text, for_prompt, forget_words, split_fact, stamp_now
 from models import (DEFAULT_MODEL, Models, context_label, context_size, load, load_context_sizes, room_for, same_model,
                     set_context_size, spoken_name, starting_model, unload)
@@ -401,7 +402,7 @@ class Assistant:
         if self.presence.face:
             self.speaker.on_audio = self.presence.face.feed_audio
             self.speaker.on_speech = self._bubble_text
-        self.transcribe = WhisperSTT() if args.stt == "whisper" else transcribe_with_ollama
+        self.transcribe = LongSpeech(WhisperSTT() if args.stt == "whisper" else transcribe_with_ollama)
         self.memory = Memory(self.home, args.model, self.presence, self.name)
         self.convo = (Conversation(self.home, args.model, self.presence, self.name) if args.history == "summary" else
                       Talks(self.home, args.model, self.presence, self.name, self._page_changed, self._talk_over))
@@ -749,10 +750,11 @@ class Assistant:
         return ("I ran out of room there, so that's not the whole answer. In the tray menu, under Context window, "
                 f"pick {context_label(size)}.")
 
-    def _history(self, system):
-        """The conversation that goes along with what you say now. When the context window is too small for
-        all of it, the oldest messages are left out, so there's room to finish the answer."""
-        return self._that_fits(self.convo.messages(), system, TURN_ROOM + (PICTURE_ROOM if self.screen_on else 0))
+    def _history(self, system, said=""):
+        """The conversation that goes along with what you say now (said: it may be long). When the context window
+        is too small for all of it, the oldest messages are left out, so there's room to finish the answer."""
+        long = max(0, tokens(self.args.model, [{"role": "user", "content": said}]) - TURN_ROOM // 2)
+        return self._that_fits(self.convo.messages(), system, TURN_ROOM + long + (PICTURE_ROOM if self.screen_on else 0))
 
     def _bar_history(self, system, msg=None, conversation=None):
         """The same for the quick bar's own conversation. msg: the new request, if it's there already."""
@@ -1145,9 +1147,7 @@ class Assistant:
         it's open, else in the speech bubble. at_once=False: only once there are words, so that a
         reply still being read stays up."""
         self.hearing = frames
-        if self.presence.face is None:
-            return
-        if at_once:
+        if at_once and self.presence.face:
             self._show_heard("")
         threading.Thread(target=self._live_words, args=(frames,), daemon=True).start()
 
@@ -1161,14 +1161,14 @@ class Assistant:
 
     def _live_words(self, frames):
         """Again and again, transcribe what's been said so far and show it. The final
-        transcription replaces it."""
-        transcribe = getattr(self.transcribe, "live", self.transcribe)  # Whisper has a quicker way for this
+        transcription replaces it. When you talk for long, the finished pieces are written out here for good
+        (see longspeech.py), also when your words aren't shown, so there's never much left to do at the end."""
         shown = began = 0
         while self.hearing is frames and self.running:
             # at least a short break: if you're done talking, the final transcription can start then
             time.sleep(max(LIVE_WORDS_EVERY / 4, began + LIVE_WORDS_EVERY - time.monotonic()))
-            if not (self.bar_is_open() or self._words_in_bubble()):
-                continue
+            showing = self.bar_is_open() or self._words_in_bubble()
+            transcribe = self.transcribe.live if showing else self.transcribe.prepare
             audio = joined(frames)
             if (self.hearing is not frames or audio is None or len(audio) < MIC_RATE * 0.5
                     or len(audio) - shown < MIC_RATE * 0.3):
@@ -2169,7 +2169,7 @@ class Assistant:
         # A normal conversational turn.
         self.presence.set("thinking", WORKING)
         system = self.system_prompt()
-        history = self._history(system)
+        history = self._history(system, text)
         if needs_memory(text):
             before = next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
             # if the chat model has to pick, it's asked right after the same system prompt and

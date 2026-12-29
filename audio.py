@@ -30,7 +30,10 @@ except ImportError:
 
 MIC_RATE = 16000              # the speech models expect 16 kHz mono
 BLOCK_MS = 30
-MAX_SECONDS = 28              # Ollama's audio input takes at most 30 s per clip
+# Speech can be as long as you like (longspeech.py splits it for the engine). These only stop a recording that
+# nobody ends: a key that seems to stay down, or a room too noisy to hear that you're done.
+MAX_HOLD_SECONDS = 60 * 60    # holding Right Ctrl or the mic icon
+MAX_REPLY_SECONDS = 5 * 60    # hands-free, which a pause normally ends
 PLAY_PIECE = 0.05             # seconds of voice handed over at a time: how fast it can stop
 MIN_HOLD = 0.3                # shorter Right Ctrl presses count as taps
 DOUBLE_TAP = 0.6              # two taps within this many seconds = do not disturb
@@ -245,7 +248,7 @@ class PushToTalk:
     def _controller(self):
         stream, count, failed = None, [0], None
         frames = self.frames
-        max_frames = MAX_SECONDS * MIC_RATE
+        max_frames = MAX_HOLD_SECONDS * MIC_RATE
 
         def callback(indata, _n, _t, _s):
             if count[0] < max_frames:
@@ -309,7 +312,7 @@ def capture_speech(read, seconds, abort, level_cb=None, frames=None):
     preroll = collections.deque(maxlen=10)  # ~300 ms kept so the first word isn't clipped
     stop_after = int(SILENCE_TO_STOP * 1000 / BLOCK_MS)
     wait_blocks = int(seconds * 1000 / BLOCK_MS)
-    max_blocks = int(MAX_SECONDS * 1000 / BLOCK_MS)
+    max_blocks = int(MAX_REPLY_SECONDS * 1000 / BLOCK_MS)
     calib = [read(block)[0].copy() for _ in range(8)]
     noise = [float(np.sqrt(np.mean(b.astype(np.float32) ** 2))) for b in calib]
     # If you start talking right away, these first blocks are your voice, not room

@@ -92,6 +92,7 @@ TEXT_FILES = (".txt", ".md", ".csv", ".log", ".json", ".py", ".xml", ".html", ".
               ".yaml", ".yml", ".eml")
 IMAGE_FILES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")
 SEND_WHEN_SPOKEN = False    # with the text box showing. True: what you say is sent without a look first
+HEARD_MAX_CHARS = 700     # of what you say, shown while you talk with the text box hidden: the newest part
 MIC_HOLD = 0.35             # letting go of the mic sooner than this was a click: explain it
 
 
@@ -793,7 +794,9 @@ class QuickBar(Formatted):
         (self.input if self.typing else self.win).focus_set()
 
     def _show_heard(self, text):
-        """Your words so far, above the icons (the text box is hidden)."""
+        """Your words so far, above the icons (the text box is hidden). When you talk for long, the newest ones."""
+        if len(text) > HEARD_MAX_CHARS:
+            text = "\u2026" + text[-HEARD_MAX_CHARS:].partition(" ")[2]
         self.heard.configure(text=text)
         if not self.heard_box.winfo_manager():
             self.heard_box.pack(fill="x", pady=(8, 0), after=self.width_box)

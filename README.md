@@ -26,6 +26,7 @@ The project is a handful of Python files plus whatever you download:
 | `conversation.py` | The conversation the way it was kept before (`--history summary`), and what both ways share |
 | `journal.py` | What goes in the daily journal, and which past days a question is about |
 | `audio.py` | Beeps, speech-to-text, the voice, and holding Right Ctrl to talk |
+| `longspeech.py` | Splitting long recordings for speech-to-text |
 | `wakeword.py` | The wake word |
 | `desktop.py` | How long you've been away from the keyboard, and screenshots |
 | `presence.py` | The console status line and the tray icon |
@@ -325,7 +326,7 @@ The assistant was written for Windows. On other systems it runs, but with some l
 | **Just answer after it speaks** (hands-free mode, off by default) | The mic stays open for about 6 seconds after it finishes, so you can reply without a key or the wake word. A pause of about 1.5 seconds ends your reply. See [Hands-free mode](#hands-free-mode). |
 
 Other details:
-- Clips can be up to about 28 seconds long.
+- Talk for as long as you like. Speech-to-text engines hear about 30 seconds at a time, so a longer recording is split between words, and the pieces are written out while you're still talking. (A recording stops by itself after an hour of holding the key, or after 5 minutes when it's hands-free.)
 - It starts speaking as soon as the first sentence is generated.
 - Replies are kept short and spoken naturally, without markdown, lists or links.
 - A leading "Hey Jarvis," or "Jarvis," is removed from what you said before it's answered, so commands like "Jarvis, remember that…" work.
