@@ -343,6 +343,59 @@ def log(bar):
     return bar.out.get("1.0", "end")
 
 
+def doing(bar):
+    """What it says it's doing, under its name."""
+    return bar.out.get("status", "end-1c").strip()
+
+
+def test_what_it_is_doing_shows_under_its_name(bar):
+    bar.spoken("Summarize these.")
+    assert log(bar).endswith("ASSISTANT\nWorking on it\u2026\n")
+    bar.status("Reading part 1 of 2\u2026")
+    assert log(bar).endswith("ASSISTANT\nReading part 1 of 2\u2026\n")
+    bar.stream("\n")
+    bar.stream("**First**")
+    bar.stream(" file.\nIt rained.")
+    assert log(bar).endswith("ASSISTANT\n**First** file.\nIt rained.\nWriting\u2026\n")
+    bar.speaking(True)
+    bar.stream(" A lot.")
+    assert log(bar).endswith("It rained. A lot.\n" + quickbar.SPEAKING + "\n")
+    bar.speaking(False)
+    assert doing(bar) == quickbar.WRITING  # you stopped the voice, and it's still writing
+    bar.done()
+    assert log(bar).endswith("ASSISTANT\nFirst file.\nIt rained. A lot.\n")
+    bar.status("Reading the page\u2026")
+    assert doing(bar) == ""  # too late
+    bar.spoken("And then?")
+    assert log(bar).endswith("A lot.\n\nYOU  And then?\nASSISTANT\nWorking on it\u2026\n")
+
+
+def test_it_stays_on_its_own_line_when_the_answer_starts_with_a_whole_line(bar):
+    bar.spoken("Explain.")
+    bar.stream("One.\n")
+    bar.stream("Two.")
+    assert log(bar).endswith("One.\nTwo.\nWriting\u2026\n")
+
+
+def test_what_it_was_doing_goes_when_it_stops_or_fails(bar):
+    bar.spoken("Explain.")
+    bar.done(stopped=True)
+    assert log(bar).endswith("ASSISTANT\n(stopped)\n")
+    bar.spoken("Explain.")
+    bar.stream("Because")
+    bar.done(stopped=True)
+    assert log(bar).endswith("Because\nStopped\n")
+    bar.spoken("Explain.")
+    assert "Because\n\nYOU" in log(bar)
+    bar.stream("Bec")
+    bar.error("Ollama isn't running.")
+    bar.speaking(False)
+    assert log(bar).endswith("Ollama isn't running.\n") and doing(bar) == ""
+    bar.new()
+    bar.speaking(True)
+    assert not log(bar).strip()  # nothing to show it under
+
+
 def test_opening_the_bar_shows_the_last_spoken_exchange(bar):
     requests = []
     bar.on_submit = requests.append
@@ -399,7 +452,7 @@ def test_closing_the_bar_stops_the_reading(bar):
     bar.stream("Because.")
     bar.speaking(True)
     bar.done()
-    assert "Esc" in bar.res_status.cget("text")  # how to stop it stays in view
+    assert "Esc" in doing(bar)  # how to stop it stays in view
     bar.close()
     assert said == ["quiet"]
 
