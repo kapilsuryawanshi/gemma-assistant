@@ -274,7 +274,7 @@ LASTING = re.compile(r"\b(?:from now on|in (?:the )?future|always|never|rules?|e
 
 PAGE_INTRO = ("# This conversation so far\nThe notes below say what this conversation with {name} came to. They're right, so use them "
               "for questions about it, and don't read them out. When two lines differ, the lower one is newer. The messages "
-              "that follow are newer still: where they say something else, that counts.")
+              "that follow are newer still: where they say something else, that counts. \"AI\" in them is you.")
 # saying "open the chat" (or "show the chat") opens the quick bar, the assistant's chat panel
 OPEN_CHAT = re.compile(r"\b(?:open|show|start)\b.{0,20}\bchat\b", re.I)
 
@@ -457,6 +457,7 @@ class Assistant:
         self.suggest_count = 0                 # only the last request for those counts
         self.suggest_lock = threading.Lock()   # held while either of the two changes
         self.told_room = None                  # the model and window size the "older messages" note was about
+        self.reading_out = False               # the model has finished an answer, which is still being read out
         self.bg_cancel = threading.Event()     # set = background memory work must stop now
         self.stt_lock = threading.Lock()       # one transcription at a time (live + final)
         self.hearing = None                    # the recording whose words are being shown live (see show_words)
@@ -1051,9 +1052,17 @@ class Assistant:
     def _end_reading(self):
         """The answer is written: wait until it's been read out too."""
         if self.reading:
-            self.speaker.wait()
+            self._read_out()
             self.reading = False
             self.presence.face.bar_speaking(False)
+
+    def _read_out(self):
+        """Waits until the answer has been read out. The model is free meanwhile (see _catch_up)."""
+        self.reading_out = True
+        try:
+            self.speaker.wait()
+        finally:
+            self.reading_out = False
 
     def on_bar_voice(self, question, answer):
         """The quick bar shows your last spoken question (called from the face window's thread)."""
@@ -1802,7 +1811,7 @@ class Assistant:
             self.presence.note(f"{self.name}: {sorry}")
             self.speaker.say(sorry)
         self.presence.set("speaking", "Speaking")
-        self.speaker.wait()
+        self._read_out()
         self._bubble_end()
         self.presence.set("idle")
         if reply and not self.speaker.cancelled.is_set():
@@ -2602,6 +2611,7 @@ class Assistant:
                 if not self.talking.is_set():
                     self.presence.set("idle")
                 return
+            self.bg_cancel.set()  # the page may be worked on since the answer before this was read out
             spoke = self.handle_speech(audio)
         if spoke and not self.talking.is_set():
             self.presence.set("idle")
@@ -2650,6 +2660,19 @@ class Assistant:
         return (not self.busy.is_set() and not self.talking.is_set() and self.jobs.empty()
                 and not self.wake_listening.is_set()
                 and time.time() - self.last_activity > IDLE_BEFORE_BACKGROUND)
+
+    def _catch_up(self):
+        """If you talk on without a pause, the page of the conversation is worked on while an answer is being read
+        out, or right after it. It stops as soon as the model is needed."""
+        def free():
+            return ((self.reading_out or not self.busy.is_set()) and not self.talking.is_set() and self.jobs.empty()
+                    and not self.wake_listening.is_set() and not self.suggesting.is_set())
+        try:
+            while self._paged() and self.convo.behind() and free():
+                self.convo.compact(self.bg_cancel, catch_up=True)
+                self.read_due = True  # what goes along is different now
+        except Interrupted:
+            self.read_due = True
 
     def _background_loop(self):
         """Memory learning and summaries wait until you've been quiet for a bit, so they never
@@ -2700,6 +2723,7 @@ class Assistant:
                     self.next_scan = 0.0  # try again at the next quiet moment
                 if sort:
                     self.next_goals = 0.0
+                self._catch_up()
                 continue
             cancel = self.bg_cancel if self.running else None  # when quitting, always finish
             self.bg_idle.clear()

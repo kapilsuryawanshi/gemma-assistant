@@ -6,7 +6,8 @@ few messages word for word. That goes to the model, instead of everything that w
                          "let's continue about the trip"
 
 A talk is over after 10 quiet minutes. Working on the page takes a model call, so it's done at quiet moments,
-every few exchanges, and the page is a little behind. The messages it's behind with go to the model as they
+every few exchanges, and the page is a little behind. If you talk on without a pause, it's done while an answer
+is being read out. The messages it's behind with go to the model as they
 were said, so nothing is missing.
 
 Nothing in here needs the microphone, the voice or assistant.py.
@@ -29,6 +30,7 @@ from wording import is_recital
 
 KEEP = 6                 # the last messages stay word for word, or "make it shorter" is about nothing
 NOTE_AT = 4              # this many new messages are worked into the page at a quiet moment
+BEHIND_AT = 6            # with this many, it isn't put off until it's quiet: it's done as soon as the model is free
 NOTE_AFTER = 60          # seconds of quiet after which it's done for fewer
 NOTED_AT_ONCE = 8
 JOURNAL_AT = 6           # messages that are on the page and no longer sent go in the journal this many at a time
@@ -238,10 +240,20 @@ class Talks(Conversation):
             return (self._from_you(waiting) and (len(waiting) >= NOTE_AT or time.time() - self.talk.last > NOTE_AFTER)
                     or sum(bool(t.get("old")) for t in self.talk.turns) >= JOURNAL_AT)
 
-    def compact(self, cancel=None):
-        """One step: a few messages worked into a page, or into the journal. An interruption changes nothing."""
+    def behind(self):
+        """Is so much not on the page yet that it shouldn't wait for a quiet moment? Without one, the messages
+        would pile up, and the oldest would be left out of what the model gets."""
+        if time.time() < self.try_at:
+            return False
         with self.lock:
-            over = bool(self.closing)
+            waiting = self.talk.waiting()
+        return len(waiting) >= BEHIND_AT and self._from_you(waiting)
+
+    def compact(self, cancel=None, catch_up=False):
+        """One step: a few messages worked into a page, or into the journal. An interruption changes nothing.
+        catch_up: only the page of the talk that's going on."""
+        with self.lock:
+            over = bool(self.closing) and not catch_up
             talk = self.closing[0] if over else self.talk
             waiting = talk.waiting()
         try:
