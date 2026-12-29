@@ -694,6 +694,15 @@ class Meetings:
             said += f" Your longest free stretch is {span(*max(slots, key=lambda s: s[1] - s[0]))}."
         return said
 
+    def room_today(self, minutes, now=None):
+        """The first free time today that's long enough, in a sentence, or ''. From what was read before."""
+        now = now or datetime.now()
+        if not self.known or now - self.known[0] > STILL_GOOD:
+            return ""
+        start, end = (datetime.combine(now.date(), time(h)) for h in self.hours)
+        slot = next(iter(free_slots(self._known_today(now), max(start, _soon(now)), end, minutes)), None)
+        return f"You have time for that today {span(*slot)}." if slot else ""
+
     def lines(self, first, last, now=None):
         """The calendar as plain lines for the model, from what was read before."""
         now, known = now or datetime.now(), self.known

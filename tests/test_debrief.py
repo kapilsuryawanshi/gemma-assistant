@@ -251,7 +251,7 @@ def test_you_do_it_whatever_the_model_says(d):
 
 def test_the_name_you_say_counts(d):
     tell(d)
-    d.answers = [[change("replace", 3, "to_do", "send the load test results", "Priya", "the load test results")]]
+    d.answers = [[change("replace", 3, "to_do", "send the load test results", "Priya")]]
     d.command("No, Omar sends the load test results", NOW)
     assert [o[:2] for o in owed(d)] == [("Omar", "the load test results")]
 

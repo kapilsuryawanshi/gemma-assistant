@@ -538,6 +538,8 @@ class Debriefs:
             if item["kind"] == "mine":
                 item.update(kind="theirs", result=f"this: {item['what']}")
             item["who"] = names[0]
+        if item["kind"] == old["kind"] == "theirs" and item["result"].startswith("this: ") and similar(item["what"], old["what"]):
+            item["result"] = old["result"]
         if item["kind"] in ("mine", "theirs") and item["due"] in (None, old.get("due")) and (day := parse_due(text, self.now.date())) and day >= self.now.date():
             item.update(due=day.isoformat(), due_said=spoken_day(day, self.now.date()))
 
@@ -546,7 +548,7 @@ class Debriefs:
         """What's still open from a debrief: ([your tasks], [what others owe you])"""
         mine = [t["title"] for t in self.tasks.store.load() if t.get("debrief") == d["id"] and t["status"] != "done"]
         waiting = {f["id"] for f in self.emails.follow_ups()}
-        return mine, [f"{_sentence(w['who'])} owes you {w['what'].removeprefix('this: ')}" for w in d["theirs"] if w["id"] in waiting]
+        return mine, [f"{_sentence(w['who'])} owes you {w['what']}" for w in d["theirs"] if w["id"] in waiting]
 
     def last_time(self, title, now=None):
         """For the briefing before a meeting: what came out of the one before it, or ''."""
