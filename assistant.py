@@ -953,11 +953,13 @@ class Assistant:
         if not face or not self._paged():
             return
         talk = self.convo.talk
-        reload = reload or talk is not self.shown_talk
+        same = talk is self.shown_talk
+        reload = reload or not same
         self.shown_talk, page = talk, self.convo.page_file()
         face.bar_conversations({
             "list": [(t.id, t.name, t.last, t.kind, t.pinned, t.folder) for t in self.convo.listing()], "current": talk.id, "name": talk.name,
-            "page": page, "movable": bool(self.convo.last_exchange())}, self.convo.exchanges() if reload else None)
+            "page": page, "movable": bool(self.convo.last_exchange()), "same": same,
+            "attached": None if same else self.convo.attached(talk.id)}, self.convo.exchanges() if reload else None)
 
     def _choose_talk(self, starting=True):
         """You're about to say something. It goes to the conversation you used last, but the answer to something it
@@ -975,6 +977,8 @@ class Assistant:
         """You did something in the list of conversations (called from the face window's thread). For a search, it returns
         what was found."""
         convo = self.convo
+        if action == "attached":  # what's attached to it is different now
+            return convo.attach(id, *value)
         self.last_activity = time.time()
         if action == "search":
             return convo.search(value)

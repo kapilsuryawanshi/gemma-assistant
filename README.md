@@ -476,7 +476,7 @@ You talk to it like you do to the face, and it answers in writing as well as out
 - The log grows with the conversation, and a **scroll bar** appears once it's longer than the bar can show. If you scroll up to reread something, it stays put while a new answer is written.
 - **What goes to the model** with every request: [the page](#your-conversation-as-a-page) about this conversation, at least the last 3 exchanges, and all that isn't on the page yet (10 exchanges at most, and fewer if the context window is too small for them).
 - **Document** (at the top) opens that page, so you can read along while it's being written.
-- **Attachments** (selected text, a file, a picture) are sent once and stay part of the conversation. If a text isn't in the messages that go to the model any more, the assistant looks in it again when your question needs that, as long as its card is in the bar. Only the newest picture is sent again with follow-ups, to keep answers quick.
+- **Attachments** (selected text, a file, a picture) are sent once and stay part of the conversation. If a text isn't in the messages that go to the model any more, the assistant looks in it again when your question needs that, as long as its card is in the bar. The cards stay with their conversation: they're there again when you come back to it, also after a restart. What you attached and hadn't sent yet comes along when you pick another conversation. The assistant keeps its own copy, so moving the file doesn't matter, but later changes to it only count when you attach it again. Only the newest picture is sent again with follow-ups, to keep answers quick.
 - **The list on the left** has all your conversations, the one you used last at the top. Click one to go on with it: its last exchanges come back in the log, and its page goes along with what you ask. The icon next to the grip hides the list, and that's remembered.
 - **Search** with the box above the list, or press **Ctrl+F**. It looks for all your words in the names, the pages and the last messages of every conversation, and shows the piece they're in. Click a result, or press **Enter** for the first one. **Esc** brings the whole list back.
 - **Pin and folders** are in the menu of a conversation (point at it and click the three dots, or right-click it). **Pin** keeps it at the top. **Move to folder** puts it in a folder, or in a new one. Click a folder to fold it; its own menu starts a new conversation in it, renames it, or removes it, which puts its conversations back in the list. A folder is there as long as something is in it. This only changes the list: the files stay in the `conversations` folder.
@@ -828,6 +828,7 @@ Assistant/
   journal/*.md          the same from earlier versions: still read, not written any more
   conversations/*.md    the page of each conversation
   conversations/messages/  its last messages, for the app
+  conversations/attachments/  the texts and pictures attached to each
   conversations/deleted/   what you deleted or merged, for 30 days
   conversation.json     which conversation is selected
   reminders.json        pending reminders
