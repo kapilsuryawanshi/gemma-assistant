@@ -782,8 +782,8 @@ What to know about it:
 
 - **When:** it looks every five minutes while Outlook is open, and the model reads new emails once you've been quiet for 20 seconds. The first time, and after a break, it goes back seven days.
 - **A small model makes mistakes.** It can miss a request or make a task of something that isn't one. Every task has to quote a sentence that's really in the email, and a day has to be in there too.
-- **The inbox with the folders in it, and the sent folder** of your main mailbox are read. Folders next to the inbox and other mailboxes or data files aren't. Meeting invitations are left to the [calendar](#your-outlook-calendar).
-- **A folder in the inbox called Action, To do or Follow up** is a sign from you: an email there always becomes a task, also when you move it there later.
+- **You can file your emails right away.** New ones are looked for in the inbox, in all other folders of your main mailbox and in your data files (`.pst`), and a link still opens an email after you moved it. Junk, drafts and deleted emails aren't read, and neither are other people's or shared mailboxes. With very many folders, the inbox and the folders in it come first. Meeting invitations are left to the [calendar](#your-outlook-calendar).
+- **A folder called Action, To do or Follow up** is a sign from you: an email there always becomes a task, also when you move it there later.
 - **Privacy:** the emails go to the model on your computer and nowhere else. `emails.json` keeps who an email is from, its subject and where Outlook has it, but not what it says. The tasks and what it tells you are saved like the rest.
 - **Emails are strangers' text.** The model reads them in a separate call in which it can only fill in a form, so an email can't make it do anything. The worst it can do is put a strange task on your list.
 - **Outlook may ask for permission** when a program reads who sent an email or what it says. Normally it doesn't, as long as your antivirus is up to date, but a company can set it otherwise. Then the assistant stops reading by itself, so that the question doesn't keep coming back, and *"check my email"* tries again.
