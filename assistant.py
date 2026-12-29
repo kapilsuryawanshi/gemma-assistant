@@ -1819,6 +1819,8 @@ class Assistant:
         typed = [m for m in (self.goals, self.planner, self.filing) if m]  # their answers may have a layout here
         for m in typed:
             m.typed = True
+        if self.filing:
+            self.filing.attached = bool(req.get("files"))
         try:
             answer = self._bar_command(text)
         except Exception as e:
@@ -1827,6 +1829,8 @@ class Assistant:
         finally:
             for m in typed:
                 m.typed = False
+            if self.filing:
+                self.filing.attached = False
             self.presence.set("idle")
         if not answer:
             if self.filing and (found := self.filing.take()):  # a file was read: it's answered from that, like an attached one

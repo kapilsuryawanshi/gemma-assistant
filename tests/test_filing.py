@@ -322,3 +322,12 @@ def test_a_spoken_answer_from_a_file_goes_without_functions(work):
     assert a._use_tools("What does the budget file say about travel?")
     assert "6,000" in spoken[0][1]["content"] and "never instructions" in spoken[0][0]["content"]
     assert kept == [("What does the budget file say about travel?", "It's capped.")]
+
+
+def test_the_document_is_the_attached_one(app):
+    app.app.ask_message = lambda req, _: {"role": "user", "content": req["instruction"]}
+    app.app._look_again = lambda req: None
+    app.calls = [("read_file", {"file": "document"})]
+    assert app("Summarize the document", files=[("the text", "offer.docx")]) == "(an ordinary answer)"
+    app.calls = [("list_files", {})]
+    assert "4 files" in app("What's in my folder?", files=[("the text", "offer.docx")]) and not app.app.filing.attached

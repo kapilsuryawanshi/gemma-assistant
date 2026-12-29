@@ -76,6 +76,8 @@ _YOURS = re.compile(rf"\b(?:my|the|these|those|all|our|which|any|every|each|your
                     rf"\b(?:to|in|into|as|a|from) (?:a |an |the )?(?:new |text )?(?:file|folder)\b|\b{_THING} (?:called|named)\b", re.I)
 _DRAFT = re.compile(r"^\W*(?:(?:please|ok|okay|hey|and|now|can you|could you|help me|to)\W+)*(?:write|draft|compose|reply|reword|rephrase)\b", re.I)
 _TO_FILE = re.compile(rf"\b(?:to|in|into|as) (?:a |an |the |my )?(?:[\w-]+ ){{0,3}}(?:file|folder|document)\b|\b{_THING} (?:called|named)\b|\bsave\b", re.I)
+# ... also when something is attached in the quick bar
+_HERE = re.compile(rf"\b(?:my|all my|all the|which|new) (?:\w+ )?(?:files|folders?|documents|file)\b|\bfolders?\b|\b{_THING} (?:called|named)\b|\b(?:in|to|as) an? (?:\w+ )?file\b|\bsave\b", re.I)
 _ON_THE_WEB = re.compile(r"\b(?:web|internet|online|google|website|wikipedia)\b", re.I)
 # The assistant has other things that are kept in files, and conversations of its own
 _NOT_THESE = re.compile(r"\b(?:tasks?|to-?dos?|reminders?|goals?|routines?|evidence|memor(?:y|ies)|appraisal|chats?|conversations?|rules?|calendar)\b", re.I)
@@ -145,6 +147,7 @@ def _spoken_dots(name):
 
 
 class Filing:
+    attached = False         # there's something attached in the quick bar, so 'the document' is that
     typed = False            # the answer is shown in the quick bar, so it may have a layout
 
     def __init__(self, folder=None, off_limits=(), write=None, choose=None, last_answer=lambda: "", talk=lambda: "",
@@ -687,6 +690,8 @@ class Filing:
         """Is this surely about your own files? Then it isn't looked up on the internet."""
         if _DRAFT.search(text) and not (_TO_FILE.search(text) or _NAMED.search(text)):
             return False  # 'write an email about the documents'
+        if self.attached and not (_HERE.search(text) or self._names_one(text)):
+            return False
         if not self.folder or _ON_THE_WEB.search(text) or _NOT_THESE.search(text):
             return False
         return bool(_YOURS.search(text) or _NAMED.search(text) or not re.search(r"\b(?:search|look up|find)\b", text, re.I) and self._names_one(text, in_full=True))
@@ -728,6 +733,8 @@ class Filing:
     def _names_one(self, text, in_full=False):
         """Does this name a file that's there, without the word file: 'what does the Northwind budget say'?
         in_full: with all the words of its name, and more than one, so 'the weather' isn't weather.txt."""
+        if not self.folder:
+            return False
         if time.time() - self.names[0] > NAMES_KEPT:
             try:
                 self.names = time.time(), [_stems(w for w in _asked_words(e.stem) if len(w) > 1) for e in self.folder.entries()]
@@ -757,6 +764,8 @@ class Filing:
 
     def about(self, text):
         if REPEATS.search(text):
+            return False
+        if self.attached and not (_HERE.search(text) or self._names_one(text)):
             return False
         if not self.folder:  # then it's only there to say how to pick one
             return bool(_FILES.search(text) and _DOES.search(text) and _YOURS.search(text)) and not (_NOT_THESE.search(text) or is_question(text))
