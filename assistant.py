@@ -188,9 +188,9 @@ VOICE_RULES = (
 )
 
 WEB_RULES = (
-    " The app can search the web and read web pages, but only when they ask for it. So when an answer needs "
-    "today's news, prices or other recent facts, don't guess and don't say that you have no internet: "
-    "suggest they say 'search the web for' and the subject."
+    " The app can search the web for you. So when an answer needs today's news, weather, prices, opening hours "
+    "or other facts that change or that you don't know, don't guess, don't joke, and don't say that you have no "
+    "access to it: say only 'Let me look that up.', and the app searches."
 )
 
 # How it talks to you: like a personal assistant who knows you and is on your side.
@@ -321,6 +321,28 @@ def needs_memory(text):
     return not (len(words) <= 3 or (len(words) <= 8 and SMALL_TALK.search(text)))
 
 
+LIVES_IN = re.compile(r"\b(?:[Ll]ives?|[Ll]iving|[Bb]ased|[Ll]ocated|[Rr]esid\w+|[Mm]oved) (?:in|to) ([A-Z][\w'-]+(?:,? [A-Z][\w'-]+)*)")
+
+
+class NeedsWeb(Exception):
+    """The model's reply shows that it should have searched the web."""
+
+
+def first_sentence(frags):
+    """(the first sentence of a streamed reply, the whole stream again)."""
+    held = []
+    for frag in frags:
+        held.append(frag)
+        text = "".join(held).lstrip()
+        if len(text) > 300 or SENTENCE_END.search(text) or "\n" in text:
+            break
+
+    def again():
+        yield from held
+        yield from frags
+    return "".join(held).strip(), again()
+
+
 # The pending reminders go along only with messages that are about plans or reminders.
 REMINDER_CUE = re.compile(r"\b(?:remind\w*|today|tonight|tomorrow|schedule|plans?|later|"
                           r"this (?:morning|afternoon|evening|week))\b", re.I)
@@ -398,7 +420,9 @@ class Assistant:
         self.behaviour = Behaviour(self.home)  # how you ask it to behave, in soul.md
         self.thinking = Thinking(bool(saved.get("thinking", False)), save=lambda on: self._save_setting("thinking", on),
                                  able=lambda: bool(self.models.able(args.model, "thinking")))
-        self.web = None if args.no_web else Web(args.searxng, note=self.presence.note, on_start=self._web_started)
+        self.web = None if args.no_web else Web(args.searxng, note=self.presence.note, on_start=self._web_started,
+                                                write=lambda prompt, schema: ollama_json(args.tool_model or args.model, prompt, schema),
+                                                place=self._weather_place, keep_place=lambda place: self._save_setting("weather_place", place))
         for module in (self.planner, self.checkins, self.reviews, self.results, self.evidence, self.goals, self.reminders, self.tasks, self.routines, self.behaviour, self.thinking, self.web):  # an answer to a check-in comes first
             if module:
                 self.toolbox.register(module)
@@ -1283,18 +1307,24 @@ class Assistant:
             self.ask_history += [{"role": "user", "content": question, "spoken": True},
                                  {"role": "assistant", "content": answer, "spoken": True}]
         self.ask_last = time.time()
-        if self._command_in_bar(req):
+        found = self._ordered_in_bar(req)
+        if not found and self._command_in_bar(req):
             return
-        found = self._web_in_bar(req)
+        found = found or self._web_in_bar(req)
         if found is True:
             return
+        self._answer_in_bar(req, found)
+
+    def _answer_in_bar(self, req, found=None):
+        """Writes the answer into the quick bar. found: what the web says about it, if it was searched for."""
+        face = self.presence.face
         # memory notes on the topics this request (and the conversation so far) touches
         before = next((m["content"][-300:] for m in reversed(self.ask_history) if m["role"] == "user"), "")
         about = " ".join(filter(None, [req.get("instruction"), (req.get("context") or "")[:2000]]))
         topics = {} if found else self.memory.select_topics(about, before)
         if topics:
             self.presence.note(f"[memory] using {self.memory.describe(topics)}")
-        msg = {"role": "user", "content": found.question} if found else self.ask_message(req, topics)
+        msg = {"role": "user", "content": (req.get("instruction") or "").strip()} if found else self.ask_message(req, topics)
         shown = req.get("instruction") or ASK_LABELS.get(req.get("action"), "help with this")
         extra = (f", {len(req['context'].split())} words of text" if req.get("context") else "") + \
                 (f", {len(req['images'])} picture(s)" if req.get("images") else "")
@@ -1321,8 +1351,16 @@ class Assistant:
         self.presence.set("thinking", THINKING if think else "Writing in the quick bar")
         face.bar_status((THINKING if think else WORKING) + "\u2026")
         reply, aloud = "", ReadAloud()
+        may_search = not found and self._for_the_web(req)
         try:
-            for frag in strip_context_echo(stream_chat(self.args.model, messages, cancel=self.ask_cancel, think=think)):
+            frags = strip_context_echo(stream_chat(self.args.model, messages, cancel=self.ask_cancel, think=think))
+            if may_search:
+                start, frags = first_sentence(frags)
+                if self.web.needs_web(req["instruction"], start) and not self.ask_cancel.is_set():
+                    frags.close()  # it can't know this: search instead
+                    self._web_in_bar_again(req)
+                    return
+            for frag in frags:
                 if not reply and not frag.strip():
                     continue
                 reply += frag
@@ -1422,17 +1460,55 @@ class Assistant:
             return NO_ROUTINE
         return NOT_DONE if not writing and WANTS_CHANGE.search(text) else None
 
-    def _web_in_bar(self, req):
-        """The internet, for a request in the quick bar: what was found, True if it's done already (a page
-        was opened, or it didn't work), or None if this isn't for the internet."""
+    def _for_the_web(self, req):
+        """Could this request in the quick bar be for the internet? One with a text or a picture never is."""
         text = (req.get("instruction") or "").strip()
-        if (not self.web or not text or len(text) > 500 or req.get("context") or req.get("images") or req.get("action")
-                or not self.web.about(text)):
+        if self.web and asks_memory(text) and not self.web.ordered(text):
+            return False  # that's in the notes
+        return bool(self.web and text and len(text) <= 500 and not (req.get("context") or req.get("images") or req.get("action")))
+
+    def _bar_before(self):
+        """The last messages in the quick bar, without the app's bracketed notes about you."""
+        out = []
+        for m in self.ask_history[-4:]:
+            text = m["content"]
+            if m["role"] == "user" and text.startswith("[") and "\n\n" in text:
+                text = text.split("\n\n", 1)[1]
+            out.append({"role": m["role"], "content": text})
+        return out
+
+    def _ordered_in_bar(self, req):
+        """The same as _web_in_bar, when it was told to search or this goes on about the last search."""
+        if not self._for_the_web(req):
+            return None
+        text, before = req["instruction"].strip(), self._bar_before()
+        if not self.web.must(text, before):
+            return None
+        return self._web_in_bar(req, pick=lambda: self.web.search_for(text, before))
+
+    def _web_in_bar_again(self, req):
+        """The model's own answer was that it doesn't know."""
+        text, before = req["instruction"].strip(), self._bar_before()
+        self.presence.note("[web] the model doesn't know this: searching")
+        found = self._web_in_bar(req, pick=lambda: self.web.search_for(text, before))
+        if found is None:
+            self._fixed_in_bar(text, "Sorry, I don't know that, and searching the web didn't work just now.")
+        elif found is not True:
+            self._answer_in_bar(req, found)
+
+    def _web_in_bar(self, req, pick=None):
+        """The internet, for a request in the quick bar: what was found, True if it's done already (a page
+        was opened, or it didn't work), or None if this isn't for the internet.
+        pick: what to do instead of letting the model choose."""
+        if not self._for_the_web(req):
+            return None
+        text = req["instruction"].strip()
+        if not pick and not (self.web.about(text) or self.web.maybe(text)):
             return None
         self.web.stopped = self.ask_cancel.is_set
         self.presence.set("thinking", "Working out what to do")
         try:
-            answer = self._pick_tool(text, only=[self.web])
+            answer = pick() if pick else self._pick_tool(text, self._bar_before(), only=[self.web])
         except Interrupted:
             self.presence.face.bar_done(True)
             self.presence.set("idle")
@@ -1502,8 +1578,9 @@ class Assistant:
                [self.turn_message(said, topic_files, screen, serious)]
 
     # ---------------------------------------------------------- speaking
-    def speak_reply(self, messages, copy=False, opening=None, think=False):
+    def speak_reply(self, messages, copy=False, opening=None, think=False, look_up=None):
         """Stream a reply from the model, speak it sentence by sentence. Returns the text.
+        look_up(sentence): does this need the web after all? Then it isn't said, and None is returned.
         copy: put the reply on the clipboard afterwards (answers to you, not check-ins).
         opening: a greeting ('Good morning, Kapil!') said first if the reply doesn't start with one.
         think: the model thinks before it answers (see thinking.py).
@@ -1553,8 +1630,17 @@ class Assistant:
                 buffer += frag
                 parts = SENTENCE_END.split(buffer)
                 for sentence in parts[:-1]:
+                    if look_up and look_up(sentence):
+                        raise NeedsWeb()
                     say(sentence)
                 buffer = parts[-1]
+            if look_up and look_up(buffer) and not self.speaker.cancelled.is_set():
+                raise NeedsWeb()
+        except NeedsWeb:
+            self.presence.note("")
+            self.speaker.wait()  # for what it said before that
+            self._bubble_end()
+            return None
         except CutOff:
             cut_off, buffer = True, ""  # half a sentence isn't worth saying
         except Exception as e:
@@ -1772,21 +1858,39 @@ class Assistant:
                 return "I have nothing noted about " + re.sub(r"\b(?:my|our)\b", "your", m[1].strip(), flags=re.I) + ".", False, True
         return None
 
-    def _pick_tool(self, text, **options):
+    def _pick_tool(self, text, recent=(), **options):
+        """recent: the messages before this, to know what 'it' is in a question for the internet."""
+        if self.web and recent and self.web.unclear(text) and not any(m.about(text) for m in self.toolbox.modules if m is not self.web):
+            return self.web.search_for(text, recent)
         answer = self.toolbox.use_tools(text, **options)
         if not answer and self.web and not self.web.found:
             answer = self.web.follow_up(text)
+            if not answer and not self.web.found and self.web.surely(text):
+                answer = self.web.search_for(text, recent)
         return answer
 
-    def _use_tools(self, text, history=()):
-        """Function calling (see toolbox.py). True if that took care of what was said."""
+    def _weather_place(self):
+        """Where you live, from the notes about you, or what you said when it asked for the weather."""
+        for fact in reversed(self.home.read_index()[0]):
+            if m := LIVES_IN.search(fact_text(fact)):
+                return m[1]
+        return str(self.home.load_settings().get("weather_place") or "")
+
+    def _search_now(self, text, history):
+        """Searches the web without asking the model whether to. True if that took care of what was said."""
+        return self._use_tools(text, pick=lambda: self.web.search_for(text, history))
+
+    def _use_tools(self, text, history=(), pick=None, only=None, recent=()):
+        """Function calling (see toolbox.py). True if that took care of what was said.
+        pick: what to do instead of letting the model choose. only: the modules to choose from.
+        recent: see _pick_tool."""
         self.presence.set("thinking", "Working out what to do")
         started = time.time()
         if self.web:
             self.speaker.reset()  # from here on, a tap of Right Ctrl means: stop looking
             self.web.stopped = lambda: self.speaker.cancelled.is_set() or self.talking.is_set()
         try:
-            answer = self._pick_tool(text, history=history)
+            answer = pick() if pick else self._pick_tool(text, recent, history=history, only=only)
         except Interrupted:
             self.presence.note("[web] stopped")
             self.presence.set("idle")
@@ -1867,7 +1971,10 @@ class Assistant:
             self.say_fixed("Okay, it's open.")
             self.answers.clear()  # the bar shows the answer before this one
             return True
-        from_memory = asks_memory(text)
+        from_memory = asks_memory(text) and not (self.web and self.web.ordered(text))  # then it isn't on the internet
+        recent = self.convo.just_now() if self.web else []
+        if self.web and not from_memory and self.web.must(text, recent) and self._search_now(text, recent):
+            return True
         # The answer to a check-in: with the question in front, 'yes' or 'remind me about it at 4' is clear.
         if (question := not from_memory and self.checkins and self.checkins.question()) and self._use_tools(text, question):
             return True
@@ -1885,7 +1992,9 @@ class Assistant:
             self.convo.add(text, answer)
             return True
 
-        if not question and not from_memory and self.toolbox.about(text) and self._use_tools(text):
+        if not question and not from_memory and self.toolbox.about(text) and self._use_tools(text, recent=recent):
+            return True
+        if not question and not from_memory and self.web and self.web.maybe(text) and not self.web.about(text) and self._use_tools(text, only=[self.web], recent=recent):
             return True
 
         # A normal conversational turn.
@@ -1905,7 +2014,13 @@ class Assistant:
         shot = self._screen_result(screen)
         reply = self.speak_reply(self.messages_for(text, topics, history=history, screen=shot,
                                                    system=system), copy=True,
-                                 think=needs_memory(text) and self._think(text))  # not for a "thank you"
+                                 think=needs_memory(text) and self._think(text),  # not for a "thank you"
+                                 look_up=(lambda sentence: self.web.needs_web(text, sentence)) if self.web and not from_memory else None)
+        if reply is None:  # it can't know this, or said that it would look
+            self.presence.note("[web] the model doesn't know this: searching")
+            if not self._search_now(text, recent):
+                self.say_fixed("Sorry, I don't know that, and searching the web didn't work just now.")
+            return True
         if not reply:
             return False
         self.convo.add(text, reply)

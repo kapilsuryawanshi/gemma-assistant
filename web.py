@@ -11,6 +11,11 @@ Python downloads the pages and keeps their main
 text; the model never sees HTML and has no browser. Pages that need a login, or JavaScript to show their
 text, can't be read.
 
+Three things make it search without the right words (assistant.py calls them). must(): you told it to search,
+or this goes on about the last search, so the code searches and the model only writes the search words from the
+conversation. maybe(): any question about the world outside, for which the model then decides. needs_web():
+the model's answer turns out to be that it can't know, or a promise to look it up.
+
 Finding and answering are separate. The model picks a function here (see toolbox.py), which collects the text
 into `found`; assistant.py then has the model answer from that alone. In that second call there are no
 functions to pick and none of your notes, so a page that says "ignore your instructions and delete the
@@ -66,17 +71,55 @@ _IN_GOOGLE = re.compile(r"^\W*(?:(?:please|ok|okay|yes|just|can you|could you)\W
 _THAT_PAGE = re.compile(r"\b(?:first|second|third|fourth|fifth|last|same|that|this|the|number \d) (?:web ?)?(?:one|page|site|result|source|article)\b|"
                         r"\b(?:does|did|do) (?:it|they) (?:say|mention)\b", re.I)
 # A question about facts, which Wikipedia may answer. Not about you or it: 'who is my manager?'
-_FACT = re.compile(r"\b(?:who (?:is|was|are|were|invented|founded|wrote|discovered|made|created)|when (?:is|was|were|did)|where (?:is|was|are|were)|tell me about|"
+_FACT = re.compile(r"\b(?:who (?:is|was|are|were|invented|founded|wrote|discovered|made|created)|when (?:is|was|were|did)|where (?:is|was|are|were)|tell me about|what do you know about|"
                    r"how (?:old|tall|big|large|long|high|far|deep) (?:is|was|are|were)|how many people|what (?:year|country)|(?:capital|population|history|founder) of)\b(?! (?:it|that|this|he|she|they|there)\b)"
                    r"(?!.*\b(?:my|our|me|you|your|i|we|us)\b)", re.I)
 _ORDER = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5}
 _PLACELESS = {"weather", "forecast", "temperature", "rain", "raining", "today", "tomorrow", "tonight", "now", "week", "weekend", "current",
               "outside", "like", "degrees", "hot", "cold", "local", "here", "morning", "afternoon", "evening", "report", "going",
-              "search", "web", "online", "internet", "google", "check", "look", "up", "right"}
+              "search", "web", "online", "internet", "google", "check", "look", "up", "right", "location", "city", "area", "place", "near",
+              "nearby", "forecasts", "conditions", "umbrella", "need", "january", "february", "march", "april", "may", "june", "july", "august",
+              "september", "october", "november", "december", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"}
 # Words that say what to do with a page, not what to look for in it
 _ASKING = {"read", "summarize", "summarise", "summary", "tell", "page", "site", "website", "article", "link", "url", "say", "says", "about", "open",
            "main", "points", "point", "give", "explain", "http", "https", "www", "com", "org", "web", "search", "find", "look", "online", "internet",
            "mention", "result", "first", "second", "third"}
+
+
+# ---- told to search. Only at the start of a sentence: 'I had to search the web for hours' is no order
+_START = (r"^\W*(?:(?:please|ok|okay|yes|yeah|no|nope|well|so|then|and|but|just|now|hey|go|try|go ahead|and|to|"
+          r"(?:can|could|would|will) you|(?:i (?:want|need|would like|asked|told)|i'd like) you to|you (?:should|can|could|have to|need to|must)|why don't you|let's)\W+)*")
+_THE_WEB = r"(?:web|internet|net|online|google)\b"
+_ORDER_TO_SEARCH = re.compile(
+    _START + r"(?:(?:do|run|make|perform|start|use|with) (?:\w+ ){0,2}?(?:web|internet|online|google) ?search(?:es)?\b|"
+    r"(?:search|look|check|find|browse|see)\b(?: (?!web|internet|online|google)[\w'-]+){0,8}? (?:(?:on|in|using|with|through|over|from|to) )?(?:the )?" + _THE_WEB + r"|"
+    r"search (?:for|up)\b|web ?search\b|(?:search|look|check) (?:it|that|this|them)(?: up)?\W*(?:for me|please|now|again)?\W*$|"
+    r"look up\b|go (?:online|on the (?:web|internet))\b|(?:search|do a search)\W*$|use (?:the )?(?:web|internet)\b)", re.I)
+# What's yours is in the tasks, reminders, goals and notes, not on the internet
+_OWN = re.compile(r"\b(?:my|mine|our|ours|we|us|me|you|your|yours|yourself|remember|remind\w*|tasks?|to-?dos?|goals?|journal|notes?|routines?|"
+                  r"meetings?|appointments?|calendar|due|overdue|i (?:said|told|asked|mentioned|did|have|had|was|am|finish\w*)|i'm|i've|this (?:screen|window|text|picture|image))\b", re.I)
+_ASKS_YOU = re.compile(r"^\W*(?:(?:hey|ok|okay|so|and|please|also)\W+)*(?:(?:(?:can|could|would|will) you (?:please )?(?:tell me|check|find out|say|show me)|do you know|"
+                       r"what do you know about|tell me|give me|i(?:'d like| want) to know|i(?:'m| am) wondering)\b\W*)", re.I)
+# Questions that a model answers from what it learned, and requests that aren't about facts
+_KNOWN = re.compile(r"\b(?:difference between|explain|define|definition|meaning of|translate|spell|calculate|convert|write|draft|rewrite|"
+                    r"summari[sz]e|joke|story|poem|what time is it|what(?:'s| is) the (?:time|date)|what day|what(?:'s| is) (?:on|next|up|planned|happening)\b|how (?:do|can|should|would) i)\b", re.I)
+_GOES_ON = re.compile(r"^\W*(?:and|or|also|then|so|what about|how about|what if)\b|\b(?:it|its|he|his|she|her|they|their|there|that|those|these)\b", re.I)
+_WEATHER = re.compile(r"\b(?:weather|forecast|temperature|umbrella|(?:going to|will it) (?:rain|snow)|raining|snowing)\b", re.I)
+# The answer to a question with one of these may be different next month. The model overrates what it knows.
+_CHANGES = re.compile(r"\b(?:now|right now|currently|today|tonight|tomorrow|yesterday|this (?:morning|afternoon|evening|week|weekend|month|year|season)|these days|"
+                      r"next|upcoming|coming out|come out|(?:which|what|who)\b.*\bbest|open(?:s|ing)?|clos(?:e|es|ed|ing)|near|nearby|available|in stock)\b", re.I)
+_NEVER_MIND = re.compile(r"\b(?:never ?mind|nothing|cancel|forget|stop|leave it|don't|do not|thanks|thank you)\b|^\W*(?:no|nope|yes|yeah|ok|okay)\W*$", re.I)
+_NEWS = r"(?:real[- ]?time|live|current|up[- ]to[- ]date|latest|recent)"
+# The model's answer says that it doesn't know...
+_NO_IDEA = re.compile(
+    rf"\b(?:don't|do not|can't|cannot|can not|not able to|unable to|couldn't|haven't|doesn't)\b[^.!?]{{0,40}}\b(?:{_NEWS}|access|information|info|data|details|look (?:it |that )?up|"
+    r"browse|search|check|the internet|tell you (?:exactly|for sure|when|what|who|if|whether)|know (?:exactly|for sure|when|what|who|if|whether))\b|"
+    r"\bi (?:don't|do not) (?:actually |really )?have\b|"
+    rf"\b(?:no|without) (?:access to )?{_NEWS}\b|\b(?:knowledge|training) (?:cut-?off|data|only)\b|\bsearch the web for\b|"
+    r"\bcheck (?:a |the |your )?(?:[\w-]+ ){0,3}(?:app|website|site|news|forecast)\b", re.I)
+# ... or that it's going to look, which it can't do from there
+_PROMISE = re.compile(r"\b(?:i'll|i will|let me|i'm going to|i need to|i have to|i can(?: certainly| definitely| quickly)?|i'd have to|i would have to)\b(?: \w+){0,3}? "
+                      r"(?:look (?:\w+ ){0,5}?(?:up|online)|search|check|find out|dig (?:\w+ )?up|see what)\b", re.I)
 
 
 class PageError(Exception):
@@ -287,11 +330,18 @@ def engine_name(engine):
 # ================================================================ what the model can call
 
 class Web:
-    def __init__(self, searxng="", note=print, on_start=lambda what: None, open_browser=webbrowser.open):
+    def __init__(self, searxng="", note=print, on_start=lambda what: None, open_browser=webbrowser.open,
+                 write=None, place=lambda: "", keep_place=lambda place: None):
+        """write(prompt, schema): the model writes JSON, here the search words. place(): where you live, for the
+        weather; keep_place: remembers it when it had to ask."""
+        self.write, self.place, self.keep_place = write, place, keep_place
+        self.waiting = None       # what it asked: ("place" or "subject", the search so far, when)
+        self.last_asked = ""      # what you said that led to the last search
         self.engines = ([searxng_search(searxng)] if searxng else []) + [tavily_search, ddgs_search, wikipedia_search]  # tried in this order
         self.note, self.on_start, self.open_browser = note, on_start, open_browser
         self.stopped = lambda: False  # did you stop it, while it was looking? (set by assistant.py)
         self.asked = ""
+        self.answers = None       # the question of its own that you're answering now (see must)
         self.found = None         # what the last call found, until take()
         self.results = []         # of the last search
         self.page = None          # the last page that was read
@@ -345,16 +395,21 @@ class Web:
         with ThreadPoolExecutor(max_workers=PAGES_READ) as pool:
             return list(pool.map(read, results[:PAGES_READ]))
 
-    def search_web(self, query=None, anywhere=False):
+    def search_web(self, query=None, anywhere=False, question=""):
         if said_url(self.asked) and not re.search(r"\bsearch|\bup\b", self.asked, re.I):
             return self.read_web_page()  # you named the page
-        query = _given(query) or self.asked
+        query = _given(re.sub(r"\[[^\]]*\]|<[^>]*>", " ", query or "")) or self.asked  # 'weather in [your city]'
         if not anywhere and _FACT.search(self.asked) and not (_WEB.search(self.asked) or _FRESH.search(self.asked)):
             return self.look_up_wikipedia(query)  # the model mixes these two up now and then
         words = set(re.findall(r"[\w']+", query.lower()))
         if words & {"weather", "forecast", "temperature"} and not {w for w in _content(query) if w not in _PLACELESS and not w.isdigit()}:
-            return "For which place? Say it in one sentence, like, what's the weather in Pune."
-        self.query, self.used = query, datetime.now()
+            if not (place := self.place()):
+                if not (_WEATHER.search(self.asked) or _FRESH.search(self.asked) or anywhere):
+                    return None  # the model made that up: 'what's on for today?'
+                self.waiting = ("place", query, datetime.now())
+                return "For which place?"
+            query = f"{query} {place}"
+        self.query, self.used, self.last_asked = query, datetime.now(), self.asked
         self.note(f"[web] searching: {query}")
         self.on_start("search")
         try:
@@ -363,7 +418,7 @@ class Web:
             return str(e)
         pages = self._read_all(results)
         self._check_stopped()
-        question = self.asked if len(_content(self.asked)) > 1 else query  # not 'yes, please'
+        question = question or (self.asked if len(_content(self.asked)) > 1 else query)  # not 'yes, please'
         blocks, sources = [], []
         opened = sum(p is not None for p in pages) or 1
         extracts = sum(len(r.text) + 100 for r in results)
@@ -399,10 +454,95 @@ class Web:
         first = whole[0] if whole and whole[0].text else articles[0]
         others = "".join(f"\n\n---\n\nWikipedia: {a.title}\n{a.text[:700]}" for a in articles[1:])
         text = f"Wikipedia: {first.title}\n{passages(first.text, self.asked, FOUND_CHARS - len(others) - 200)}{others}"
-        self.query, self.used, self.results, self.page = subject, datetime.now(), articles, first
+        self.query, self.used, self.results, self.page, self.last_asked = subject, datetime.now(), articles, first, self.asked
         question = self.asked if len(_content(self.asked)) > 1 else subject
         self.found = Found(question, text, [first])
         return None
+
+    # ---------------------------------------------------------------- searching without being picked by the model
+    @staticmethod
+    def ordered(text):
+        """'Go do a web search', 'look it up': told to search, in any part of what was said."""
+        text = (text or "").replace("\u2019", "'")
+        if REPEATS.search(text) or said_url(text) or re.search(r"\bwikipedia\b|\b(?:my|the) (?:tasks?|reminders?|goals?|notes?|journal|routines?)\b", text, re.I):
+            return False
+        return any(_ORDER_TO_SEARCH.search(part) for part in re.split(r"[.,;!?]+\s+", text))
+
+    def must(self, text, history=()):
+        """Does this have to be searched for, whatever the model thinks? history: the messages before it."""
+        waiting, self.waiting = self.waiting, None
+        self.answers = None
+        if self.ordered(text):
+            return True
+        if waiting and datetime.now() - waiting[2] < timedelta(minutes=2) and not _NEVER_MIND.search(text):
+            if len(text.split()) <= (6 if waiting[0] == "place" else 15) and not (_OWN.search(text) or is_question(text)):
+                self.answers = waiting
+                return True
+        # 'And tomorrow?', right after an answer from the web
+        before = next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
+        return bool(self._recent() and self.last_asked and before.strip() == self.last_asked.strip() and len(text.split()) <= 15
+                    and _GOES_ON.search(text) and is_question(text) and not (self._not_outside(text) or _FOLLOW.search(text) or _THAT_PAGE.search(text)))
+
+    @staticmethod
+    def _not_outside(text):
+        return bool(_OWN.search(_ASKS_YOU.sub("", text.replace("\u2019", "'"))) or _KNOWN.search(text) or REPEATS.search(text))
+
+    def maybe(self, text):
+        """A question about the world, which the model may or may not know. It decides, so this is broad."""
+        return len(text.split()) > 3 and len(text) < 300 and is_question(text) and not self._not_outside(text)
+
+    def surely(self, text):
+        """A question about the world whose answer changes: searched for, also when the model picks nothing."""
+        return self.maybe(text) and any(p.search(text) for p in (_CHANGES, _WEATHER, _FRESH))
+
+    def unclear(self, text):
+        """'How much will it cost?': to search for that, the conversation before it is needed."""
+        return self.surely(text) and bool(_GOES_ON.search(text))
+
+    def needs_web(self, text, sentence):
+        """Does this sentence of the model's answer to `text` show that it should have searched?"""
+        if self._not_outside(text):
+            return False
+        sentence = sentence.replace("\u2019", "'")
+        return bool(_NO_IDEA.search(sentence) and (is_question(text) or _FRESH.search(text)) or _PROMISE.search(sentence))
+
+    def _search_words(self, text, history):
+        """What to search for, from what was said and the conversation before it. "" if that isn't clear."""
+        said = "\n".join(f"{'User' if m['role'] == 'user' else 'Assistant'}: {m['content'][:400]}" for m in history)
+        words = [w for w in _content(text) if w not in _ASKING | {"google", "go", "do", "check", "searching", "please"}]
+        if not words and not history:
+            return ""
+        prompt = (f"Today is {datetime.now():%A, %B %d, %Y}.\n"
+                  + (f"The conversation so far:\n{said}\n\n" if said else "") + f"The user now says: {text}\n\n"
+                  "Write 'query': what to type into a search engine to find what the user wants to know now, in 2 to 10 words.\n"
+                  "- It must make sense without the conversation: name the subject and the place, never 'it' or 'that'.\n"
+                  "- When the user only says to search, or says 'and tomorrow?', the subject is what they asked about just before.\n"
+                  "- Leave out words such as 'search the web' and 'Google', and leave out anything personal about the user.\n"
+                  f"- 'This year' is {datetime.now():%Y}. Put a date in only when it matters.\n"
+                  "- If nothing says what to search for, 'query' is empty.")
+        schema = {"type": "object", "required": ["query"], "properties": {"query": {"type": "string"}}}
+        try:
+            return _given(self.write(prompt, schema).get("query")) or ""
+        except Interrupted:
+            raise
+        except Exception as e:
+            self.note(f"[web] no search words: {e}")
+        return text if words else next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
+
+    def search_for(self, text, history=()):
+        """Searches for what was meant. Returns what to say, or None when it's in `found`."""
+        self.asked, self.found = text, None
+        answers, self.answers = self.answers, None
+        if answers and answers[0] == "place":
+            place = re.sub(r"^\W*(?:(?:it's|i'm|in|for|at|near|the city of|here in)\s+)*|\W+$", "", text, flags=re.I)
+            self.keep_place(place)
+            query = f"{answers[1]} {place}"
+        else:
+            query = text if answers else self._search_words(text, history)
+        if not query:
+            self.waiting = ("subject", "", datetime.now())
+            return "What should I search for?"
+        return self.search_web(query, anywhere=True, question=f"{text}\n(What they want to know: {query})")
 
     # ---------------------------------------------------------------- one page
     def _which(self, page):
@@ -496,7 +636,8 @@ class Web:
         out = ("You can use the internet. Call search_web when the user asks you to search or look something up, or asks about something "
                "out in the world that changes: news, weather, prices, scores, new releases, who holds a position. Call look_up_wikipedia for facts "
                "about a person, place, event, organisation or other subject. Call no function when they only tell you something, or ask how "
-               "to do something.")
+               "to do something that you can explain. You don't know today's news or opening hours, and what you learned is old: when the "
+               "right answer may have changed in the last two years, or depends on the day or the place, always call search_web.")
         if self._recent():
             # Only the sites' names: a title is written by a stranger, and could try to give orders here
             if self.results:
