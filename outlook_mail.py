@@ -78,6 +78,12 @@ def show(mail, seconds=SECONDS):
     _ask({"do": "show", **{k: mail.get(k) or "" for k in ("id", "store", "mid")}}, seconds)
 
 
+def read_again(mail, seconds=SECONDS):
+    """One email with its text, as read() gives them. mail: {"id", "store", "mid", "box"}."""
+    got = _ask({"do": "again", "box": mail["box"], **{k: mail.get(k) or "" for k in ("id", "store", "mid")}}, seconds)
+    return got["mails"][0]
+
+
 def _ask(request, seconds):
     if sys.platform != "win32":
         raise MailError("windows")
@@ -136,6 +142,12 @@ def _full(item, box, meta):
             "text": str(item.Body or "")[:MOST_TEXT]}
 
 
+def _open_fields(item, at, store):
+    """What Outlook doesn't protect."""
+    return {"id": str(item.EntryID), "store": store, "at": f"{at:%Y-%m-%d %H:%M}", "subject": str(item.Subject or ""),
+            "conversation": str(item.ConversationID or ""), "kind": str(item.MessageClass)}
+
+
 def _new_ones(folder, stamp, since, known):
     """The emails in a folder since then, newest first: what isn't protected. (The emails themselves aren't
     held on to: a mail server only lets a program have a few hundred open at a time.)"""
@@ -149,10 +161,8 @@ def _new_ones(folder, stamp, since, known):
             at = outlook._plain(getattr(item, stamp))
             if at < since:
                 break
-            kind, id = str(item.MessageClass), str(item.EntryID)
-            if kind.upper().startswith("IPM.NOTE") and id not in known:  # not an invitation or a delivery report
-                out.append({"id": id, "store": store, "at": f"{at:%Y-%m-%d %H:%M}", "subject": str(item.Subject or ""),
-                            "conversation": str(item.ConversationID or ""), "kind": kind})
+            if str(item.MessageClass).upper().startswith("IPM.NOTE") and str(item.EntryID) not in known:  # not an invitation or a delivery report
+                out.append(_open_fields(item, at, store))
         except Exception as e:
             if outlook._why(e) != "failed":
                 raise
@@ -182,8 +192,8 @@ def read_mails(session, request):
     return {"mails": mails, "more": len(found) > request["most"]}
 
 
-def show_mail(session, request):
-    """Opens it in a window of Outlook. If it isn't where it was, looks for it in that mailbox."""
+def _find(session, request):
+    """The email itself. If it isn't where it was, it's looked for in that mailbox. Raises MailError('gone')."""
     try:
         item = session.GetItemFromID(request["id"], request["store"])
     except Exception as e:
@@ -192,6 +202,18 @@ def show_mail(session, request):
         item = _look_for(session, request["store"], request["mid"])
     if item is None:
         raise MailError("gone")
+    return item
+
+
+def read_one(session, request):
+    item = _find(session, request)
+    at = outlook._plain(item.ReceivedTime if request["box"] == "in" else item.SentOn)
+    return {"mails": [_full(item, request["box"], _open_fields(item, at, request["store"]))], "more": False}
+
+
+def show_mail(session, request):
+    """Opens it in a window of Outlook."""
+    item = _find(session, request)
     item.Display()
     try:
         item.GetInspector.Activate()  # in front of the other windows, where Windows allows that
@@ -225,7 +247,7 @@ def _look_for(session, store, mid):
 
 def answer(request, app=None):
     session = (app or outlook._connect()).GetNamespace("MAPI")
-    return (show_mail if request["do"] == "show" else read_mails)(session, request)
+    return {"show": show_mail, "again": read_one, "read": read_mails}[request["do"]](session, request)
 
 
 def _try(request):

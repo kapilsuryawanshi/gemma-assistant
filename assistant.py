@@ -439,10 +439,10 @@ class Assistant:
         if sys.platform == "win32" and not args.no_calendar:
             self.meetings = Meetings(settings=saved.get("calendar"), save=lambda s: self._save_setting("calendar", s), hours=work_hours(args.work_hours),
                                      next_task=self._task_for_free_time, related=self._related_to_meeting, note=self.presence.note)
-        if sys.platform == "win32" and not args.no_email:
-            self.emails = Emails(self.home.emails_path, self.tasks, self.home.user_name, settings=saved.get("email"),
-                                 save=lambda s: self._save_setting("email", s), note=self.presence.note,
-                                 on_checked=lambda text: self.jobs.put(("proactive", "mail", text)))
+        self.emails = Emails(self.home.emails_path, self.tasks, self.home.user_name, settings=saved.get("email"),
+                             save=lambda s: self._save_setting("email", s), note=self.presence.note,
+                             on_checked=lambda text: self.jobs.put(("proactive", "mail", text)),
+                             reads=sys.platform == "win32" and not args.no_email)
         self.routines = Routines(self.home.routines_path, run=lambda i: self.jobs.put(("proactive", "routine", (i, True))),
                                  calendar=bool(self.meetings))
         self.checkins = Checkins(self.home.checkins_path, self.tasks, self.reminders, self.memory.care,

@@ -284,6 +284,37 @@ def test_when_you_wrote_back_it_asks_whether_the_task_is_done(e):
     assert not [t for t in e.topics(datetime.now()) if t.kind == "task"]
 
 
+# ---------------------------------------------------------------- for other parts of the assistant
+
+def test_what_others_can_use(e):
+    e.model.received = [ESTIMATE]
+    arrives(e, mail())
+    waits(e, 1)
+    action, = e.open_actions()
+    assert (action["title"], action["who"], action["subject"]) == ("send Priya the cost estimate", "Priya Shah", "Northwind plan")
+    assert e.follow_ups()[0]["what"] == "the firewall rules" and e.follow_ups()[0]["email"] in e._load()["mails"]
+    e.again = lambda m: {"text": "Hello\n\n-----Original Message-----\nold"}
+    assert e.read_email(action["email"])[0] == "Hello"
+    with pytest.raises(MailError):
+        e.read_email("nothing")
+
+
+def test_what_someone_owes_you_from_a_meeting(e):
+    e.reads = False  # also where no emails are read
+    id = e.add_follow_up("Tom Berg", "the vendor quote", "2027-01-08", "the design review")
+    assert e.add_follow_up("Tom Berg", "the vendor quote") == id
+    e._change(lambda data: data["waiting"][0].update(at="2027-01-06 09:00"))
+    topic, = e.topics(WORKDAY)
+    assert topic.text == "Tom Berg owes you the vendor quote, from the design review, expected on Friday, January 8. Have you got it?"
+    assert [t.name for t in e.tools] == ["waiting_for", "stop_waiting"]
+    e.context("Who owes me something?", WORKDAY)
+    assert e.waiting_for().startswith("You're waiting for 1 answer: Tom Berg, for the vendor quote, from the design review, expected")
+    e.look_at(mail("Here", conversation="", sender={"name": "Tom Berg", "address": "t@example.org", "copy": False}), e.model)
+    assert e.follow_ups()  # no email is taken for the answer
+    e.raised(topic, datetime.now())
+    assert e.command("Yes") == "Okay, I no longer wait for the vendor quote from Tom Berg." and not e.follow_ups()
+
+
 # ---------------------------------------------------------------- telling you, and what you say to it
 
 def test_the_first_check_in_of_the_day_names_them_once(e, tmp_path):
@@ -428,7 +459,7 @@ def wait_for(done):
 
 def test_turning_it_off_and_on(e):
     assert "no longer read" in ask(e, "Stop reading my emails", "emails_to_tasks", on=False)
-    assert not e.keep_fresh() and not e.topics(WORKDAY) and e.saved[-1]["on"] is False
+    assert not e.keep_fresh() and e.saved[-1]["on"] is False
     ask(e, "Start reading my emails again", "emails_to_tasks", on=True)
     assert e.keep_fresh()
 
@@ -569,6 +600,12 @@ def test_reading_outlook():
     assert outlook_mail._result(json.dumps(got).encode()) == got
     some = outlook_mail.answer({**READ, "most": 2}, app)
     assert [m["id"] for m in some["mails"]] == ["news", "away"] and some["more"]  # the oldest first, so none is skipped
+
+
+def test_reading_one_again():
+    app = fake_outlook([Item("a", at(6), body="Hello")])
+    got = outlook_mail.answer({"do": "again", "box": "in", "id": "a", "store": "s", "mid": ""}, app)
+    assert (got["mails"][0]["text"], got["mails"][0]["at"]) == ("Hello", "2027-01-06 09:00")
 
 
 def test_outlook_saying_no_is_not_a_broken_email():

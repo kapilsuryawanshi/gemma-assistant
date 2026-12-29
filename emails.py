@@ -285,14 +285,16 @@ def _items(answer):
 
 class Emails:
     def __init__(self, path, tasks, name=lambda: "the user", read=outlook_mail.read, show=outlook_mail.show, settings=None, save=None,
-                 note=print, on_checked=None):
+                 note=print, on_checked=None, again=outlook_mail.read_again, reads=True):
         """tasks: tasks.Tasks. name() is yours. read and show: see outlook_mail.py. settings: {"on": bool, "paused": why it
         stopped by itself}, which save(settings) keeps. note(text) writes to the console. on_checked(text): what to say
-        once it has looked at the emails that you asked it to check."""
+        once it has looked at the emails that you asked it to check. again: see outlook_mail.read_again. reads: False where
+        there are no emails to read; then it only keeps what others owe you from elsewhere (see add_follow_up)."""
         settings = settings if isinstance(settings, dict) else {}
         self.path, self.tasks, self.name, self.read, self.show = Path(path), tasks, name, read, show
         self.save, self.note, self.on_checked = save or (lambda s: None), note, on_checked or (lambda text: None)
         self.on, self.paused = bool(settings.get("on", True)), settings.get("paused") or ""
+        self.again, self.reads = again, reads
         self.lock = threading.RLock()        # emails.json
         self.reading = threading.Lock()      # one reading at a time
         self.queue = []                      # emails that were read and not looked at yet, oldest first
@@ -391,7 +393,7 @@ class Emails:
     def keep_fresh(self, now=None):
         """Reads again when it's time to, on a thread of its own. Called every few seconds."""
         now = now or datetime.now()
-        if not self.on or self.paused or now < self.next_read or self.queue:
+        if not self.reads or not self.on or self.paused or now < self.next_read or self.queue:
             return False
         self.next_read = now + READ_AGAIN
 
@@ -495,7 +497,7 @@ class Emails:
     def _waiting_on(self, mail):
         """What you were waiting for that this email could be the answer to: same conversation, from the one you asked."""
         sender = {mail["who"].lower(), mail["from"]["address"].lower()} - {""}
-        return [w for w in self._load()["waiting"] if w["conversation"] == mail["conversation"] and w["at"] <= mail["at"]
+        return [w for w in self._load()["waiting"] if w["key"] and w["conversation"] == mail["conversation"] and w["at"] <= mail["at"]
                 and sender & {w["who"].lower(), *(a.lower() for a in w["to"])}]
 
     def _heard_back(self, w, says, mail, key):
@@ -541,21 +543,60 @@ class Emails:
         if asked:
             self._change(change)
 
+    # ================================================================ for other parts of the assistant
+    def open_actions(self):
+        """The open tasks that came from emails: [{"title", "project", "due", "priority", "goal", "status", "email", "who", "subject", "at"}].
+        A task is known by its title and project. email: the key for open(), read_email() and links."""
+        mails = self._load()["mails"]
+        return [{**{k: t[k] for k in ("title", "project", "due", "priority", "goal", "status", "email")},
+                 **{k: mails.get(t["email"], {}).get(k, "") for k in ("who", "subject", "at")}} for t in self._open_tasks() if t.get("email")]
+
+    def follow_ups(self):
+        """What others owe you: [{"id", "who", "what", "at" (when you asked), "by" (when it's late), "email" (its key, or ""), "source"}]"""
+        return [{**{k: w[k] for k in ("id", "who", "what", "at", "by")}, "email": w["key"], "source": w.get("source", "")} for w in self._load()["waiting"]]
+
+    def add_follow_up(self, who, what, due=None, source=""):
+        """Something that someone owes you, from somewhere else than an email. due: 'YYYY-MM-DD', or None for two working
+        days. source: where it came from, to say aloud: 'the design review'. Returns its id."""
+        now = datetime.now()
+
+        def change(data):
+            same = [w for w in data["waiting"] if not w["key"] and w["who"].lower() == who.lower() and similar(w["what"], what)]
+            if same:
+                same[0].update(by=due or same[0]["by"])
+                return same[0]["id"]
+            id = data["last"] = 1 + max([w["id"] for w in data["waiting"]] + [data.get("last", 0)])
+            data["waiting"].append({"id": id, "what": title_of(what), "who": person(who), "to": [], "conversation": "", "key": "", "source": title_of(source),
+                                    "at": f"{now:%Y-%m-%d %H:%M}", "by": due or working_days(now.date(), WAIT_DAYS).isoformat()})
+            return id
+        return self._change(change)
+
+    def close_follow_up(self, id):
+        """You have it, or don't need it any more. Returns what to say."""
+        return self._settle(id)
+
+    def read_email(self, key):
+        """An email read from Outlook again, as (its own text, the older text below it). Raises MailError. It's someone
+        else's text: never give it to a call in which the model can call functions."""
+        mail = self._load()["mails"].get(key)
+        if not mail:
+            raise MailError("gone")
+        return newest(self.again(mail)["text"])
+
     @staticmethod
     def _late(w, today):
         return w["by"] < today.isoformat() and today.weekday() < 5
 
     # ================================================================ what it raises by itself (see checkins.py)
     def topics(self, now):
-        if not self.on:
-            return []
         data, today, out = self._load(), now.date(), []
         if said := self.new_tasks_line(data):
             out.append(Topic("mail", f"mail:{len(data['made'])}:{data['untold'][-1]}", 88, said))
         for w in data["waiting"]:
             last = w.get("raised")
             if self._late(w, today) and (not last or working_days(date.fromisoformat(last), WAIT_DAYS) <= today):
-                out.append(Topic("mail", f"mail:waiting:{w['id']}", 74, self._asks(w, today) + " Shall I open your email, so that you can follow up?",
+                out.append(Topic("mail", f"mail:waiting:{w['id']}", 74, self._asks(w, today) + (
+                    " Shall I open your email, so that you can follow up?" if w["key"] else " Have you got it?"),
                                  about=w["what"]))
         for t in self._open_tasks():
             if t["title"] in (data.get("replied") or {}):
@@ -565,6 +606,8 @@ class Emails:
 
     @staticmethod
     def _asks(w, today):
+        if not w["key"]:
+            return f"{w['who']} owes you {w['what']}" + (f", from {w['source']}" if w.get("source") else "") + f", expected {_on(date.fromisoformat(w['by']), today)}."
         return f"{_cap(_on(date.fromisoformat(w['at'][:10]), today))} you asked {w['who']} for {w['what']}, and I haven't seen an answer."
 
     def new_tasks_line(self, data=None):
@@ -596,9 +639,10 @@ class Emails:
                     if w["id"] == id:
                         w["raised"] = f"{now:%Y-%m-%d}"
                         return w["key"]
-            if key := self._change(change):
+            key = self._change(change)
+            if key is not None:
                 self.question = (key, id, now + ANSWER_WITHIN)
-                self._latest = (key, now)
+                self._latest = (key, now) if key else self._latest
         elif topic.kind == "task" and topic.task:
             self._change(lambda data: (data.get("replied") or {}).pop(topic.task["title"], None))
 
@@ -663,7 +707,7 @@ class Emails:
         for t in self.tasks.store.load():
             by_task.setdefault(t.get("email"), []).append(t["title"])
         for w in data["waiting"]:
-            by_task.setdefault(w["key"], []).append(w["what"])
+            by_task.setdefault(w["key"] or None, []).append(w["what"])
         keys = sorted(data["mails"], key=lambda k: data["mails"][k]["at"], reverse=True)
         hits = self._best(keys, lambda k: " ".join([data["mails"][k]["subject"], data["mails"][k]["who"], *by_task.get(k, [])]), wanted) if wanted else []
         if not hits:
@@ -707,8 +751,10 @@ class Emails:
 
         def line(w):
             late = f", expected {_on(date.fromisoformat(w['by']), today)}" if w["by"] < today.isoformat() else ""
+            if not w["key"]:
+                return f"{w['who']}, for {w['what']}" + (f", from {w['source']}" if w.get("source") else "") + late
             return f"{w['who']}, for {w['what']}, asked {_on(date.fromisoformat(w['at'][:10]), today)}{late}"
-        if len(waiting) == 1:
+        if len(waiting) == 1 and waiting[0]["key"]:
             self._latest = (waiting[0]["key"], datetime.now())
         more = f"; and {len(waiting) - MOST_SAID} more" if len(waiting) > MOST_SAID else ""
         return f"You're waiting for {_count(len(waiting), 'answer')}: {'; '.join(map(line, waiting[:MOST_SAID]))}{more}." + self._state()
@@ -759,7 +805,7 @@ class Emails:
 
     def _read_now(self):
         """Reads what's new for a question. Returns what to say first when that didn't work."""
-        if not self.on or self.paused:
+        if not self.reads or not self.on or self.paused:
             return ""
         try:
             self.fetch()
@@ -808,6 +854,8 @@ class Emails:
 
     def _state(self):
         """What to add when it isn't reading, so that 'nothing' isn't taken for good news."""
+        if not self.reads:
+            return ""
         if not self.on:
             return " I'm not reading your emails at the moment, because you turned that off."
         return " " + str(MailError(self.paused)) if self.paused else ""
@@ -823,7 +871,7 @@ class Emails:
             if _SETTLED.search(text) and not _NOT_YET.search(re.sub(r"\bno longer\b|don'?t need", "", text, flags=re.I)):
                 return self._settle(id)
             if _YES.match(text):
-                return self.open(key)
+                return self.open(key) if key else self._settle(id)
             if _NO.match(text):
                 return "Okay, I'll bring it up again in a few days if there's still no answer."
         if told and clock < told[1] and _NOT_A_TASK.match(text):
@@ -862,17 +910,20 @@ class Emails:
     def context(self, text="", now=None):
         self._hear(text, now)
         waiting = self._load()["waiting"][-10:]
-        return ("You read the user's Outlook emails, and make tasks of what they ask of the user. You can open an email in Outlook, but not write, "
+        return (("You read the user's Outlook emails, and make tasks of what they ask of the user. You can open an email in Outlook, but not write, "
                 "send, move or delete one. Call these only when the user asks about their own emails, not when they ask for advice about emails.\n"
-                "Answers to emails that the user is waiting for:\n" + ("\n".join(f"- {w['what']}, from {w['who']}" for w in waiting) or "(none)"))
+                 if self.reads else "") + "What the user is waiting for from others:\n" + ("\n".join(f"- {w['what']}, from {w['who']}" for w in waiting) or "(none)"))
 
     @property
     def tools(self):
+        return [t for t in self._all_tools() if self.reads or t.name in ("waiting_for", "stop_waiting")]
+
+    def _all_tools(self):
         return [
             *([Tool("open_email", "Open one email in Outlook, so that the user can read or answer it.", self.open_email, {
                 "which": ("string", "Which one: who it's from or what it's about, in the user's words", False)})] if _OPEN.search(self.heard) else []),
             Tool("email_tasks", "Tell the user what their emails ask of them: the tasks and actions that came from emails.", self.email_tasks, {}),
-            Tool("waiting_for", "Tell the user who hasn't answered their emails yet and what they're waiting for, or whether a certain person has "
+            Tool("waiting_for", "Tell the user who hasn't answered yet and what they're waiting for from others, or whether a certain person has "
                  "answered.", self.waiting_for, {"who": ("string", "Only if they ask about one person or one thing", False)}),
             Tool("stop_waiting", "The user got the answer they were waiting for, or doesn't need it any more: take it off the list of answers they're "
                  "waiting for.", self.stop_waiting, {"what": ("string", "What and from whom, copied from the list", True)}),
