@@ -655,6 +655,7 @@ class QuickBar(Formatted):
         self.on_room = on_room                         # asks what's left of the context window (see check_room)
         self.open_flag = open_flag                     # threading.Event, set while the bar shows
         self.texts = []                # what's attached: see _add_text. "sent": it's in this conversation already
+        self.kept = (None, ([], []))   # (a conversation, what was attached to it) as it was saved last
         self.problems = []             # with the files being attached (see _open_files)
         self.images = []               # [[label, base64, sent, a small one for its card]]
         self._just_sent = ([], [])     # the texts and pictures that the request now being answered sent for the first time
@@ -930,9 +931,11 @@ class QuickBar(Formatted):
     # ------------------------------------------------------------ the conversations (talks.py)
     def conversations(self, state, exchanges=None):
         """state: "list" (see TalkList.show), and for the conversation that's selected: "current" (its id), "name",
-        "page" (the file with its page) and "movable" (can the last question go to another one?). exchanges: what
-        was said in it, to show instead of what's in the log now."""
-        other = state["current"] != self.talk_id
+        "page" (the file with its page), "movable" (can the last question go to another one?), "same" (it's the one that
+        was selected before: a new one gets its id with the first question) and "attached" (see Talks.attached).
+        exchanges: what was said in it, to show instead of what's in the log now."""
+        before = self.talk_id
+        other = state["current"] != before and not state.get("same")
         self.talk_id, self.talk_name, self.page_path, self.movable = state["current"], state["name"], state["page"], state["movable"]
         self.others = [(id, name) for id, name, _last, kind, *_ in state["list"] if id not in (None, self.talk_id) and not kind]
         self.side.show(state["list"], self.talk_id)
@@ -940,17 +943,32 @@ class QuickBar(Formatted):
             self.page.follow(self.page_path)
         self._fit_name()
         if exchanges is not None and (other or not self.busy):
-            self._load(exchanges, other)
+            self._load(exchanges, other, before, state.get("attached") or ([], []))
+        if self.talk_id != before and not other:
+            self._keep_attachments()  # it has an id now
         self._show_move()
         if self.shown:
             self.place()
 
-    def _load(self, exchanges, other):
-        """Shows what was said in the conversation that's selected now. other: it's another one than before."""
-        if other:  # what you attached and didn't send yet comes along; the rest was for the other one
-            self.texts = [t for t in self.texts if not t["sent"]]
-            self._just_sent = ([], [])
-            self.images = [im for im in self.images if not im[2]]
+    def _keep_attachments(self, id=None, sent=False):
+        """What's attached stays with its conversation, also when it's closed. sent: only what was sent."""
+        id = id or self.talk_id
+        now = ([dict(t) for t in self.texts if t["sent"] or not sent], [list(im[:3]) for im in self.images if im[2] or not sent])
+        if self.side is not None and id and self.kept != (id, now) and (any(now) or self.kept[0] == id and any(self.kept[1])):
+            self.kept = (id, now)
+            self.on_talk("attached", id, now)
+
+    def _load(self, exchanges, other, before=None, attached=([], [])):
+        """Shows what was said in the conversation that's selected now. other: it's another one than before (that one's
+        id). attached: what's attached to this one."""
+        if other:  # what you attached and didn't send yet comes along; the rest stays with the other one
+            texts, images = [t for t in self.texts if not t["sent"]], [im for im in self.images if not im[2]]
+            if before and (texts or images):
+                self._keep_attachments(before, sent=True)
+            names, seen = [t["name"] for t in texts], [im[1] for im in images]
+            self.texts = [dict(t) for t in attached[0] if t["name"] not in names] + texts
+            self.images = [[*im, self._thumbnail(im[1])] for im in attached[1] if im[1] not in seen] + images
+            self._just_sent, self.kept = ([], []), (self.talk_id, (attached[0], attached[1]))
             self._refresh_attachments()
         elif not self.told and self.result and exchanges and self.result.strip().startswith(exchanges[-1][1].strip()):
             return  # it's all there already, with what you could ask next
@@ -1203,13 +1221,18 @@ class QuickBar(Formatted):
             self.warn(f"Up to {MAX_IMAGES} pictures at a time.")
             return
         w, h = img.size
-        small = None
-        if ImageTk is not None:
-            view = img.convert("RGB")
-            view.thumbnail((round(30 * self.k), round(30 * self.k)))
-            small = ImageTk.PhotoImage(view, master=self.win)
-        self.images.append([f"{label} \u00b7 {w}\u00d7{h}", image_to_b64(img), False, small])
+        b64 = image_to_b64(img)
+        self.images.append([f"{label} \u00b7 {w}\u00d7{h}", b64, False, self._thumbnail(b64)])
         self._refresh_attachments()
+
+    def _thumbnail(self, b64):
+        """The small picture on its card, or None."""
+        try:
+            view = Image.open(io.BytesIO(base64.b64decode(b64)))
+            view.thumbnail((round(30 * self.k), round(30 * self.k)))
+            return ImageTk.PhotoImage(view, master=self.win)
+        except Exception:  # no Pillow, or not a picture after all
+            return None
 
     def _remove_image(self, i):
         del self.images[i]
@@ -1258,6 +1281,7 @@ class QuickBar(Formatted):
             self.attach_box.grid(row=0, column=0, columnspan=4, sticky="ew", padx=(pad + 2, pad), pady=(pad + 2, 0))
         else:
             self.attach_box.grid_remove()
+        self._keep_attachments()
         self.check_room()
         if self.shown:
             self.place()

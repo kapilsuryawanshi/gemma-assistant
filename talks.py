@@ -3,6 +3,7 @@ few messages word for word. That goes to the model, instead of everything that w
 
     conversations/*.md             the pages, one for each conversation. Yours to read and edit
     conversations/messages/*.json  the last messages of each, and what's on its page already
+    conversations/attachments/     the texts and pictures attached to each
     conversations/deleted/         what you deleted or merged, for 30 days
 
 Pinning one, or putting it in a folder, only changes where it is in the list: the files stay where they are.
@@ -153,7 +154,8 @@ class Talks(Conversation):
         self.back_to = None  # after the check-ins, it goes on with this one (see answer_checkins)
         self.lock = threading.RLock()
         self.folder, self.deleted = home.pages / "messages", home.pages / "deleted"
-        for d in (self.folder, self.deleted):
+        self.attachments, self.sent_now = home.pages / "attachments", set()   # (the ids of what was attached since it started)
+        for d in (self.folder, self.deleted, self.attachments):
             d.mkdir(parents=True, exist_ok=True)
         self.all, self.talk = [], Talk()
         self.activity = Activity(home.root / "activity")
@@ -306,7 +308,7 @@ class Talks(Conversation):
     def _put_away(self, talk):
         """Out of the list. Its files stay in the deleted folder for a while."""
         self.all = [t for t in self.all if t is not talk]
-        for path in [self.folder / f"{talk.id}.json", *([self.home.pages / talk.file] if talk.file else [])]:
+        for path in [self.folder / f"{talk.id}.json", self._attached_file(talk.id), *([self.home.pages / talk.file] if talk.file else [])]:
             try:
                 if path.exists():
                     path.replace(self.deleted / path.name)
@@ -321,6 +323,44 @@ class Talks(Conversation):
                     path.unlink()
             except OSError:
                 pass
+
+    # ---- what's attached to a conversation
+    def _attached_file(self, id):
+        return self.attachments / f"{id}.attached.json"
+
+    def attach(self, id, texts, images):
+        """Keeps what's attached to this conversation. texts: [{"text", "name", "size", "sent"}], images: [[label, base64, sent]]"""
+        with self.lock:
+            if self.find(id) is None:
+                return  # you deleted it
+            self.sent_now.add(id)
+            path = self._attached_file(id)
+            try:
+                if texts or images:
+                    write_safely(path, json.dumps({"texts": texts, "images": images}, ensure_ascii=False))
+                else:
+                    path.unlink(missing_ok=True)
+            except OSError as e:
+                self.presence.note(f"[conversation] couldn't keep the attachments: {e}")
+
+    def attached(self, id):
+        """(texts, images), as they were given to attach. The messages don't keep their pictures when it's closed, so
+        after that they count as not sent, and go along with your next question."""
+        try:
+            data = json.loads(self._attached_file(id).read_text(encoding="utf-8")) if id else {}
+            return data.get("texts") or [], [[label, b64, sent and id in self.sent_now] for label, b64, sent in data.get("images") or []]
+        except FileNotFoundError:
+            return [], []
+        except (OSError, ValueError, AttributeError, TypeError) as e:
+            self.presence.note(f"[conversation] couldn't read the attachments: {e}")
+            return [], []
+
+    def _attach_more(self, id, texts, images):
+        """Adds these to what's attached to it already."""
+        if texts or images:
+            old, seen = self.attached(id)
+            self.attach(id, old + [t for t in texts if t["name"] not in [o["name"] for o in old]],
+                        seen + [im for im in images if im[1] not in [s[1] for s in seen]])
 
     def page_file(self):
         """The file with the page of this conversation, or None when it has no page yet."""
@@ -474,6 +514,7 @@ class Talks(Conversation):
             self._age(other)
             self._write_page(other)
             self._save(other)
+            self._attach_more(other.id, *self.attached(talk.id))
             self._put_away(talk)
             self.log(self.activity.merged, id, into)
         return self.select(into)
@@ -506,6 +547,9 @@ class Talks(Conversation):
             elif pair[0].get("noted"):
                 self.presence.note("[conversation] the page can't be put back, so what it says about that stays")
             talk.undo = None
+            texts, images = self.attached(talk.id)  # what came with this question goes along
+            texts = [t for t in texts if pair[0].get("attached") and t["name"] in pair[0]["content"]]
+            images = [im for im in images if im[1] in (pair[0].get("images") or ())]
             talk.turns = [t for t in talk.turns if not any(t is p for p in pair)]
             for t in pair:
                 for mark in ("noted", "old", "batch"):
@@ -518,6 +562,7 @@ class Talks(Conversation):
             self.talk.turns += pair
             self.talk.last, self.talk.failed, self.back_to = time.time(), 0, None
             self._keep(self.talk)
+            self._attach_more(self.talk.id, texts, images)
         self.save()
         self._changed()
         return True
