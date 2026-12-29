@@ -88,6 +88,7 @@ Everything it knows lives in one folder (default: "Assistant" next to this scrip
     goals.md             your goals: paste them in, and it gives each one an ID once you confirm
     goals-outline.md     how it read them, to check (goals.json is the same for the app)
     evidence.json        what you did for your goals, and where the proof is
+    finished.json        which documents it looked at as evidence, and what you answered
     goal-plans.md        the plans for your goals, with dates (plans.json has the hours a week)
     goal-results.md      everything you did for your goals, for your appraisal form (made when you ask)
     tasks.json           your task list
@@ -132,6 +133,7 @@ from evidence import Evidence
 import filing
 from filehistory import FileHistory
 from filing import Filing
+from finished import Finished
 from goals import Goals
 from home import HOME_FOLDER, Home, default_home
 from activity import days_asked, told
@@ -465,14 +467,18 @@ class Assistant:
                              last_answer=self._last_answer, talk=self._talk_so_far, note=self.presence.note, on_start=self._filing_started,
                              history=FileHistory(self.home.file_history_path, self.presence.note), watch=True)
         self.filing.stopped = lambda: self._stops_filing().is_set()
+        self.finished = Finished(self.home.finished_path, self.filing, self.goals, self.evidence,
+                                 lambda prompt, schema: ollama_json(args.model, prompt, schema))
+        self.reviews.finished = self.checkins.finished = self.finished
         self.earlier = EarlierTalks(self.convo, self.show_page) if self._paged() else None
-        for module in (self.earlier, self.planner, self.emails, self.checkins, self.reviews, self.results, self.evidence, self.goals, self.reminders, self.tasks, self.meetings, self.routines, self.behaviour, self.thinking, self.filing, self.web):  # an answer to a check-in comes first
+        for module in (self.earlier, self.planner, self.emails, self.checkins, self.reviews, self.results, self.finished, self.evidence, self.goals, self.reminders, self.tasks, self.meetings, self.routines, self.behaviour, self.thinking, self.filing, self.web):  # an answer to a check-in comes first
             if module:
                 self.toolbox.register(module)
         self.call_watch = Calls(self._not_calls)    # is another app using the microphone?
         self.reminders_queued = set()          # due reminders on their way (when, what)
         self.reminders_called = set()          # the ones it already called your name for
         self.next_goals = 0.0                  # when to see if goals.md has new lines
+        self.next_documents = time.time() + 120  # when to see if you finished a document
         self.next_scan = 0.0                   # when to see if the notes need looking through (check-ins)
 
         self.ask_history = []                  # the quick bar's little conversation
@@ -1851,7 +1857,7 @@ class Assistant:
         if not text or req.get("context") or req.get("images") or req.get("action"):
             return False
         self.presence.set("thinking", "Working out what to do")
-        typed = [m for m in (self.goals, self.planner, self.filing) if m]  # their answers may have a layout here
+        typed = [m for m in (self.goals, self.planner, self.filing, self.finished, self.reviews) if m]  # their answers may have a layout here
         for m in typed:
             m.typed = True
         if self.filing:
@@ -1907,7 +1913,7 @@ class Assistant:
         if len(text) >= 300 and not files:
             return None
         writing = WRITING.search(text) or THEN_ASKS.search(text)
-        about_goals = (self.planner, self.reviews, self.results, self.goals, self.thinking)
+        about_goals = (self.planner, self.reviews, self.results, self.finished, self.goals, self.thinking)
         modules = [m for m in self.toolbox.modules if m is not self.web and (
             files if m is self.filing and (writing or len(text) >= 300) else len(text) < 300 and (
             m in about_goals or not writing) and (m is not self.behaviour or LASTING.search(text)))]
@@ -2261,6 +2267,7 @@ class Assistant:
     planner = None  # plans for them (planning.py)
     reviews = None  # the weekly review (reviews.py)
     results = None  # the results file about them (results.py)
+    finished = None  # documents you finished, as evidence (finished.py)
     unsure = None  # (when, phrase, notes): it asked whether to forget these
     behaviour = None  # how you asked it to behave (behaviour.py)
     checkins = None  # what it asks you about on its own (checkins.py)
@@ -3207,7 +3214,11 @@ class Assistant:
             if self.running and self.goals and time.time() >= self.next_goals:
                 self.next_goals = time.time() + 30
                 sort = self.goals.settled() and self.goals.needs_sorting()
-            if not pending and not compact_due and not house and not scan and not sort and not results and not unsorted:
+            documents = False  # you finished one that may be evidence for a goal
+            if self.running and self.finished and not self.args.no_proactive and time.time() >= self.next_documents:
+                self.next_documents = time.time() + 300
+                documents = self.finished.look_due()
+            if not pending and not compact_due and not house and not scan and not sort and not results and not unsorted and not documents:
                 self.bg_idle.set()
                 continue
             # Cleared before the quiet check: if you start talking a moment later, the event
@@ -3218,6 +3229,8 @@ class Assistant:
                     self.next_scan = 0.0  # try again at the next quiet moment
                 if sort:
                     self.next_goals = 0.0
+                if documents:
+                    self.next_documents = 0.0
                 self._catch_up()
                 continue
             cancel = self.bg_cancel if self.running else None  # when quitting, always finish
@@ -3261,13 +3274,17 @@ class Assistant:
                                                self.home.user_name())
                     self.presence.note("[check-in] from memory, for today: " +
                                        (" | ".join(i["note"] for i in found) or "nothing"))
+                if documents and not pending and self._quiet_for_background():
+                    self.next_documents = time.time() + 1800  # if it fails, not again every few minutes
+                    found = self.finished.look(lambda prompt, schema: ollama_json(self.args.model, prompt, schema, cancel))
+                    self.presence.note("[finished] documents that may be evidence: " + (", ".join(found) or "none"))
                 if house and not pending and self._quiet_for_background():
                     self._housekeeping(cancel)  # interrupted: it runs again at the next quiet moment
             except Interrupted:
                 # You started talking: put the work back and finish it at the next quiet moment.
                 pending = batch + pending
                 compact_due = self.convo.needs_compaction()
-                self.next_scan = self.next_goals = 0.0
+                self.next_scan = self.next_goals = self.next_documents = 0.0
             except Exception as e:
                 self.presence.note(f"[memory] {e}")
             self.read_due = True  # it may have changed the notes, or pushed out what was read
