@@ -79,13 +79,7 @@ class Presence:
                 pystray.MenuItem(lambda _: f"Model: {app.args.model}", pystray.Menu(self._model_items)),
                 pystray.MenuItem(lambda _: f"Context window: {context_label(context_size(app.args.model))}",
                                  pystray.Menu(self._context_items), enabled=app.args.stt != "ollama"),
-                pystray.MenuItem(lambda _: "Folder I can manage: " + (app.filing.folder.root.name if app.filing and app.filing.folder else "none"),
-                                 pystray.Menu(
-                                     pystray.MenuItem("Choose a folder\u2026", lambda: app.pick_folder()),
-                                     pystray.MenuItem("Open it", lambda: os.startfile(app.filing.folder.root),
-                                                      enabled=lambda _: bool(app.filing and app.filing.folder)),
-                                     pystray.MenuItem("Stop managing it", lambda: app.drop_folder(),
-                                                      enabled=lambda _: bool(app.filing and app.filing.folder)))),
+                pystray.MenuItem(lambda _: self._folders_label(), pystray.Menu(self._folder_items)),
                 pystray.MenuItem(f"Open {name}'s folder", lambda: os.startfile(app.home.root)),
                 line,
                 pystray.MenuItem(f"Quit {name}", lambda: app.quit()),
@@ -114,6 +108,18 @@ class Presence:
                                     checked=lambda _: context_size(self.app.args.model) == size)
         most = (self.app.models.get(self.app.args.model) or {}).get("most")
         return [item(size) for size in (None, *CONTEXT_CHOICES) if not size or not most or size <= most]
+
+    def _folders_label(self):
+        folders = self.app.filing.folders if self.app.filing else []
+        return "Folders I can manage: " + (os.path.basename(folders[0]) if len(folders) == 1 else str(len(folders) or "none"))
+
+    def _folder_items(self):
+        """The folders it may work in, each with what you can do with it, made again when the menu is refreshed."""
+        def item(path):
+            return pystray.MenuItem(path, pystray.Menu(pystray.MenuItem("Open it", lambda: os.startfile(path)),
+                                                       pystray.MenuItem("Stop managing it", lambda: self.app.drop_folder(path))))
+        folders = self.app.filing.folders if self.app.filing else []
+        return [pystray.MenuItem("Add a folder\u2026", lambda: self.app.pick_folder()), *([pystray.Menu.SEPARATOR] if folders else []), *map(item, folders)]
 
     def refresh_menu(self):
         """Re-read the tray menu's labels, ticks and hidden items (after something changed)."""
