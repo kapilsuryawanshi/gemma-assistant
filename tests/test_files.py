@@ -220,6 +220,15 @@ def test_a_text_that_fits_is_sent_whole_and_only_once(bar):
     assert not bar.asked
 
 
+def test_several_files_are_all_looked_at(bar):
+    text = longtext.joined_texts([("Five euros", "a.docx"), ("Six euros", "b.pdf")])[0]
+    assert "These are 2 files. Look in each" in ask(bar, "Which is cheaper?", text, True)
+    assert "These are" not in ask(bar, "And now?", "Another text", True)
+    long = longtext.joined_texts([("Five euros. " * 1500, "a.docx"), ("Six euros", "b.pdf")])[0]
+    sent = ask(bar, "Which is cheaper?", long, True)
+    assert "- it costs 5 euros" in sent and "These are 2 files" in sent
+
+
 def test_a_long_text_is_read_in_parts_and_again_only_when_needed(bar):
     text = "Some words of the offer. " * 1000
     sent = ask(bar, "What does it cost?", text, True)

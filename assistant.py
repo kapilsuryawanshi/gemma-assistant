@@ -130,7 +130,7 @@ from goals import Goals
 from home import HOME_FOLDER, Home, default_home
 from activity import days_asked, told
 from longspeech import LongSpeech
-from longtext import joined_texts, needs_text, part_size, take_notes
+from longtext import how_many, joined_texts, needs_text, part_size, take_notes
 from meetings import WORK_HOURS, Meetings, related_to
 from memory import Memory, fact_text, for_prompt, forget_words, split_fact, stamp_now
 from models import (DEFAULT_MODEL, Models, context_label, context_size, load, load_context_sizes, room_for, same_model,
@@ -868,7 +868,7 @@ class Assistant:
         source = req.get("source") or "a text"
         notes = take_notes(ask, req["context"], source, (req.get("instruction") or "").strip() or "What does it say?",
                            part_size(room, chars_per_token.get(model, 3.8)), self._notes_size(room, self.text_system_prompt()), progress)
-        req.update(context=notes or "(There's nothing about this in the text.)", in_parts=True)
+        req.update(files_in_it=how_many(req["context"]), context=notes or "(There's nothing about this in the text.)", in_parts=True)
 
     def _look_again(self, req):
         """A text you attached earlier isn't sent word for word any more, or never was because it's too long. When
@@ -1596,12 +1596,16 @@ class Assistant:
         elif not action:
             parts.append("Help me with this.")
         if context:
+            context = context.strip()
+            if (count := req.get("files_in_it") or how_many(context)) > 1:
+                # (or gemma4:e2b answers from one of them. After the end of the text, this works badly)
+                context += f"\n\n(These are {count} files. Look in each of them, and say which file something is from.)"
             if req.get("in_parts"):
                 parts.append(f"{source} is too long to give you at once, so you've read it in parts. Answer from the notes you took. "
                              f"When they don't say something, say that you didn't find it in {source}. Don't mention the notes.\n"
-                             f"--- Your notes from {source} ---\n{context.strip()}\n--- End of notes ---")
+                             f"--- Your notes from {source} ---\n{context}\n--- End of notes ---")
             else:
-                parts.append(f"--- Text from {source} ---\n{context.strip()}\n--- End of text ---")
+                parts.append(f"--- Text from {source} ---\n{context}\n--- End of text ---")
         if images:
             parts.append(f"({len(images)} picture{'s' if len(images) > 1 else ''} attached.)")
         msg = {"role": "user", "content": "\n\n".join(parts)}

@@ -29,6 +29,11 @@ def joined_texts(texts):
             f"{', '.join(names[:-1])} and {names[-1]}")
 
 
+def how_many(text):
+    """The number of files in a text from joined_texts, or 0 when it's only one."""
+    return len(_FILE.findall(text))
+
+
 def split(text, size):
     """The text in parts of at most this many characters. Each one starts with the heading or page it's under."""
     parts, where, file = [], "", ""
