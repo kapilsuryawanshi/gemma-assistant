@@ -54,6 +54,8 @@ The project is a handful of Python files plus whatever you download:
 | `meetings.py` | Your Outlook calendar: what's on it, when you're free, and briefings before meetings (keep it next to the others) |
 | `outlook.py` | Reads the calendar of classic Outlook, and nothing else (keep it next to the others) |
 | `toolbox.py` | Function calling: how reminders and other features offer the model things it can do |
+| `filing.py` | The files in the folder you let it manage: which one you mean, and what's to be done with it (keep it next to the others) |
+| `workfolder.py` | What it can do in that folder, and nothing else: no deleting, no overwriting, nothing outside it (keep it next to the others) |
 | `web.py` | The internet: searching, reading pages, and opening them in your browser (keep it next to the others) |
 | `single.py` | Makes sure only one assistant runs at a time (keep it next to the others) |
 | `behaviour.py` | How you've asked it to behave: the rules it adds to `soul.md` (keep it next to the others) |
@@ -711,6 +713,29 @@ To keep searches off Tavily, run your own SearXNG, add `json` to `search: format
 
 **Pages are strangers' text.** The model answers from them in a separate call that has no functions and none of your notes, so a page can't make it change your tasks or tell it anything about you. Addresses on your own computer or network are never read, and nothing from a page is saved to memory as a fact about you.
 
+### Managing a folder for you
+
+Give it one folder, and it can make, rename, sort, read and search the files in there when you ask. **Right-click the tray icon, open *Folder I can manage* and pick *Choose a folder…***. Your choice is kept in `settings.json`. *Stop managing it* takes it away again.
+
+- **Make files:** *"Create a file called shopping with milk and eggs"*, *"write a checklist for a design review and save it as review checklist"*, *"save that as migration plan"* (its last answer), *"add try CQRS to the ideas file"*, *"make a folder for travel"*. It makes text files (`.md` unless you name another kind), not Word or PDF files.
+- **Rename:** *"Rename the ideas file to architecture ideas"*. The extension stays, so the file still opens.
+- **Move:** *"Put all the invoices in the Finance folder"*, *"move the packing list to Travel"*. A folder that isn't there is made.
+- **Sort everything:** *"Organize my files"* sorts the loose files by subject, going by their names; *"by type"* and *"by date"* work too. It says what it would do first, and waits for your yes. Files that are in a folder already stay there.
+- **Read:** *"What does the Northwind budget say about travel?"*, *"summarize the meeting notes"*. Text, Word, PowerPoint and PDF files; long ones are read in parts.
+- **Search:** *"Which files mention the firewall?"* looks at the names and the text. *"According to my files, when does Priya want it done?"* answers from up to four files that fit best.
+- **Undo:** *"Undo that"* takes back a move, a new name or a text it added.
+
+When several files fit what you said, it asks which one you mean. After that, *"it"* is that file for ten minutes.
+
+**What it never does**
+
+- **Delete or overwrite.** There's no function for it in the code. When a name is taken, the file stays where it is and you're told. For the same reason it can't change text that's in a file, only add to the end, and undoing a move leaves an empty folder behind.
+- **Leave the folder.** Paths and links that lead out of it are refused, and so is a whole drive, your user folder, a system folder or the assistant's own folder.
+- **Follow instructions in a file.** A file is read in a separate call that has no functions.
+- **Look up your files online.** A question about your files isn't sent to a search engine.
+
+Hidden files are left alone. Excel files and pictures can be moved, renamed and found by name, but not read. Files that OneDrive keeps online only are also found by name only, until you open them.
+
 ### Your Outlook calendar
 
 On Windows it reads the calendar of **classic Outlook**, on your own computer. It only reads: it can't add, move, cancel or answer a meeting, and says so when you ask.
@@ -817,7 +842,7 @@ A page is about its subject and changes in place, so it doesn't show when someth
 ```
 Assistant/
   settings.json         the assistant's name ({"name": "Jarvis"}), the speech bubble and clipboard
-                        choices ("wake_word", "hands_free", "speech_bubble", "copy_reply", "read_quick_bar"), the model you picked ("model"), its context window ("context"), "thinking", the calendars it reads ("calendar")
+                        choices ("wake_word", "hands_free", "speech_bubble", "copy_reply", "read_quick_bar"), the model you picked ("model"), its context window ("context"), "thinking", the calendars it reads ("calendar"), the folder it may manage ("folder")
                         and when memory was last tidied
                         ("not_a_call": apps that use the microphone without it being a call)
   soul.md               its mission, who it is and how it talks ({name} = its name; edit to change its personality)
@@ -904,5 +929,6 @@ python tests/eval_thinking.py gemma4:e2b                # turning thinking on an
 python tests/eval_web.py                                 # the internet; add --live to really search
 python tests/eval_memory.py                              # finding the right memory notes
 python tests/eval_calendar.py                            # the calendar, with made-up meetings
+python tests/eval_filing.py                              # managing a folder, with made-up files
 python tests/eval_goals.py                               # goals: reading a form, correcting it, linking tasks, talking
 ```

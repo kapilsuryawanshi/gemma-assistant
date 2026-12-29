@@ -79,6 +79,13 @@ class Presence:
                 pystray.MenuItem(lambda _: f"Model: {app.args.model}", pystray.Menu(self._model_items)),
                 pystray.MenuItem(lambda _: f"Context window: {context_label(context_size(app.args.model))}",
                                  pystray.Menu(self._context_items), enabled=app.args.stt != "ollama"),
+                pystray.MenuItem(lambda _: "Folder I can manage: " + (app.filing.folder.root.name if app.filing and app.filing.folder else "none"),
+                                 pystray.Menu(
+                                     pystray.MenuItem("Choose a folder\u2026", lambda: app.pick_folder()),
+                                     pystray.MenuItem("Open it", lambda: os.startfile(app.filing.folder.root),
+                                                      enabled=lambda _: bool(app.filing and app.filing.folder)),
+                                     pystray.MenuItem("Stop managing it", lambda: app.drop_folder(),
+                                                      enabled=lambda _: bool(app.filing and app.filing.folder)))),
                 pystray.MenuItem(f"Open {name}'s folder", lambda: os.startfile(app.home.root)),
                 line,
                 pystray.MenuItem(f"Quit {name}", lambda: app.quit()),
