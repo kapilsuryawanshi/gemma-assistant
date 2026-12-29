@@ -284,6 +284,14 @@ class TaskStore:
             self._write(self.load() + [task])
             self._undo = [(change, before + [dict(task)]) for change, before in self._undo]
 
+    def remove_quietly(self, fits):
+        """Takes away the tasks for which fits(task) is true, also from what 'undo that' would bring back."""
+        with self.lock:
+            items = self.load()
+            if any(fits(t) for t in items):
+                self._write([t for t in items if not fits(t)])
+            self._undo = [(change, [t for t in before if not fits(t)]) for change, before in self._undo]
+
     @property
     def can_undo(self):
         return bool(self._undo)
@@ -568,6 +576,12 @@ class Tasks:
         """A task that emails.py found in an email. due: 'YYYY-MM-DD' or None. email: how emails.py knows that email."""
         self.store.add_quietly({"title": title, "project": None, "priority": "normal", "status": "todo", "due": due,
                                 "created": self.today().isoformat(), "done_on": None, "goal": None, "email": email})
+
+    def add_from_meeting(self, title, due, meeting, debrief, asked_by=""):
+        """A task from what you told after a meeting (see debrief.py). debrief: its number there. asked_by: who waits for it."""
+        self.store.add_quietly({"title": title, "project": None, "priority": "normal", "status": "todo", "due": due,
+                                "created": self.today().isoformat(), "done_on": None, "goal": None, "asked_by": asked_by,
+                                "meeting": meeting, "debrief": debrief})
 
     def drop_titles(self, titles):
         """Removes the open tasks with these titles. Returns those that were there."""
