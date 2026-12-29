@@ -561,3 +561,39 @@ def shorten(ask, doc, sent=LONGEST):
     if not new or sum(map(len, new)) >= sum(map(len, lines)):
         return doc
     return Document(doc.title, [*doc.sections[:i], (heading, new), *doc.sections[i + 1:]], doc.lists)
+
+
+def points(doc):
+    """The page as separate points in plain text, each one complete by itself: [(heading, point)]."""
+    def plain(ln):
+        return ln.strip().removeprefix(PARAGRAPH).replace("**", "")
+    out = []
+    for heading, lines in doc.sections:
+        for i, ln in enumerate(lines):
+            if not heading or depth(ln):  # (the introduction says nothing new)
+                continue
+            under = [plain(t) for t in lines[i + 1:block(lines, i)]]
+            if under and LABEL.fullmatch(ln.strip()) and not doc.is_list(heading):  # points with one label
+                out += [(heading, f"{plain(ln)} {t}") for t in under]
+            else:
+                out.append((heading, plain(ln) + (" " if plain(ln).endswith(":") else ": ") + "; ".join(under) if under else plain(ln)))
+    return out
+
+
+def news(before, after):
+    """(the points that are new on the page, the ones that are no longer on it), in plain text. A list that was
+    taken over as a whole is one point."""
+    def key(text):
+        return re.sub(r"\W+", " ", text).strip().lower()
+    old, now = points(before), points(after)
+    had, has = {key(t) for _, t in old}, {key(t) for _, t in now}
+    new, whole = [], set()
+    for heading, text in now:
+        if key(text) in had or heading in whole:
+            continue
+        if after.is_list(heading) and not any(key(t) in had for h, t in now if h == heading):
+            whole.add(heading)
+            text = f"{heading}: " + "; ".join(ln.replace("**", "").removeprefix(PARAGRAPH).strip(" :") for h, some in after.sections
+                                              if h == heading for ln in some if not depth(ln))
+        new.append(text)
+    return new, [t for _, t in old if key(t) not in has]

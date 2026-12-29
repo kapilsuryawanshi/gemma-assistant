@@ -24,7 +24,7 @@ CLOSED_KEEP_DAYS = 30         # then an entry that's over, or that it stopped as
 CARE_MOST = 40                # entries in the file
 JUST_ASKED = timedelta(minutes=15)  # how long "forget about it" can mean what it asked you about
 SAME = 0.775                  # this alike, two descriptions are about the same thing (measured: tests/eval_care.py)
-TOUCHES = 0.7                 # this alike, a note or a line of the journal is about it too
+TOUCHES = 0.7                 # this alike, a note or a line about a day is about it too
 
 CARE_ITEM_SCHEMA = {"type": "array", "items": {
     "type": "object", "required": ["about", "said", "ask", "offer", "importance"],
@@ -180,13 +180,13 @@ class Care:
             return [it for it in self._load()["items"] if it.get("done")]
 
     def not_closed(self, texts):
-        """The texts (notes, lines of the journal, sentences) that aren't about something you've closed:
+        """The texts (notes, what came up on a day, sentences) that aren't about something you've closed:
         what's left to start a conversation with."""
         texts = list(texts)
         closed = [it["about"] for it in self.closed_items()]
         if not closed or not texts:
             return texts
-        # a line of the journal can be about several things, so its parts count as well
+        # a line about a day can be about several things, so its parts count as well
         parts = [(i, part) for i, t in enumerate(texts) for part in {t, *re.split(r"[,;.] |\band\b", t)} if len(part.split()) > 1]
         scores = self.likeness.scores([part for _, part in parts], closed) if parts else []
         about_it = {i for (i, _), score in zip(parts, scores) if max(score) >= TOUCHES}
@@ -260,7 +260,7 @@ class Care:
 
     def close(self, about, why="over", create=False):
         """Stops asking about this. why: 'over', or 'asked' when you don't want to be asked about it.
-        create: also when it isn't in the file, so that it isn't picked up from the notes or the journal.
+        create: also when it isn't in the file, so that it isn't picked up from the notes or the activity log.
         Returns the 'about' of what's closed."""
         about = str(about).strip()
         if not about:

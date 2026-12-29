@@ -77,7 +77,7 @@ Everything it knows lives in one folder (default: "Assistant" next to this scrip
     memory.md            the index: core facts + one line per topic file
     memories/*.md        one file per topic (family.md, work.md, ...), created as it learns
     forgotten.json       notes you asked it to forget, kept for 30 days so they can be restored
-    journal/YYYY-MM-DD.md  short summaries of what you talked about each day
+    activity/YYYY-MM.json  what was new in which conversation on each day
     conversations/*.md   the page of each conversation, kept up to date while you talk
     conversations/messages/  their last few messages, for the app
     conversations/deleted/   what you deleted or merged, kept for 30 days
@@ -120,13 +120,13 @@ from pynput import keyboard
 from audio import (MIC_RATE, SENTENCE_END, PushToTalk, Speaker, WhisperSTT, beep, joined,
                    listen_for_followup, missed_tone, transcribe_with_ollama)
 from behaviour import Behaviour
-from checkins import Checkins, Topic
+from checkins import Checkins, Topic, note_day
 from conversation import COMPACT_CHUNK, Conversation
 from desktop import grab_screen_under_mouse, idle_seconds
 from evidence import Evidence
 from goals import Goals
 from home import HOME_FOLDER, Home, default_home
-from journal import journal_window, write_entries
+from activity import days_asked, told
 from longspeech import LongSpeech
 from memory import Memory, fact_text, for_prompt, forget_words, split_fact, stamp_now
 from models import (DEFAULT_MODEL, Models, context_label, context_size, load, load_context_sizes, room_for, same_model,
@@ -176,8 +176,8 @@ LIVE_WORDS_EVERY = 0.4        # seconds from one live transcription to the next 
 NO_MIC = "I can't hear you, because the microphone doesn't open. Please check that it's connected and that Windows allows it."
 DEFAULT_NAME = "Jarvis"       # the assistant's name until you pick one with --name
 IDLE_BEFORE_BACKGROUND = 20   # seconds of quiet before memory learning/summaries run
-JOURNAL_CHARS_PER_TURN = 2500 # cap on journal text loaded when you ask about a past day
-ASK_JOURNAL_AFTER = 1800      # a quick-bar conversation left alone this long is over: it gets a journal line
+PAST_CHARS_PER_TURN = 2500    # cap on what's loaded when you ask about a past day
+ASK_OVER_AFTER = 1800         # a quick-bar conversation left alone this long is over: what you asked is logged
 SUGGEST_AGAIN = 1.0           # seconds after a tap of Right Ctrl before it goes on with what you could ask next
 BAR_IN_USE = 300              # seconds after you last used the quick bar in which it doesn't speak up by itself
 ANSWER_SECONDS = 180          # what you say this soon after it asked you something goes with the check-ins
@@ -208,7 +208,7 @@ WEB_RULES = (
 CARE_RULES = (
     "You are {user}'s own personal assistant. Talk TO {user}: "
     "always say 'you' and 'your', never '{user}' or '{user}'s' in the third person. Your notes, "
-    "summary and journal call them {user}, but {user} is the person you are talking with right now. "
+    "summary and notes call them {user}, but {user} is the person you are talking with right now. "
     "For example, a note 'Asked about {user}'s voice assistant project' becomes 'How's your voice "
     "assistant project going?'. Their work, projects and plans are theirs, not yours: never say "
     "you are working on them. You may use their name now and then, especially when greeting them. "
@@ -448,7 +448,7 @@ class Assistant:
         self.room_asked = 0                    # how often the bar asked for its room (only the last one is answered)
         self.ask_cancel = threading.Event()    # set = stop writing the quick-bar answer
         self.ask_last = 0.0                    # when the quick bar's conversation was last used
-        self.ask_end_queued = False            # its journal line is about to be written
+        self.ask_end_queued = False            # what you asked is about to be logged
         self.housekeeping_at = self._next_housekeeping()  # the weekly memory tidy (Sunday 00:00)
         self.jobs = queue.Queue()              # main work: speech, quick-bar requests, proactive events
         self.background = queue.Queue()        # memory learning and summarizing
@@ -1322,10 +1322,10 @@ class Assistant:
         parts.append(VOICE_RULES + (WEB_RULES if self.web else ""))
         parts.append(CARE_RULES.format(user=name))
         parts.append(f"A message may end with a bracketed background note from the app (the time, "
-                     f"notes about {name}, reminders, journal entries). It's for you only: never read "
+                     f"notes about {name}, reminders, what came up on a past day). It's for you only: never read "
                      "it out, recite it, summarize it or mention it, and use it only when it helps "
-                     "answer what was said. Answer questions about past days from the journal "
-                     "entries given; if there are none, say you don't have notes from then.")
+                     "answer what was said. Answer questions about past days from what's "
+                     "given about those days; if there's nothing, say you don't have notes from then.")
         parts.append(f"A message may come with a screenshot of the screen {name} is looking at right "
                      "now (the monitor under the mouse pointer; your own face isn't in it). Use it when "
                      "what they say is about something on screen, like 'what does this error mean?', "
@@ -1342,7 +1342,7 @@ class Assistant:
         The current date and time always go along, so it always knows when "now" is. They're
         here rather than in the system prompt, which must stay the same from turn to turn for
         Ollama to reuse it. Otherwise only what the message needs goes along: the reminders only
-        when it's about plans, the memory notes it touches, and the journal when a past day is
+        when it's about plans, the memory notes it touches, and what came up on a past day when it's
         asked about. (With all of it in front of every message, small models tend to recite it:
         "It is 12:20 PM on Wednesday...")"""
         own = said.startswith("(Not from")  # the assistant's own greetings and check-ins
@@ -1356,9 +1356,8 @@ class Assistant:
         if pending and (own or REMINDER_CUE.search(said)):
             ctx.append("Reminders set: " + "; ".join(f"{r['when']} {r['what']}" for r in pending[:5]))
         if not own:  # the assistant's own check-ins never ask about the past
-            journal = self.journal_block(said)
-            if journal:
-                ctx.append(journal)
+            if past := self.past_block(said):
+                ctx.append(past)
         if screen:
             ctx.append("A screenshot of the screen they're looking at is attached; use it only if "
                        "they ask about something on screen")
@@ -1394,43 +1393,55 @@ class Assistant:
         rules = " ".join(self.home.rules())
         return f"(How they asked you to behave, which goes before anything else: {rules})" if rules else ""
 
-    # ---------------------------------------------------------- the journal
-    def _day_notes(self, day, keep=None):
-        """What happened on a day: its journal lines, plus what was said then that's still in the
-        recent conversation (so not in the journal yet). keep(texts) returns the ones to use of those."""
-        lines = list(self.home.read_journal(day))
-        stamp = day.isoformat()
-        said = self.convo.not_journaled(stamp)
-        if keep:
-            left = set(keep(t["content"] for t in said))
-            said = [t for t in said if t["content"] in left]
+    # ---------------------------------------------------------- what came up on which day
+    def _day_notes(self, day, keep=None, most=None):
+        """What came up on a day, one line for each conversation, and what was said then that isn't written down
+        yet. keep(texts) returns the ones to use, and then it's only what was new. most: only so many points of each
+        conversation."""
+        all_, keep = keep is None, keep or list
+        lines = list(keep(self.home.read_journal(day)))  # (days from before there was an activity log)
+        entries = self.convo.day(day)
+        names, points = set(keep(e["name"] for e in entries)), set(keep(ln for e in entries for ln in e["lines"]))
+        for e in entries:
+            left = [ln for ln in e["lines"] if ln in points]
+            if e["name"] in names and (left or all_ and not e["lines"]):
+                lines.append(told({**e, "lines": left}, most))
+        said = self.convo.not_logged(day.isoformat())
+        left = set(keep(t["content"] for t in said))
+        said = [t for t in said if t["content"] in left]
         if said:
             name = self.home.user_name()
-            lines.append("Not in the journal yet: " + " / ".join(
+            lines.append("Not written down yet: " + " / ".join(
                 f"{name if t['role'] == 'user' else self.name + ' (you)'}: {t['content'][:160]}"
                 for t in said[-8:]))
         return lines
 
-    def journal_block(self, text):
-        """When text asks about a past day ('what did we talk about yesterday?'), the journal
-        for those days, to put in front of the message. '' otherwise."""
-        window = journal_window(text)
+    def _days_notes(self, start, end, longest):
+        """[(day, its lines)] for the days with anything in them. When it's a lot, less of each conversation."""
+        days = []
+        for most in (None, 8, 4, 2):
+            days = [(d, lines) for d in (start + timedelta(days=n) for n in range((end - start).days + 1))
+                    if (lines := self._day_notes(d, most=most))]
+            if sum(len(ln) for _, lines in days for ln in lines) <= longest:
+                break
+        return days
+
+    def past_block(self, text):
+        """When text asks about a past day ('what did we talk about yesterday?'), what came up
+        on those days, to put in front of the message. '' otherwise."""
+        window = days_asked(text)
         if window is None:
             return ""
         start, end = window
         label = f"{start:%A %B %d}" if start == end else f"{start:%A %B %d} to {end:%A %B %d}"
-        days, day = [], start
-        while day <= end:
-            lines = self._day_notes(day)
-            if lines:
-                days.append(f"{day:%A %B %d}:" + "".join(f"\n- {ln}" for ln in lines))
-            day += timedelta(days=1)
+        days = self._days_notes(start, end, PAST_CHARS_PER_TURN)
         if not days:
-            return f"Journal for {label}: nothing written down."
-        out = f"Journal of what you and {self.home.user_name()} talked about, {label}:\n" + "\n".join(days)
-        if len(out) > JOURNAL_CHARS_PER_TURN:
-            out = "\u2026" + out[-JOURNAL_CHARS_PER_TURN:]  # the most recent part matters most
-        self.presence.note(f"[journal] using {label}")
+            return f"What you talked about, {label}: nothing written down."
+        out = (f"What you and {self.home.user_name()} talked about, {label} (the time, the name of the conversation, and what was new in it):\n" +
+               "\n".join(f"{day:%A %B %d}:" + "".join(f"\n- {ln}" for ln in lines) for day, lines in days))
+        if len(out) > PAST_CHARS_PER_TURN:
+            out = "\u2026" + out[-PAST_CHARS_PER_TURN:]  # the most recent part matters most
+        self.presence.note(f"[activity] using {label}")
         return out
 
     def _own_messages(self, event, serious=False):
@@ -1455,12 +1466,12 @@ class Assistant:
         return self.messages_for(event, notes, history=history, system=system, serious=serious)
 
     def last_day_notes(self, look_back=14):
-        """(day, lines) for the most recent day before today with anything in the journal, apart from what
+        """(day, lines) for the most recent day before today on which anything came up, apart from what
         you've closed."""
         today = datetime.now().date()
         for i in range(1, look_back + 1):
             day = today - timedelta(days=i)
-            lines = self._not_closed(self._day_notes(day, self._not_closed))
+            lines = self._day_notes(day, self._not_closed, most=4)
             if lines:
                 return day, lines
         return None, []
@@ -1477,9 +1488,9 @@ class Assistant:
             "Earlier requests and answers in this quick-bar conversation may come before the newest "
             "one; follow-ups such as 'make it friendlier' refer to your last answer.",
             "A message may start with a bracketed note from the app (the time, notes about "
-            f"{name}, reminders, and journal entries when a past day is asked about). Use it "
-            "silently; never mention it. Answer questions about past days from the journal entries "
-            "given; if there are none, say you don't have notes from then.", *self._page()])
+            f"{name}, reminders, and what came up on a past day when that is asked about). Use it "
+            "silently; never mention it. Answer questions about past days from what's given about "
+            "those days; if there's nothing, say you don't have notes from then.", *self._page()])
 
     def ask_message(self, req, topic_files=()):
         """Turn a quick-bar request into one user message (with pictures, if any), with the time,
@@ -1500,9 +1511,8 @@ class Assistant:
         pending = self.reminders.pending()
         if pending:
             ctx.append("Reminders set: " + "; ".join(f"{r['when']} {r['what']}" for r in pending[:5]))
-        journal = self.journal_block(instruction)
-        if journal:
-            ctx.append(journal)
+        if past := self.past_block(instruction):
+            ctx.append(past)
         parts = ["[" + " | ".join(ctx) + "]"]
         if action in ASK_ACTIONS:
             parts.append(ASK_ACTIONS[action])
@@ -1528,7 +1538,7 @@ class Assistant:
         self.speaker.reset()
         self.ask_talk = self.convo.talk if self._paged() else None  # it stays with this one, whatever you pick next
         if req.get("new") and not self._paged():
-            self._end_ask_conversation()  # the previous conversation gets its journal line
+            self._end_ask_conversation()  # what you asked in the previous one is logged
         for question, answer in () if self._paged() else req.get("spoken") or ():  # said out loud before, now in the bar's log
             self.ask_history += [{"role": "user", "content": question, "spoken": True},
                                  {"role": "assistant", "content": answer, "spoken": True}]
@@ -1799,36 +1809,13 @@ class Assistant:
         self.next_checkin = time.time() + self._checkin_gap()
 
     def _end_ask_conversation(self):
-        """A quick-bar conversation is over (New, a long break, or quitting): queue a journal
-        line about it. What was said out loud is left out: that's journaled with the spoken
+        """A quick-bar conversation is over (New, a long break, or quitting): what you asked
+        goes in the activity log. What was said out loud is left out: that's logged with the spoken
         conversation. Called only from the main job thread."""
         history, self.ask_history = self.ask_history, []
-        lines = []
-        for m in history:
-            if m.get("spoken"):
-                continue
-            text = self._without_note(m["content"]) if m["role"] == "user" else m["content"]
-            who = self.home.user_name() if m["role"] == "user" else self.name
-            lines.append((who, text[:600]))
-        while sum(len(text) for _, text in lines) > 6000:
-            lines.pop(0)
-        if lines:
-            self.background.put(("journal", lines, datetime.fromtimestamp(self.ask_last)))
-
-    def write_conversation_journal(self, said, when, cancel=None):
-        """What's worth keeping of a finished quick-bar conversation, for the journal of that day."""
-        already = [ln[6:] for ln in self.home.read_journal(when)]
-        try:
-            entries = write_entries(lambda prompt, schema: ollama_json(self.args.model, prompt, schema, cancel),
-                                    [(f"{when:%H:%M}", who, text) for who, text in said], already, self.home.user_name(), self.name)
-        except Interrupted:
-            raise
-        except Exception as e:
-            self.presence.note(f"[journal] quick-bar entry skipped: {e}")
-            return
-        for _, entry in entries:
-            self.home.add_journal(f"(quick bar) {entry}", when)
-            self.presence.note(f"[journal] + {entry}")
+        when = datetime.fromtimestamp(self.ask_last)
+        self.convo.log_words("bar", "Quick bar", [(when, self._without_note(m["content"])) for m in history
+                                                  if m["role"] == "user" and not m.get("spoken")])
 
     def messages_for(self, said, topic_files, history=None, screen=None, system=None, serious=False):
         system = system or self.system_prompt()
@@ -2006,7 +1993,7 @@ class Assistant:
 
     def _forget_talk(self, phrase, notes):
         """What was forgotten also goes out of the conversations, or it would come back from there: in an answer,
-        in the journal, or as something newly learned."""
+        about a past day, or as something newly learned."""
         about = self.memory.mentions(phrase, notes)
         self.convo.forget(about)
         kept = []
@@ -2375,7 +2362,7 @@ class Assistant:
             self.presence.face.bar_voice(text, answer)
 
     def _seed_care(self):
-        """The first greeting after updating: look through the last week's journal and the last
+        """The first greeting after updating: look through what came up in the last week and the last
         two weeks of notes once, for things worth asking about (like a child who was sick)."""
         today = datetime.now().date()
         days = []
@@ -2401,12 +2388,15 @@ class Assistant:
                 f"example: \"{offer}\" ")
 
     def _notes_for_checkins(self):
-        """Every memory note and the last days' journal, as (when it was noted, text), oldest first."""
+        """Every memory note and what came up in the last days, as (when it was noted, text), oldest first. Of the
+        conversations, that's only what names a day: the rest is mostly what was looked up."""
         core, topics = self.home.read_index()
         notes = [split_fact(n) for n in core + [f for t in topics for f in self.home.topic_facts(t)]]
+        today = datetime.now().date()
         for i in range(1, 4):
-            day = datetime.now().date() - timedelta(days=i)
+            day = today - timedelta(days=i)
             notes += [(f"{day} {line[:5]}", line[6:]) for line in self.home.read_journal(day)]
+            notes += [(f"{day} {e['from']}", f"{e['name']}: {ln}") for e in self.convo.day(day) for ln in e["lines"] if note_day(ln, day, today)]
         return sorted(notes, key=lambda n: n[0])
 
     def has_a_moment(self):
@@ -2529,11 +2519,11 @@ class Assistant:
             else:
                 if day is not None:  # pick up where you left off
                     when = "yesterday" if day == datetime.now().date() - timedelta(days=1) else f"on {day:%A}"
-                    event += (f"Your journal of what you and {name} talked about {when} (it calls them "
-                              f"{name}; they're the person you're greeting): " + " ".join(lines)[-1200:] +
-                              " Pick ONE thing from it that matters to them and ask about it, "
-                              "as a question to them (e.g. 'How did the wake word testing go?'). "
-                              "Don't mention the rest. ")
+                    event += (f"What you and {name} talked about {when} ({name} is the person you're "
+                              "greeting): " + lines[-1][-1200:] +
+                              " After the greeting, say only ONE short question about how the most important "
+                              "thing in it is going (e.g. 'How did the wake word testing go?'). Don't say "
+                              "what you talked about, and don't mention the rest. ")
             event += "Mention a reminder only if one is due today. " + talk
         elif kind == "welcome":
             event = (f"{name} just came back to the computer after about {detail} minutes away, "
@@ -2600,8 +2590,7 @@ class Assistant:
             facts["reminders"] = "\n".join(f"- {r['what']}, {spoken_when(reminder_time(r), now)}"
                                            for r in self.reminders.pending()[:10])
         if "journal" in routine["uses"]:
-            days = [(d, self._day_notes(d)) for d in (since + timedelta(days=n) for n in range((today - since).days + 1))]
-            facts["journal"] = "\n".join(f"{d:%A, %B %d}: " + " ".join(lines) for d, lines in days if lines)[-3000:]
+            facts["journal"] = "\n".join(f"{d:%A, %B %d}: " + " ".join(lines) for d, lines in self._days_notes(since, today, 3000))[-3000:]
         if "memory" in routine["uses"]:
             topics = self.memory.select_topics(routine["activity"])
             facts["memory"] = "\n".join(filter(None, [
@@ -2689,7 +2678,7 @@ class Assistant:
                     spoke = bool(job[1].get("voice") and self.bar_reads and not self.speaker.cancelled.is_set())
                 elif job[0] == "ask_end":
                     self.ask_end_queued = False
-                    if self.ask_history and time.time() - self.ask_last > ASK_JOURNAL_AFTER:
+                    if self.ask_history and time.time() - self.ask_last > ASK_OVER_AFTER:
                         self._end_ask_conversation()
                     spoke = False
                 elif job[0] == "model":
@@ -2751,7 +2740,7 @@ class Assistant:
         self.presence.set("idle")
         self.presence.note("Saving and closing...")
         self.running = False
-        self._end_ask_conversation()  # an open quick-bar conversation gets its journal line too
+        self._end_ask_conversation()  # what you asked in an open quick-bar conversation is logged too
         self.bg_idle.clear()
         self.background.put(("flush",))
         self.wait_for_background(timeout=60)
@@ -2808,7 +2797,7 @@ class Assistant:
     def _background_loop(self):
         """Memory learning and summaries wait until you've been quiet for a bit, so they never
         compete with a conversation for the GPU. Exchanges are learned in one batch."""
-        pending, compact_due, journals, results, unsorted = [], False, [], False, []
+        pending, compact_due, results, unsorted = [], False, False, []
         while True:
             try:
                 job = self.background.get(timeout=1)
@@ -2816,16 +2805,12 @@ class Assistant:
                     pending.append((job[1], job[2]))
                 elif job[0] == "compact":
                     compact_due = True
-                elif job[0] == "journal":
-                    journals.append(job[1:])
                 elif job[0] == "results":
                     results = True
                 elif job[0] == "sort":
                     unsorted.append(job[1])
-                elif job[0] == "forget":  # what was said about it before isn't learned or written down any more
+                elif job[0] == "forget":  # what was said about it before isn't learned any more
                     pending = [p for p in pending if not any(job[1](t) for t in p[:2])]
-                    journals = [(lines, *rest) for said, *rest in journals
-                                if (lines := [ln for ln in said if not job[1](ln[1])])]
             except queue.Empty:
                 pass
             if self._paged():
@@ -2841,7 +2826,7 @@ class Assistant:
             if self.running and self.goals and time.time() >= self.next_goals:
                 self.next_goals = time.time() + 30
                 sort = self.goals.settled() and self.goals.needs_sorting()
-            if not pending and not compact_due and not journals and not house and not scan and not sort and not results and not unsorted:
+            if not pending and not compact_due and not house and not scan and not sort and not results and not unsorted:
                 self.bg_idle.set()
                 continue
             # Cleared before the quiet check: if you start talking a moment later, the event
@@ -2874,9 +2859,6 @@ class Assistant:
                         self.convo.compact(cancel)
                     if self.convo.needs_compaction():
                         compact_due = True
-                while journals and (not self.running or self._quiet_for_background()):
-                    self.write_conversation_journal(*journals[0], cancel)
-                    journals.pop(0)  # only once it's written (an interruption keeps it for later)
                 if results and self.running and not pending and self._quiet_for_background():
                     results = False
                     try:
@@ -2908,7 +2890,7 @@ class Assistant:
             except Exception as e:
                 self.presence.note(f"[memory] {e}")
             self.read_due = True  # it may have changed the notes, or pushed out what was read
-            if not pending and not compact_due and not journals and not unsorted:
+            if not pending and not compact_due and not unsorted:
                 self.bg_idle.set()
 
     # ---------------------------------------------------------- proactive scheduler
@@ -2931,7 +2913,7 @@ class Assistant:
                 idle = idle_seconds()
                 self._queue_reminders(away=idle > self.args.away * 60)
                 if (self.ask_history and not self.ask_end_queued and not self.bar_is_open()
-                        and time.time() - self.ask_last > ASK_JOURNAL_AFTER):
+                        and time.time() - self.ask_last > ASK_OVER_AFTER):
                     self.ask_end_queued = True  # a quick-bar conversation left alone: it's over
                     self.jobs.put(("ask_end",))
                 now = time.time()
