@@ -5,6 +5,8 @@ few messages word for word. That goes to the model, instead of everything that w
     conversations/messages/*.json  the last messages of each, and what's on its page already
     conversations/deleted/         what you deleted or merged, for 30 days
 
+Pinning one, or putting it in a folder, only changes where it is in the list: the files stay where they are.
+
 You choose the conversation: the one you used last goes on, however long ago that was, until you pick another one
 or start a new one. What the assistant brings up by itself is in a conversation of its own.
 
@@ -19,6 +21,7 @@ import json
 import re
 import threading
 import time
+import unicodedata
 from datetime import datetime
 
 import document
@@ -84,13 +87,14 @@ class Talk:
     doesn't belong there), and "old" when it isn't sent word for word any more. "aside": a command, such
     as a reminder, which is no part of the page."""
 
-    def __init__(self, turns=(), page="", file=None, started=None, last=0.0, lists=None, id=None, title="", kind=""):
-        """title: the name you gave it. kind: "checkins", or nothing."""
+    def __init__(self, turns=(), page="", file=None, started=None, last=0.0, lists=None, id=None, title="", kind="", folder=""):
+        """title: the name you gave it. kind: "checkins", or nothing. folder: the one it's in, in the list."""
         self.turns, self.doc, self.file = list(turns), Document.parse(page), file
         if lists is not None:
             self.doc.lists = set(lists)
         self.started, self.last, self.failed = started or time.time(), last, 0
         self.id, self.title, self.kind = id, title, kind
+        self.pinned, self.folder = False, folder
         self.undo = None        # the page as it was before the last piece was added (see Talks.move_last)
         self.untidy = False     # two pages were put together: its headings and introduction need another look
         self.on_disk = None     # its page, as it was written last
@@ -98,7 +102,8 @@ class Talk:
     @classmethod
     def loaded(cls, data):
         talk = cls(data.get("turns") or (), data.get("page", ""), data.get("file"), data.get("started"), data.get("last") or 0.0,
-                   data.get("lists"), data.get("id"), data.get("title") or "", data.get("kind") or "")
+                   data.get("lists"), data.get("id"), data.get("title") or "", data.get("kind") or "", data.get("folder") or "")
+        talk.pinned = bool(data.get("pinned"))
         talk.undo, talk.untidy, talk.on_disk = data.get("undo"), bool(data.get("untidy")), data.get("on_disk")
         return talk
 
@@ -106,7 +111,7 @@ class Talk:
         """Without the pictures: those are only for as long as it runs."""
         turns = [{**{k: v for k, v in t.items() if k != "images"}, "content": t["content"] + PICTURE_WAS} if t.get("images") else t
                  for t in self.turns]
-        return {"id": self.id, "title": self.title, "kind": self.kind, "file": self.file, "started": self.started, "last": self.last,
+        return {"id": self.id, "title": self.title, "kind": self.kind, "pinned": self.pinned, "folder": self.folder, "file": self.file, "started": self.started, "last": self.last,
                 "page": self.doc.markdown() if self.doc else "", "lists": sorted(self.doc.lists), "undo": self.undo,
                 "untidy": self.untidy, "on_disk": self.on_disk, "turns": turns}
 
@@ -350,10 +355,10 @@ class Talks(Conversation):
         self._changed()
         return True
 
-    def new(self, title=""):
+    def new(self, title="", folder=""):
         with self.lock:
-            if self.talk or title:
-                self.talk = Talk(title=title, last=time.time() if title else 0.0)
+            if self.talk or title or folder != self.talk.folder:
+                self.talk = Talk(title=title, last=time.time() if title else 0.0, folder=folder)
                 if title:
                     self._keep(self.talk)
             self.back_to = None
@@ -379,6 +384,60 @@ class Talks(Conversation):
         self.save()
         self._changed()
         return True
+
+    def pin(self, id, on=True):
+        """Keeps it at the top of the list."""
+        with self.lock:
+            if (talk := self.find(id)) is None:
+                return False
+            talk.pinned = bool(on)
+            self._save(talk)
+        return True
+
+    def put_in(self, id, folder):
+        """In this folder, which needn't be there yet; "" for none. A folder is there as long as something is in it."""
+        with self.lock:
+            if (talk := self.find(id)) is None:
+                return False
+            talk.folder = self._folder(folder)
+            self._save(talk)
+        return True
+
+    def rename_folder(self, old, new):
+        """With new="", there's no such folder any more, and what was in it is in the list again. With the name of
+        another folder, they become one."""
+        with self.lock:
+            inside = [t for t in {id(t): t for t in (*self.all, self.talk)}.values() if t.folder == old]
+            name = self._folder(new, but=old)
+            for talk in inside:
+                talk.folder = name
+                self._save(talk)
+        return bool(inside)
+
+    def _folder(self, name, but=None):
+        """The name as you typed it, or as it's written already."""
+        name = " ".join((name or "").split())[:40]
+        return next((t.folder for t in self.all if t.folder != but and t.folder.lower() == name.lower()), name)
+
+    def search(self, text):
+        """[(id, the piece it's in, or "")] of the conversations that have all these words in their name, on their page
+        or in their last messages. The ones with that name are first, and then the one you used last."""
+        words, found = _plain(text).split(), []
+        with self.lock:
+            for talk in self.listing() if words else []:
+                if not talk.id:
+                    continue
+                name = _plain(talk.name)
+                lines = [ln for h, some in talk.doc.sections for ln in (h, *some)] if talk.doc else []
+                for t in talk.turns:
+                    if not (t["role"] == "user" and self._unasked(t)):
+                        lines += (t.get("shown") or t["content"]).splitlines()
+                hits = [sum(w in ln for w in words) for ln in map(_plain, lines)]
+                there = f"{name}\n" + _plain("\n".join(lines))
+                if all(w in there for w in words):
+                    best = max(hits, default=0)
+                    found.append((not all(w in name for w in words), talk.id, _piece(lines[hits.index(best)], words) if best else ""))
+        return [(id, piece) for _, id, piece in sorted(found, key=lambda f: f[0])]
 
     def delete(self, id):
         with self.lock:
@@ -411,6 +470,7 @@ class Talks(Conversation):
             other.turns = [t for p in pairs for t in p]
             other.started, other.last = min(talk.started, other.started), max(talk.last, other.last)
             other.undo = None
+            other.pinned, other.folder = other.pinned or talk.pinned, other.folder or talk.folder
             self._age(other)
             self._write_page(other)
             self._save(other)
@@ -727,6 +787,18 @@ class Talks(Conversation):
             return None  # it wasn't about another conversation after all, or that's what it's about now
         self.handled = True
         return f"Okay, back to {talk.name}."
+
+
+def _plain(text):
+    """To compare with: without capitals and accents."""
+    return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c)).casefold()
+
+
+def _piece(line, words):
+    """The line, from just before the first of these words, without formatting."""
+    parts = re.sub(r"^\s*(?:[-*#>]+|\d+[.)])\s+|\*\*|`", "", line or "").split()
+    at = next((i for i, p in enumerate(parts) if any(w in _plain(p) for w in words)), 0)
+    return ("\u2026" if at > 2 else "") + " ".join(parts[at - 2 if at > 2 else 0:])[:200]
 
 
 def _pairs(turns):

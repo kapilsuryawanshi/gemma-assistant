@@ -28,6 +28,7 @@ log, which gets a scroll bar once it's long. The last 10 exchanges (KEEP_EXCHANG
 model with every request, so follow-ups like "make it friendlier" just work. What's on the page about
 the conversation doesn't go along a second time (talks.py); Document, at the top, shows that page (page.py).
 On the left is the list of conversations (talklist.py), which the icon next to the grip hides and shows.
+Ctrl+F searches them.
 What you say goes to the one that's selected, with its name at the top, until you pick another one or press
 New. "Move this question", under the last answer, puts it in another conversation. Holding Right Ctrl or
 saying the wake word opens the bar, without taking the keyboard from the app you're in.
@@ -681,6 +682,7 @@ class QuickBar(Formatted):
         self.cols = int(min(200, max(40, size.get("cols", DEFAULT_COLS))))
         self.max_lines = int(min(80, max(6, size.get("lines", LOG_MAX_LINES))))
         self.listed = size.get("list", True)           # the list of conversations is showing
+        self.closed = set(size.get("closed", ()))      # the folders in it that are folded
         self.sized = "cols" in size  # resized by you: the log keeps that height instead of growing
         self._grab, self._resize_job = None, None
         self._build()
@@ -709,7 +711,9 @@ class QuickBar(Formatted):
         body = self.body = tk.Frame(w, bg=BG, padx=14, pady=12)
         body.pack(side="right", padx=1, pady=1, fill="both", expand=True)
         if self.on_talk is not None:
-            self.side = TalkList(w, self.font, self.k, self._talk_action, lambda row, name: Tooltip(row, name, self.font(9)))
+            self.side = TalkList(w, self.font, self.k, self._talk_action, lambda row, name: Tooltip(row, name, self.font(9)),
+                                 self.closed, self._save_size)
+            w.bind("<Control-f>", self._search)
 
         head = tk.Frame(body, bg=BG)
         head.pack(fill="x")
@@ -925,7 +929,7 @@ class QuickBar(Formatted):
         was said in it, to show instead of what's in the log now."""
         other = state["current"] != self.talk_id
         self.talk_id, self.talk_name, self.page_path, self.movable = state["current"], state["name"], state["page"], state["movable"]
-        self.others = [(id, name) for id, name, _last, kind in state["list"] if id not in (None, self.talk_id) and not kind]
+        self.others = [(id, name) for id, name, _last, kind, *_ in state["list"] if id not in (None, self.talk_id) and not kind]
         self.side.show(state["list"], self.talk_id)
         if self.page is not None:
             self.page.follow(self.page_path)
@@ -983,10 +987,17 @@ class QuickBar(Formatted):
         self.busy, self.result, self.told = False, "", text
 
     def _talk_action(self, action, id=None, value=None):
-        if self.busy and action != "rename":
+        if self.busy and action not in ("rename", "pin", "folder", "rename_folder", "search"):
             self.warn(f"{self.name} is still answering. Press Stop first, or wait a moment.")
-            return
-        self.on_talk(action, id, value)
+            return None
+        return self.on_talk(action, id, value)
+
+    def _search(self, _event=None):
+        """Ctrl+F: to the search box, also when the list is hidden."""
+        if not self.listed:
+            self.toggle_list()
+        self.side.search_box.focus_force()
+        return "break"
 
     def toggle_list(self):
         self.listed = not self.listed
@@ -1139,6 +1150,8 @@ class QuickBar(Formatted):
         self._mic_stop(drop=True)
         self._drop_dictation()
         self._camera_off()  # the camera light never stays on behind a closed bar
+        if self.side is not None:
+            self.side.clear_search()
         self.shown = False
         if self.open_flag is not None:
             self.open_flag.clear()
@@ -1571,13 +1584,15 @@ class QuickBar(Formatted):
         if not isinstance(data, dict):
             return {}
         return {**{k: int(data[k]) for k in ("cols", "lines") if isinstance(data.get(k), (int, float))},
-                **({"list": False} if data.get("list") is False else {})}
+                **({"list": False} if data.get("list") is False else {}),
+                **({"closed": [str(f) for f in data["closed"]]} if isinstance(data.get("closed"), list) else {})}
 
     def _save_size(self):
         if not self.settings_path:
             return
         try:
-            data = {**({"cols": self.cols, "lines": self.max_lines} if self.sized else {}), **({} if self.listed else {"list": False})}
+            data = {**({"cols": self.cols, "lines": self.max_lines} if self.sized else {}), **({} if self.listed else {"list": False}),
+                    **({"closed": sorted(self.closed)} if self.closed else {})}
             if not data:  # back to the normal size: nothing to remember
                 if os.path.exists(self.settings_path):
                     os.remove(self.settings_path)
