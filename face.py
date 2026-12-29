@@ -1348,7 +1348,7 @@ class Face:
                  settings_path=SETTINGS_FILE, on_bar_mic=None, on_bar_open=None, name="Assistant",
                  ask_key_label="Ctrl+Alt+Space", hide_from_capture=False, on_visible=None,
                  on_bar_reads=None, bar_reads=True, on_bar_room=None, on_bar_new=None, on_bar_talk=None,
-                 on_bar_voice=None):
+                 on_bar_voice=None, on_bar_email=None):
         self.model = FaceModel()
         self.on_error = on_error
         self.name = name                    # the assistant's name: window titles and menu labels
@@ -1375,6 +1375,7 @@ class Face:
         self.on_bar_new = on_bar_new        # its New button
         self.on_bar_talk = on_bar_talk      # its list of conversations: (action, id, value). None: there's no list
         self.on_bar_voice = on_bar_voice    # the bar shows your last spoken question and its answer
+        self.on_bar_email = on_bar_email    # a link to an email was clicked
         self.on_bar_room = on_bar_room      # the bar asks how much of the context window is left
         self.on_bar_open = on_bar_open      # called each time the bar opens
         self.mic_rms = 0.0                  # how loud the microphone is, for the bar's sound wave
@@ -1702,7 +1703,7 @@ class Face:
                                on_reads=self.on_bar_reads, reads=self.bar_reads,
                                on_mic=self.on_bar_mic, on_open=self.on_bar_open, camera=camera, name=self.name,
                                on_new=self.on_bar_new, on_talk=self.on_bar_talk,
-                               on_room=self.on_bar_room, on_voice=self.on_bar_voice,
+                               on_room=self.on_bar_room, on_voice=self.on_bar_voice, on_email=self.on_bar_email,
                                settings_path=size_file, mic_level=lambda: self.mic_rms)
             except Exception as e:
                 self.on_error(f"[face] quick bar unavailable: {e}")
