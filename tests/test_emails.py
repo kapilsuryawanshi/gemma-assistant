@@ -51,11 +51,11 @@ RULES = {"quote": "Can you send me the firewall rules?", "kind": "request", "wha
 def e(tmp_path):
     box, saved, notes = [], [], []
 
-    def read(since, known=()):
+    def read(since, known=None, back=None):
         if e.trouble_now:
             raise MailError(e.trouble_now)
-        e.asked.append((since, list(known)))
-        return {"mails": [m for m in box if m["id"] not in known and m["at"] >= f"{since:%Y-%m-%d %H:%M}"], "more": False}
+        e.asked.append((since, dict(known)))
+        return {"mails": [m for m in box if known.get(m["id"]) != m.get("folder", "") and m["at"] >= f"{back if emails.in_action_folder(m) else since:%Y-%m-%d %H:%M}"], "more": False}
     e = Emails(tmp_path / "emails.json", Tasks(tmp_path / "tasks.json"), lambda: "Kapil", read=read, show=lambda m: e.shown.append(m["id"]),
                save=saved.append, note=notes.append, on_checked=lambda text: e.checked.append(text))
     e.box, e.saved, e.notes, e.shown, e.checked, e.asked, e.trouble_now, e.model = box, saved, notes, [], [], [], None, Model()
@@ -205,6 +205,54 @@ def test_a_promise_becomes_a_task(e):
                     {"quote": "I have updated chapter 3", "kind": "promise", "what": "update chapter 3", "who": "Priya", "due": ""}]
     arrives(e, mail("I'll send you the plan tomorrow. I have updated chapter 3.", box="sent"))
     assert titles(e) == ["send Priya the plan"]
+
+
+def test_an_email_in_your_action_folder_is_always_a_task(e):
+    text = "Swati answered the question."
+    arrives(e, mail(text, folder="Read", bulk=True), mail("x", bulk=True, conversation="c2"))
+    assert not titles(e) and e.model.prompts  # not taken for a newsletter, but it asks for nothing
+    e.box[0] = {**e.box[0], "folder": "Action", "id": "it got another one"}
+    e.fetch()
+    e.work(e.model)
+    assert titles(e) == ["handle the email from Priya Shah about Northwind plan"]
+    assert e.open(e.tasks.store.load()[0]["email"]) and e.shown == ["it got another one"]
+    e.tasks.drop_titles(titles(e))
+    e.fetch()
+    assert not e.queue
+
+
+@pytest.mark.parametrize("folder, yes", [("Action", True), ("1 - Actions", True), ("Work/To do", True), ("@Action", True), ("Follow-up", True), ("Reference", False), ("Transactions", False), ("", False)])
+def test_which_folders_are_for_actions(folder, yes):
+    assert emails.in_action_folder({"folder": folder}) == yes
+
+
+def test_an_older_email_moved_to_the_action_folder(e):
+    old = mail("Hello, all is fine here.", at=datetime.now() - timedelta(days=3))
+    arrives(e, old, mail("Lunch is served.", conversation="c2"))
+    assert not titles(e)
+    e.box[0] = {**old, "folder": "Action", "id": "moved"}
+    e.fetch()
+    e.work(e.model)
+    assert len(titles(e)) == 1
+    assert e.fetch() == 0
+
+
+def test_it_says_what_it_looked_at(e):
+    arrives(e, mail("Hello, all is fine here.", subject="Offsite"), mail("x", bulk=True, conversation="c2"))
+    said = ask(e, "Which emails need my attention?", "email_tasks")
+    assert said.startswith("I've read 1 email to you from the last 7 days, and found nothing in it that's still open for you. The latest is Offsite, from Priya Shah, today.")
+    assert said[:30] in ask(e, "Check my emails", "check_email")
+    e.box.append(mail("One more here", conversation="c3"))
+    e.fetch()
+    assert ask(e, "Which emails need my attention?", "email_tasks").endswith("I still have to read 1 email.")
+
+
+def test_after_the_update_it_goes_back_once(e):
+    arrives(e, mail("Hello, all is fine here."))
+    e._change(lambda data: data.pop("look"))
+    assert e.fetch() == 1 and e.asked[-1][1] == {}
+    e.work(e.model)
+    assert e.fetch() == 0
 
 
 # ---------------------------------------------------------------- follow-ups
@@ -399,7 +447,7 @@ def test_which_emails(e):
 
 
 def test_checking_on_request(e):
-    assert ask(e, "Check my email", "check_email") == "There are no new emails. Nothing new is needed from you."
+    assert ask(e, "Check my email", "check_email") == "Nothing has come in since I last looked. I found no emails to you from the last 7 days to read."
     e.box.append(mail())
     e.model.received = [ESTIMATE]
     assert ask(e, "Check my email", "check_email").startswith("There is 1 new email.")
@@ -471,8 +519,7 @@ def test_it_goes_on_where_it_was(e):
     assert e.asked[1][0] == now.replace(second=0, microsecond=0) - emails.OVERLAP
     e._change(lambda data: data.update(since="2020-01-01 00:00"))
     assert e._since(e._load(), now) == now - emails.FURTHEST_BACK
-    monday = datetime(2027, 1, 11, 9)
-    assert e._since({}, monday) == datetime(2027, 1, 8, 9)
+    assert e._since({}, now) == now - emails.FURTHEST_BACK
 
 
 # ---------------------------------------------------------------- in the assistant
@@ -565,11 +612,12 @@ class Items:
         return next((i for i in self.items if f"'<{i.EntryID}>'" in text), None)
 
 
-def fake_outlook(inbox, sent=(), archive=()):
-    def folder(items, subs=()):
-        return types.SimpleNamespace(StoreID="s", Items=Items(list(items)), Folders=list(subs), DefaultItemType=0)
-    boxes = {6: folder(inbox), 5: folder(sent)}
-    everything = {i.EntryID: i for i in [*inbox, *sent]}
+def fake_outlook(inbox, sent=(), archive=(), folders=None):
+    def folder(items, subs=(), name=""):
+        return types.SimpleNamespace(Name=name, StoreID="s", Items=Items(list(items)), Folders=list(subs), DefaultItemType=0)
+    folders = folders or {}
+    boxes = {6: folder(inbox, [folder(items, name=name) for name, items in folders.items()]), 5: folder(sent)}
+    everything = {i.EntryID: i for i in [*inbox, *sent, *(i for items in folders.values() for i in items)]}
 
     def get(id, store):
         if id not in everything:
@@ -584,7 +632,7 @@ def at(day, hour=9):
     return datetime(2027, 1, day, hour)
 
 
-READ = {"do": "read", "since": "2027-01-05 00:00", "known": ["known"], "most": 10}
+READ = {"do": "read", "since": "2027-01-05 00:00", "back": "2027-01-05 00:00", "known": {"known": ""}, "most": 10}
 
 
 def test_reading_outlook():
@@ -608,6 +656,18 @@ def test_reading_one_again():
     assert (got["mails"][0]["text"], got["mails"][0]["at"]) == ("Hello", "2027-01-06 09:00")
 
 
+def test_the_folders_in_the_inbox():
+    app = fake_outlook([Item("a", at(6))], folders={"Action": [Item("b", at(6, 8))], "Reference": [Item("known", at(6)), Item("moved", at(6, 7))]})
+    got = outlook_mail.answer({**READ, "known": {"known": "Reference", "moved": "", "a": ""}}, app)
+    assert [(m["id"], m["folder"]) for m in got["mails"]] == [("moved", "Reference"), ("b", "Action")]
+
+
+def test_the_action_folder_is_read_further_back():
+    app = fake_outlook([Item("old", at(4))], folders={"Action": [Item("b", at(4))], "Reference": [Item("c", at(4))]})
+    got = outlook_mail.answer({**READ, "back": "2027-01-01 00:00"}, app)
+    assert [m["id"] for m in got["mails"]] == ["b"]
+
+
 def test_outlook_saying_no_is_not_a_broken_email():
     app = fake_outlook([Item("a", at(6), trouble=ComError(-2147467260))])
     with pytest.raises(ComError) as error:
@@ -625,7 +685,7 @@ def test_showing_one_that_moved():
     assert error.value.why == "gone"
 
 
-@pytest.mark.parametrize("err, why", [(outlook_mail.ASKING.encode(), "asks"), (b"", "busy"), (None, "busy")])
+@pytest.mark.parametrize("err, why", [(outlook_mail.ASKING.encode(), "asks"), (f"{outlook_mail.ASKING}{outlook_mail.READ_ONE}".encode(), "busy"), (b"", "busy"), (None, "busy")])
 def test_a_question_in_outlook_is_told_from_being_busy(monkeypatch, err, why):
     def run(*args):
         raise subprocess.TimeoutExpired("x", 1, stderr=err)
