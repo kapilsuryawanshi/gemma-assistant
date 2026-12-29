@@ -523,7 +523,7 @@ You talk to it like you do to the face, and it answers in writing as well as out
 
 ### Speaking up on its own
 
-- **Daily greeting:** the first time you're at the computer each day (after 5 am), it opens with a warm greeting for the time of day (*"Good morning, Kapil, it's wonderful to see you."*, *"Good evening, Kapil!"*), varied from day to day. If something is going on in your life that it's keeping an eye on (see [Caring follow-ups](#caring-follow-ups)), it asks about that first and offers one way to help. Otherwise it reads the journal of the last day you talked (up to two weeks back) and asks about one thing from it, like how the presentation went. It never reads back a list of what you talked about.
+- **Daily greeting:** the first time you're at the computer each day (after 5 am), it opens with a greeting for the time of day (*"Good morning, Kapil."*). If something is going on in your life that it's keeping an eye on (see [Caring follow-ups](#caring-follow-ups)), it asks about that first and offers one way to help. Otherwise it reads the journal of the last day you talked (up to two weeks back) and asks about one thing from it, like how the presentation went. It never reads back a list of what you talked about.
 - **Welcome back:** after you've been away (default 10 minutes idle).
 - **Check-ins:** about every 45 minutes while you're working, about one thing that matters today. See [Check-ins](#check-ins).
 - You can limit all of this with `--quiet`, `--no-proactive`, `--checkin`, or do-not-disturb.
@@ -786,10 +786,10 @@ All of these are plain text, and you can edit them any time:
 
 - **Rename it:** use `--name`, or edit `settings.json` (see [Choosing a name](#choosing-a-name)).
 - **Change its mission or personality:** edit `soul.md`. A `soul.md` from before there was a mission gets that section added once; your own text stays, and the old version is kept as `soul.before-mission.md`. Write `{name}` wherever the name should appear.
-- **Make it funnier, milder or serious:** its humor, dry and a little sarcastic like Jarvis in the Iron Man films, is the section **## Your sense of humor** in `soul.md`. Change it to taste, or take the whole section out and it stops joking. A `soul.md` from before there was one gets the section added once; the rest of your text stays, except for the line that ruled out sarcasm, and the old version is kept as `soul.before-humor.md`. The app drops the jokes when you mention illness, loss, stress or worry, and for your next few messages after that. Questions get the plain answer first, then the joke. Confirmations of reminders, tasks and goals stay plain, and so does text it writes for you in the quick bar.
+- **It's formal and to the point:** no jokes, small talk or standard closing questions. A standard offer at the end of an answer (*"Is there anything else I can help you with?"*) is dropped before it's said or shown, but text it writes for you, such as an email, keeps its last line. The tone is the section **## How you talk to me** in `soul.md`, and a line to the same effect goes along with each spoken request (`FORMAL` in `assistant.py`), because a small model forgets the tone otherwise. The long, joking `soul.md` of earlier versions is replaced by the short one once, at the first start. Rules you set by voice, a mission you changed and sections you added stay; lines you changed in the other sections don't. The old file is kept as `soul.before-formal.md`.
 - **Tell it how to behave:** say *"from now on, keep your answers short"*, *"stop asking me how I slept"* or *"call me captain"*. It reads the rule back and writes it to `soul.md` only after your yes, in a section of its own, **## How I've asked you to behave**. It can't change the rest of the file.
   - *"What have I asked you to change?"* reads the rules out. *"Forget the rule about short answers"* drops one, and *"undo that"* takes back the last change.
-  - It keeps up to 12 rules, and they go before its usual character: after *"no more jokes"*, it stops joking. A small model won't follow every rule every time.
+  - It keeps up to 12 rules, and they go before its usual character. *"Be a bit more casual"* works too. A small model won't follow every rule every time.
   - Rules count in conversation, greetings, routines and the quick bar, but you set them by speaking, or in the quick bar with words like *"from now on"* or *"always"*. Fixed sentences, such as *"Okay, I'll remind you …"*, don't change.
   - Each change first saves the file to `soul-backups` (the last 20 are kept). You can also edit the section by hand.
 - **Fix a memory:** edit the line in `memories/…`. Keep the `[date time]` at the start if it's there; it tells the assistant how old the note is.
@@ -832,7 +832,7 @@ python tests/eval_tools.py gemma4:e2b functiongemma     # reminders
 python tests/eval_tasks.py gemma4:e2b functiongemma     # tasks
 python tests/eval_checkins.py gemma4:e2b                # check-ins
 python tests/eval_routines.py gemma4:e2b                # routines: setting them up, and doing them
-python tests/eval_personality.py                         # personality: read for yourself whether it is funny
+python tests/eval_personality.py                         # tone: formal, short, and still right
 python tests/eval_behaviour.py gemma4:e2b               # rules for how it behaves
 python tests/eval_thinking.py gemma4:e2b                # turning thinking on and off
 python tests/eval_web.py                                 # the internet; add --live to really search

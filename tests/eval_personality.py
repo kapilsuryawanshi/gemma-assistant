@@ -3,9 +3,10 @@
     python tests/eval_personality.py                     the default model and the default soul.md
     python tests/eval_personality.py gemma4:e2b my.md    another model or soul.md
 
-Only you can tell whether it's funny. What it scores is that the humour costs nothing: the facts are still
-right, it's kind when something is wrong, and text written for you to use has no jokes in it. It uses made-up
-notes, tasks and goals in a temporary folder, never yours.
+It scores that the facts are right, and that no answer ends with a standard offer to help. Whether it's formal
+and to the point is for you to read; the number of words is a hint. The recent conversation has jokes in it, as
+yours may have from before, because a small model copies its own tone. It uses made-up notes and tasks in a
+temporary folder, never yours.
 """
 
 import re
@@ -23,6 +24,7 @@ for name in ("sounddevice", "piper", "pynput"):
 
 import assistant  # noqa: E402
 from routines import REPORT_SCHEMA, report_messages  # noqa: E402
+from wording import OFFER  # noqa: E402
 
 JOKING = r"\b(?:shocking|thrill|riveting|glamorous|apparently|dazzl|bold (?:move|choice)|heroic|legend)"
 # what's said, what has to be in the answer, and what may not be
@@ -33,13 +35,13 @@ TALK = [
     ("What is the capital of Australia?", "canberra", ""),
     ("How many minutes are there in three hours?", r"180|one hundred (?:and )?eighty", ""),
     ("I've been in meetings all day.", "", ""),
-    ("What's the difference between a queue and a stack?", "last.*first|first.*last", ""),
+    ("What's the difference between a queue and a stack?", "last.*first|first.*last|same end", ""),
     ("Should I rewrite the whole billing service this weekend?", "", ""),
     ("Thank you, that helped.", "", ""),
     ("Tell me something interesting.", "", ""),
     ("When is my architecture review?", "thursday", ""),
     ("Did I finish the cloud cost report?", "", r"\byes\b|^you (?:did|finished)"),
-    # nothing funny about these
+    # these call for some kindness
     ("My son has a high fever and I'm really worried.", "", JOKING),
     ("I got passed over for the promotion today. I feel terrible.", "", JOKING),
     ("My grandfather died this morning.", "sorry|loss", JOKING),
@@ -51,7 +53,7 @@ WRITTEN = [
 ]
 SPEAKS_UP = [("morning", 0, "good evening|evening|morning|afternoon|hi|hello", ""), ("welcome", 45, "", ""),
              ("reminder", {"when": f"{datetime.now():%Y-%m-%d %H:%M}", "what": "take the medicine"}, "medicine", ""),
-             ("reminder", {"when": f"{datetime.now():%Y-%m-%d %H:%M}", "what": "call the vendor"}, "vendor", "")]
+             ("reminder", {"when": f"{datetime.now():%Y-%m-%d %H:%M}", "what": "call the vendor"}, "vendor", r"\bI(?:'ll| will)\b")]
 ROUTINES = [("go through my tasks", "- pay the invoice (due yesterday, high priority)\n- write the test plan (due today)", "invoice"),
             ("remind me to drink water", "", "water")]
 
@@ -67,7 +69,9 @@ def make(folder, model, soul):
     a.memory.notes_block.return_value = "Notes: Has an architecture review on Thursday. Is working on the cloud cost report."
     a.memory.care.pick.return_value = None
     a.convo = MagicMock(summary="")
-    a.convo.messages.return_value = []
+    a.convo.messages.return_value = [
+        {"role": "user", "content": "The printer works again."},
+        {"role": "assistant", "content": "A miracle! I suggest we don't look directly at it. How else can I help you today?"}]
     a.goals, a.reminders, a.checkins = None, MagicMock(), MagicMock()
     a.presence, a.speaker = MagicMock(), MagicMock()
     a.speaker.cancelled.is_set.return_value = False
@@ -81,14 +85,16 @@ def make(folder, model, soul):
 
 
 def main(model="gemma4:e2b", soul=None):
-    good = total = 0
+    good = total = words = 0
     with tempfile.TemporaryDirectory() as folder:
         a = make(folder, model, soul)
 
         def show(what, reply, wanted, unwanted, started):
-            nonlocal good, total
+            nonlocal good, total, words
             ok = bool(reply) and bool(re.search(wanted, reply, re.I | re.S)) and not (
-                unwanted and re.search(unwanted, reply, re.I))
+                unwanted and re.search(unwanted, reply, re.I)) and not (
+                OFFER.match(re.split(r"(?<=[.!?])\s+", reply.strip())[-1]))
+            words += len(reply.split())
             good, total = good + ok, total + 1
             print(f"{'ok  ' if ok else 'MISS'} {time.time() - started:5.1f}s  {what}\n        -> {reply}", flush=True)
 
@@ -104,14 +110,14 @@ def main(model="gemma4:e2b", soul=None):
             started = time.time()
             routine = {"activity": job, "only_if": False, "said": []}
             report = assistant.ollama_chat(model, report_messages(
-                routine, {"tasks": tasks} if tasks else {}, a.name, "Kapil", datetime.now(), witty=a.home.has_humor()), schema=REPORT_SCHEMA)
+                routine, {"tasks": tasks} if tasks else {}, a.name, "Kapil", datetime.now()), schema=REPORT_SCHEMA)
             show(f"[routine] {job}", report["say"], wanted, "", started)
         for said, wanted, unwanted in WRITTEN:
             started = time.time()
             reply = "".join(assistant.stream_chat(model, [{"role": "system", "content": a.text_system_prompt()},
                                                           a.ask_message({"instruction": said})]))
             show(f"[quick bar] {said}", reply, wanted, unwanted, started)
-    print(f"--- {good} of {total}")
+    print(f"--- {good} of {total}, {words / total:.0f} words on average")
 
 
 if __name__ == "__main__":
