@@ -110,8 +110,6 @@ def convo(home, monkeypatch):
         if list(schema["properties"]) == ["about"]:
             return {}  # (see test_written.py)
         prompts.append(prompt)
-        if "entries" in schema["properties"]:
-            return {"entries": []}
         answer = answers.pop(0) if answers else {"title": "Trip", "new": [{"section": "Notes", "text": f"fact {len(prompts)}"}]}
         if isinstance(answer, BaseException):
             raise answer
@@ -172,15 +170,6 @@ def test_a_minute_of_quiet_is_enough_for_one_exchange(convo):
     assert len(convo.prompts) == 1 and convo.so_far()
 
 
-def test_what_leaves_the_messages_goes_in_the_journal_and_until_then_can_be_asked_about(convo):
-    say(convo, *"abcdef")
-    day = convo.turns[0]["date"]
-    work(convo)
-    journaled = [p for p in convo.prompts if "daily journal" in p]
-    assert len(journaled) == 1 and "Kapil: a" in journaled[0] and "Kapil: d" not in journaled[0]
-    assert [t["content"] for t in convo.not_journaled(day)][::2] == ["d", "e", "f"]
-
-
 def files(c):
     return sorted(p.name[11:] for p in c.home.pages.glob("*.md"))
 
@@ -189,22 +178,11 @@ def test_a_long_pause_does_not_end_a_conversation(convo):
     say(convo, "a", "b")
     work(convo)
     convo.now[0] += 3 * 86400
-    work(convo)  # (the last messages go in the journal once it's quiet)
-    assert any("daily journal" in p and "Kapil: b" in p for p in convo.prompts)
+    work(convo)
     assert "fact 1" in convo.so_far() and len(convo.messages()) == 4
     say(convo, "c", "d")
     work(convo)
     assert len(convo.all) == 1 and files(convo) == ["Trip.md"]
-
-
-def test_nothing_goes_in_the_journal_twice(convo):
-    say(convo, *"abcdef")
-    for _ in range(3):
-        convo.now[0] += 700
-        work(convo)
-    journaled = " ".join(p for p in convo.prompts if "daily journal" in p)
-    assert all(journaled.count(f"Kapil: {w}\n") + journaled.count(f"Kapil: {w} ") <= 1 for w in "abcdef")
-    assert not convo.not_journaled(convo.turns[0]["date"])
 
 
 def test_only_so_many_messages_are_kept(convo):
@@ -300,7 +278,7 @@ def test_a_failure_is_tried_again_later_but_not_forever(convo):
         convo.compact()
         assert not convo.needs_compaction()
         convo.now[0] += 61
-    work(convo)  # the journal is still written
+    work(convo)
     assert convo.all[0].waiting() and len(files(convo)) == 1
     convo.select(convo.all[0].id)  # and when you go on with it, it's tried again
     convo.now[0] += 61
@@ -316,7 +294,7 @@ def test_what_it_brings_up_itself_does_not_go_on_the_page_without_an_answer(conv
     say(convo, "Fine, the tomatoes are in.")
     convo.now[0] += 61
     work(convo)
-    page = [p for p in convo.prompts if "daily journal" not in p]
+    page = [p for p in convo.prompts]
     assert len(page) == 1 and "tomatoes" in page[0] and "spoke up" not in page[0]
 
 
@@ -466,7 +444,7 @@ def test_a_command_is_not_on_the_page_but_goes_along_for_a_while(convo):
     say(convo, "a", "b")
     convo.add("Remind me at 5", "Okay.", aside=True)
     work(convo)
-    assert not any("Remind me" in p for p in convo.prompts if "daily journal" not in p)
+    assert not any("Remind me" in p for p in convo.prompts)
     assert convo.messages()[-1]["content"] == "Okay." and convo.last_exchange()[0]["content"] == "b"
     convo.new()
     convo.add("Remind me at 6", "Okay.", aside=True)
@@ -496,7 +474,7 @@ def test_the_page_of_the_check_ins_has_the_question_with_your_answer(convo):
     say(convo, "It's done.")
     convo.now[0] += 61
     work(convo)
-    page, = [p for p in convo.prompts if "daily journal" not in p]
+    page, = [p for p in convo.prompts]
     assert "How is the report going?" in page and "It's done." in page
 
 

@@ -595,7 +595,7 @@ class Checkins:
             said.append(f"{name} you finished {_join(done)}.")
         if doing:
             said.append(f"{'You also' if done else name + ' you'} told me you were {_join(doing)}.")
-        return " ".join(said) or None  # nothing noted: the journal may know
+        return " ".join(said) or None  # nothing noted: the activity log may know
 
     def todays_focus(self):
         if self.heard and not _TODAY.search(self.heard):

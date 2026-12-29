@@ -15,7 +15,7 @@ The project is a handful of Python files plus whatever you download:
 |---|---|
 | `assistant.py` | The assistant itself: starts everything, and decides what to say and when |
 | `reminders.py` | Reminders (keep this file and the ones below next to `assistant.py`) |
-| `home.py` | The `Assistant` folder: settings, `soul.md`, the memory files and the journal |
+| `home.py` | The `Assistant` folder: settings, `soul.md`, the memory files and the old journal |
 | `memory.py` | What it remembers about you: learning, finding, tidying and forgetting notes |
 | `care.py` | What's going on in your life that it asks about, and keeping closed things closed |
 | `recall.py` | Finds the notes a question needs, and which notes are about the same thing, by meaning, with a small embedding model |
@@ -25,7 +25,7 @@ The project is a handful of Python files plus whatever you download:
 | `page.py` | The window that shows the page while you talk |
 | `formatted.py` | Bold, lists and headings, for the quick bar and that window |
 | `conversation.py` | The conversation the way it was kept before (`--history summary`), and what both ways share |
-| `journal.py` | What goes in the daily journal, and which past days a question is about |
+| `activity.py` | What was new in which conversation on each day, and which past days a question is about |
 | `audio.py` | Beeps, speech-to-text, the voice, and holding Right Ctrl to talk |
 | `longspeech.py` | Splitting long recordings for speech-to-text |
 | `wakeword.py` | The wake word |
@@ -47,6 +47,7 @@ The project is a handful of Python files plus whatever you download:
 | `planning.py` | Plans for your goals: steps with dates, checked against your hours (keep it next to the others) |
 | `reviews.py` | The weekly review of your goals (keep it next to the others) |
 | `results.py` | The goal results file, for your appraisal form (keep it next to the others) |
+| `calls.py` | Notices when you're in a call, so it stays quiet (keep it next to the others) |
 | `checkins.py` | What it raises on its own during the day, and what you answer (keep it next to the others) |
 | `meetings.py` | Your Outlook calendar: what's on it, when you're free, and briefings before meetings (keep it next to the others) |
 | `outlook.py` | Reads the calendar of classic Outlook, and nothing else (keep it next to the others) |
@@ -217,7 +218,7 @@ When you see `Jarvis is ready`, hold **Right Ctrl** and talk. (To say **"Hey Jar
 
 ### Choosing a name
 
-The name is used in every title and label: the face window, "Ask Jarvis" in the quick bar and menus, the tray ("Open Jarvis's folder", "Quit Jarvis"), the console, the journal, and the personality.
+The name is used in every title and label: the face window, "Ask Jarvis" in the quick bar and menus, the tray ("Open Jarvis's folder", "Quit Jarvis"), the console, and the personality.
 
 - **Set it once** with `--name`, for example `Start Assistant.bat --name Friday`. It's saved in `Assistant/settings.json`, so later starts use it without the option.
 - **Or edit** `Assistant/settings.json` directly: `{"name": "Friday"}`, then restart.
@@ -254,7 +255,7 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 | `--tool-model NAME` | same as `--model` | Another Ollama model for picking which function to call (see [Adding functions](#adding-functions)) |
 | `--voice PATH` | `en_GB-alan-medium.onnx` | Path to the Piper `.onnx` voice |
 | `--stt {ollama,whisper}` | `ollama` (launchers use `whisper`) | Speech-to-text engine: the Ollama model, or local Whisper. (`gemma` still works as the old name for `ollama`.) |
-| `--home PATH` | `Assistant` folder next to the script | Where the assistant keeps its memory, journal, reminders and settings |
+| `--home PATH` | `Assistant` folder next to the script | Where the assistant keeps its memory, conversations, reminders and settings |
 | `--mic N` | system default | Microphone device number |
 | `--list-mics` | – | List audio devices with their numbers, then exit |
 | `--checkin MIN` | `45` | Roughly how many minutes between unprompted check-ins |
@@ -487,7 +488,7 @@ You talk to it like you do to the face, and it answers in writing as well as out
 - **No question tacked on:** once an answer is complete, it stops. A question to you at the end of it, such as *"Which skill would you like to focus on?"*, is left out, also when it speaks. It still asks when it can't go on without you, when you talk about something serious, and when questions are what you want (*"quiz me"*). In a text it writes for you, questions stay.
 - **Formatting:** answers can use **bold**, `code`, lists, short headings and code blocks, shown once the answer is complete. Drafts meant to be pasted and sent (an email, a message) stay plain text.
 - **Copying it:** the finished answer is on the clipboard, ready to paste, unless you untick **Copy replies to the clipboard** in the tray menu. To copy part of it, select it with the mouse and press **Ctrl+C**.
-- **What you could ask next:** once an answer is written, up to three suggestions appear under it, such as *"How do they handle message ordering?"*, or *"Make it more casual"* under a text it wrote. Click one to send it. They're things you could ask or have it do, never answers to a question of its own; while it's waiting for something only you know, there are none. They go away with your next request, and the ones you don't click are never part of the conversation, the page or the journal. The model writes them while the answer is read aloud, and stops when you start talking or send something, so they don't hold up your next question. After a "thanks" or a plain "Okay, I'll remind you" there are none.
+- **What you could ask next:** once an answer is written, up to three suggestions appear under it, such as *"How do they handle message ordering?"*, or *"Make it more casual"* under a text it wrote. Click one to send it. They're things you could ask or have it do, never answers to a question of its own; while it's waiting for something only you know, there are none. They go away with your next request, and the ones you don't click are never part of the conversation, the page or the activity log. The model writes them while the answer is read aloud, and stops when you start talking or send something, so they don't hold up your next question. After a "thanks" or a plain "Okay, I'll remind you" there are none.
 - **Stop** (only there while it's writing) stops the answer.
 - The face shows that it's thinking, then smiles when the answer is done.
 
@@ -538,10 +539,22 @@ You talk to it like you do to the face, and it answers in writing as well as out
 
 ### Speaking up on its own
 
-- **Daily greeting:** the first time you're at the computer each day (after 5 am), it opens with a greeting for the time of day (*"Good morning, Kapil."*). If something is going on in your life that it's keeping an eye on (see [Caring follow-ups](#caring-follow-ups)), it asks about that first and offers one way to help. Otherwise it reads the journal of the last day you talked (up to two weeks back) and asks about one thing from it, like how the presentation went. It never reads back a list of what you talked about.
+- **Daily greeting:** the first time you're at the computer each day (after 5 am), it opens with a greeting for the time of day (*"Good morning, Kapil."*). If something is going on in your life that it's keeping an eye on (see [Caring follow-ups](#caring-follow-ups)), it asks about that first and offers one way to help. Otherwise it looks at the last conversation of the last day you talked (up to two weeks back) and asks how one thing from it is going, like the presentation. It never reads back a list of what you talked about.
 - **Welcome back:** after you've been away (default 10 minutes idle).
 - **Check-ins:** about every 45 minutes while you're working, about one thing that matters today. See [Check-ins](#check-ins).
+- **Not during a call:** while another app uses your microphone (Teams, Zoom, a browser), it doesn't speak up at all, not even *"Hey Kapil?"*. See [Quiet during calls](#quiet-during-calls).
 - You can limit all of this with `--quiet`, `--no-proactive`, `--checkin`, or do-not-disturb.
+
+### Quiet during calls
+
+While another app is using your microphone, the assistant holds back everything it would say by itself: reminders, greetings, routines and check-ins. They come once the microphone has been free for a minute, and they still ask *"Hey Kapil?"* first. A welcome back is skipped. A routine that repeats through the day skips the times it missed.
+
+- **You can still use it yourself** during a call: Right Ctrl, the quick bar and the wake word work as always.
+- **To see it:** the tray icon says *"quiet while Teams uses the microphone"*, and the console shows `[call] Teams is using the microphone: staying quiet until it's done`.
+- **How it knows:** Windows notes which apps use the microphone (**Settings > Privacy & security > Microphone** shows the same). The assistant only reads those notes, every 5 seconds. It doesn't listen to the call. If an app crashed during a call, that call counts as over.
+- **What it can't see:** a call you joined without a microphone, or on your phone.
+- **An app that always uses the microphone**, such as a noise remover or a dictation tool, would keep the assistant quiet all day. Run `python calls.py` to see the app's name, and list it in `settings.json`: `"not_a_call": ["nvidia broadcast.exe"]`.
+- This works on Windows only.
 
 ### Check-ins
 
@@ -558,7 +571,7 @@ It helps you run your day: it looks at your tasks, reminders and memory, asks ab
 
 ### It talks to you, not about you
 
-Memory notes and the journal name you ("Kapil asked about sleep tips"), because that's clearest for the model. When it speaks to you, it's told to turn that into "you" and "your": *"How's your voice assistant project going?"*, not *"updates on Kapil's project"*. Your projects are yours, so it won't say it's working on them. As a safety net, every spoken sentence goes through a small fixer that turns *"Kapil's …"* into *"your …"* and *"Kapil was/is/has …"* into *"you were/you're/you have …"* (greeting you by name is left alone). The quick bar gets the same rule, except for drafts it writes as you.
+Memory notes name you ("Kapil asked about sleep tips"), because that's clearest for the model. When it speaks to you, it's told to turn that into "you" and "your": *"How's your voice assistant project going?"*, not *"updates on Kapil's project"*. Your projects are yours, so it won't say it's working on them. As a safety net, every spoken sentence goes through a small fixer that turns *"Kapil's …"* into *"your …"* and *"Kapil was/is/has …"* into *"you were/you're/you have …"* (greeting you by name is left alone). The quick bar gets the same rule, except for drafts it writes as you.
 
 ### Caring follow-ups
 
@@ -569,9 +582,9 @@ It remembers what's going on in your life the way a friend would, and checks in 
 - **When it asks:** in the daily greeting (the most important one first, health and family before the rest), and sometimes in a check-in for a different one. It asks about each at most once a day, and the console shows `[care] asking about: …`.
 - **When it stops:** when you tell it things are better or over (*"he's fine now"*), after it has asked three times, or after three weeks.
 - **To stop it yourself**, at any time and in your own words: *"he's better, you can forget about this now"*, *"stop asking me about the dentist"*, *"don't ask me again"*. *"Forget about my son being sick"* also removes the notes that say so (*"undo that"* brings them back).
-- **Closed stays closed:** something that's over isn't brought up again by a greeting or a check-in, not from the notes, the journal or the earlier conversation either. It only comes back when you say that it started again (*"he's sick again"*) or tell it something new.
+- **Closed stays closed:** something that's over isn't brought up again by a greeting or a check-in, not from the notes, the activity log or the earlier conversation either. It only comes back when you say that it started again (*"he's sick again"*) or tell it something new.
 - **One entry for each thing:** *"Dentist appointment"* and *"Dentist appointment on January 18th"* are recognized as the same by their meaning, with the embedding model that also finds your notes (by their words when that isn't there). Doubles that are already in the file are merged when the assistant starts; if one of them was closed, the merged one is too. The first time, the old file is kept as `care.before-merge.json`.
-- **Things from before this update:** the first greeting after you update looks through the last two weeks of notes and the last week of journal once, so something like a sick child that's already in memory is picked up.
+- **Things from before this update:** the first greeting after you update looks through the last two weeks of notes and what came up in the last week once, so something like a sick child that's already in memory is picked up.
 - **Editing:** everything is in `care.json` in the assistant's folder. A closed entry has `"done"`. It stays for 30 days, because that's how the assistant knows not to bring it up again; what you asked it not to ask about (`"why": "asked"`) stays for good. Delete `"done"` to be asked about it again, or set `"seeded": false` to have recent notes looked through again.
 
 ### Reminders
@@ -586,7 +599,7 @@ It remembers what's going on in your life the way a friend would, and checks in 
 - In the quick bar, typed or spoken, all of this works the same way.
 - Reminders are saved to disk, so they survive a restart. If `reminders.json` is ever damaged, it's put aside as `reminders.damaged.json`.
 - **They ask first:** *"Hey Kapil?"*, and the reminder comes after your yes (see [Check-ins](#check-ins) for what counts as one). Without a yes, it tries again every 2 minutes. If you're away from the computer, it calls once and then again when you're back. A reminder stays in the list until it's been said, and says its time if it comes late.
-- They call you even in do-not-disturb or quiet hours.
+- They call you even in do-not-disturb or quiet hours, but not [during a call](#quiet-during-calls): then they come after it.
 
 ### Goals
 
@@ -696,7 +709,7 @@ That prints your next seven days and the names of your other calendars, or says 
 - **Your day:** *"What's on my calendar today?"*, *"do I have any meetings on Monday?"*, *"what does next week look like?"*, *"when is the design review?"*, *"what's my next meeting?"*. Then *"and on Friday?"* goes on with the same question.
 - **Free time:** *"When am I free tomorrow?"*, *"am I free at 3?"*, *"find me two hours to work on my goals this week"*. When you ask about time for goals or tasks today or tomorrow, it also names the task that matters most. It looks between 8 AM and 5 PM (`--work-hours`), unless you name a time. Entries you're shown as *free* or *working elsewhere* for don't count as busy, and all-day entries are mentioned but don't fill the day.
 - **Before a meeting:** about ten minutes before a meeting with other people it says when and where it is, up to two open tasks that go with it, and something from its notes. It calls *"Hey Kapil?"* first, and once more if there's no yes. Turn it off with *"stop briefing me before meetings"*.
-- **During a meeting** that you've accepted, greetings, routines and check-ins wait until it's over. Reminders still ask. Blocks you made for yourself and meetings over four hours don't count.
+- **During a meeting** that you've accepted, greetings, routines and check-ins wait until it's over, also when no app uses the microphone, such as in a meeting room. Reminders still ask, unless you're in a call. Blocks you made for yourself and meetings over four hours don't count.
 - **The first check-in of the day** starts with your meetings and your longest free stretch, and a [routine](#routines-scheduled-jobs) can look at the calendar too: *"every weekday at 8, tell me which meetings I have"*.
 - **Other calendars:** it starts with your main one. *"What other calendars do I have?"*, *"use my Personal calendar too"* and *"stop reading my Personal calendar"* change that. Your choice is kept in `settings.json`.
 - **When Outlook is closed** it answers from what it read in the last twelve hours, and says so. It never starts Outlook.
@@ -717,7 +730,7 @@ It tells you what it set up and when it runs first. If you gave no time, it pick
 
 - **Manage them:** *"What are my routines?"*, *"move the evening journal to 9 pm"*, *"pause the morning review"*, *"resume it"*, *"do the morning review now"*, *"remove the water break"* (it asks first).
 - **Schedules it knows:** every day, weekday, weekend or named days; every other Friday, every 3 days; the 1st, the last day or the first Monday of every month; every so many minutes or hours (15 minutes at least), all day or between two times. You can say *"starting Monday"*. It can't end one by itself on a given day.
-- **What it can look at:** your tasks, your reminders, your [Outlook calendar](#your-outlook-calendar) where it can read that, the journal of what you talked about, and its memory notes. It has no access there to the internet, email, files or other apps, so for *"tell me the weather every morning"* it says it can't, and sets nothing up.
+- **What it can look at:** your tasks, your reminders, your [Outlook calendar](#your-outlook-calendar) where it can read that, what came up in your conversations, and its memory notes. It has no access there to the internet, email, files or other apps, so for *"tell me the weather every morning"* it says it can't, and sets nothing up.
 - **It never changes anything by itself.** If something should change, it asks (*"Shall I mark the invoice as done?"*), and your *"yes"* does it.
 - **It asks first**, like a [check-in](#check-ins): *"Hey Kapil?"*, and it goes on only after a yes. Otherwise it tries again 10 to 15 minutes later. It doesn't call you when there's nothing to say. A repeating reminder (*"remind me every day…"*) tries again after 2 minutes, like any other [reminder](#reminders), and is never skipped. A routine you start by hand doesn't ask.
 - **When it speaks:** one thing at a time. Reminders come first, then the daily greeting or welcome back, then routines, then check-ins. A routine waits until nobody has spoken for a minute, and a check-in waits its full time after a routine that spoke. Do-not-disturb and being away hold routines back. Quiet hours hold back only those without a set time, such as *"every hour"*.
@@ -732,7 +745,7 @@ The assistant remembers you across sessions:
 - **Voice commands:**
   - *"Remember that my sister's name is Priya"*. It's saved at once, in your words, in `general.md`. When it's quiet, the model turns it into a fact under the topic where it belongs.
   - *"Forget about Priya"* removes the notes that mention Priya. Every meaningful word you say has to be in a note, as a whole word, so *"forget that I work with Kafka"* leaves your other work notes alone. When one note is removed, it reads it back to you; the console always lists what was removed.
-  - **Other words work too:** *"forget about my uncle's sleeping time"* finds *"Sam's uncle sleeps at 2 p.m."*, and *"delete the note about…"* or *"remove … from your memory"* do the same. When it isn't sure which note you mean, it reads out the closest one and asks before removing it. When it finds nothing, it says so. What was forgotten also leaves the current conversations, so it isn't learned again or written in the journal. Journal lines that were already written stay.
+  - **Other words work too:** *"forget about my uncle's sleeping time"* finds *"Sam's uncle sleeps at 2 p.m."*, and *"delete the note about…"* or *"remove … from your memory"* do the same. When it isn't sure which note you mean, it reads out the closest one and asks before removing it. When it finds nothing, it says so. What was forgotten also leaves the current conversations and the [activity log](#what-came-up-on-which-day), so it doesn't come back from there. Lines in the old journal stay.
   - *"Undo that"*, within 10 minutes, or *"restore that memory"*, any time in the next 30 days, brings back what was last forgotten. Say it again to go one step further back.
   - *"Forget it"*, *"forget that"* and *"forget everything"* don't say which note you mean, so they remove nothing.
   - *"What do you remember about my sister?"* reads out the notes about her as they are, and it says so when there are none.
@@ -761,7 +774,7 @@ The model only knows what's sent along with each question. Sending everything th
 - **Read along:** click **Document** at the top of the quick bar, or say *"show me the conversation document"*. The window follows the page while you talk, and when you pick another conversation. It's a Markdown file in the `conversations` folder, named after the day it started and the subject; **Open the file** opens it in the program you use for those. You can change it there, too: that counts from the next time you pick that conversation or start the assistant.
 - **It's a little behind.** It's updated at quiet moments (after 20 seconds of quiet when there are 2 new exchanges, or after a minute when there's one), so it never makes you wait. If you talk on without a pause, it's updated once 3 exchanges are waiting, while an answer is being read out or right after it. It stops when you talk. What isn't on it yet goes along word for word.
 - **It stays one page.** A pause doesn't end a conversation: it goes on until you [pick another one or start a new one](#written-and-spoken-answers-the-quick-bar). Small talk that led to nothing gets no page.
-- **Going on with another one:** click it in the list, or say *"let's continue about the trip"* or *"back to where we left off with the laptop"*. The model only sees the page of the conversation you're in. What matters in the long run is in its [memory](#memory) and [the journal](#the-journal) anyway. *"Call this conversation Appraisal"* renames it.
+- **Going on with another one:** click it in the list, or say *"let's continue about the trip"* or *"back to where we left off with the laptop"*. The model only sees the page of the conversation you're in. What matters in the long run is in its [memory](#memory) and [what came up on which day](#what-came-up-on-which-day) anyway. *"Call this conversation Appraisal"* renames it.
 - **Pages from before you could choose** are in the list too. If one conversation was split over several of them, merge them.
 - **What's on it:** mainly what the answers said, and your facts, choices and corrections. It reads like notes on the subject, without who asked or said what. The assistant is called "AI" on it, whatever its name is.
 - **Lists stay as they were written:** a template, an outline or the slides of a presentation goes on the page as it was in the answer, with its sub-points. When you have one part refined (*"refine slide 5"*), the new version goes under slide 5 and takes the place of the old one, and a list about the same slides is added to those slides.
@@ -771,20 +784,18 @@ The model only knows what's sent along with each question. Sending everything th
 
 Only your new message can carry a screenshot; earlier ones are never sent again. The page and the messages start at a fixed point until the page changes, so Ollama can reuse what it has read and answers start sooner.
 
-### The journal
+### What came up on which day
 
-A short, dated record of what happened, one file per day in `journal/`. It's plain text you can read and edit, and the assistant reads it back when it's useful.
+A page is about its subject and changes in place, so it doesn't show when something came up. The activity log does: for each day, which conversations you had and what was new in them. It's one small file for each month in `activity/`, for the app rather than for reading. It takes the place of the journal.
 
-**What goes in:**
-- **Only what's worth looking back on:** something you finished, a decision, a plan, a result, a problem, news, or something you looked up. Small talk, jokes and "working on it" are left out, so a quiet stretch adds nothing.
-- **Everything once:** the assistant sees what's already in that day's journal, and an entry that says the same as an earlier one is dropped. A change (*needs to book the flight*, then *booked the flight*) is a new entry.
-- **When:** entries are written from messages that no longer go along word for word, and from the rest once you've been quiet for 10 minutes or have gone on with another conversation. The time in front is when you said it. They're written in the background, so they never slow you down.
+- **It costs nothing extra:** when a page is updated, the code sees which points are new or changed and writes those down, without another call to the model. If something changes again the same day, only the last version stays. The day is the one on which you said it.
+- **What isn't in it:** commands, such as reminders and tasks, which have their own lists, and small talk.
+- **Asking about the past.** Ask *"what did we talk about yesterday?"*, *"what was I working on last week?"*, *"remind me what we decided on Monday"* or *"what did I say on December 20th?"*, out loud or in the quick bar. What came up on those days goes along with your question, with the names of the conversations, and the console shows `[activity] using …`. Messages that aren't on a page yet are included too. If nothing was written down for those days, it says so instead of guessing.
+- **Picking up where you left off:** the daily greeting asks how something from the last conversation is going, check-ins look at what names a day, and routines can look at it (see [Speaking up on its own](#speaking-up-on-its-own)).
+- **Your old journal** in `journal/` stays as it is, and is still read for the days it's about. Nothing is added to it.
+- With `--history summary` there are no pages, so it has what you asked instead.
 
-**What it's used for:**
-- **Asking about the past.** Ask *"what did we talk about yesterday?"*, *"what was I working on last week?"*, *"remind me what we decided on Monday"* or *"what did I say on December 20th?"*, out loud or in the quick bar. The journal for those days goes along with your question, and the console shows `[journal] using …`. Recent talk that hasn't been folded into the journal yet is included too, so yesterday's chat is there even if it was short. If nothing was written down for those days, it says so instead of guessing.
-- **Picking up where you left off:** the daily greeting (see [Speaking up on its own](#speaking-up-on-its-own)).
-
-**What it understands:** yesterday, *N* days ago, last week (Monday to Sunday), this week, lately / recently / the past week, the other day / the last few days, a weekday (the most recent one), a date (*December 20*, *the 5th of Dec*), and today / this morning. The question has to be about the past (*did*, *was*, *talked*, *last*, *ago*, …), so *"reply saying Monday works"* doesn't load anything. At most about 2,500 characters of journal go with one question; for a long stretch, the most recent days are kept.
+**What it understands:** yesterday, *N* days ago, last week (Monday to Sunday), this week, lately / recently / the past week, the other day / the last few days, a weekday (the most recent one), a date (*December 20*, *the 5th of Dec*), and today / this morning. The question has to be about the past (*did*, *was*, *talked*, *last*, *ago*, …), so *"reply saying Monday works"* doesn't load anything. At most about 2,500 characters go with one question; for a long stretch, that's less of each conversation.
 
 ### Everything lives in one editable folder
 
@@ -793,11 +804,13 @@ Assistant/
   settings.json         the assistant's name ({"name": "Jarvis"}), the speech bubble and clipboard
                         choices ("wake_word", "hands_free", "speech_bubble", "copy_reply", "read_quick_bar"), the model you picked ("model"), its context window ("context"), "thinking", the calendars it reads ("calendar")
                         and when memory was last tidied
+                        ("not_a_call": apps that use the microphone without it being a call)
   soul.md               its mission, who it is and how it talks ({name} = its name; edit to change its personality)
   soul-backups/         soul.md as it was before each rule you added by voice
   memory.md             index: core facts + one line per topic file
   memories/*.md         one file per topic, created as it learns
-  journal/YYYY-MM-DD.md short summaries of each day's spoken and quick-bar conversations
+  activity/YYYY-MM.json what was new in which conversation on each day, for the app
+  journal/*.md          the same from earlier versions: still read, not written any more
   conversations/*.md    the page of each conversation
   conversations/messages/  its last messages, for the app
   conversations/deleted/   what you deleted or merged, for 30 days

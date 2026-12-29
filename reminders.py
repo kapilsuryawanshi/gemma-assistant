@@ -15,7 +15,7 @@ from datetime import datetime, time, timedelta
 import requests
 
 from home import write_safely
-from journal import WEEKDAYS
+from activity import WEEKDAYS
 from ollama_client import ollama_json
 from toolbox import Tool
 

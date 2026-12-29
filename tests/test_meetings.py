@@ -422,6 +422,13 @@ def a(home, monkeypatch, m):
     return a
 
 
+def test_no_briefing_during_a_call(a):
+    a.on_a_call = lambda: "Teams"
+    assert not a._queue_briefing()
+    a.on_a_call = lambda: None
+    assert a._queue_briefing()  # and that one didn't count as a try
+
+
 def test_a_briefing_asks_first(a):
     a.has_a_moment = lambda: False
     assert a._queue_briefing()

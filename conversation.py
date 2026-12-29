@@ -8,8 +8,8 @@ import re
 import threading
 from datetime import datetime, timedelta
 
+from activity import Activity, short
 from home import write_safely
-from journal import write_entries
 from ollama_client import Interrupted, ollama_json
 from wording import is_recital
 
@@ -32,6 +32,7 @@ class Conversation:
     def __init__(self, home, model, presence, name):
         self.home, self.model, self.presence, self.name = home, model, presence, name
         self.lock = threading.Lock()
+        self.activity = Activity(home.root / "activity")
         self.summary, self.turns = "", []
         if home.conversation_path.exists():
             try:
@@ -47,14 +48,14 @@ class Conversation:
 
     def add(self, user, assistant):
         stamp = datetime.now().strftime("%a %H:%M")
-        day = f"{datetime.now():%Y-%m-%d}"  # lets recall find what was said on a day before it's journaled
+        day = f"{datetime.now():%Y-%m-%d}"  # lets recall find what was said on a day before it's in the activity log
         with self.lock:
             self.turns.append({"role": "user", "content": user, "time": stamp, "date": day})
             self.turns.append({"role": "assistant", "content": assistant, "time": stamp, "date": day})
         self.save()
 
-    def not_journaled(self, day):
-        """What was said on a day (YYYY-MM-DD) and isn't in the journal yet."""
+    def not_logged(self, day):
+        """What was said on a day (YYYY-MM-DD) and isn't in the activity log yet."""
         with self.lock:
             return [t for t in self.turns if t.get("date") == day]
 
@@ -63,7 +64,7 @@ class Conversation:
 
     def forget(self, about):
         """Leaves out the exchanges and the sentences of the summary that about(text) is true for: what you asked to
-        forget must not come back from here, nor get into the journal."""
+        forget must not come back from here, nor from the activity log."""
         with self.lock:
             keep, i = [], 0
             while i < len(self.turns):
@@ -77,6 +78,7 @@ class Conversation:
                 self.turns, self.summary = keep, summary
         if changed:
             self.save()
+        self.log(self.activity.forget, about)
 
     def sentences(self):
         """The summary, one sentence at a time."""
@@ -109,7 +111,7 @@ class Conversation:
         return len(self.turns) > RECENT_TURNS
 
     def compact(self, cancel=None):
-        """Fold the oldest turns into the summary and the daily journal."""
+        """Fold the oldest turns into the summary, and what you asked into the activity log."""
         with self.lock:
             if len(self.turns) <= RECENT_TURNS:
                 return
@@ -136,35 +138,38 @@ class Conversation:
         except Exception as e:
             self.presence.note(f"[memory] summary skipped: {e}")
             return
-        entries = self._journal_entries(old, cancel)  # before anything is saved: an interruption redoes it all
         with self.lock:
             if self.turns[:len(old)] != old:
                 return  # you had something forgotten meanwhile: it's done again without that
             self.summary = out.get("summary", self.summary).strip()
             self.turns = self.turns[len(old):]
         self.save()
-        for when, entry in entries:
-            self.home.add_journal(entry, when)
-            self.presence.note(f"[journal] + {entry}")
+        self.log_words("spoken", "Spoken conversation", [(said_at(t), t["content"]) for t in old if t["role"] == "user" and not self._unasked(t)])
 
-    def _journal_entries(self, turns, cancel):
-        """[(when it was said, entry)] for these messages, one model call for each day they're from.
-        None for the assistant speaking up without an answer: it brings up what's already known."""
-        user, days, out = self.home.user_name(), {}, []
-        for t in turns:
-            if not t["content"].startswith(f"({self.name} spoke up on its own"):  # (a note, not your words)
-                days.setdefault(said_at(t).date(), []).append(t)
-        for day, said in days.items():
-            if not any(t["role"] == "user" for t in said):
-                continue
-            words = [(f"{said_at(t):%H:%M}", user if t["role"] == "user" else self.name, t["content"]) for t in said]
-            try:
-                entries = write_entries(lambda prompt, schema: ollama_json(self.model, prompt, schema, cancel),
-                                        words, [ln[6:] for ln in self.home.read_journal(day)], user, self.name)
-            except Interrupted:
-                raise
-            except Exception as e:
-                self.presence.note(f"[journal] skipped: {e}")
-                continue
-            out += [(datetime.combine(day, datetime.strptime(at, "%H:%M").time()), entry) for at, entry in entries]
-        return out
+    def _unasked(self, turn):
+        """Is this a note for something it said by itself, and not your words?"""
+        return turn["role"] == "user" and turn["content"].startswith(f"({self.name} spoke up on its own")
+
+    def log_words(self, id, name, said):
+        """What you asked, in the activity log, when there's no page to see what's new. said: [(when, words)]."""
+        days = {}
+        for when, words in said:
+            days.setdefault(when.date(), []).append((when, f'{self.home.user_name()} said: "{short(words, 160)}"'))
+        for some in days.values():
+            self.log(self.activity.add, some[0][0], some[-1][0], id, name, [ln for _, ln in some])
+
+    def log(self, change, *args):
+        """Changes the activity log: change is one of its methods. A file that can't be written stops nothing."""
+        try:
+            return change(*args)
+        except OSError as e:
+            self.presence.note(f"[activity] not written down: {e}")
+            return None
+
+    def day(self, day):
+        """The conversations of a day (see activity.py)."""
+        try:
+            return self.activity.day(day)
+        except OSError as e:
+            self.presence.note(f"[activity] couldn't be read: {e}")
+            return []

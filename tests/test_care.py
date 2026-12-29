@@ -187,7 +187,7 @@ def test_forget_about_my_son_does_not_forget_that_you_have_one(home, memory):
     assert memory.care.open_items() == []
 
 
-def test_a_note_that_was_forgotten_is_not_picked_up_from_the_journal(home, memory):
+def test_a_note_that_was_forgotten_is_not_picked_up_from_a_past_day(home, memory):
     home.write_topic("work.md", ["Has a security review on March 13."])
     home.write_index(["Name is Kapil."], {"work.md": "Work."})
     memory.forget("the security review")
@@ -303,6 +303,7 @@ def test_the_greeting_gets_nothing_about_it(home):
     home.write_topic("family.md", ["Son is sick.", "Plays chess."])
     home.write_index(["Name is Kapil.", "Son is sick."], {"family.md": "Relatives."})
     yesterday = datetime.now().date() - timedelta(days=1)
+    home.journal.mkdir()
     (home.journal / f"{yesterday}.md").write_text("- 18:00 The son was unwell.\n- 19:00 Tested the microphone.\n", encoding="utf-8")
     a.speak_reply = lambda messages, **_: a.sent.append("\n".join(m["content"] for m in messages)) or "Hi"
 

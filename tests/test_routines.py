@@ -433,12 +433,12 @@ def test_it_says_so_when_it_keeps_failing(app):
 
 def test_all_sources_can_be_read(app):
     app.reminders.add(datetime.now() + timedelta(hours=1), "stretch")
-    app.home.add_journal("Talked about the garden")
-    app.convo.not_journaled = lambda day: []
+    app.convo.day = lambda day: [{"name": "Garden", "from": "09:00", "to": "09:00", "lines": ["Sow the peas"]}]
+    app.convo.not_logged = lambda day: []
     app.memory = types.SimpleNamespace(select_topics=lambda text: [], notes_block=lambda topics: "")
     app.routine(uses=["tasks", "reminders", "journal", "memory"])
     facts = app._routine_facts(app.routines.store.get(1), datetime.now())
-    assert "stretch" in facts["reminders"] and "garden" in facts["journal"] and "Kapil" in facts["memory"]
+    assert "stretch" in facts["reminders"] and "peas" in facts["journal"] and "Kapil" in facts["memory"]
 
 
 def test_a_failed_repeating_reminder_is_not_set_for_once(app):

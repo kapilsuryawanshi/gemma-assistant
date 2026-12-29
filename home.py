@@ -1,5 +1,5 @@
 """The assistant's folder: where each file is, and reading and writing its settings, soul, memory index,
-topic files and journal. The text a new soul.md starts with, its mission included, is here too.
+topic files and old journal. The text a new soul.md starts with, its mission included, is here too.
 
 Nothing in here needs the microphone, the voice, the model or assistant.py.
 """
@@ -21,7 +21,7 @@ def write_safely(path, text):
     os.replace(tmp, path)
 
 
-HOME_FOLDER = "Assistant"     # the default folder for memory, journal, reminders and settings
+HOME_FOLDER = "Assistant"     # the default folder for memory, conversations, reminders and settings
 LEGACY_HOME_FOLDER = "Gemma"  # the folder's name in earlier versions: renamed automatically
 
 # {name} is replaced with the assistant's name (--name) every time the soul is read.
@@ -75,7 +75,7 @@ when it was noted, [YYYY-MM-DD HH:MM]; you can leave that out for facts you add 
 
 def default_home(script_dir):
     """The 'Assistant' folder next to the script. A folder from an earlier version (with the old
-    name) is renamed to it the first time, so memory, journal and reminders carry over."""
+    name) is renamed to it the first time, so memory, conversations and reminders carry over."""
     new, old = script_dir / HOME_FOLDER, script_dir / LEGACY_HOME_FOLDER
     if not new.exists() and old.is_dir():
         try:
@@ -88,15 +88,15 @@ def default_home(script_dir):
 
 
 class Home:
-    """The assistant's folder: settings, soul, memory index, topic files, journal, conversation,
+    """The assistant's folder: settings, soul, memory index, topic files, conversation,
     reminders."""
 
     def __init__(self, root, script_dir):
         self.root = Path(root)
         self.memories = self.root / "memories"
-        self.journal = self.root / "journal"
+        self.journal = self.root / "journal"  # only read: days are in activity.py now
         self.pages = self.root / "conversations"
-        for d in (self.root, self.memories, self.journal, self.pages):
+        for d in (self.root, self.memories, self.pages):
             d.mkdir(parents=True, exist_ok=True)
         self.settings_path = self.root / "settings.json"
         self.soul_path = self.root / "soul.md"
@@ -271,24 +271,9 @@ class Home:
         return [ln[2:].strip() for ln in p.read_text(encoding="utf-8").splitlines()
                 if ln.startswith("- ") and ln[2:].strip()]
 
-    def add_journal(self, entry, when=None):
-        """One line in the journal of the day it happened (when: now if not given), in order of time."""
-        when = when or datetime.now()
-        day = self.journal / f"{when:%Y-%m-%d}.md"
-        if not day.exists():
-            day.write_text(f"# {when:%A, %B %d, %Y}\n\n", encoding="utf-8")
-        line = f"- {when:%H:%M} {entry}\n"
-        lines = day.read_text(encoding="utf-8").splitlines(keepends=True)
-        later = next((i for i, ln in enumerate(lines)
-                      if (m := re.match(r"- (\d\d:\d\d) ", ln)) and m[1] > f"{when:%H:%M}"), None)
-        if later is None:
-            with day.open("a", encoding="utf-8") as fh:
-                fh.write(line if not lines or lines[-1].endswith("\n") else "\n" + line)
-        else:  # the quick bar's conversation ended before this one was written down
-            write_safely(day, "".join(lines[:later] + [line] + lines[later:]))
-
     def read_journal(self, day):
-        """The lines of one day's journal ('HH:MM what it was about'), oldest first."""
+        """The lines of one day's journal ('HH:MM what it was about'), oldest first, from
+        before there was an activity log."""
         p = self.journal / f"{day:%Y-%m-%d}.md"
         if not p.exists():
             return []
