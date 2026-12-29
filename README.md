@@ -738,7 +738,7 @@ When several files fit what you said, it asks which one you mean. After that, *"
 
 **How it keeps up:** it goes through your folders when it starts, and then Windows tells it what changes. That needs `pywin32`, which the calendar uses too; without it, it looks again once a minute. It only keeps its list up to date and doesn't announce changes by itself. In `file-history.json` it keeps for 60 days on which days a file changed. That starts when you add the folder. It stops after 200,000 files and says so.
 
-**With several folders** you can name one (*"what's new in Projects?"*), or it looks in all of them. A new file goes in the first one, unless you name another. It doesn't move files between two drives, because that takes deleting the original. You can't add a folder that's inside another one you added.
+**With several folders** you can name one (*"what's new in Projects?"*), or it looks in all of them. A new file goes in the first one, unless you name another. It doesn't move files between two drives, because that takes deleting the original. A folder inside one you added is covered already.
 
 **What it never does**
 
@@ -883,7 +883,7 @@ A page is about its subject and changes in place, so it doesn't show when someth
 ```
 Assistant/
   settings.json         the assistant's name ({"name": "Jarvis"}), the speech bubble and clipboard
-                        choices ("wake_word", "hands_free", "speech_bubble", "copy_reply", "read_quick_bar"), the model you picked ("model"), its context window ("context"), "thinking", the calendars it reads ("calendar"), whether it reads your emails ("email"), the folder it may manage ("folder")
+                        choices ("wake_word", "hands_free", "speech_bubble", "copy_reply", "read_quick_bar"), the model you picked ("model"), its context window ("context"), "thinking", the calendars it reads ("calendar"), whether it reads your emails ("email"), the folders it may manage ("folders")
                         and when memory was last tidied
                         ("not_a_call": apps that use the microphone without it being a call)
   soul.md               its mission, who it is and how it talks ({name} = its name; edit to change its personality)
@@ -907,6 +907,7 @@ Assistant/
   reviews.json          the day of the last weekly review
   goal-results.md       everything you did for your goals, for your appraisal form (made when you ask)
   tasks.json            your task list
+  file-history.json     on which days the files in your folders were changed (names, not what's in them)
   emails.json           which emails your tasks came from, and whose answers you are waiting for (not what the emails say)
   checkins.json         what it asked you about, and what you said you were doing
   routines.json         what it does regularly on a schedule
