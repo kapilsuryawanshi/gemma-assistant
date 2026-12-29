@@ -148,7 +148,7 @@ from thinking import Thinking
 from toolbox import Toolbox
 from wakeword import WakeWord
 from web import Web, answer_messages
-from wording import (GREETING_WORDS, PART_PHRASE, ReadAloud, ago, clean_for_speech, is_question, is_serious, opening_line,
+from wording import (GREETING_WORDS, PART_PHRASE, WANTS_QUESTIONS, ReadAloud, ago, clean_for_speech, is_question, is_serious, opening_line,
                      part_of_day, personalize, strip_address, strip_context_echo, without_offers)
 
 try:
@@ -227,7 +227,8 @@ KIND = "(This is serious: be sincere, calm and brief. Offer help only if it's pr
 # ---- the quick bar (typed requests, answered as text)
 TEXT_RULES = (
     "This conversation happens in the quick bar, a chat panel on {name}'s screen. Your answers "
-    "are shown as text there, and usually read aloud too. Answer as briefly or as thoroughly as the request needs. "
+    "are shown as text there, and usually read aloud too. Answer as briefly or as thoroughly as the request needs, "
+    "and stop when the answer is complete: never end it with a question to {name}, unless you can't answer without knowing more. "
     "When {name} asks you to write, fix, rewrite, summarize or translate something, give exactly "
     "the finished result, ready to use: no preamble such as 'Sure, here is', and no notes "
     "afterwards unless asked. Simple formatting works here: **bold**, `code`, lists starting "
@@ -1299,6 +1300,14 @@ class Assistant:
             cue = (FORMAL_REMINDER if REMINDER_EVENT in said else FORMAL_ALOUD) if own else FORMAL
         return "\n".join(filter(None, [cue, self._own_rules()]))
 
+    @staticmethod
+    def _to_the_point(frags, asked):
+        """An answer to you, without a standard offer or an unneeded question at its end. A text it writes for
+        you may end with one, and a question may be what you want."""
+        if WRITING.search(asked):
+            return frags
+        return without_offers(frags, questions=bool(WANTS_QUESTIONS.search(asked)) or is_serious(asked))
+
     def _own_rules(self):
         rules = " ".join(self.home.rules())
         return f"(How they asked you to behave, which goes before anything else: {rules})" if rules else ""
@@ -1488,8 +1497,8 @@ class Assistant:
         may_search = not found and self._for_the_web(req)
         try:
             frags = strip_context_echo(stream_chat(self.args.model, messages, cancel=self.ask_cancel, think=think))
-            if not (req.get("action") or WRITING.search(req.get("instruction") or "")):  # (a letter may end with one)
-                frags = without_offers(frags)
+            if not req.get("action"):
+                frags = self._to_the_point(frags, req.get("instruction") or "")
             if may_search:
                 start, frags = first_sentence(frags)
                 if self.web.needs_web(req["instruction"], start) and not self.ask_cancel.is_set():
@@ -1718,8 +1727,9 @@ class Assistant:
                [self.turn_message(said, topic_files, screen, serious)]
 
     # ---------------------------------------------------------- speaking
-    def speak_reply(self, messages, copy=False, opening=None, think=False, look_up=None):
+    def speak_reply(self, messages, copy=False, opening=None, think=False, look_up=None, asked=None):
         """Stream a reply from the model, speak it sentence by sentence. Returns the text.
+        asked: what you said, if this answers that.
         look_up(sentence): does this need the web after all? Then it isn't said, and None is returned.
         copy: put the reply on the clipboard afterwards (answers to you, not check-ins).
         opening: a greeting ('Good morning, Kapil.') said first if the reply doesn't start with one.
@@ -1748,8 +1758,10 @@ class Assistant:
             self.presence.face.bubble_thinking()
         try:
             frags = strip_context_echo(stream_chat(self.args.model, messages, cancel=self.speaker.cancelled, think=think))
-            if not (messages and WRITING.search(messages[-1]["content"].split("\n\n[")[0])):  # (a letter may end with one)
+            if asked is None:  # it speaks up by itself, and may ask you something
                 frags = without_offers(frags)
+            else:
+                frags = self._to_the_point(frags, asked)
             for frag in frags:
                 if self.speaker.cancelled.is_set():
                     break  # Right Ctrl was pressed: stop and listen instead
@@ -2077,7 +2089,7 @@ class Assistant:
         return answer_messages(found, self.name, self.home.user_name(), self._own_rules(), written)
 
     def _answer_from_web(self, text, found):
-        reply = self.speak_reply(self._web_messages(found), copy=True, think=self._think(text))
+        reply = self.speak_reply(self._web_messages(found), copy=True, think=self._think(text), asked=text)
         if not reply:
             if not self.speaker.cancelled.is_set() and not self.did_not_fit:  # (it said so already)
                 self.say_fixed("I found something, but I couldn't put an answer together. Please ask me again.")
@@ -2171,7 +2183,7 @@ class Assistant:
         shot = self._screen_result(screen)
         reply = self.speak_reply(self.messages_for(text, topics, history=history, screen=shot,
                                                    system=system), copy=True,
-                                 think=needs_memory(text) and self._think(text),  # not for a "thank you"
+                                 asked=text, think=needs_memory(text) and self._think(text),  # not for a "thank you"
                                  look_up=(lambda sentence: self.web.needs_web(text, sentence)) if self.web and not from_memory else None)
         if reply is None:  # it can't know this, or said that it would look
             self.presence.note("[web] the model doesn't know this: searching")

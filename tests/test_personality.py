@@ -171,3 +171,35 @@ def test_words_are_not_held_back():
     parts = iter(["The capital", " is Canberra", ". How is", " it"])
     out = without_offers(parts)
     assert next(out) == "The capital" and next(out) == " is Canberra"
+
+
+COMPLETE = ("# Outline\n\n- **Objective:** what the structure was meant to show, and for which skill.\n- **Design:** the parts, and why you "
+            "chose them.\n- **Testing:** what you put in, and what came out of it.\n- **Outcome:** what it taught you.")
+
+
+def shown(text, asked="Help me structure this section", size=3):
+    return "".join(assistant.Assistant._to_the_point((text[i:i + size] for i in range(0, len(text), size)), asked)).strip()
+
+
+@pytest.mark.parametrize("size", [1, 7, 5000])
+@pytest.mark.parametrize("question", [
+    "Which four skills are you intending to focus on for these presentations?", "Which skill would you like to focus on structuring this presentation for?",
+    "Do you have a specific skill in mind for which you need to structure this section?", "**Would you like an example?**",
+    "Is it for one skill? Or for all four?"])
+def test_a_question_after_a_complete_answer_is_left_out(question, size):
+    assert shown(f"{COMPLETE}\n\n{question}", size=size) == COMPLETE
+    assert shown(f"{COMPLETE} {question}\n", size=size) == COMPLETE
+
+
+def test_a_question_it_needs_stays():
+    for text in ("Which reminder do you mean?", "I can plan that. Which city are you going to?",
+                 f"{COMPLETE}\n\nI need more details for the rest. Which skill is it for?",
+                 f"{COMPLETE}\n\nDo you mean the first section?",
+                 f"{COMPLETE}\n\nWhich skill is it for? That decides the order of the slides."):
+        assert shown(text) == text
+
+
+def test_questions_stay_when_they_are_what_you_want():
+    asks = f"{COMPLETE}\n\nWhich part is the hardest?"
+    for asked in ("Quiz me on this", "Write an email to Tom about it", "I'm really worried about my son"):
+        assert shown(asks, asked) == asks

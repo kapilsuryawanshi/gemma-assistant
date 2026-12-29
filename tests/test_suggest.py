@@ -132,3 +132,14 @@ def test_an_error_is_only_noted(app, monkeypatch):
     app._suggest("Why?", "Because.")
     assert wait(lambda: not app.suggesting.is_set())
     assert "no model" in app.presence.note.call_args[0][0] and not app.presence.face.bar_error.called
+
+
+def test_the_question_of_the_ai_is_not_answered(monkeypatch):
+    asked, long = [], "The slides are: " + "one title, " * 20 + "and that's it."
+    monkeypatch.setattr(suggest_module, "read_ahead", lambda *_: True)
+    monkeypatch.setattr(suggest_module, "ollama_chat", lambda _m, messages, **_k: asked.append(messages) or {"messages": ["Go on"]})
+    assert suggestions("m", "Make slides", f"{long}\n\nWhich skill is it for? Is it for work?") == ["Go on"]
+    assert "Which skill" not in asked[0][0]["content"] and "that's it." in asked[0][0]["content"]
+    for waits in ("Shall I delete them?", "I found 2 notes. Shall I delete them?", "Please provide the details of the drive."):
+        assert suggestions("m", "How long?", waits) == []
+    assert len(asked) == 1
