@@ -126,9 +126,11 @@ from behaviour import Behaviour
 from calls import Calls
 from checkins import Checkins, Topic, note_day
 from conversation import COMPACT_CHUNK, Conversation
-from desktop import grab_screen_under_mouse, idle_seconds
+from desktop import ask_for_folder, grab_screen_under_mouse, idle_seconds
 from emails import Emails
 from evidence import Evidence
+import filing
+from filing import Filing
 from goals import Goals
 from home import HOME_FOLDER, Home, default_home
 from activity import days_asked, told
@@ -455,8 +457,13 @@ class Assistant:
         self.web = None if args.no_web else Web(args.searxng, note=self.presence.note, on_start=self._web_started,
                                                 write=lambda prompt, schema: ollama_json(args.tool_model or args.model, prompt, schema),
                                                 place=self._weather_place, keep_place=lambda place: self._save_setting("weather_place", place))
+        self.filing = Filing(saved.get("folder"), (self.home.root, script_dir),
+                             write=lambda prompt: ollama_chat(args.model, [{"role": "user", "content": prompt}], cancel=self._stops_filing()),
+                             choose=lambda prompt, schema: ollama_json(args.model, prompt, schema, self._stops_filing()),
+                             last_answer=self._last_answer, talk=self._talk_so_far, note=self.presence.note, on_start=self._filing_started)
+        self.filing.stopped = lambda: self._stops_filing().is_set()
         self.earlier = EarlierTalks(self.convo, self.show_page) if self._paged() else None
-        for module in (self.earlier, self.planner, self.emails, self.checkins, self.reviews, self.results, self.evidence, self.goals, self.reminders, self.tasks, self.meetings, self.routines, self.behaviour, self.thinking, self.web):  # an answer to a check-in comes first
+        for module in (self.earlier, self.planner, self.emails, self.checkins, self.reviews, self.results, self.evidence, self.goals, self.reminders, self.tasks, self.meetings, self.routines, self.behaviour, self.thinking, self.filing, self.web):  # an answer to a check-in comes first
             if module:
                 self.toolbox.register(module)
         self.call_watch = Calls(self._not_calls)    # is another app using the microphone?
@@ -862,16 +869,18 @@ class Assistant:
         free = room - TEXT_REPLY_ROOM - TURN_ROOM - tokens(self.args.model, [{"role": "system", "content": system}])
         return int(max(400, min(NOTES_ROOM, free)) * chars_per_token.get(self.args.model, 3.8) * 0.9)
 
-    def _read_in_parts(self, req, room):
-        """Reads the attached text with the question next to it. Puts the notes in the request instead of the text."""
-        face, model = self.presence.face, self.args.model
+    def _read_in_parts(self, req, room, cancel=None):
+        """Reads the attached text with the question next to it. Puts the notes in the request instead of the text.
+        cancel: for an answer that's spoken; otherwise it's for the quick bar."""
+        face, model = None if cancel else self.presence.face, self.args.model
 
         def ask(prompt, most):
-            return ollama_chat(model, [{"role": "user", "content": prompt}], temperature=0, cancel=self.ask_cancel, most=most)
+            return ollama_chat(model, [{"role": "user", "content": prompt}], temperature=0, cancel=cancel or self.ask_cancel, most=most)
 
         def progress(number, count):
             self.presence.note(f"[text] reading part {number} of {count}")
-            face.bar_status(f"Reading part {number} of {count}\u2026")
+            if face:
+                face.bar_status(f"Reading part {number} of {count}\u2026")
         self.presence.set("thinking", "Reading a long text")
         source = req.get("source") or "a text"
         notes = take_notes(ask, req["context"], source, (req.get("instruction") or "").strip() or "What does it say?",
@@ -1100,6 +1109,29 @@ class Assistant:
             self.home.save_settings(settings)
         except OSError as e:
             self.presence.note(f"[settings] couldn't save {key}: {e}")
+
+    def pick_folder(self):
+        """'Choose a folder' in the tray menu: asks for the folder it may manage."""
+        def picked(path):
+            if path:  # (not Cancel)
+                self.jobs.put(("folder", path))
+        start = str(self.filing.folder.root) if self.filing.folder else str(Path.home())
+        ask_for_folder(f"Which folder may {self.name} manage?", start, picked, self.presence.face, self.presence.note)
+
+    def drop_folder(self):
+        self.jobs.put(("folder", None))
+
+    def switch_folder(self, path):
+        """The folder it may work in from now on, or None."""
+        if path and (wrong := self.filing.why_not(path)):
+            self._say_unless_talking(wrong)
+            return
+        self.filing.use(path)
+        self._save_setting("folder", str(path) if path else None)
+        self.presence.note(f"[folder] {'I can manage ' + str(path) if path else 'none any more'}")
+        self.presence.refresh_menu()
+        self._say_unless_talking(f"I can manage the files in {Path(path).name} now. I never delete anything." if path else
+                                 "Okay, I'll leave your files alone.")
 
     def toggle_bubble(self):
         self.bubble_on = not self.bubble_on
@@ -1806,9 +1838,11 @@ class Assistant:
         if not text or req.get("context") or req.get("images") or req.get("action"):
             return False
         self.presence.set("thinking", "Working out what to do")
-        typed = [m for m in (self.goals, self.planner) if m]  # their answers may have a layout here
+        typed = [m for m in (self.goals, self.planner, self.filing) if m]  # their answers may have a layout here
         for m in typed:
             m.typed = True
+        if self.filing:
+            self.filing.attached = bool(req.get("files"))
         try:
             answer = self._bar_command(text)
         except Exception as e:
@@ -1817,8 +1851,12 @@ class Assistant:
         finally:
             for m in typed:
                 m.typed = False
+            if self.filing:
+                self.filing.attached = False
             self.presence.set("idle")
         if not answer:
+            if self.filing and (found := self.filing.take()):  # a file was read: it's answered from that, like an attached one
+                req.update(instruction=found.question, context=found.text, source=found.source)
             return False
         self._fixed_in_bar(text, answer)
         return True
@@ -1831,6 +1869,8 @@ class Assistant:
             return answer
         if answer := self.toolbox.command(text):
             return answer
+        if self.filing and self.filing.found:
+            return None
         if done := self._memory_command(text, sure=False):
             self.keep_quiet = bool(FORGET.match(text) or FORGET_NOTE.match(text))
             return done[0]
@@ -1850,17 +1890,21 @@ class Assistant:
         repeats = REPEATS.search(heard)
         if reminder_request(heard) and not repeats:
             return self._new_reminder(heard)
-        if len(text) >= 300:
+        files = bool(self.filing and self.filing.meant(text))
+        if len(text) >= 300 and not files:
             return None
         writing = WRITING.search(text) or THEN_ASKS.search(text)
         about_goals = (self.planner, self.reviews, self.results, self.goals, self.thinking)
         modules = [m for m in self.toolbox.modules if m is not self.web and (
-            m in about_goals or not writing and (m is not self.behaviour or LASTING.search(text)))]
+            files if m is self.filing and (writing or len(text) >= 300) else len(text) < 300 and (
+            m in about_goals or not writing) and (m is not self.behaviour or LASTING.search(text)))]
         answer = self.toolbox.use_tools(heard, only=modules)
-        if answer:
+        if answer or self.filing and self.filing.found:
             return answer
         if repeats and reminder_request(heard):
             return NO_ROUTINE
+        if files and self.filing.wants_change(text):
+            return filing.NOT_DONE
         return NOT_DONE if not writing and WANTS_CHANGE.search(text) else None
 
     def _for_the_web(self, req):
@@ -1868,6 +1912,8 @@ class Assistant:
         text = (req.get("instruction") or "").strip()
         if self.web and asks_memory(text) and not self.web.ordered(text):
             return False  # that's in the notes
+        if self.filing and self.filing.meant(text):
+            return False  # and that's in your files
         return bool(self.web and text and len(text) <= 500 and not (req.get("context") or req.get("images") or req.get("action")))
 
     def _bar_before(self):
@@ -2208,6 +2254,7 @@ class Assistant:
     routines = None  # the scheduled jobs, if there are any
     thinking = None  # whether the model thinks before it answers (thinking.py)
     web = None  # searching the web and reading pages (web.py)
+    filing = None  # the files in the folder you picked (filing.py)
     offered = None  # what you said, the reply that offered to do something, and when
 
     def _new_reminder(self, heard):
@@ -2268,12 +2315,14 @@ class Assistant:
 
     def _pick_tool(self, text, recent=(), **options):
         """recent: the messages before this, to know what 'it' is in a question for the internet."""
-        if self.web and self._from_this_talk(text):
+        if self.web and (self._from_this_talk(text) or self.filing and self.filing.meant(text)):
             options["only"] = [m for m in options.get("only") or self.toolbox.modules if m is not self.web]
             return self.toolbox.use_tools(text, **options)
         if self.web and recent and self.web.unclear(text) and not any(m.about(text) for m in self.toolbox.modules if m is not self.web):
             return self.web.search_for(text, recent)
         answer = self.toolbox.use_tools(text, **options)
+        if self.filing and self.filing.found:
+            return None
         if not answer and self.web and not self.web.found:
             answer = self.web.follow_up(text)
             if not answer and not self.web.found and self.web.surely(text):
@@ -2297,8 +2346,9 @@ class Assistant:
         recent: see _pick_tool."""
         self.presence.set("thinking", "Working out what to do")
         started = time.time()
-        if self.web:
+        if self.web or self.filing:
             self.speaker.reset()  # from here on, a tap of Right Ctrl means: stop looking
+        if self.web:
             self.web.stopped = lambda: self.speaker.cancelled.is_set() or self.talking.is_set()
         try:
             answer = pick() if pick else self._pick_tool(text, recent, history=history, only=only)
@@ -2310,6 +2360,9 @@ class Assistant:
             self.presence.note(f"[tools] function calling failed: {e}")
             return False
         self.presence.note(f"[tools] function calling took {time.time() - started:.1f}s")
+        if not answer and self.filing and (found := self.filing.take()):
+            self._answer_from_files(found)
+            return True
         if not answer and self.web and (found := self.web.take()):
             self._answer_from_web(text, found)
             return True
@@ -2317,6 +2370,54 @@ class Assistant:
             self.say_fixed(answer)
             self._add(text, answer, aside=True)
         return bool(answer)
+
+    # ---------------------------------------------------------- your files (see filing.py)
+    def _stops_filing(self):
+        """What's set when you stop it: in the quick bar, or by tapping Right Ctrl."""
+        return self.ask_cancel if self.filing.typed else self.speaker.cancelled
+
+    def _filing_started(self, what):
+        doing = {"read": "Reading the file", "write": "Writing the file", "sort": "Looking at the names", "search": "Looking through your files"}[what]
+        self.presence.set("thinking", doing)
+        if self.filing.typed:
+            self.presence.face.bar_status(doing + "\u2026")
+        elif what == "write":
+            self.speaker.say("Let me write that.")
+
+    def _last_answer(self):
+        """The last thing it answered, to save in a file."""
+        before = self.convo.messages() if self._paged() or not self.filing.typed else self.ask_history
+        return next((m["content"].strip() for m in reversed(before) if m["role"] == "assistant"), "")
+
+    def _talk_so_far(self):
+        before = self.convo.messages() if self._paged() or not self.filing.typed else self.ask_history
+        return "\n".join(f"{'User' if m['role'] == 'user' else 'You'}: {self._without_note(m['content'])[:1500]}" for m in before[-6:])
+
+    def _answer_from_files(self, found):
+        """Says what a file says about what you asked."""
+        messages = filing.answer_messages(found, self.name, self.home.user_name(), self._own_rules())
+        if room := self._too_long(found.text, messages[0]["content"]):
+            self.speaker.say("That's a long one, so give me a moment.")
+            req = {"context": found.text, "source": found.source, "instruction": found.question}
+            try:
+                self._read_in_parts(req, room, cancel=self.speaker.cancelled)
+            except Interrupted:
+                self.presence.set("idle")
+                return
+            except Exception as e:
+                self.presence.note(f"[folder] {e}")
+                self.say_trouble(what_went_wrong(e, self.args.model))
+                return
+            found.text = req["context"]
+            messages = filing.answer_messages(found, self.name, self.home.user_name(), self._own_rules(), notes=True)
+        reply = self.speak_reply(messages, copy=True, think=self._think(found.question), asked=found.question)
+        if not reply:
+            if not self.speaker.cancelled.is_set() and not self.did_not_fit:  # (it said so already)
+                self.say_fixed("I read it, but I couldn't put an answer together. Please ask me again.")
+            return
+        self._add(found.question, reply)  # (what a file says isn't something to remember about you)
+        if self.convo.needs_compaction():
+            self.background.put(("compact",))
 
     # ---------------------------------------------------------- answers from the internet (see web.py)
     def _web_started(self, what):
@@ -2367,6 +2468,9 @@ class Assistant:
             self.say_fixed(answer)
             self._add(text, answer, aside=True)
             return True
+        if self.filing and (found := self.filing.take()):  # you said which file it asked about
+            self._answer_from_files(found)
+            return True
         if offered and time.time() - offered[2] < 180 and said_yes(text):
             before = [{"role": "user", "content": offered[0]}, {"role": "assistant", "content": offered[1]}]
             if self._use_tools(text, before):
@@ -2384,7 +2488,8 @@ class Assistant:
             return True
         from_memory = asks_memory(text) and not (self.web and self.web.ordered(text))  # then it isn't on the internet
         recent = self.convo.just_now() if self.web else []
-        if self.web and not from_memory and self.web.must(text, recent) and self._search_now(text, recent):
+        outside = self.web and not from_memory and not (self.filing and self.filing.meant(text))  # it may be on the internet
+        if outside and self.web.must(text, recent) and self._search_now(text, recent):
             return True
         # The answer to a check-in: with the question in front, 'yes' or 'remind me about it at 4' is clear.
         if (question := not from_memory and self.checkins and self.checkins.question()) and self._use_tools(text, question):
@@ -2405,7 +2510,11 @@ class Assistant:
 
         if not question and not from_memory and self.toolbox.about(text) and self._use_tools(text, recent=recent):
             return True
-        if not question and not from_memory and self.web and self.web.maybe(text) and not self.web.about(text) and self._use_tools(text, only=[self.web], recent=recent):
+        if not question and outside and self.web.maybe(text) and not self.web.about(text) and self._use_tools(text, only=[self.web], recent=recent):
+            return True
+
+        if self.filing and self.filing.wants_change(text):  # no function was called, and the model would say that it did it
+            self.say_fixed(filing.NOT_DONE)
             return True
 
         # A normal conversational turn.
@@ -2426,7 +2535,7 @@ class Assistant:
         reply = self.speak_reply(self.messages_for(text, topics, history=history, screen=shot,
                                                    system=system), copy=True,
                                  asked=text, think=needs_memory(text) and self._think(text),  # not for a "thank you"
-                                 look_up=(lambda sentence: self.web.needs_web(text, sentence)) if self.web and not from_memory else None)
+                                 look_up=(lambda sentence: self.web.needs_web(text, sentence)) if outside else None)
         if reply is None:  # it can't know this, or said that it would look
             self.presence.note("[web] the model doesn't know this: searching")
             if not self._search_now(text, recent):
@@ -2936,6 +3045,9 @@ class Assistant:
                     spoke = False
                 elif job[0] == "model":
                     self.switch_model(job[1])
+                    spoke = False
+                elif job[0] == "folder":
+                    self.switch_folder(job[1])
                     spoke = False
                 elif job[0] == "context":
                     self.switch_context(job[1], job[2])
