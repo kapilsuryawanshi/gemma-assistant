@@ -308,6 +308,7 @@ class Emails:
         self.question = None                 # (key of the email, id of the follow-up or None, until when)
         self.told_tasks = None               # ([titles it just told you about], until when)
         self._latest = None                  # (key of the email talked about last, when)
+        self.reminder = lambda id: ""        # triage.py sets this: drafts a reminder about a follow-up, and says so
 
     # ================================================================ emails.json
     def _load(self):
@@ -582,6 +583,29 @@ class Emails:
         if not mail:
             raise MailError("gone")
         return newest(self.again(mail)["text"])
+
+    def mail(self, key):
+        """What's known about an email: {"who", "subject", "box", ...}, or None."""
+        return self._load()["mails"].get(key)
+
+    def link(self, key):
+        """A link to an email, for the quick bar, or ''."""
+        m = self.mail(key)
+        return _LINK.format(f"Open email: {m['subject']} ({m['who']})", key) if m else ""
+
+    def wait_until(self, id, day):
+        """An answer isn't late before this day."""
+        def change(data):
+            for w in data["waiting"]:
+                if w["id"] == id:
+                    w["by"] = day.isoformat()
+        self._change(change)
+
+    def wrote_since(self, key, who, at):
+        """Did you write to this person in the conversation of an email, after a moment ('YYYY-MM-DD HH:MM')?"""
+        mails = self._load()["mails"]
+        about = mails.get(key)
+        return bool(about) and any(m["box"] == "sent" and m["at"] > at and m["conversation"] == about["conversation"] and similar(m["who"], who) for m in mails.values())
 
     @staticmethod
     def _late(w, today):
@@ -871,7 +895,7 @@ class Emails:
             if _SETTLED.search(text) and not _NOT_YET.search(re.sub(r"\bno longer\b|don'?t need", "", text, flags=re.I)):
                 return self._settle(id)
             if _YES.match(text):
-                return self.open(key) if key else self._settle(id)
+                return self.open(key) + self.reminder(id) if key else self._settle(id)
             if _NO.match(text):
                 return "Okay, I'll bring it up again in a few days if there's still no answer."
         if told and clock < told[1] and _NOT_A_TASK.match(text):

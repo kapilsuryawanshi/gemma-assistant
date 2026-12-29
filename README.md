@@ -54,6 +54,7 @@ The project is a handful of Python files plus whatever you download:
 | `meetings.py` | Your Outlook calendar: what's on it, when you're free, and briefings before meetings (keep it next to the others) |
 | `outlook.py` | Reads the calendar of classic Outlook, and nothing else (keep it next to the others) |
 | `emails.py` | Your Outlook emails: makes tasks of what they ask of you, and follows up on yours (keep it next to the others) |
+| `triage.py` | What to do with what others want from you: compares it with your goals, and drafts replies and reminders (keep it next to the others) |
 | `outlook_mail.py` | Reads the emails in classic Outlook, and opens one there (keep it next to the others) |
 | `toolbox.py` | Function calling: how reminders and other features offer the model things it can do |
 | `filing.py` | The files in the folder you let it manage: which one you mean, and what's to be done with it (keep it next to the others) |
@@ -787,6 +788,27 @@ What to know about it:
 - **Emails are strangers' text.** The model reads them in a separate call in which it can only fill in a form, so an email can't make it do anything. The worst it can do is put a strange task on your list.
 - **Outlook may ask for permission** when a program reads who sent an email or what it says. Normally it doesn't, as long as your antivirus is up to date, but a company can set it otherwise. Then the assistant stops reading by itself, so that the question doesn't keep coming back, and *"check my email"* tries again.
 
+### Deciding what an action deserves
+
+Not everything that lands on your list is worth your time. Say *"sort my actions"* and it goes through what others want from you, one by one: tasks from your emails, and from meetings once those are noted. For each one it says which of your [goals](#goals) it seems to support, or that it supports none, and suggests what to do. **You decide; nothing changes before that.**
+
+| Say | What happens |
+|---|---|
+| *"yes"* | It does what it suggested |
+| *"do it"* | It stays on your list, for today if it has no day |
+| *"do it quickly"* | It joins the quick ones, for things that take minutes. At the end it adds up the time and, with your [calendar](#your-outlook-calendar), says when you have room for them today |
+| *"schedule it"*, *"Thursday"* | It gets a day. Without one it proposes the working day with the fewest tasks, before it's needed |
+| *"delegate it to Tom"* | It's marked as being with Tom. After two working days a check-in asks whether it's done |
+| *"ignore it"* | It's taken off your list |
+| *"skip"*, *"why?"*, *"undo that"*, *"that's enough for now"* | Leaves it open, explains, takes back the last decision, or stops |
+
+- **People who owe you an answer** come after that, once it's late: *"remind"*, *"wait until Monday"* or *"drop it"*. Any time: *"send Tom a reminder about the quote"*.
+- **Drafts:** a decision about something that a person asked for comes with a reply: that you're on it and by when, that it'll be later, that Tom takes over (and a request to Tom), or a polite no (not for a survey). A reminder is drafted too. The draft is shown in the sidebar with a link to the email, and it's on your clipboard, unless you've turned that off. **It never sends anything:** open the email, choose Reply, paste and check it.
+- **Working on drafts:** *"show my drafts"*, *"read me the draft"*, *"make it shorter"*, *"say that I need the settings first"*, *"copy draft 2"*. Where only you know the answer there's a gap, such as `[your answer]`. A draft goes away once you've written to that person in the same conversation, when the task is done, or after two weeks.
+- **One at a time:** *"delegate the supplier list to Tom"*, *"does the survey support my goals?"*, *"what have I delegated?"*, *"what are my quick ones?"*.
+- **By itself:** a check-in tells you, at most once a day, that actions are waiting for a decision, and asks whether to go through them.
+- **The suggestion is an estimate.** The model reads only the title of the action and the subject of the email, and judges the kind of work, the size, the goal and your role. Fixed rules make the suggestion of that: leisure and surveys are ignored, minutes are done quickly, office work that anybody could do is delegated, and what's needed within two working days is done now. Without goals in `goals.md` it can't compare, and says so.
+
 ### Routines (scheduled jobs)
 
 Give the assistant a role, or something to keep an eye on, and it does that regularly on its own. Say what to do and how often:
@@ -897,6 +919,7 @@ Assistant/
   reviews.json          the day of the last weekly review
   goal-results.md       everything you did for your goals, for your appraisal form (made when you ask)
   tasks.json            your task list
+  triage.json           what it thinks of the actions others want from you, and the drafts of replies and reminders
   emails.json           which emails your tasks came from, and whose answers you are waiting for (not what the emails say)
   checkins.json         what it asked you about, and what you said you were doing
   routines.json         what it does regularly on a schedule
@@ -961,6 +984,7 @@ python tests/eval_thinking.py gemma4:e2b                # turning thinking on an
 python tests/eval_web.py                                 # the internet; add --live to really search
 python tests/eval_memory.py                              # finding the right memory notes
 python tests/eval_calendar.py                            # the calendar, with made-up meetings
+python tests/eval_triage.py                              # what it suggests for made-up actions (--voice: spoken decisions, --drafts: changing a draft)
 python tests/eval_emails.py                              # what it makes of emails, made-up ones (--voice: questions about them)
 python tests/eval_filing.py                              # managing a folder, with made-up files
 python tests/eval_goals.py                               # goals: reading a form, correcting it, linking tasks, talking

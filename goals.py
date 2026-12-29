@@ -857,9 +857,14 @@ class Goals:
                 f"so, look at their {'role and ' if roles else ''}goals above. If it's in neither, tell them kindly that it falls "
                 "outside them, and offer to word a polite no. If it fits, say which goal it helps. It's their decision.)")
 
-    def suggest(self, task):
-        """The goal that a new task probably counts towards, or None. It's a guess: ask before using it."""
-        if not self.ready or not self.ask_model:
+    def roles(self):
+        """The lines about your role in goals.md."""
+        return self._load()["roles"]
+
+    def suggest(self, task, ask_model=None):
+        """The goal that a new task probably counts towards, or None. It's a guess: ask before using it.
+        ask_model: to use instead of its own. Then you hear when it fails."""
+        if not self.ready or not (ask_model or self.ask_model):
             return None
         ids = [g["id"] for g in self.all()]
         prompt = (
@@ -870,8 +875,10 @@ class Goals:
             "Most small everyday tasks are none.")
         schema = {"type": "object", "required": ["goal"], "properties": {"goal": {"type": "string", "enum": ["none", *ids]}}}
         try:
-            found = self.ask_model(prompt, schema).get("goal")
+            found = (ask_model or self.ask_model)(prompt, schema).get("goal")
         except Exception as e:  # the task is what matters
+            if ask_model:
+                raise
             print(f"[goals] couldn't match the task with a goal: {e}")
             return None
         return found if found in ids else None
