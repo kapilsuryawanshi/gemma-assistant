@@ -42,6 +42,7 @@ NEWEST, OLDER = 3500, 1200            # characters of an email that the model ge
 WAIT_DAYS = 2                         # working days before a question without an answer is raised, and raised again
 ANSWER_WITHIN = timedelta(minutes=3)  # how long 'yes' is about an email it mentioned
 LATEST_FOR = timedelta(minutes=10)    # how long 'that email' is the one talked about last
+MOST_TASKS = 3                        # from one email; with more, it becomes one task to go through the email
 MOST_SAID = 5                         # most things read out in one answer
 MOST_LINKS = 6                        # most links under one answer
 TRIES = 2                             # how often the model may fail on an email before it's left out
@@ -191,6 +192,21 @@ def _form(**fields):
             k: {"type": "string", **({"enum": v} if v else {})} for k, v in fields.items()}}}}}
 
 
+def ask_kind(mail, name, own, older):
+    """Is there something to do at all? Asked first and on its own: when the model lists requests, it takes every
+    'be careful' and 'consider' in an announcement for one."""
+    prompt = (
+        f"{name} received this email.\n{_RULES}\n\n<email>\n{_shown(mail, name, own, older)}\n</email>\n\n"
+        f"What kind of email is it for {name}?\n"
+        f"- 'task': there's something definite that {name} has to do once and can then tick off: answer, decide, approve, send, prepare, fill in, hand in, return, renew or attend something. "
+        "Somebody waits for it, or it has a deadline, or something stops working without it. Also when the email goes to everybody, and also when only one sentence asks for it and the rest is advice or news\n"
+        "- 'advice': tips, precautions, recommendations or rules for many readers, also when they're written as instructions ('be careful', 'consider', 'check regularly', "
+        "'use the other door'). Nobody waits for it and it's never finished\n"
+        "- 'advertising': an offer to buy, try, or sign up for something, such as a webinar or an event\n"
+        "- 'news': it only tells something")
+    return prompt, {"type": "object", "required": ["kind"], "properties": {"kind": {"type": "string", "enum": ["task", "advice", "advertising", "news"]}}}
+
+
 def ask_received(mail, name, own, older):
     """What an email to you asks for. The model says for each request who has to do it, which it's better at than
     leaving out the others."""
@@ -245,6 +261,8 @@ def find_actions(mail, name, ask_model):
         own, older = f"{own}\n\n{older}".strip(), ""  # what was forwarded is what it's about
     if len(own) < 8:
         own = subject_of(mail["subject"])
+    if ask_model(*ask_kind(mail, name, own, older)).get("kind") in ("advice", "advertising", "news"):
+        return []
     text, sent, out = f"{mail['subject']}\n{own}", date.fromisoformat(mail["at"][:10]), []
     for item in _items(ask_model(*ask_received(mail, name, own, older))):
         title = title_of(item["task"])
@@ -256,6 +274,9 @@ def find_actions(mail, name, ask_model):
         if any(similar(title, o["title"]) for o in out):
             continue
         out.append({"title": title, "due": day and day.isoformat()})
+    if len(out) > MOST_TASKS:
+        days = [a["due"] for a in out if a["due"]]
+        return [{"title": title_of(f"go through the {len(out)} points in the email from {mail['who']} about {subject_of(mail['subject'])}"), "due": min(days, default=None)}]
     return out
 
 
