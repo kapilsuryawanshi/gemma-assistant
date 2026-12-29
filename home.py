@@ -109,6 +109,7 @@ class Home:
         self.triage_path = self.root / "triage.json"
         self.goals_path = self.root / "goals.md"
         self.evidence_path = self.root / "evidence.json"
+        self.finished_path = self.root / "finished.json"
         self.plans_path = self.root / "plans.json"
         self.reviews_path = self.root / "reviews.json"
         self.results_path = self.root / "goal-results.md"

@@ -45,6 +45,7 @@ The project is a handful of Python files plus whatever you download:
 | `start_assistant.sh` | Linux/macOS launcher |
 | `tasks.py` | The task list (keep it next to the others) |
 | `goals.py` | Your goals: reads `goals.md`, gives each goal an ID, and knows which one is meant (keep it next to the others) |
+| `finished.py` | Documents you finished, suggested as evidence, and what you worked on in a week (keep it next to the others) |
 | `evidence.py` | Evidence for your goals: what you did, the result and where the proof is (keep it next to the others) |
 | `planning.py` | Plans for your goals: steps with dates, checked against your hours (keep it next to the others) |
 | `reviews.py` | The weekly review of your goals (keep it next to the others) |
@@ -655,8 +656,18 @@ What the assistant is for: helping you reach your goals, such as the objectives 
 - **Finished tasks** that count towards a goal are logged when you finish them. If a finished task has no goal but seems to fit one, it asks.
 - **On weekdays after 4 pm**, one [check-in](#check-ins) asks whether anything else moved a goal forward.
 - **Ask or change:** *"What evidence do I have?"* (it also names the goals with none), *"what evidence do I have for goal 2?"*, *"the proof for the design review is on SharePoint"*, *"remove the last evidence"*, or *"undo that"* right after logging.
-- Only words you said are stored. It's all in `evidence.json`, which you can edit.
+- Only words you said are stored, and the names of documents you agreed to. It's all in `evidence.json`, which you can edit.
+- **Finished documents** in [the folders it manages](#managing-your-folders) are suggested as evidence. See below.
 - Like tasks, this works in the quick bar too.
+
+**Documents as evidence.** When you've worked on a document and then left it alone for two working days, it's probably finished. If it also fits one of your goals, a check-in asks: *"The document Northwind runbook hasn't changed since Tuesday. Is it finished, and shall I log it as evidence for G1.1?"*
+
+- **Your answer:** *"yes"*, *"yes, the customer approved it"* (that's kept as the result), *"no, it's for goal 2"*, *"not yet"* (it asks again after you've worked on it some more) or *"no"* (it never suggests that one again). *"Undo that"* right after takes it out again.
+- **It asks once a day at most**, on weekdays from 1 pm. The proof is the place of the file, so you don't have to say it, and it's kept up to date when you move or rename the file within a month. If you already logged the work but not the proof, it asks whether the document is the proof.
+- **Ask for them yourself:** *"Which of my documents can be evidence for my goals?"* names up to three at a time. Answer with *"all of them"* or *"only the first"*.
+- **What counts:** Word, PowerPoint, Excel, Visio and other diagram files, PDF and text files. Names with *final* or *approved*, or a PDF next to the document, are a sign that it's finished, and *draft* or *template* that it isn't. Versions of a document count as one. A PDF on its own, a file that was only added and never changed, and many files that arrive at once are left out, because they're probably not your work.
+- **The goal is a guess** by the small model, from the name, the folder and the first lines, so check it before you say yes. Excel files and diagrams are judged by their names only.
+- *"Stop suggesting documents as evidence"* turns it off.
 
 **Planning.** Say *"let's plan goal 2"*, or type it in the quick bar:
 
@@ -669,7 +680,9 @@ The steps become normal tasks that count towards the goal, so finishing one also
 
 **The morning.** The first [check-in](#check-ins) of the day names up to three tasks that matter most: first what's due or overdue, by priority and then by the weightage of the goal. If there's room, it adds goal tasks due within a week. *"What matters today?"* gives the same list.
 
-**Weekly review.** On Friday from 3 pm, or on Monday morning if that didn't happen, a check-in goes over your week. You can also ask: *"let's do my weekly review"*. It says what you did for which goal, which goal has had nothing for four weeks (the one with the highest weightage), what's late and what's coming up. If a plan slipped, it works out new dates and sets them after your yes. Otherwise it offers to plan a goal that has no plan.
+**Weekly review.** On Friday from 3 pm, or on Monday morning if that didn't happen, a check-in goes over your week. You can also ask: *"let's do my weekly review"*. It says what you did for which goal, which goal has had nothing for four weeks (the one with the highest weightage), what's late and what's coming up. If a plan slipped, it works out new dates and sets them after your yes. Otherwise it asks about a finished document, or offers to plan a goal that has no plan.
+
+It also lists **what you worked on**, from the documents that changed in your folders: *"In your files, you worked on 5 documents: in Northwind, runbook and cutover plan; ..."* The ones you worked on most days come first. For only that part, ask *"what did I work on this week?"* or *"what did I work on last week?"*. In the quick bar you get the full list.
 
 **Results for your appraisal.** Say *"create my goal results"* at the end of the year, or any time before to see where you stand. Typing it in the quick bar works too. It writes `goal-results.md` in its folder:
 
@@ -925,6 +938,7 @@ Assistant/
   goals-outline.md      how it read your goals, to check (written again each time)
   goals.json            the same for the app, including goals you removed and their IDs
   evidence.json         what you did for your goals, and where the proof is
+  finished.json         which documents it looked at as evidence, and what you answered
   goal-plans.md         the plans for your goals, with dates (written by the assistant)
   plans.json            the hours a week you gave each plan, and new due dates
   reviews.json          the day of the last weekly review
