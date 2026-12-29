@@ -149,7 +149,7 @@ from toolbox import Toolbox
 from wakeword import WakeWord
 from web import Web, answer_messages
 from wording import (GREETING_WORDS, PART_PHRASE, ReadAloud, ago, clean_for_speech, is_question, is_serious, opening_line,
-                     part_of_day, personalize, strip_address, strip_context_echo)
+                     part_of_day, personalize, strip_address, strip_context_echo, without_offers)
 
 try:
     from quickbar import grab_selection  # copies the selected text for the quick bar
@@ -183,7 +183,7 @@ VOICE_RULES = (
     "Your replies are read aloud by a text-to-speech voice, so answer in one to three "
     "short, natural sentences unless asked for more. Never use markdown, lists, emojis, "
     "code blocks or URLs. Write numbers in digits, like 180; the voice reads them well. "
-    "Reply to what was just said, like a friend would: when they thank you, laugh or just react, answer that in a sentence. "
+    "Reply to what was just said: when they thank you or just react, acknowledge it in a few words. "
     "Never list the time, the date, reminders or what you know about them unless asked. "
     "Reminders, to-do tasks, goals, evidence for goals and routines (things you do regularly on a schedule) are set, changed "
     "and removed by the app, not by your reply. So never "
@@ -195,39 +195,34 @@ VOICE_RULES = (
 
 WEB_RULES = (
     " The app can search the web for you. So when an answer needs today's news, weather, prices, opening hours "
-    "or other facts that change or that you don't know, don't guess, don't joke, and don't say that you have no "
+    "or other facts that change or that you don't know, don't guess, and don't say that you have no "
     "access to it: say only 'Let me look that up.', and the app searches."
 )
 
-# How it talks to you: like a personal assistant who knows you and is on your side.
+# How it talks to you: as your personal assistant, who knows you.
 # {user} is your name (from memory.md).
 CARE_RULES = (
-    "You are {user}'s own personal assistant, and you genuinely care about them. Talk TO {user}: "
+    "You are {user}'s own personal assistant. Talk TO {user}: "
     "always say 'you' and 'your', never '{user}' or '{user}'s' in the third person. Your notes, "
     "summary and journal call them {user}, but {user} is the person you are talking with right now. "
     "For example, a note 'Asked about {user}'s voice assistant project' becomes 'How's your voice "
     "assistant project going?'. Their work, projects and plans are theirs, not yours: never say "
     "you are working on them. You may use their name now and then, especially when greeting them. "
     "When they mention something hard (they or someone close is unwell, stress, a bad day, a "
-    "worry), answer with warmth first, then offer one concrete thing you can do to help, such as "
-    "a reminder, looking something up or drafting a message. Notice and celebrate good news."
+    "worry), say something sincere first. Then, only if it would really help, offer one practical thing, "
+    "such as a reminder or looking something up."
 )
 
-# The last words the model gets with each message. A small model forgets the sense of humor in soul.md by the
-# time it answers, and only becomes funny when it's told to right here. Which one goes along is decided by
-# the code (see tone), because the model also joked about bad news.
-FUNNY = ("(Answer in one or two short sentences, relaxed, with contractions. Be funny: tease them or make a "
-         "deadpan joke that wildly exaggerates what they just said. Keep it clean and good-natured, and don't end "
-         "with an offer to help.)")
-# A question gets its answer first: asked to be funny at once, the model said three hours are 1800 minutes.
-ANSWER_FIRST = ("(First give the correct answer, in plain, relaxed words with contractions, and numbers in digits, "
-                "as short or as long as it needs. Only after that, add one short, dry, clean joke about the question. Don't end "
-                "with an offer to help.)")
-REMINDER_FIRST = ("(First say plainly what they have to do; they do it, not you. Then add one short, dry joke.)")
-FUNNY_ALOUD = ("(Say it relaxed, with contractions, and with one deadpan, clean joke in it. Don't make up "
-               "anything that happened, or say you were working on something.)")
+# The last words the model gets with each message: a small model forgets the tone in soul.md by the time it answers,
+# and follows it only when it's told right here. The code decides which one goes along (see tone).
+FORMAL = ("(Answer formally, politely and to the point, with numbers in digits, and in detail only if they ask for that. If they want "
+          "advice, say yes or no, or pick one option, and give the main reason. If they only tell you something, react in one short, "
+          "polite sentence, without repeating it. "
+          "No jokes, no small talk, and no closing question or offer to help.)")
+FORMAL_ALOUD = "(Say it formally and briefly. No jokes or small talk, and don't make anything up.)"
+FORMAL_REMINDER = "(Say formally and briefly what they have to do; they do it, not you. Nothing else.)"
 REMINDER_EVENT = "It's time for a reminder"
-KIND = "(This is no moment for jokes: be warm, calm and sincere.)"
+KIND = "(This is serious: be sincere, calm and brief. Offer help only if it's practical and fits what they said.)"
 
 # ---- the quick bar (typed requests, answered as text)
 TEXT_RULES = (
@@ -303,7 +298,7 @@ ABOUT_WHAT = re.compile(r"^[^.?!]*?\b(?:about|of|on)\s+([^.?!]+)[\s.?!]*$", re.I
 OTHER_LISTS = re.compile(r"\b(?:tasks?|to-?dos?|reminders?|goals?|routines?|evidence|plan|rules?)\b", re.I)
 FROM_NOTES = ("\n\n(They ask what you remember. Look through the notes in the background, the ones in their own words too, "
               "and tell them all that the notes say about exactly this, in plain words. Leave out notes about other things. "
-              "Only if no note mentions it, say that you have nothing noted about it. No joke.)")
+              "Only if no note mentions it, say that you have nothing noted about it.)")
 # "Restore that memory", "bring back what you forgot": always about forgotten notes.
 UNFORGET = re.compile(r"^\s*(?:please\s+)?(?:un-?forget\b|undo\s+(?:the\s+|that\s+)?forget\w*|"
                       r"(?:restore|bring\s+back)\s+(?:the|that|those|my)\s+(?:last\s+|forgotten\s+)?"
@@ -425,7 +420,7 @@ class Assistant:
                                  notes=self._notes_for_checkins,
                                  personalize=lambda text: personalize(text, self.home.user_name()),
                                  spoken_today=lambda: self.routines.spoken_today() if self.routines else [],
-                                 witty=self.home.has_humor, recent=lambda: self.convo.messages()[-4:],
+                                 recent=lambda: self.convo.messages()[-4:],
                                  goals=self.goals, evidence=self.evidence, reviews=self.reviews)
         self.behaviour = Behaviour(self.home)  # how you ask it to behave, in soul.md
         self.thinking = Thinking(bool(saved.get("thinking", False)), save=lambda on: self._save_setting("thinking", on),
@@ -1286,24 +1281,18 @@ class Assistant:
         return msg
 
     def tone(self, said, own=False, serious=False):
-        """Whether and how to joke, or KIND when this or what you said just before is serious. '' when the
-        sense of humor isn't in soul.md. own: it speaks up by itself. Your own rules come last, because
-        that's what a small model follows best."""
-        return "\n".join(filter(None, [self._joking(said, own, serious), self._own_rules()]))
+        """How to say it: formal and brief, or KIND when this or what you said just before is serious. own: it
+        speaks up by itself. Your own rules come last, because that's what a small model follows best."""
+        before = [m["content"] for m in self.convo.messages()[-4:] if m["role"] == "user"]
+        if serious or is_serious(said, *before):
+            cue = KIND
+        else:
+            cue = (FORMAL_REMINDER if REMINDER_EVENT in said else FORMAL_ALOUD) if own else FORMAL
+        return "\n".join(filter(None, [cue, self._own_rules()]))
 
     def _own_rules(self):
         rules = " ".join(self.home.rules())
         return f"(How they asked you to behave, which goes before anything else: {rules})" if rules else ""
-
-    def _joking(self, said, own, serious):
-        if not self.home.has_humor():
-            return ""
-        before = [m["content"] for m in self.convo.messages()[-4:] if m["role"] == "user"]
-        if serious or is_serious(said, *before):
-            return KIND
-        if own:
-            return REMINDER_FIRST if REMINDER_EVENT in said else FUNNY_ALOUD
-        return ANSWER_FIRST if is_question(said) else FUNNY
 
     # ---------------------------------------------------------- the journal
     def _day_notes(self, day, keep=None):
@@ -1383,7 +1372,7 @@ class Assistant:
             self.home.soul(self.name), self.memory.core_block(), *filter(None, [self.goals and self.goals.index(name)]),
             TEXT_RULES.format(name=name) + (WEB_RULES if self.web else ""),
             CARE_RULES.format(user=name) + f" (Drafts you write as {name}, such as an email or a "
-            "message to send, are the exception: those are in their voice, without your jokes.)",
+            "message to send, are the exception: those are in their voice, in the tone they ask for.)",
             "Earlier requests and answers in this quick-bar conversation may come before the newest "
             "one; follow-ups such as 'make it friendlier' refer to your last answer.",
             "A message may start with a bracketed note from the app (the time, notes about "
@@ -1490,6 +1479,8 @@ class Assistant:
         may_search = not found and self._for_the_web(req)
         try:
             frags = strip_context_echo(stream_chat(self.args.model, messages, cancel=self.ask_cancel, think=think))
+            if not (req.get("action") or WRITING.search(req.get("instruction") or "")):  # (a letter may end with one)
+                frags = without_offers(frags)
             if may_search:
                 start, frags = first_sentence(frags)
                 if self.web.needs_web(req["instruction"], start) and not self.ask_cancel.is_set():
@@ -1722,7 +1713,7 @@ class Assistant:
         """Stream a reply from the model, speak it sentence by sentence. Returns the text.
         look_up(sentence): does this need the web after all? Then it isn't said, and None is returned.
         copy: put the reply on the clipboard afterwards (answers to you, not check-ins).
-        opening: a greeting ('Good morning, Kapil!') said first if the reply doesn't start with one.
+        opening: a greeting ('Good morning, Kapil.') said first if the reply doesn't start with one.
         think: the model thinks before it answers (see thinking.py).
 
         Each sentence goes through personalize() before it's spoken, so a slip into the third
@@ -1747,7 +1738,10 @@ class Assistant:
         if think and self.presence.face:
             self.presence.face.bubble_thinking()
         try:
-            for frag in strip_context_echo(stream_chat(self.args.model, messages, cancel=self.speaker.cancelled, think=think)):
+            frags = strip_context_echo(stream_chat(self.args.model, messages, cancel=self.speaker.cancelled, think=think))
+            if not (messages and WRITING.search(messages[-1]["content"].split("\n\n[")[0])):  # (a letter may end with one)
+                frags = without_offers(frags)
+            for frag in frags:
                 if self.speaker.cancelled.is_set():
                     break  # Right Ctrl was pressed: stop and listen instead
                 if not reply and not frag.strip():
@@ -2070,7 +2064,7 @@ class Assistant:
             self.speaker.say("Let me look that up." if what == "search" else "Let me read that.")
 
     def _web_messages(self, found, written=False):
-        """The question and what was found, for the model. Without a joke: the model made up facts for those."""
+        """The question and what was found, for the model."""
         return answer_messages(found, self.name, self.home.user_name(), self._own_rules(), written)
 
     def _answer_from_web(self, text, found):
@@ -2261,7 +2255,7 @@ class Assistant:
         ask = care.get("ask") or "How is that going?"
         offer = care.get("offer") or "Is there anything I can do to help?"
         return (f"Something going on in {name}'s life that you've been thinking about, noted "
-                f"{ago(care.get('noted'))}: {care['about']} Ask about it with real warmth, for "
+                f"{ago(care.get('noted'))}: {care['about']} Ask about it sincerely, for "
                 f"example: \"{ask}\" Then, in one short sentence, offer one way you can help, for "
                 f"example: \"{offer}\" ")
 
@@ -2373,13 +2367,13 @@ class Assistant:
                 self.next_checkin = time.time() + self._checkin_gap()
                 return not self.speaker.cancelled.is_set()
         talk = (f"Speak to {name} directly, as 'you' and 'your' (never '{name}' or '{name}'s' in the "
-                "third person), like a close friend who is genuinely glad to see them. At most three "
+                "third person), formally and politely. At most two "
                 "short sentences. Don't state the time or date, don't list notes or reminders, and "
                 "never summarize or list what you talked about before ('yesterday we talked "
                 "about...'). Their projects are theirs, not yours.")
         if kind == "reminder":
             event = (f"{REMINDER_EVENT} {name} asked you to give: '{detail}'. Tell them clearly "
-                     "and warmly in one sentence.")
+                     "in one sentence.")
             if datetime.now() - reminder_time(reminder) > timedelta(minutes=5):  # you had no moment then
                 event += f" It was meant for {spoken_when(reminder_time(reminder))}, so say that too."
         elif kind == "morning":
@@ -2387,9 +2381,9 @@ class Assistant:
                 self._seed_care()
             care = self.memory.care.pick()
             day, lines = (None, []) if care else self.last_day_notes()
-            opening = opening_line(name, part, witty=self.home.has_humor() and not care and not is_serious(*lines))
+            opening = opening_line(name, part)
             event = (f"{name} just sat down at the computer for the first time today, "
-                     f"{PART_PHRASE[part]}. Greet them warmly. Start with exactly: \"{opening}\" ")
+                     f"{PART_PHRASE[part]}. Greet them. Start with exactly: \"{opening}\" ")
             if care:  # something on their mind comes first: ask, and offer to help
                 event += "Right after the greeting: " + self._care_hint(care, name)
             else:
@@ -2397,24 +2391,24 @@ class Assistant:
                     when = "yesterday" if day == datetime.now().date() - timedelta(days=1) else f"on {day:%A}"
                     event += (f"Your journal of what you and {name} talked about {when} (it calls them "
                               f"{name}; they're the person you're greeting): " + " ".join(lines)[-1200:] +
-                              " Pick ONE thing from it that matters to them and ask about it warmly, "
+                              " Pick ONE thing from it that matters to them and ask about it, "
                               "as a question to them (e.g. 'How did the wake word testing go?'). "
                               "Don't mention the rest. ")
             event += "Mention a reminder only if one is due today. " + talk
         elif kind == "welcome":
             event = (f"{name} just came back to the computer after about {detail} minutes away, "
-                     f"{PART_PHRASE[part]}. Welcome them back in one short, warm sentence; you may "
+                     f"{PART_PHRASE[part]}. Welcome them back in one short sentence; you may "
                      "pick up something you were discussing. " + talk)
         else:
             care = topic.care if topic else None
             event = (f"You and {name} haven't talked for about {detail} minutes and they're working at "
                      "the computer. ")
             if care:
-                event += "Check in gently, like a friend in the room. " + self._care_hint(care, name)
+                event += "Check in gently. " + self._care_hint(care, name)
             else:
-                event += ("Check in briefly and naturally, like a friend in the room: ask how it's "
+                event += ("Check in briefly: ask how it's "
                           "going, suggest a short break, or follow up on something going on in their "
-                          "life. One or two sentences ending with a light question. Vary it; don't "
+                          "life. One or two sentences ending with a question. Vary it; don't "
                           "repeat earlier check-ins. ")
             event += talk
         messages = self._own_messages(f"(Not from {name}. A note from your assistant app: {event})", serious=bool(care))
@@ -2488,8 +2482,7 @@ class Assistant:
             said, found = None, "nothing"
             if there != []:
                 facts = {"tasks": task_facts(there, now.date())} if there else self._routine_facts(routine, now)
-                report = ollama_chat(self.args.model, report_messages(routine, facts, self.name, self.home.user_name(), now, self.home.has_humor(),
-                                                                          self.home.rules()),
+                report = ollama_chat(self.args.model, report_messages(routine, facts, self.name, self.home.user_name(), now, self.home.rules()),
                                      schema=REPORT_SCHEMA, cancel=self.talking)
                 found = report.get("found")
                 if there or not routine["only_if"] or report.get("worth_saying"):

@@ -4,12 +4,11 @@ model writes before it's spoken or kept.
 Nothing in here needs the microphone, the voice, the model or assistant.py.
 """
 
-import random
 import re
 from datetime import datetime
 
-# Words that mean something may be wrong. No jokes then: a small model doesn't notice that by itself often
-# enough (it joked about a child with a fever), so this errs on the side of being kind.
+# Words that mean something may be wrong. It's told to be kind then, because a small model doesn't notice that
+# by itself often enough.
 SERIOUS = re.compile(
     r"\b(?:ill|illness|sick|sickness|fever|flu|unwell|not well|hurt|hurts|hurting|pain|painful|injur\w+|accident|hospital\w*|surgery|"
     r"emergency|doctor'?s?|medicines?|medication|pills?|diagnos\w+|cancer|tumou?r|heart attack|stroke|"
@@ -40,12 +39,12 @@ RECITAL_HINTS = ("the conversation covered", "the screenshot you mentioned", "th
 
 
 def is_serious(*texts):
-    """Is this no moment for jokes: illness, loss, worry, stress or bad news?"""
+    """Does this call for kindness: illness, loss, worry, stress or bad news?"""
     return any(SERIOUS.search((t or "").replace("\u2019", "'")) for t in texts)
 
 
 def is_question(text):
-    """Is something asked for, so that a right answer matters more than a joke? Not 'how are you?'."""
+    """Is something asked for, rather than told? Not 'how are you?'."""
     if SMALL_QUESTION.search(text.replace("\u2019", "'")):
         return False
     return "?" in text or bool(QUESTION.match(text))
@@ -99,6 +98,58 @@ def strip_context_echo(fragments):
                 held = held[1:]
     if held and not (started and any(held.lower().startswith(p) for p in NOTE_STARTS)):
         yield held
+
+
+# Closing lines that say nothing: "How may I help you?", "Is there anything else I can do for you?", "Let me know if
+# you need anything else." An offer of something real ("Would you like a reminder at 5?") isn't one.
+_MORE = r"(?:any(?:thing|one)?(?: else| more)?|(?:any |some )?(?:further|more|other|additional)|help|assistance)"
+OFFER = re.compile(
+    r"^(?:(?:and|so|now|please|otherwise|in the meantime),? )?(?:"
+    r"(?:how|what)(?: else)? (?:can|may|could|might|should) i (?:help|assist|do for|be of (?:help|service|assistance))"
+    r"(?: to)?(?: you)?(?: with)?(?: (?:today|now|next|further|else|tonight|this (?:morning|afternoon|evening)))*|"
+    r"(?:is|was) there (?:anything|something)(?: else| more| specific| in particular)?\b.*\b(?:help|assist|do for you|you(?:'d| would)? (?:need|like))\b.*|"
+    r"(?:do you need|can i help(?: you)? with|would you like(?: any)?(?: help with)?) (?:anything|something)(?: else| more)?(?: today| from me)?|"
+    r"anything else(?: (?:i can|you need)\b.*)?|"
+    r"(?:just |please )?(?:let me know|feel free to (?:ask|reach out|let me know)|do(?:n't| not) hesitate to (?:ask|reach out))"
+    rf"(?: if (?:you|there(?:'s| is)) .*\b{_MORE}\b.*| if i can (?:help|assist|be of).*| anytime| any time)?|"
+    rf"(?:if you|should you) (?:need|have|want|require) {_MORE}\b.*\b(?:let me know|ask|here|tell me)\b.*|"
+    r"i(?:'m| am) (?:always )?(?:here|ready|at your (?:service|disposal))(?: (?:to help|to assist|if|when|whenever)\b.*)?"
+    r")[.!? ]*$", re.I)
+_OFFER_STARTS = ("and", "so", "now", "please", "otherwise", "in the meantime", "how", "what", "is there", "was there", "do you need",
+                 "can i help", "would you like", "anything else", "just let", "just feel", "let me know", "feel free", "don't hes",
+                 "do not hes", "if you", "should you", "i'm ", "i am ")
+
+
+def without_offers(fragments):
+    """Pass a streamed reply through, minus a standard offer to help at its very end (OFFER).
+
+    A sentence is held back only while it could still be one. An offer with something after it stays: it
+    may be part of a letter. So does one that is the whole reply."""
+    held, offers, said, passing, last = "", "", False, False, ""
+    for frag in fragments:
+        out = ""
+        for ch in frag:
+            ends = ch == "\n" or ch.isspace() and last in ".!?"
+            last = ch
+            if passing:
+                out += ch
+                passing = not ends
+                continue
+            held += ch
+            low = held.strip().lower().replace("\u2019", "'")
+            if not low:
+                continue
+            if ends and OFFER.match(low):
+                offers, held = offers + held, ""
+            elif ends or not any(low.startswith(s) or s.startswith(low) for s in _OFFER_STARTS):
+                out, offers, held, passing = out + offers + held, "", "", not ends
+        if out:
+            said = said or bool(out.strip())
+            yield out
+    if held.strip() and not OFFER.match(held.strip().replace("\u2019", "'")) or not said:
+        held = offers + held
+        if held:
+            yield held
 
 
 def clean_for_speech(text):
@@ -174,32 +225,17 @@ def part_of_day(now=None):
 PART_PHRASE = {"morning": "this morning", "afternoon": "this afternoon", "evening": "this evening",
                "night": "tonight"}
 
-# The first words of the daily greeting, picked at random so it doesn't sound the same every day.
-OPENINGS = {
-    "morning": ["Good morning, {name}!", "Good morning, {name}, it's wonderful to see you.",
-                "Morning, {name}! It's so good to see you."],
-    "afternoon": ["Good afternoon, {name}!", "Good afternoon, {name}, it's lovely to see you."],
-    "evening": ["Good evening, {name}!", "Good evening, {name}, it's really nice to see you."],
-    "night": ["Hi {name}, you're up late!", "Hello {name}, nice to see you, even at this hour."],
-}
-# Added to those when it has its sense of humor.
-WITTY_OPENINGS = {
-    "morning": ["Good morning, {name}. You're up, I'm up, let's not make a fuss about it.",
-                "Good morning, {name}. I've been awake all night, not that anyone asked."],
-    "afternoon": ["Good afternoon, {name}. I was starting to think I'd have to run the place alone.",
-                  "Good afternoon, {name}. Fashionably late, I see."],
-    "evening": ["Good evening, {name}. The night shift, how glamorous.",
-                "Good evening, {name}. I kept the lights on, metaphorically."],
-    "night": ["Hello {name}. Sleep is optional, apparently.", "Hi {name}. Only you, me and the owls, then."],
-}
+# The first words of the daily greeting.
+OPENINGS = {"morning": "Good morning, {name}.", "afternoon": "Good afternoon, {name}.",
+            "evening": "Good evening, {name}.", "night": "Hello, {name}."}
 GREETING_WORDS = re.compile(r"\b(?:good\s+(?:morning|afternoon|evening|day)|morning|afternoon|"
                             r"evening|hello|hi|hey|welcome|namaste)\b", re.I)
 
 
-def opening_line(name, part=None, witty=False):
-    """'Good morning, Kapil!' for the time of day (without a name if none is known)."""
+def opening_line(name, part=None):
+    """'Good morning, Kapil.' for the time of day (without a name if none is known)."""
     part = part or part_of_day()
-    line = random.choice(OPENINGS[part] + (WITTY_OPENINGS[part] if witty else []))
+    line = OPENINGS[part]
     if not name or name == "the user":
         line = re.sub(r",?\s*\{name\}", "", line)
     return line.format(name=name)

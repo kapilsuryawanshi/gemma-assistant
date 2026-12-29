@@ -1,16 +1,26 @@
-"""The sense of humor: getting into soul.md, and when it's used."""
+"""The formal tone: getting into soul.md, what the model is told, and dropping standard offers to help."""
 
-import random
 import types
 from datetime import datetime
 
 import pytest
 
 import assistant
-from checkins import Checkins
-from home import HUMOR, HUMOR_HEADING, NEW_HUMOR_LINE, OLD_HUMOR_LINES
-from routines import report_messages
-from wording import OPENINGS, is_question, is_serious, opening_line
+from home import DEFAULT_SOUL, MISSION, OLD_MISSION, RULES_HEADING
+from wording import OFFER, OPENINGS, is_question, is_serious, opening_line, without_offers
+
+JOKING = "# Soul\n\nYou're {name}: part sidekick.\n\n" + OLD_MISSION + """
+## Vibe
+- Playful when the moment allows it.
+
+## My own section
+- Talk about sailing now and then.
+
+## Your sense of humor
+You have the dry wit of Jarvis.
+- "I bought a monitor." -> "Naturally."
+"""
+RULES = RULES_HEADING + "\n- Call me boss.\n- Keep it short.\n"
 
 
 # ---------------------------------------------------------------- soul.md
@@ -22,30 +32,35 @@ def old_home(tmp_path, soul):
     return lambda: assistant.Home(root, tmp_path)
 
 
-@pytest.mark.parametrize("line", OLD_HUMOR_LINES)
-def test_an_existing_soul_gets_the_humor_and_keeps_the_rest(tmp_path, line):
-    soul = "# Soul\n\nYou're {name}.\n\n## Your mission\nMine.\n\n## Vibe\n- My own line\n" + line
+def test_an_existing_soul_becomes_formal_and_keeps_what_is_yours(tmp_path):
+    soul = JOKING + "\n" + RULES
     home = old_home(tmp_path, soul)()
-    assert home.soul_path.read_text(encoding="utf-8") == soul.replace(line, NEW_HUMOR_LINE) + "\n" + HUMOR
-    assert (home.root / "soul.before-humor.md").read_text(encoding="utf-8") == soul
-    assert home.has_humor()
+    own = "## My own section\n- Talk about sailing now and then.\n"
+    assert home.soul_path.read_text(encoding="utf-8") == DEFAULT_SOUL + "\n" + own + "\n" + RULES
+    assert home.rules() == ["Call me boss.", "Keep it short."]
+    assert (home.root / "soul.before-formal.md").read_text(encoding="utf-8") == soul
 
 
-def test_humor_that_was_taken_out_stays_out(tmp_path):
-    again = old_home(tmp_path, "# Soul\n\nYou're {name}.\n")
+def test_a_mission_you_changed_stays(tmp_path):
+    mission = "## Your mission\nHelp me sail around the world.\n"
+    text = old_home(tmp_path, JOKING.replace(OLD_MISSION, mission))().soul("Jarvis")
+    assert mission in text and MISSION not in text and "Vibe" not in text
+
+
+def test_it_happens_once(tmp_path):
+    again = old_home(tmp_path, JOKING)
     home = again()
-    home.soul_path.write_text("# Soul\n\nYou're {name}.\n", encoding="utf-8")
-    assert not again().has_humor()
+    home.soul_path.write_text(JOKING, encoding="utf-8")
+    assert again().soul_path.read_text(encoding="utf-8") == JOKING
 
 
-def test_a_new_soul_has_the_humor_once(home):
+def test_a_new_soul_is_the_short_one(home):
     template = (assistant.Path(assistant.__file__).parent / "template" / "soul.md").read_text(encoding="utf-8")
-    for text in (home.soul("Jarvis"), template):
-        assert text.count(HUMOR_HEADING) == 1 and not any(line in text for line in OLD_HUMOR_LINES)
-    assert HUMOR in template and not (home.root / "soul.before-humor.md").exists()
+    assert home.soul_path.read_text(encoding="utf-8") == template == DEFAULT_SOUL
+    assert not (home.root / "soul.before-formal.md").exists()
 
 
-# ---------------------------------------------------------------- when it jokes
+# ---------------------------------------------------------------- what goes along with a message
 
 @pytest.mark.parametrize("text", [
     "My son has a high fever", "My grandfather died this morning", "I'm so stressed", "I got passed over for the promotion",
@@ -88,8 +103,7 @@ def last(app, said):
 
 
 def test_what_goes_along_with_a_message(app):
-    assert last(app, "I fixed the bug").endswith(assistant.FUNNY)
-    assert last(app, "How many days are in a leap year?").endswith(assistant.ANSWER_FIRST)
+    assert last(app, "I fixed the bug").endswith(assistant.FORMAL)
     assert last(app, "My son has a fever").endswith(assistant.KIND)
 
 
@@ -97,81 +111,63 @@ def test_it_stays_kind_for_the_next_messages(app):
     app.before = [{"role": "user", "content": "My son has a fever"}, {"role": "assistant", "content": "I'm sorry."}]
     assert last(app, "Thank you").endswith(assistant.KIND)
     app.before += [{"role": "user", "content": "Lunch time"}, {"role": "assistant", "content": "Good."}] * 2
-    assert last(app, "Thank you").endswith(assistant.FUNNY)
+    assert last(app, "Thank you").endswith(assistant.FORMAL)
 
 
-def test_without_the_section_nothing_is_added(app):
-    app.home.soul_path.write_text("You're {name}.", encoding="utf-8")
-    assert last(app, "I fixed the bug").endswith("]")
-
-
-def test_greetings_and_welcomes_may_joke(app):
+def test_speaking_up_is_formal_too(app):
     for kind in ("morning", "welcome"):
         app.proactive(kind, 45)
-        assert app.sent[-1][0].endswith(assistant.FUNNY_ALOUD)
-
-
-def test_a_greeting_about_something_hard_does_not_joke(app):
-    app.memory.care.pick = lambda: {"about": "Has an exam.", "noted": "2026-12-20 10:00"}
-    plain = {line.format(name="Kapil") for part in OPENINGS.values() for line in part}
-    for _ in range(20):
-        app.proactive("morning", 0)
-        assert app.sent[-1][0].endswith(assistant.KIND) and app.sent[-1][1] in plain
-    app.memory.care.pick = lambda: None
-    app.last_day_notes = lambda: (datetime.now().date(), ["18:00 Kapil's grandfather died."])
-    for _ in range(20):
-        app.proactive("morning", 0)
-        assert app.sent[-1][0].endswith(assistant.KIND) and app.sent[-1][1] in plain
-
-
-def test_a_reminder_is_said_plainly_first(app):
+        assert app.sent[-1][0].endswith(assistant.FORMAL_ALOUD)
     app.reminders_queued = app.reminders_called = set()
     app._remind = lambda _: True
-    for what, tone in (("call the vendor", assistant.REMINDER_FIRST), ("take the medicine", assistant.KIND)):
+    for what, tone in (("call the vendor", assistant.FORMAL_REMINDER), ("take the medicine", assistant.KIND)):
         app.proactive("reminder", {"when": f"{datetime.now():%Y-%m-%d %H:%M}", "what": what})
         assert app.sent[-1][0].endswith(tone)
 
 
+def test_a_greeting_about_something_hard_is_kind(app):
+    app.memory.care.pick = lambda: {"about": "Has an exam.", "noted": "2026-12-20 10:00"}
+    app.proactive("morning", 0)
+    assert app.sent[-1][0].endswith(assistant.KIND)
+
+
 def test_openings():
-    seen = {opening_line("Kapil", "morning", witty=True) for _ in range(200)}
-    assert any("make a fuss" in line for line in seen) and "Good morning, Kapil!" in seen
-    assert not any("{" in opening_line(None, part, witty=True) for part in OPENINGS for _ in range(20))
-
-
-# ---------------------------------------------------------------- check-ins and routines
-
-def questions(tmp_path, witty, **task):
-    tasks = assistant.Tasks(tmp_path / f"tasks{random.random()}.json")
-    tasks.add_task(task.pop("title"), due=task.pop("due", None))
-    if task:
-        tasks.update_task(tasks.store.load()[0]["title"], **task)
-    c = Checkins(tmp_path / "checkins.json", tasks, witty=lambda: witty)
-    return {t.text for _ in range(40) for t in c._candidates(c._load(), datetime.now()) if t.kind == "task"}
-
-
-def test_check_ins_are_witty_only_when_that_is_fine(tmp_path):
-    deck = {"title": "prepare the deck", "status": "in_progress"}
-    assert "You started on prepare the deck. Who's winning, you or it?" in questions(tmp_path, True, **deck)
-    assert questions(tmp_path, True, **deck).isdisjoint(questions(tmp_path, False, **deck))
-    doctor = {"title": "call the doctor", "status": "in_progress"}
-    assert questions(tmp_path, True, **doctor) == questions(tmp_path, False, **doctor)
-    late = {"title": "pay the invoice", "due": "yesterday"}
-    assert questions(tmp_path, True, **late) == questions(tmp_path, False, **late)  # no teasing about being late
-
-
-def test_a_routine_may_joke_unless_it_is_serious():
-    def system(job, facts, witty):
-        routine = {"activity": job, "only_if": False, "said": []}
-        return report_messages(routine, facts, "Jarvis", "Kapil", datetime.now(), witty)[0]["content"]
-    assert "joke" in system("go through my tasks", {"tasks": "- write the test plan"}, True)
-    assert "joke" not in system("go through my tasks", {"tasks": "- write the test plan"}, False)
-    assert "joke" not in system("remind me to take my pills", {}, True)
+    assert opening_line("Kapil", "morning") == "Good morning, Kapil." and opening_line(None, "night") == "Hello."
+    assert not any("{" in opening_line(None, part) for part in OPENINGS)
 
 
 def test_your_rules_come_last(app):
     app.home.save_rules(["Call me boss."])
     text = last(app, "I fixed the bug")
-    assert assistant.FUNNY in text and text.endswith("Call me boss.)")
-    app.home.save_rules(["Don't make jokes."])
-    text = last(app, "I fixed the bug")
-    assert assistant.FUNNY not in text and text.endswith("Don't make jokes.)")
+    assert assistant.FORMAL in text and text.endswith("Call me boss.)")
+
+
+# ---------------------------------------------------------------- standard offers to help
+
+OFFERS = ["How may I help you?", "How can I assist you today?", "What else can I do for you?", "Is there anything else I can help you with?",
+          "Is there anything specific you would like?", "Let me know if you need anything else.", "Please let me know if you have any other questions.",
+          "Feel free to ask if you need further help.", "If you need anything else, just let me know.", "I'm here if you need me.",
+          "Anything else?", "I am here to help.", "I am ready to assist you.", "Do you need anything else?", "I\u2019m always here to help!", "Would you like help with anything else?"]
+REAL = ["I am ready for the review.", "Would you like me to remind you at 5 PM?", "How is the report going?", "Let me know when the deploy is done.", "What time suits you?",
+        "I'm sorry to hear that.", "If you need the report by Friday, start today.", "Is there a deadline?", "How can I reach the vendor?",
+        "Is there anything blocking the report?", "What can I say, it works.", "Let me look that up.", "How can I help you prepare the review on Thursday?"]
+
+
+@pytest.mark.parametrize("size", [1, 7, 500])
+def test_a_standard_offer_at_the_end_is_dropped(size):
+    def run(text):
+        return "".join(without_offers(text[i:i + size] for i in range(0, len(text), size))).strip()
+    for offer in OFFERS:
+        assert run(f"It is 3.5 km. Done! {offer}") == "It is 3.5 km. Done!", offer
+        assert run(offer) == offer  # it's all there is
+        letter = f"Dear Anita,\nThe report is late. {offer}\n\nRegards,\nKapil"
+        assert run(letter) == letter
+    assert run(f"Done. {OFFERS[0]} {OFFERS[5]}") == "Done."
+    for text in REAL:
+        assert not OFFER.match(text) and run(f"Done. {text}") == f"Done. {text}"
+
+
+def test_words_are_not_held_back():
+    parts = iter(["The capital", " is Canberra", ". How is", " it"])
+    out = without_offers(parts)
+    assert next(out) == "The capital" and next(out) == " is Canberra"

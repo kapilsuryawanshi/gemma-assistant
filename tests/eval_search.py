@@ -116,7 +116,7 @@ def jarvis(folder, model):
     a.results = assistant.Results(a.home.results_path, a.goals, a.evidence, a.tasks, later=lambda: None)
     a.routines = assistant.Routines(a.home.routines_path, run=lambda i: None)
     a.checkins = assistant.Checkins(a.home.checkins_path, a.tasks, a.reminders, a.memory.care, notes=lambda: [],
-                                    personalize=lambda t: t, spoken_today=lambda: [], witty=lambda: False,
+                                    personalize=lambda t: t, spoken_today=lambda: [],
                                     recent=lambda: a.convo.messages()[-4:], goals=a.goals, evidence=a.evidence, reviews=a.reviews)
     a.behaviour = assistant.Behaviour(a.home)
     a.thinking = assistant.Thinking(False, save=lambda on: None, able=lambda: False)

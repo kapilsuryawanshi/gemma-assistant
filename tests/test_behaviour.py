@@ -138,15 +138,7 @@ def test_old_backups_go(home):
     assert len(kept) == 20 and "Rule 23." in kept[-1].read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("rule, jokes", [
-    ("Don't make jokes.", False), ("No more humor.", False), ("Stop being funny.", False), ("Be serious.", False),
-    ("No jokes about my cooking.", True), ("No jokes before nine.", True), ("Make fewer jokes.", True), ("Keep it short.", True)])
-def test_a_rule_can_end_the_jokes(home, rule, jokes):
-    home.save_rules([rule])
-    assert home.has_humor() is jokes
-
-
 def test_a_routine_keeps_to_the_rules():
     routine = {"activity": "go through my tasks", "only_if": False, "said": []}
-    system = report_messages(routine, {}, "Jarvis", "Kapil", behaviour.datetime.now(), False, ["Call me boss."])[0]["content"]
+    system = report_messages(routine, {}, "Jarvis", "Kapil", behaviour.datetime.now(), ["Call me boss."])[0]["content"]
     assert "asked you to behave: Call me boss." in system
