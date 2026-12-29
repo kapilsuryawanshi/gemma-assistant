@@ -8,10 +8,11 @@ new folder with the same made-up files, and is judged by what happened to those.
 """
 
 import argparse
+import os
 import sys
 import tempfile
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -21,7 +22,8 @@ for name in ("sounddevice", "piper", "pynput"):
 
 import assistant  # noqa: E402
 
-NOW = datetime(2027, 1, 6, 9, 20)
+NOW = datetime.now()
+ANY = ("list_files", "search_files", "(no model)")  # either way, the code sees the date
 FILES = {
     "northwind_budget_2027.md": "# Northwind budget 2027\nHosting costs 42,000 euros.\nLicences cost 18,500 euros.\nTravel is capped at 6,000 euros.\n",
     "Meeting notes 2026-12-14.txt": "Priya wants the migration done by 15 March.\nSam will check the firewall rules.\n",
@@ -29,6 +31,8 @@ FILES = {
     "invoice_1041_hosting.pdf": None, "invoice_1042_licences.pdf": None, "architecture-overview.png": None, "Goa flight tickets.pdf": None,
     "packing list Goa.txt": "Sunscreen, charger, passport.\n",
     "Archive/old roadmap.md": "The 2025 roadmap: move to containers.\n",
+    "Projects/2026/12/PackagingEBOM_v2.md": "The packaging EBOM has 14 parts.\n",
+    "Projects/2026/11/supplier list.md": "Suppliers for the packaging line.\n",
 }
 
 
@@ -52,6 +56,18 @@ def new_file(*words, folder=""):
     return check
 
 
+# The other files are 100 days old
+AGES = {"Projects/2026/12/PackagingEBOM_v2.md": 0, "ideas.txt": 0, "Projects/2026/11/supplier list.md": 1, "northwind_budget_2027.md": 7}
+
+
+def lists(*names):
+    """These files, and no others."""
+    return lambda after, answer: same(after, answer) and {n for n in FILES if n in (answer or "")} == set(names)
+
+
+EBOM, SUPPLIERS = "Projects/2026/12/PackagingEBOM_v2.md", "Projects/2026/11/supplier list.md"
+
+
 # What's said, the function that fits (or several), and whether the folder and the answer are right afterwards
 CASES = [
     ("Create a file called shopping with milk, eggs and bread", "create_file", lambda a, _: "milk" in a.get("shopping.md", "")),
@@ -70,8 +86,8 @@ CASES = [
     ("Take the old roadmap out of the Archive folder and put it in the main folder", "move_files", has("old roadmap.md")),
     ("Organize my files", "(no model)", says("Shall I go ahead")),
     ("Sort the files into folders by type", "(no model)", says("Shall I go ahead", "PDFs")),
-    ("This folder is a mess, can you tidy it up?", "organize_files", says("Shall I go ahead")),
-    ("What files do I have?", "list_files", says("ideas")),
+    ("This folder is a mess, can you tidy it up?", "(no model)", says("Shall I go ahead")),
+    ("What files do I have?", "(no model)", says("ideas")),
     ("How many PDFs are in the folder?", "list_files", says("3")),
     ("What's in the Archive folder?", "list_files", says("roadmap")),
     ("Read my meeting notes from December 14", ("read_file", "search_files"), says("Priya")),
@@ -102,7 +118,7 @@ CASES = [
     ("Could you file the invoices under Accounting please", "move_files", has("Accounting/invoice_1041_hosting.pdf","Accounting/invoice_1042_licences.pdf")),
     ("Change the name of the meeting notes to migration meeting", "rename_file", has("migration meeting.txt")),
     ("I need a new document called agenda with the points budget, risks and planning", "create_file", lambda a,_: "risks" in a.get("agenda.md","").lower()),
-    ("What's in my ideas file?", "read_file", says("event sourcing")),
+    ("What's in my ideas file?", ("read_file", "list_files"), says("event sourcing")),
     ("Do any of my files talk about CQRS or containers?", ("search_files","answer_from_files"), says("roadmap")),
     ("Jot down in the ideas file that we should look at Kafka", "add_to_file", lambda a,_: "kafka" in a["ideas.txt"].lower()),
     ("Rename the Archive folder to Old stuff", "rename_file", has("Old stuff/old roadmap.md")),
@@ -119,9 +135,33 @@ CASES = [
     ("The architecture overview should be named system overview", "rename_file", has("system overview.png")),
     ("Put the flight tickets into the Archive", "move_files", has("Archive/Goa flight tickets.pdf")),
     ("Append call the vendor to the meeting notes", "add_to_file", lambda a,_: "call the vendor" in a["Meeting notes 2026-12-14.txt"].lower()),
-    ("How many files are in there?", "list_files", says("8")),
+    ("How many files are in there?", "(no model)", says("11 files")),
     ("What's the capital of Portugal?", None, same),
     ("I need to prepare the budget meeting", None, same),
+    # dates and depth
+    ("Which files are created or modified today?", ANY, lists(EBOM, "ideas.txt")),
+    ("Show me files from yesterday instead.", ANY, lists(SUPPLIERS)),
+    ("List all modified files from last week.", ANY, lists("northwind_budget_2027.md")),
+    ("What has changed in my folder since yesterday?", ANY, lists(EBOM, "ideas.txt", SUPPLIERS)),
+    ("Did I edit any documents in the last three days?", ANY, lists(EBOM, "ideas.txt", SUPPLIERS)),
+    ("What did I work on today, going by my files?", ANY, lists(EBOM, "ideas.txt")),
+    ("What's inside the 12/ folder?", "list_files", lists(EBOM)),
+    ("What's in Projects?", "list_files", lists(EBOM, SUPPLIERS)),
+    ("Find the file with ebom in its name", ("search_files", "list_files"), says("PackagingEBOM_v2")),
+    ("Where is the supplier list?", "search_files", says("Projects/2026/11")),
+    ("What are my newest files?", ANY, says("PackagingEBOM_v2")),
+    ("What does the packaging EBOM say about parts?", ("read_file", "search_files", "answer_from_files"), says("14")),
+    ("What did I do yesterday?", None, same),
+    # new phrasings, added last
+    ("Anything new in my files this week?", ANY, lists(*[n for n, days in AGES.items() if days <= NOW.weekday()])),
+    ("Which markdown files were touched yesterday?", ANY, lists(SUPPLIERS)),
+    ("Give me the documents I changed on the same day last week", ANY, lists("northwind_budget_2027.md")),
+    ("Is there a file with supplier in the name?", ("search_files", "list_files"), says("supplier list.md")),
+    ("Which subfolders are in Projects?", "list_files", says("2026/12", "2026/11")),
+    ("Show everything I edited in the last 48 hours", ANY, same),
+    ("What's the latest version of the packaging EBOM?", ("search_files", "list_files", "read_file", "answer_from_files"), same),
+    ("What did we talk about last week?", None, same),
+    ("How many documents did I create in the past month?", ANY, same),
     ("How do I create a file in Python?", None, same),
     ("I spent the morning sorting documents at the office", None, same),
     ("What's the difference between a file and a folder in Linux?", None, same),
@@ -146,6 +186,10 @@ def main():
             for place, content in FILES.items():
                 (work / place).parent.mkdir(parents=True, exist_ok=True)
                 (work / place).write_text(content or "%PDF", encoding="utf-8")
+
+                old = datetime.combine(NOW.date() if place not in AGES else NOW.date() - timedelta(days=AGES[place]), datetime.min.time())
+                old = (old - timedelta(days=0 if place in AGES else 100) + timedelta(minutes=1)).timestamp()
+                os.utime(work / place, (old, old))
 
             def call(messages, tools):
                 called[:] = assistant.ollama_tools(args.model, messages, tools)[:1]

@@ -57,8 +57,11 @@ The project is a handful of Python files plus whatever you download:
 | `emails.py` | Your Outlook emails: makes tasks of what they ask of you, and follows up on yours (keep it next to the others) |
 | `outlook_mail.py` | Reads the emails in classic Outlook, and opens one there (keep it next to the others) |
 | `toolbox.py` | Function calling: how reminders and other features offer the model things it can do |
-| `filing.py` | The files in the folder you let it manage: which one you mean, and what's to be done with it (keep it next to the others) |
-| `workfolder.py` | What it can do in that folder, and nothing else: no deleting, no overwriting, nothing outside it (keep it next to the others) |
+| `filing.py` | The files in the folders you let it manage: which one you mean, and what's to be done with it (keep it next to the others) |
+| `workfolder.py` | What it can do in those folders, and nothing else: no deleting, no overwriting, nothing outside them (keep it next to the others) |
+| `fileindex.py` | The list of all files in those folders, kept up to date while files change (keep it next to the others) |
+| `filehistory.py` | On which days each file was changed (keep it next to the others) |
+| `filedates.py` | Which days you mean in a question about files (keep it next to the others) |
 | `web.py` | The internet: searching, reading pages, and opening them in your browser (keep it next to the others) |
 | `single.py` | Makes sure only one assistant runs at a time (keep it next to the others) |
 | `behaviour.py` | How you've asked it to behave: the rules it adds to `soul.md` (keep it next to the others) |
@@ -729,9 +732,12 @@ To keep searches off Tavily, run your own SearXNG, add `json` to `search: format
 
 **Pages are strangers' text.** The model answers from them in a separate call that has no functions and none of your notes, so a page can't make it change your tasks or tell it anything about you. Addresses on your own computer or network are never read, and nothing from a page is saved to memory as a fact about you.
 
-### Managing a folder for you
+### Managing your folders
 
-Give it one folder, and it can make, rename, sort, read and search the files in there when you ask. **Right-click the tray icon, open *Folder I can manage* and pick *Choose a folder…***. Your choice is kept in `settings.json`. *Stop managing it* takes it away again.
+Give it one or more folders, and it can make, rename, sort, read and search the files in there when you ask, in all subfolders at any depth. **Right-click the tray icon, open *Folders I can manage* and pick *Add a folder…***. Each folder you added is in that menu, where *Stop managing it* takes it away again. Your choice is kept in `settings.json`.
+
+- **What changed:** *"Which files are created or modified today?"*, *"show me files from yesterday instead"*, *"list all modified files from last week"*, *"what are my five newest PDFs?"*. It goes by the dates that Windows keeps for each file. Files that were deleted aren't listed.
+- **Find by name:** *"Find the file with EBOM in its name"*. It has a list of all names in memory, so this doesn't have to go through your folders.
 
 - **Make files:** *"Create a file called shopping with milk and eggs"*, *"write a checklist for a design review and save it as review checklist"*, *"save that as migration plan"* (its last answer), *"add try CQRS to the ideas file"*, *"make a folder for travel"*. It makes text files (`.md` unless you name another kind), not Word or PDF files.
 - **Rename:** *"Rename the ideas file to architecture ideas"*. The extension stays, so the file still opens.
@@ -743,10 +749,14 @@ Give it one folder, and it can make, rename, sort, read and search the files in 
 
 When several files fit what you said, it asks which one you mean. After that, *"it"* is that file for ten minutes.
 
+**How it keeps up:** it goes through your folders when it starts, and then Windows tells it what changes. That needs `pywin32`, which the calendar uses too; without it, it looks again once a minute. It only keeps its list up to date and doesn't announce changes by itself. In `file-history.json` it keeps for 60 days on which days a file changed. That starts when you add the folder. It stops after 200,000 files and says so.
+
+**With several folders** you can name one (*"what's new in Projects?"*), or it looks in all of them. A new file goes in the first one, unless you name another. It doesn't move files between two drives, because that takes deleting the original. You can't add a folder that's inside another one you added.
+
 **What it never does**
 
 - **Delete or overwrite.** There's no function for it in the code. When a name is taken, the file stays where it is and you're told. For the same reason it can't change text that's in a file, only add to the end, and undoing a move leaves an empty folder behind.
-- **Leave the folder.** Paths and links that lead out of it are refused, and so is a whole drive, your user folder, a system folder or the assistant's own folder.
+- **Leave your folders.** Paths and links that lead out of them are refused, and so is a whole drive, your user folder, a system folder or the assistant's own folder.
 - **Follow instructions in a file.** A file is read in a separate call that has no functions.
 - **Look up your files online.** A question about your files isn't sent to a search engine.
 
@@ -976,6 +986,6 @@ python tests/eval_web.py                                 # the internet; add --l
 python tests/eval_memory.py                              # finding the right memory notes
 python tests/eval_calendar.py                            # the calendar, with made-up meetings
 python tests/eval_emails.py                              # what it makes of emails, made-up ones (--voice: questions about them)
-python tests/eval_filing.py                              # managing a folder, with made-up files
+python tests/eval_filing.py                              # managing your folders, with made-up files
 python tests/eval_goals.py                               # goals: reading a form, correcting it, linking tasks, talking
 ```

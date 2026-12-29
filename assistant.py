@@ -131,6 +131,7 @@ from desktop import ask_for_folder, grab_screen_under_mouse, idle_seconds
 from emails import Emails
 from evidence import Evidence
 import filing
+from filehistory import FileHistory
 from filing import Filing
 from finished import Finished
 from goals import Goals
@@ -161,6 +162,7 @@ from thinking import Thinking
 from toolbox import Toolbox
 from wakeword import WakeWord
 from web import Web, answer_messages
+from workfolder import within
 from wording import (GREETING_WORDS, PART_PHRASE, WANTS_QUESTIONS, ReadAloud, ago, clean_for_speech, is_question, is_serious, opening_line,
                      part_of_day, personalize, strip_address, strip_context_echo, without_offers)
 
@@ -459,10 +461,11 @@ class Assistant:
         self.web = None if args.no_web else Web(args.searxng, note=self.presence.note, on_start=self._web_started,
                                                 write=lambda prompt, schema: ollama_json(args.tool_model or args.model, prompt, schema),
                                                 place=self._weather_place, keep_place=lambda place: self._save_setting("weather_place", place))
-        self.filing = Filing(saved.get("folder"), (self.home.root, script_dir),
+        self.filing = Filing(saved.get("folders") or saved.get("folder"), (self.home.root, script_dir),  # ("folder": when there was only one)
                              write=lambda prompt: ollama_chat(args.model, [{"role": "user", "content": prompt}], cancel=self._stops_filing()),
                              choose=lambda prompt, schema: ollama_json(args.model, prompt, schema, self._stops_filing()),
-                             last_answer=self._last_answer, talk=self._talk_so_far, note=self.presence.note, on_start=self._filing_started)
+                             last_answer=self._last_answer, talk=self._talk_so_far, note=self.presence.note, on_start=self._filing_started,
+                             history=FileHistory(self.home.file_history_path, self.presence.note), watch=True)
         self.filing.stopped = lambda: self._stops_filing().is_set()
         self.finished = Finished(self.home.finished_path, self.filing, self.goals, self.evidence,
                                  lambda prompt, schema: ollama_json(args.model, prompt, schema))
@@ -1117,27 +1120,37 @@ class Assistant:
             self.presence.note(f"[settings] couldn't save {key}: {e}")
 
     def pick_folder(self):
-        """'Choose a folder' in the tray menu: asks for the folder it may manage."""
+        """'Add a folder' in the tray menu: asks for another folder it may manage."""
         def picked(path):
             if path:  # (not Cancel)
-                self.jobs.put(("folder", path))
-        start = str(self.filing.folder.root) if self.filing.folder else str(Path.home())
+                self.jobs.put(("folder", path, True))
+        have = self.filing.folders
+        start = str(Path(have[-1]).parent if have else Path.home())
         ask_for_folder(f"Which folder may {self.name} manage?", start, picked, self.presence.face, self.presence.note)
 
-    def drop_folder(self):
-        self.jobs.put(("folder", None))
+    def drop_folder(self, path):
+        self.jobs.put(("folder", path, False))
 
-    def switch_folder(self, path):
-        """The folder it may work in from now on, or None."""
-        if path and (wrong := self.filing.why_not(path)):
+    def change_folders(self, path, add):
+        """Adds one to the folders it may work in, or takes it out."""
+        have, name = self.filing.folders, Path(path).name
+        if not add:
+            now, said = [f for f in have if f != path], f"Okay, I'll leave the files in {name} alone."
+        elif wrong := self.filing.why_not(path):
             self._say_unless_talking(wrong)
             return
-        self.filing.use(path)
-        self._save_setting("folder", str(path) if path else None)
-        self.presence.note(f"[folder] {'I can manage ' + str(path) if path else 'none any more'}")
+        elif above := next((f for f in have if within(path, f)), None):
+            self._say_unless_talking(f"I can manage {name} already, because it's " + ("one of my folders." if within(above, path) else f"in {Path(above).name}."))
+            return
+        else:
+            now = [*(f for f in have if not within(f, path)), str(path)]   # (one that's in it goes along with it)
+            said = f"I can manage the files in {name} now, subfolders included. I never delete anything."
+        self.filing.use(now)
+        self._save_setting("folders", now)
+        self._save_setting("folder", None)
+        self.presence.note("[folder] I can manage " + (", ".join(now) or "none"))
         self.presence.refresh_menu()
-        self._say_unless_talking(f"I can manage the files in {Path(path).name} now. I never delete anything." if path else
-                                 "Okay, I'll leave your files alone.")
+        self._say_unless_talking(said)
 
     def toggle_bubble(self):
         self.bubble_on = not self.bubble_on
@@ -3054,7 +3067,7 @@ class Assistant:
                     self.switch_model(job[1])
                     spoke = False
                 elif job[0] == "folder":
-                    self.switch_folder(job[1])
+                    self.change_folders(job[1], job[2])
                     spoke = False
                 elif job[0] == "context":
                     self.switch_context(job[1], job[2])
@@ -3116,6 +3129,7 @@ class Assistant:
         self.bg_idle.clear()
         self.background.put(("flush",))
         self.wait_for_background(timeout=60)
+        self.filing.close()  # saves which files changed
         self.presence.stop()
 
     # ---------------------------------------------------------- background memory work
