@@ -656,7 +656,7 @@ What the assistant is for: helping you reach your goals, such as the objectives 
 - **On weekdays after 4 pm**, one [check-in](#check-ins) asks whether anything else moved a goal forward.
 - **Ask or change:** *"What evidence do I have?"* (it also names the goals with none), *"what evidence do I have for goal 2?"*, *"the proof for the design review is on SharePoint"*, *"remove the last evidence"*, or *"undo that"* right after logging.
 - Only words you said are stored, and the names of documents you agreed to. It's all in `evidence.json`, which you can edit.
-- **Finished documents** in [the folders it manages](#managing-a-folder-for-you) are suggested as evidence. See below.
+- **Finished documents** in [the folders it manages](#managing-your-folders) are suggested as evidence. See below.
 - Like tasks, this works in the quick bar too.
 
 **Documents as evidence.** When you've worked on a document and then left it alone for two working days, it's probably finished. If it also fits one of your goals, a check-in asks: *"The document Northwind runbook hasn't changed since Tuesday. Is it finished, and shall I log it as evidence for G1.1?"*
