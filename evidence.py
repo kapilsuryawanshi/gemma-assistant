@@ -3,12 +3,13 @@
 It's kept in evidence.json in the assistant's folder, and refers to goals by their ID (goals.py). The
 proof itself isn't copied: only where it is, in your words, such as a link, a file or a person.
 
-Evidence comes from three places:
+Evidence comes from four places:
 
     you say it       'I presented the design to the customer'. When you name the goal it's logged at once.
                      Otherwise the model suggests one, and it's logged after your yes
     finished tasks   a task that counts towards a goal is logged when it's done
     a check-in       late in the afternoon it asks whether anything else moved a goal forward (checkins.py)
+    your files       a document you finished is suggested, and logged after your yes (finished.py)
 
 What's logged has to be made of words you said: the model only picks them out. Nothing in here needs the
 microphone, the voice or assistant.py.
@@ -20,7 +21,7 @@ import re
 import shutil
 import threading
 from datetime import date, datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PurePath, PureWindowsPath
 
 from tasks import (_NO, _UNDO, _WEEKDAYS, _YES, _YES_START, _content, _count, _given, _join, _same_word, parse_due,
                    spoken_day)
@@ -56,6 +57,14 @@ def past_day(text, today):
         except ValueError:
             return None
     return day if day and day <= today else None
+
+
+def spoken_place(where):
+    """Where the proof is, for speech: a path becomes the name of the file and its folder."""
+    if not re.match(r"(?:[A-Za-z]:|\\)\\|/", where):
+        return where
+    path = (PurePath if where.startswith("/") else PureWindowsPath)(where)
+    return f"the file {path.name}" + (f" in {path.parent.name}" if path.parent.name else "")
 
 
 class Evidence:
@@ -339,7 +348,7 @@ class Evidence:
                 said.append(f"I haven't logged any evidence for {self.goals.name(id)} yet.")
                 continue
             lines = [f"{e['what']}, {spoken_day(date.fromisoformat(e['date']), self.today())}"
-                     + (f", result: {e['result']}" if e["result"] else "") + (f", proof: {e['where']}" if e["where"] else "")
+                     + (f", result: {e['result']}" if e["result"] else "") + (f", proof: {spoken_place(e['where'])}" if e["where"] else "")
                      for e in reversed(items[-SPOKEN:])]
             more = f" And {len(items) - SPOKEN} older." if len(items) > SPOKEN else ""
             said.append(f"For {self.goals.name(id)}, I have {_count(len(items), 'piece')} of evidence: {'; '.join(lines)}.{more}")

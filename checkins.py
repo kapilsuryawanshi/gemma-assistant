@@ -36,6 +36,7 @@ AHEAD_DAYS = 7                            # with room left in it, tasks for a go
 SCAN_NOTES = 30                           # most notes the model looks through
 FRESH_DAYS = 7                            # a note without a day in it can matter for this long
 MOST_IMPORTANT = 5                        # most notes kept as important for one day
+DOCUMENT_FROM_HOUR = 13                   # when to ask about a document you finished (Monday to Friday)
 EVIDENCE_FROM_HOUR = 16                   # when to ask what moved a goal forward today (Monday to Friday)
 FROM_HOUR = 5                             # the day starts here, as for the daily greeting
 
@@ -146,6 +147,7 @@ class Checkins:
         self.spoken_today = spoken_today or (lambda: [])
         self.recent = recent or (lambda: [])
         self.meetings = meetings
+        self.finished = None   # documents that may be evidence (finished.py)
         self.lock = threading.RLock()
         self.asked = None      # (topic, what was said, when) until you answer
         self.answering = None  # the same, while your answer is handled
@@ -331,6 +333,8 @@ class Checkins:
             out.append(Topic("goals", f"goals:{self.goals.fingerprint()[:8]}", 85, ""))
         if self.evidence and self.goals.ready and now.hour >= EVIDENCE_FROM_HOUR and today.weekday() < 5:
             out.append(Topic("evidence", "evidence", 78, self.evidence.check_in()))
+        if self.finished and now.hour >= DOCUMENT_FROM_HOUR and today.weekday() < 5 and self.finished.due():  # worded in pick()
+            out.append(Topic("document", "document", 79, ""))
         if self.reviews and self.reviews.due(now):  # worded in pick()
             out.append(Topic("review", "review", 82, ""))
         for t in self.tasks.store.load():
@@ -435,6 +439,8 @@ class Checkins:
         best = max(topics, key=lambda t: t.score, default=None)
         if best and best.kind == "goals":
             best.text = "I've read your goals file. " + self.goals.propose()
+        if best and best.kind == "document":
+            best.text = self.finished.ask()
         if best and best.kind == "review":
             best.text = "It's time for a look at your week. " + self.reviews.weekly_review()
         return best
@@ -458,7 +464,9 @@ class Checkins:
         self._change(change)
         if self.reviews and topic.kind != "review":
             self.reviews.planner.open = None  # 'yes' is now about this
-        if topic.kind not in ("mention", "goals", "review"):  # goals.py and planning.py wait for the answer themselves
+        if self.finished and topic.kind not in ("document", "review"):
+            self.finished.open = None
+        if topic.kind not in ("mention", "goals", "review", "document"):  # goals.py, planning.py and finished.py wait for the answer themselves
             self.asked = (topic, said, now)
         if topic.kind == "evidence":
             self.evidence.expect()
