@@ -93,6 +93,8 @@ WARN, ERROR = "#FFC864", "#FF8A7A"
 
 CONTINUE_SECONDS = 1800    # reopen the bar within this long and the conversation is still there
 KEEP_EXCHANGES = 10         # exchanges the model is given (at least; must match ASK_KEEP in assistant.py)
+LOG_TITLE = "CONVERSATION"
+WRITING, SPEAKING = "Writing\u2026", "Speaking\u2026 Esc or tap Right Ctrl to stop"  # shown under its name
 LOG_MAX_LINES = 18          # the conversation log grows up to this many lines, then scrolls (normal size)
 DEFAULT_COLS = 52           # the box's and the log's width in characters (normal size)
 LONG_PASTE = 280            # pasted text longer than this becomes "the text to work on"
@@ -819,12 +821,9 @@ class QuickBar(Formatted):
         # Like a chat panel, it sits at the top, above the attachments, the box and the buttons
         # (see _begin), so the newest answer is right above where you type.
         self.res = tk.Frame(body, bg=BG)
-        top = tk.Frame(self.res, bg=BG)
-        top.pack(fill="x", pady=(10, 0))
+        self.log_title = tk.Label(self.res, text=LOG_TITLE, bg=BG, fg=MUTED, font=self.font(8, "bold"), anchor="w")
         if self.side is None:  # (else its name is at the top)
-            tk.Label(top, text="CONVERSATION", bg=BG, fg=MUTED, font=self.font(8, "bold")).pack(side="left")
-        self.res_status = tk.Label(top, text="", bg=BG, fg=ACCENT, font=self.font(9))
-        self.res_status.pack(side="right")
+            self.log_title.pack(fill="x", pady=(10, 0))
         log_box = tk.Frame(self.res, bg=BG)
         log_box.pack(fill="x", pady=(6, 0))
         self.out = tk.Text(log_box, height=3, width=self.cols, wrap="word", bg=BG, fg=TEXT, relief="flat", bd=0,
@@ -837,6 +836,8 @@ class QuickBar(Formatted):
         self.out.tag_configure("q", foreground=SOFT, font=self.font(10, "italic"))
         self.out.tag_configure("note", foreground=MUTED, font=self.font(9, "italic"))
         self.out.tag_configure("err", foreground=ERROR)
+        self.out.tag_configure("status", foreground=ACCENT, font=self.font(9), spacing1=3)
+        self.out.mark_set("status", "1.0")  # what it's doing now is written from here on (see _show_status)
         self._format_tags()
         self.res_buttons = tk.Frame(self.res, bg=BG)
         self.log_box = log_box
@@ -973,7 +974,6 @@ class QuickBar(Formatted):
         else:
             self.res.pack_forget()
         o.see("end")
-        self.res_status.configure(text="")
         self._fit()
         o.see("end")
         if other or self.told:  # (it's loaded again each time the bar opens, also after you've picked a file: what's wrong
@@ -1083,10 +1083,10 @@ class QuickBar(Formatted):
         self.unsent_voice.append(self.last_voice)
         self.check_room()
         self.question, answer = self.last_voice
-        self._begin("Said out loud")
+        self._begin()
         self.stream(answer)
         self.done()
-        self.res_status.configure(text="Your last spoken question")
+        self.log_title.configure(text="YOUR LAST SPOKEN QUESTION")
         if self.on_voice:
             self.on_voice(self.question, answer)
 
@@ -1761,7 +1761,7 @@ class QuickBar(Formatted):
         for im in self.images:
             im[2] = False  # a new conversation: they're sent again with the next request
         self._just_sent = ([], [])
-        self.action, self.result, self.question = None, "", ""
+        self.action, self.result, self.question, self.end_status = None, "", "", ""
         self.exchanges = 0
         self.unsent_voice = []
         self.input.delete("1.0", "end")
@@ -1778,7 +1778,7 @@ class QuickBar(Formatted):
             self.place()
 
     # ------------------------------------------------------------ the answer (calls from the assistant)
-    def _begin(self, status=WORKING + "\u2026"):
+    def _begin(self):
         """A request went out: add it to the log; the answer is written in under it."""
         self.busy = True
         self.result = ""
@@ -1787,8 +1787,9 @@ class QuickBar(Formatted):
         self.move_link.pack_forget()
         self._show_log()
         self._write_question(self.question or "(help with this)")
+        self.log_title.configure(text=LOG_TITLE)
+        self._show_status(WORKING + "\u2026")
         self.out.see("end")
-        self.res_status.configure(text=status, fg=ACCENT)
         self.res_buttons.pack(fill="x", pady=(8, 0), after=self.log_box)
         self._fit()
         self.place()
@@ -1801,6 +1802,7 @@ class QuickBar(Formatted):
     def _write_question(self, q):
         """Your question, and where the answer to it starts. "": it spoke up by itself."""
         q, o = q if len(q) <= 400 else q[:399].rstrip() + "\u2026", self.out
+        self._show_status("")
         o.configure(state="normal")
         if o.get("1.0", "end-1c"):
             o.insert("end", "\n\n")
@@ -1813,22 +1815,42 @@ class QuickBar(Formatted):
         o.configure(state="disabled")
 
     def status(self, text):
-        self.res_status.configure(text=text, fg=ACCENT)
+        if self.busy:  # (else it's too late: the answer is there, or you pressed Stop)
+            self._show_status(text)
+
+    def _show_status(self, text, color=ACCENT):
+        """What it's doing now, as the last line of the log: right under its name, or under what it has written so
+        far. It's no part of the answer, which is written in above it (see _append). "": nothing."""
+        o = self.out
+        at_bottom = o.yview()[1] >= 0.999
+        o.configure(state="normal")
+        o.delete("status", "end-1c")
+        if text and o.get("1.0", "end-1c"):
+            o.mark_gravity("status", "left")
+            o.insert("end", ("" if o.compare("status", "==", "answer") else "\n") + text, "status")
+            o.mark_gravity("status", "right")  # what's written there comes before it
+            o.tag_configure("status", foreground=color)
+        o.configure(state="disabled")
+        if at_bottom:
+            o.see("end")
+        self._fit()
 
     def stream(self, fragment):
         if not self.busy:
             return
-        if not self.result:
+        first = not self.result
+        if first:
             fragment = fragment.lstrip()
-            self.res_status.configure(text="Writing\u2026")
         self.result += fragment
         self._append(fragment)
+        if first and fragment:
+            self._show_status(SPEAKING if self.speaking_now else WRITING)
 
     def _append(self, text, tag=None):
-        """Add to the end of the log; follow along only if you haven't scrolled up to read."""
+        """Add to the end of the answer; follow along only if you haven't scrolled up to read."""
         at_bottom = self.out.yview()[1] >= 0.999
         self.out.configure(state="normal")
-        self.out.insert("end", text, tag)
+        self.out.insert("status", text, tag or "")
         self.out.configure(state="disabled")
         if at_bottom:
             self.out.see("end")
@@ -1850,25 +1872,28 @@ class QuickBar(Formatted):
             return
         self.busy = False
         self.last_used = time.time()
+        self._show_status("")
         if self.result.strip():
             self.exchanges += 1
             self._format_answer()
         else:
             self._append("(stopped)" if stopped else "(no answer)", "note")
             self._unsend()
-        self.end_status = "Stopped" if stopped else ""
+        self.end_status = "Stopped" if stopped and self.result.strip() else ""  # (else it says so already)
         if self.exchanges > KEEP_EXCHANGES and not stopped and self.page_path is None and self.side is None:  # (older ones are on the page)
             self.end_status = f"{self.exchanges} exchanges \u00b7 the last {KEEP_EXCHANGES} are remembered"
-        if not self.speaking_now:  # (still being read out: how to stop that is more useful)
-            self.res_status.configure(text=self.end_status, fg=MUTED)
+        if self.speaking_now:  # still being read out: how to stop that is more useful
+            self._show_status(SPEAKING)
+        else:
+            self._show_status(self.end_status, MUTED)
         self._written()
 
     def error(self, message):
         self.busy = False
-        self.result = ""
+        self.result = self.end_status = ""
         self._unsend()
+        self._show_status("")
         self._append(message, "err")
-        self.res_status.configure(text="Something went wrong", fg=ERROR)
         self._written()
 
     def warn(self, message):
@@ -1911,9 +1936,11 @@ class QuickBar(Formatted):
         """The answer started or stopped being read out loud."""
         self.speaking_now = on
         if on:
-            self.res_status.configure(text="Speaking\u2026 Esc or tap Right Ctrl to stop", fg=ACCENT)
+            self._show_status(SPEAKING)
         elif not self.busy:
-            self.res_status.configure(text=self.end_status, fg=MUTED)
+            self._show_status(self.end_status, MUTED)
+        elif self.result:
+            self._show_status(WRITING)
 
     def _written(self):
         """The answer is complete: nothing left to stop."""
