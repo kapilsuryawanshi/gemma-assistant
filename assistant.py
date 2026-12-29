@@ -489,7 +489,7 @@ class Assistant:
                              last_answer=self._last_answer, talk=self._talk_so_far, note=self.presence.note, on_start=self._filing_started,
                              history=FileHistory(self.home.file_history_path, self.presence.note), watch=True)
         self.filing.stopped = lambda: self._stops_filing().is_set()
-        self.steps = Steps(lambda messages, again: ollama_chat(args.tool_model or args.model, messages, temperature=0.5 if again else 0, most=600, cancel=self._stops_filing()),
+        self.steps = Steps(lambda messages, again: ollama_chat(args.tool_model or args.model, messages, temperature=0.8 if again else 0, most=600, cancel=self._stops_filing()),
                            note=self.presence.note, on_start=self._filing_started, stopped=self.filing.stopped)
         self.steps.kits = [FileKit(self.filing), TaskKit(self.tasks, self.emails.mail)]
         self.toolbox.steps = self.steps

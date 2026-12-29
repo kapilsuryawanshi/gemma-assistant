@@ -10,6 +10,7 @@ SHOWN = 12               # changes shown before it asks to go ahead
 _CHANGES = re.compile(r"\b(?:add|put|mark|tick|check|move|remove|delete|clear|cancel|change|set|make|create|complete|finish(?:ed)?|close|done|push|postpone|reschedule|rename|give|start|reopen)\b", re.I)
 
 _DUE = re.compile(r"\b(?:due|deadlines?|overdue|finish(?:ed)?|completed?|postpone|to do|priority)\b", re.I)
+_WHICH = re.compile(r"\b(?:which|how many) (?:of )?(?:my |the )?(?:open |finished )?(?:tasks|to-?dos)\b", re.I)
 
 
 class TaskKit:
@@ -21,7 +22,8 @@ done_tasks: a list of the finished tasks, with the same fields
 complete(task): marks a task as done
 set_status(task, status), set_priority(task, priority), set_due(task, day), set_project(task, project), set_title(task, title): day is a date, or None for no due date
 remove_task(task): takes a task off the list
-add_task(title, project='', priority='normal', due=None): puts a new task on the list"""
+add_task(title, project='', priority='normal', due=None): puts a new task on the list
+All tasks are the user's own: they can't be given or sent to somebody else."""
     examples = [
         ("Set everything in the Website project to high priority", "# All tasks in the project Website: high priority.\nfor t in tasks:\n    if t.project.lower() == 'website':\n        set_priority(t, 'high')"),
         ("Which tasks are more than a week late?", "# All tasks that were due more than 7 days ago: say which.\nfound = [t for t in tasks if t.due and t.due < date.today() - timedelta(days=7)]\nsay('\\n'.join(t.title for t in found) or 'None.')"),
@@ -34,6 +36,9 @@ add_task(title, project='', priority='normal', due=None): puts a new task on the
         self.tasks = self.owner = tasks
         self.mail = mail
 
+    def why_nothing(self, copy, program):
+        return None
+
     def about(self, text):
         return self.tasks.about(text)
 
@@ -44,7 +49,7 @@ add_task(title, project='', priority='normal', due=None): puts a new task on the
         return None
 
     def wants(self, text):
-        return bool(_TASK_TALK.search(text) and _CHANGES.search(text))
+        return bool(_TASK_TALK.search(text) and _CHANGES.search(text) or _WHICH.search(text))
 
     @property
     def shown_at(self):
@@ -70,7 +75,7 @@ add_task(title, project='', priority='normal', due=None): puts a new task on the
 
         def need(task):
             if not isinstance(task, Item) or task._sort != "task":
-                raise Wrong("this needs one task from tasks, not a " + type(task).__name__)
+                raise Wrong("this needs one task from tasks, not a " + (task._sort if isinstance(task, Item) else type(task).__name__))
             return task
 
         def one_of(value, allowed):

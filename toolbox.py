@@ -118,10 +118,12 @@ class Toolbox:
         messages = [{"role": "system", "content": system}, *history, {"role": "user", "content": text}]
         left_out = {name for m in modules if hasattr(m, "instead_of") for name in m.instead_of(text)}
         tools = {t.name: (m, t) for m in modules for t in m.tools if t.name not in left_out}
-        for name, arguments in self.call_model(messages, [t.schema() for _, t in tools.values()]):
+        calls = self.call_model(messages, [t.schema() for _, t in tools.values()])
+        for name, arguments in calls:
             if name in tools:  # only the first: small models like to add calls nobody asked for
                 module, tool = tools[name]
-                if tool.simple and self.steps and self.steps in modules and too_much(tool.simple, text):
+                several = tool.simple == "change" and any(n == name and a != arguments for n, a in calls)   # 'invoices to Finance, scans to Scans'
+                if tool.simple and self.steps and self.steps in modules and (several or too_much(tool.simple, text)):
                     module, tool, arguments = self.steps, self.steps.tools[0], {"request": text}
                 answer = tool.run(arguments if isinstance(arguments, dict) else {})
                 if isinstance(answer, Unable) and self.steps and module is not self.steps:

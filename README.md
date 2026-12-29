@@ -59,9 +59,10 @@ The project is a handful of Python files plus whatever you download:
 | `triage.py` | What to do with what others want from you: compares it with your goals, and drafts replies and reminders (keep it next to the others) |
 | `outlook_mail.py` | Reads the emails in classic Outlook, and opens one there (keep it next to the others) |
 | `toolbox.py` | Function calling: how reminders and other features offer the model things it can do |
+| `steps.py` | Requests that no single function does: the model writes a small program for them, which can only use what a feature offers (keep it next to the others) |
+| `filekit.py`, `taskkit.py` | What such a program can use for files and for tasks (keep them next to the others) |
 | `filing.py` | The files in the folders you let it manage: which one you mean, and what's to be done with it (keep it next to the others) |
 | `workfolder.py` | What it can do in those folders, and nothing else: no deleting, no overwriting, nothing outside them (keep it next to the others) |
-| `bulknames.py` | New names for many files at once: what they become (keep it next to the others) |
 | `fileindex.py` | The list of all files in those folders, kept up to date while files change (keep it next to the others) |
 | `filehistory.py` | On which days each file was changed (keep it next to the others) |
 | `filedates.py` | Which days you mean in a question about files (keep it next to the others) |
@@ -759,7 +760,7 @@ Give it one or more folders, and it can make, rename, sort, read and search the 
 
 - **Make files:** *"Create a file called shopping with milk and eggs"*, *"write a checklist for a design review and save it as review checklist"*, *"save that as migration plan"* (its last answer), *"add try CQRS to the ideas file"*, *"make a folder for travel"*. It makes text files (`.md` unless you name another kind), not Word or PDF files.
 - **Rename:** *"Rename the ideas file to architecture ideas"*. The extension stays, so the file still opens.
-- **Rename many at once:** *"Prefix all files with the date of creation in format yyyy-mm-dd_"*, *"replace spaces with underscores in all file names in Projects"*, *"add the prefix draft_ to all PDFs"*, *"remove the date prefix from all files"*. This includes subfolders. It shows what the names will be and waits for your yes. Files that start with a date already are skipped, in whatever way it's written. The date of creation is the one Windows keeps: for a file that was copied, that's the day of the copy, so ask for the *modified date* if you'd rather have that.
+- **Anything else**, with as many files as you like: see [Working out the steps](#working-out-the-steps).
 - **Move:** *"Put all the invoices in the Finance folder"*, *"move the packing list to Travel"*. A folder that isn't there is made.
 - **Sort everything:** *"Organize my files"* sorts the loose files by subject, going by their names; *"by type"* and *"by date"* work too. It says what it would do first, and waits for your yes. Files that are in a folder already stay there.
 - **Read:** *"What does the Northwind budget say about travel?"*, *"summarize the meeting notes"*. Text, Word, PowerPoint and PDF files; long ones are read in parts.
@@ -780,6 +781,19 @@ When several files fit what you said, it asks which one you mean. After that, *"
 - **Look up your files online.** A question about your files isn't sent to a search engine.
 
 Hidden files are left alone. Excel files and pictures can be moved, renamed and found by name, but not read. Files that OneDrive keeps online only are also found by name only, until you open them.
+
+### Working out the steps
+
+For most requests about files and tasks there's no ready-made function, and there doesn't have to be one. The model then writes a short program out of a few basic operations (rename, move, make a folder, read a text, complete a task ...), with any condition, calculation or comparison in it.
+
+- **Files:** *"Rename all files to include the date of creation as prefix, if not already done"*, *"put everything in the inbox that's bigger than 5 MB into a folder called Large"*, *"which files mention Priya but not a budget?"*, *"are there any duplicate files?"*, *"how much space does each folder take?"*.
+- **Tasks:** after *"show me my tasks"*, *"mark all these complete"*; *"postpone everything that's overdue to tomorrow"*, *"remove everything that came from Priya"*, *"make a task to review each PDF in the inbox"*.
+
+**You always agree first.** The program runs on a copy and changes nothing. You see how the request was understood and what would change, and it's done after your *yes*. Instead of yes or no you can correct it: *"only the ones from my emails"*, *"no, use only the year"*. *"Undo that"* takes all of it back.
+
+**What the program can't do:** it's read by `steps.py`, which only knows a small part of Python and the operations of the feature. It can't reach the internet or other files, can't import anything, and is stopped when it takes too long. For files, there's no operation to delete or overwrite.
+
+**How well it works** depends on the model. The small `gemma4:e2b` makes mistakes with unusual requests, so look at the list before you say yes. When it doesn't work out, say it in smaller steps. The console window shows the program.
 
 ### Your Outlook calendar
 
@@ -1033,6 +1047,8 @@ Tests listed as `xfailed` are known bugs: each describes what should happen, and
 
 Things the assistant can do are functions the model picks from. Each feature keeps its own in its own file, as a list of `Tool`s, and is added with one line in `Assistant.__init__`: `self.toolbox.register(feature)`. From then on the model is told about them. The top of `toolbox.py` describes what a feature needs; `Reminders` in `reminders.py`, `Tasks` in `tasks.py`, `Checkins` in `checkins.py` and `Routines` in `routines.py` are examples.
 
+Don't add a function for each way of asking. A function does one simple thing; for everything with several items, conditions or calculations, a feature offers its items and basic operations to `steps.py` as a kit. `TaskKit` in `taskkit.py` is a small example, and the top of the class `Steps` lists what a kit has.
+
 To see how reliably a model picks the right one, with Ollama running:
 ```bash
 python tests/eval_tools.py gemma4:e2b functiongemma     # reminders
@@ -1049,6 +1065,7 @@ python tests/eval_debrief.py                             # what it makes of meet
 python tests/eval_wrapup.py                              # the end of the workday, and changing the top three
 python tests/eval_triage.py                              # what it suggests for made-up actions (--voice: spoken decisions, --drafts: changing a draft)
 python tests/eval_emails.py                              # what it makes of emails, made-up ones (--voice: questions about them)
+python tests/eval_steps.py                               # requests that take several steps, with made-up files and tasks
 python tests/eval_filing.py                              # managing your folders, with made-up files
 python tests/eval_goals.py                               # goals: reading a form, correcting it, linking tasks, talking
 ```

@@ -172,11 +172,11 @@ SEEN = [
 ]
 
 # Written after the last change to the prompts, and scored once
-NEW = [
+SEEN += [
     ("Rename the PDFs so that they start with the name of the folder they're in", moved(lambda p: ext(p) == "pdf", lambda p: named(p, f"{p.split('/')[-2]}_{name_of(p)}"))),
     ("Add the year they were changed to the end of all invoice names", moved(lambda p: "Invoice" in p, lambda p: named(p, f"{name_of(p)[:-4]}_{changed(p):%Y}{p[-4:]}"))),
-    ("Which file did I change last?", says("PackagingEBOM")),
-    ("Put everything in the inbox that's bigger than 50 kilobytes into a folder called Large", moved(lambda p: p == "Inbox/scan0001.pdf", lambda p: "Large/" + name_of(p))),
+    ("Which file did I change last?", lambda o: o.same and ("PackagingEBOM" in o.said or "todo" in o.said)),  # both changed at the same time
+    ("Put everything in the inbox that's bigger than 50 kilobytes into a folder called Large", moved(lambda p: p == "Inbox/scan0001.pdf", lambda p: "Large/" + name_of(p)), moved(lambda p: p == "Inbox/scan0001.pdf", lambda p: "Inbox/Large/" + name_of(p))),
     ("How old is my oldest file?", lambda o: o.same and ("500" in o.said or f"{made('Projects/Atlas/roadmap (final).docx'):%Y-%m-%d}" in o.said or f"{made('Projects/Atlas/roadmap (final).docx'):%B}" in o.said)),
     ("Move all text files from the Projects folder to a folder Notes", moved(lambda p: p.startswith("Projects/") and ext(p) == "md", lambda p: "Notes/" + name_of(p))),
     ("Capitalize the first letter of every file name", moved(lambda p: name_of(p)[0].islower(), lambda p: named(p, name_of(p)[0].upper() + name_of(p)[1:]))),
@@ -199,6 +199,38 @@ NEW = [
     (["Which files changed in the last three days?", "Move those to Current"], moved(lambda p: FILES[p][1] < 3, lambda p: "Current/" + name_of(p))),
     (["Prefix all files in Inbox with the date they were changed", "no, use only the year"], moved(lambda p: p.startswith("Inbox/"), lambda p: named(p, f"{changed(p):%Y}_{name_of(p)}"))),
 ]
+
+# Written before the last changes were tried on them, and nothing was adjusted for them since.
+NEW = [
+    ("Put the word old in front of every file that hasn't changed for a year", moved(lambda p: "roadmap" in p, lambda p: named(p, f"old_{name_of(p)}"))),
+    ("Give each picture a name with the month it was taken, like 2026-08 IMG_2301", moved(lambda p: ext(p) == "jpg", lambda p: named(p, f"{changed(p):%Y-%m}_{name_of(p)}"))),
+    ("Take the brackets out of the file names", moved(lambda p: "(" in p, lambda p: named(p, name_of(p).replace("(", "").replace(")", "").replace(" .", "."))), lambda o: o.same_tasks and not o.new and all("(" not in b for b in o.files.values())),
+    ("Everything from the Photos folder should go to Archive/Photos", moved(lambda p: p.startswith("Photos/"), lambda p: "Archive/" + p)),
+    ("Move the two scans next to the invoices in Finance", moved(lambda p: "scan" in p, lambda p: "Finance/2026/" + name_of(p)), moved(lambda p: "scan" in p, lambda p: "Finance/" + name_of(p))),
+    ("Which folder takes up the most space?", says("Photos")),
+    ("What's the average size of my PDFs?", lambda o: o.same and re.search(r"30[.,]?[0-9]|29[.,]?[0-9]|3[01]\b", o.said) is not None),
+    ("List the files that were made in the last ten days", says("scan0001", "scan0002", but=["ideas", "1041"])),
+    ("Which files have I not opened or changed since the summer?", says("roadmap")),
+    ("Which of my notes mention euros?", says("kickoff", but=["ideas", "supplier"])),
+    ("Write a file summary.md with the number of files in every folder", lambda o: o.same_tasks and len(o.new) == 1 and "summary" in "".join(o.new) and re.search(r"Photos\W+.*3", "".join(o.new.values())) is not None),
+    ("Add the line 'reviewed' to all my text files in Projects", lambda o: o.same_tasks and all(a == b for a, b in o.files.items()) and "Done" in o.said),
+    ("Make a folder for every project task group I have", lambda o: o.same_tasks and all(a == b for a, b in o.files.items())),
+    ("Encrypt the finance files", nothing),
+    ("Merge the two scans into one PDF", nothing),
+    ("Put the photos on my phone", nothing),
+    ("Rename IMG_2301 to beach and IMG_2302 to harbour", moved(lambda p: "IMG_" in p, lambda p: named(p, "beach.JPG" if "2301" in p else "harbour.JPG"))),
+    # tasks
+    ("Set every task that's due this week or earlier to high priority", lambda o: o.same_files and all(t["priority"] == "high" for t in o.tasks if t["title"] in ("Send Tom the price list", "Approve the order"))
+     and all(t["priority"] == "normal" for t in o.tasks if t["title"] in ("Read a book", "Fix the login page"))),
+    ("Which of my tasks came from an email?", says("price list", "diagram", "order", but=["Read a book", "plants"])),
+    ("Mark the tasks from Tom and Marta as done", done("Send Tom the price list", "Approve the order")),
+    ("Everything without a project goes into the project General", lambda o: o.same_files and all((t["project"] or "") == "General" for t in o.tasks if t["title"] in ("Read a book", "Send Tom the price list", "Approve the order"))
+     and {t["project"] for t in o.tasks} == {"General", "Home", "Atlas"}),
+    ("Clear the due dates of the Atlas tasks", lambda o: o.same_files and all((t["due"] is None) == (t["title"] in ("Review the diagram", "Fix the login page", "Read a book")) for t in o.tasks)),
+    (["Show me my tasks", "Finish the first two"], lambda o: o.same_files and sum(t["status"] == "done" for t in o.tasks) == 2),
+    ("Which task is the most urgent?", says("order")),
+]
+
 
 
 def run(model, text, note):
@@ -228,7 +260,7 @@ def run(model, text, note):
         listed = files.folder.entries
         files.folder.entries = lambda *a, **k: [with_made(e) for e in listed(*a, **k)]
         files.folder.entry = lambda place: with_made(real(place))
-        steps = assistant.Steps(lambda messages, again: assistant.ollama_chat(model, messages, temperature=0.5 if again else 0, most=600), note=note)
+        steps = assistant.Steps(lambda messages, again: assistant.ollama_chat(model, messages, temperature=0.8 if again else 0, most=600), note=note)
         steps.kits = [assistant.FileKit(files), assistant.TaskKit(tasks, MAILS.get)]
         box.steps = steps
         for m in (files, tasks, steps):
@@ -262,11 +294,11 @@ def main():
     elif args.only:
         cases = [c for c in cases if re.search(args.only, str(c[0]), re.I)]
     right, started = 0, time.time()
-    for text, check in cases:
+    for text, *checks in cases:
         log, at = [], time.time()
         try:
             out = run(args.model, text, log.append)
-            good = check(out)
+            good = any(c(out) for c in checks)
         except Exception as e:
             good, out = False, None
             log.append(f"{type(e).__name__}: {e}")

@@ -588,9 +588,9 @@ class Filing:
     def named(entry, name):
         """This new name with the right extension. That says what's in a file, so it stays, except from one kind of text to another."""
         kind = extension(name)
-        there = entry.name[len(entry.name) - len(entry.kind):] if entry.kind else ""   # '.PDF' stays '.PDF'
+        there = entry.name[len(entry.name) - len(entry.kind):] if entry.kind else ""   # '.PDF', as it's written
         if kind.lower() == entry.kind.lower():
-            return name[:len(name) - len(kind)] + there
+            return name
         if kind[1:].lower() in _KNOWN:
             return name if kind in TEXT and entry.kind in TEXT else name[:-len(kind)] + there
         return name + there

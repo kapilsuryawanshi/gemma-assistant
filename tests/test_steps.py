@@ -177,7 +177,7 @@ def test_files_stay_inside_and_nothing_is_overwritten(box, root):
 
 def test_what_the_operations_put_right(box, root):
     box.say("Change all file names", "for f in files:\n    if f.stem == 'ideas':\n        rename(f, 'best  ideas')\n    if f.stem == 'plan':\n        rename(f, 'plan.md_v2.md')\n    if 'scan' in f.name:\n"
-            "        move(f, 'projects/atlas/scan 1.pdf')\n    if 'invoice' in f.name:\n        rename(f, 'invoice_41.pdf')")
+            "        move(f, 'projects/atlas/scan 1.pdf')\n    if 'invoice' in f.name:\n        rename(f, 'invoice_41')")
     box.say("yes")
     assert {"best ideas.txt", "Projects/Atlas/plan_v2.md", "Projects/Atlas/scan 1.pdf", "Inbox/invoice_41.PDF"} <= places(root)
 
@@ -196,6 +196,35 @@ def test_the_example_is_checked(box):
     assert "PDF_scan 1.pdf" in said and "your example says" in box.asked[-1][-1]["content"]
 
 
+def test_an_added_word_is_set_apart(box):
+    kit = box.steps.kits[0]
+    for added, stuck in (("DRAFT", True), ("DRAFT_", False), ("DRAFT ", False), ("2026-01-01_", False), ("2026", True)):
+        copy = kit.copy()
+        copy.names["rename"](copy.names["files"][0], added + copy.names["files"][0]._fields["name"])
+        assert ("stuck" in (kit.check(copy, "") or "")) == stuck
+
+
+def test_why_nothing_changed_is_said(box):
+    kit = box.steps.kits[0]
+
+    def why(program):
+        copy = kit.copy()
+        steps.Interpreter(dict(copy.names)).run(program)
+        assert not copy.changes()
+        return kit.why_nothing(copy, program)
+    assert "what it has already" in why("for f in files:\n    rename(f, f.name)")
+    assert "inside(f, 'Folder')" in why("for f in files:\n    if f.folder == 'nowhere':\n        move(f, 'X')")
+    assert "put _ there" in why("for f in files:\n    rename(f, f'{f.folder}/{f.name}')")
+    assert why("for f in files:\n    if f.size < 0:\n        move(f, 'X')") is None
+
+
+@pytest.mark.parametrize("program", ["rename(files[0], files[0].stem + '.zip')", "create_file('a.pdf', 'x')", "move(tasks[0], 'X')"])
+def test_a_name_converts_nothing(box, program):
+    copy, task = box.steps.kits[0].copy(), steps.Item("task", title="x")
+    with pytest.raises(steps.Wrong):
+        steps.Interpreter({**copy.names, "tasks": [task]}).run(program)
+
+
 def test_questions_change_nothing(box):
     assert box.say("How large are all files together?", "say(f'{sum(f.size for f in files)} bytes')").endswith("bytes")
     assert "ideas.txt" in box.say("Which files mention ideas, but not plans?", "say('\\n'.join(f.path for f in files if 'ideas' in text(f)))")
@@ -205,6 +234,8 @@ def test_questions_change_nothing(box):
 def test_what_can_be_asked_about_files(box):
     said = box.say("Compare all files", "say(len(find('plan')), len([f for f in files if inside(f, 'Projects')]), len([f for f in files if inside(f, 'Atlas')]), same_content(files[0], files[0]), same_content(files[0], files[1]))")
     assert said == "2 2 2 True False"
+    said = box.say("Check the names of all files", "say(*[date_in(x) for x in ('2026-12-01_a', '20261201', 'a 31.12.2026', '12-31-2026', 'v1.2', '20269999')])")
+    assert said == "2026-12-01 2026-12-01 2026-12-31 2026-12-31 None None"
 
 
 def add(box, title, **more):
