@@ -707,7 +707,7 @@ class QuickBar(Formatted):
         body = self.body = tk.Frame(w, bg=BG, padx=14, pady=12)
         body.pack(side="right", padx=1, pady=1, fill="both", expand=True)
         if self.on_talk is not None:
-            self.side = TalkList(w, self.font, self.k, self._talk_action)
+            self.side = TalkList(w, self.font, self.k, self._talk_action, lambda row, name: Tooltip(row, name, self.font(9)))
 
         head = tk.Frame(body, bg=BG)
         head.pack(fill="x")
@@ -811,7 +811,8 @@ class QuickBar(Formatted):
         self.res = tk.Frame(body, bg=BG)
         top = tk.Frame(self.res, bg=BG)
         top.pack(fill="x", pady=(10, 0))
-        tk.Label(top, text="CONVERSATION", bg=BG, fg=MUTED, font=self.font(8, "bold")).pack(side="left")
+        if self.side is None:  # (else its name is at the top)
+            tk.Label(top, text="CONVERSATION", bg=BG, fg=MUTED, font=self.font(8, "bold")).pack(side="left")
         self.res_status = tk.Label(top, text="", bg=BG, fg=ACCENT, font=self.font(9))
         self.res_status.pack(side="right")
         log_box = tk.Frame(self.res, bg=BG)
@@ -966,6 +967,8 @@ class QuickBar(Formatted):
         self._fit()
         o.see("end")
         self.clear_note()
+        if not self.told and not exchanges and self.page_path and os.path.exists(self.page_path):
+            self.told = "What was said before isn't here word for word, but the AI knows its page: click Document to read it."
         if self.told:
             self.note.configure(text=self.told, fg=SOFT)
             self.note.pack(fill="x", pady=(8, 0))
@@ -1749,6 +1752,7 @@ class QuickBar(Formatted):
 
     def clear_note(self):
         self.note.pack_forget()
+        self.note_box.configure(height=1)  # (or an empty frame keeps the height it had)
 
     def stop(self):
         if self.busy and self.on_cancel:

@@ -12,7 +12,7 @@ from tkinter import font as tkfont
 BG, CARD, BORDER = "#141821", "#242A35", "#343B49"
 TEXT, SOFT, MUTED = "#E6EAF0", "#C9D1DC", "#9AA4B2"
 ACCENT, ACCENT_SOFT, ERROR = "#6EE1FF", "#173842", "#FF8A7A"
-WIDTH, HEIGHT = 196, 250     # at the normal screen scaling. It's as high as the quick bar, and at least this
+WIDTH, HEIGHT = 236, 250     # at the normal screen scaling. It's as high as the quick bar, and at least this
 IN_MENU = 25                 # conversations to choose from in "Merge into"
 
 
@@ -36,10 +36,11 @@ def when(last, now=None):
 
 
 class TalkList(tk.Frame):
-    def __init__(self, parent, font, scale, on_talk):
+    def __init__(self, parent, font, scale, on_talk, tooltip=None):
+        """tooltip(widget, text): shows the text while the mouse is on it, for a name that doesn't fit."""
         super().__init__(parent, bg=BG, width=round(WIDTH * scale), height=round(HEIGHT * scale))
         self.pack_propagate(False)
-        self.k, self.on_talk = scale, on_talk
+        self.k, self.on_talk, self.tooltip = scale, on_talk, tooltip
         self.look, self.small = tkfont.Font(font=font(10)), tkfont.Font(font=font(8))
         self.talks, self.current, self.rows = [], None, {}
         self.asking = self.editing = None   # the id of the one it asks about deleting, or that's being renamed
@@ -100,6 +101,8 @@ class TalkList(tk.Frame):
         day.pack(side="right")
         title.pack(side="left", fill="x", expand=True)
         row.title, row.dots = title, dots
+        if self.tooltip and title.cget("text") != name:
+            self.tooltip(title, name)
 
         def paint(color):
             for w in (row, title, day, dots):

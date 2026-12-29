@@ -160,3 +160,13 @@ def test_the_day_and_long_names(bar):
     assert [when(now - s, now) for s in (3600, 86400, 400 * 86400)] == ["17:00", "Dec 28", "Nov 24, 2025"] and when(0) == ""
     font = bar.side.look
     assert cut("short", font, 500) == "short" and font.measure(cut("a very long name " * 9, font, 100)) <= 100
+
+
+def test_an_older_one_with_only_a_page_says_so(bar, tmp_path):
+    page = tmp_path / "Trip.md"
+    page.write_text("# Trip\n", encoding="utf-8")
+    state = {"list": LIST, "current": "b", "name": "Trip to Portugal", "page": str(page), "movable": False}
+    bar.conversations(state, [])
+    assert "click Document" in bar.note.cget("text") and bar.note.winfo_manager()
+    bar.conversations({**state, "current": None, "name": "New conversation", "page": str(tmp_path / "none.md")}, [])
+    assert not bar.note.winfo_manager()

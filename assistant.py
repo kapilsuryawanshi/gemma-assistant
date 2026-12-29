@@ -46,10 +46,10 @@ Written answers: the quick bar (quickbar.py)
   or the camera. Answers are written into the bar, ready to copy, and read aloud as they're written
   (the plus menu turns that off).
   Esc or a tap of Right Ctrl stops the voice.
-  The bar keeps a small conversation (a scrolling log): the last 10 exchanges go to the model
-  with each request, or what they came to (see talks.py), so follow-ups work, along with the memory
-  notes the request touches and your reminders. New starts over. Drag its top-left corner to make it
-  bigger; answers can use simple formatting. Document shows what the conversation came to. Saying "open the chat" opens it too.
+  It opens by itself as soon as you talk. Your conversations are listed on the left: what you ask goes
+  to the selected one, until you pick another or press New. The model gets that conversation's page and
+  its last few exchanges (see talks.py), so follow-ups work, along with the memory notes the request
+  touches and your reminders. Drag its top-left corner to make it bigger; answers can use simple formatting. Document shows what the conversation came to. Saying "open the chat" opens it too.
 
 Sounds (so you never need to look at the screen)
   High beep ............... it's recording you (Right Ctrl held long enough, or wake word heard)
@@ -78,9 +78,10 @@ Everything it knows lives in one folder (default: "Assistant" next to this scrip
     memories/*.md        one file per topic (family.md, work.md, ...), created as it learns
     forgotten.json       notes you asked it to forget, kept for 30 days so they can be restored
     journal/YYYY-MM-DD.md  short summaries of what you talked about each day
-    conversation.md      the page about the conversation you're having, kept up to date while you talk
-    conversations/*.md   the pages of earlier conversations
-    conversation.json    the same conversation for the app, with the last few messages
+    conversations/*.md   the page of each conversation, kept up to date while you talk
+    conversations/messages/  their last few messages, for the app
+    conversations/deleted/   what you deleted or merged, kept for 30 days
+    conversation.json    which conversation is selected
     reminders.json       pending reminders
     goals.md             your goals: paste them in, and it gives each one an ID once you confirm
     goals-outline.md     how it read them, to check (goals.json is the same for the app)
@@ -786,7 +787,7 @@ class Assistant:
         return self._that_fits(self.convo.messages(), system, TURN_ROOM + long + (PICTURE_ROOM if self.screen_on else 0))
 
     def _bar_history(self, system, msg=None, conversation=None):
-        """The same for the quick bar's own conversation. msg: the new request, if it's there already."""
+        """The same for a request in the quick bar. msg: the new request, if it's there already."""
         if self._paged():
             conversation = self.convo.messages(pictures=True)
         elif conversation is None:

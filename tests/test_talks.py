@@ -811,3 +811,14 @@ def test_the_model_does_not_see_the_name_of_the_assistant(convo):
     say(convo, "a", "b")
     work(convo)
     assert "User: a\nAI: re a" in convo.prompts[0] and "Jarvis" not in convo.prompts[0]
+
+
+@pytest.mark.parametrize("text, asks", [
+    ("Let's get back to the tomatoes.", False), ("Let's continue about the trip.", True),
+    ("Resume the previous conversation about my computer.", True), ("Back to the budget.", True)])
+def test_what_is_only_on_this_page_does_not_go_to_another_conversation(two, text, asks):
+    """asks: the model may pick one of the others."""
+    two.new("Garden")
+    two.talk.doc = Document("Garden", [("Tomatoes", ["**Budget:** 20 euros."])])
+    next(t for t in two.all if t is not two.talk).doc = Document("Trip", [("Money", ["**Budget:** 900 euros."])])
+    assert EarlierTalks(two, None).about(text) is asks

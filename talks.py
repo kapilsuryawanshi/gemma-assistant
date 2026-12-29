@@ -65,6 +65,8 @@ _SMALL_WORDS = frozenset("""a an the and or of in on at to for with from by abou
     it its this that these those he she they his her their him them i me my we us our you your who what which when where why how much many
     long far old often time day date kind part place now again there here not no can could will would should shall may get got getting going go
     doing done tell know say said please""".split())
+_GOING_ON = frozenset("""let lets back continue carry pick resume reopen open left off switch change come coming want last previous earlier
+    conversation conversations talk talks chat document more go work start okay ok""".split())
 
 
 def _short(text, longest=48):
@@ -342,7 +344,7 @@ class Talks(Conversation):
     def new(self, title=""):
         with self.lock:
             if self.talk or title:
-                self.talk = Talk(title=title)
+                self.talk = Talk(title=title, last=time.time() if title else 0.0)
                 if title:
                     self._keep(self.talk)
             self.back_to = None
@@ -543,6 +545,15 @@ class Talks(Conversation):
         asked = {w for w in plain_words(text) if w not in _SMALL_WORDS}
         there = set(plain_words(" ".join([self.so_far(), *(m["content"] for m in self.messages())])))
         return sum(any(same_word(w, t) for t in there) for w in asked) / len(asked) if asked else 0.0
+
+    def only_here(self, text):
+        """Is this about something on the page of this conversation, and on no other page? ("Let's get back to the tomatoes.")"""
+        asked = {w for w in plain_words(text) if w not in _SMALL_WORDS and w not in _GOING_ON}
+
+        def on(talk):
+            there = set(plain_words(f"{talk.name} {talk.doc.markdown() if talk.doc else ''}"))
+            return any(same_word(w, t) for w in asked for t in there)
+        return bool(self.talk is not None and on(self.talk)) and not any(on(t) for t in self.earlier())
 
     def not_journaled(self, day):
         with self.lock:
@@ -764,7 +775,7 @@ class EarlierTalks:
         if m := _NEW.match(text):
             name = _named(m["about"] or "")
             self.talks.new(name)
-            return f"Okay, a new conversation about {name}." if name else "Okay, this is a new conversation."
+            return f"Okay, a new conversation: {name}." if name else "Okay, this is a new conversation."
         if _MOVE.match(text):
             return "Okay, that's in a new conversation now." if self.talks.move_last() else "There's no question here that I can move."
         if (m := _RENAME.match(text)) and self.talks.talk:
@@ -773,7 +784,7 @@ class EarlierTalks:
         return None
 
     def about(self, text):
-        return bool(_CONTINUE.search(text)) and bool(self.talks.earlier())
+        return bool(_CONTINUE.search(text)) and bool(self.talks.earlier()) and not self.talks.only_here(text)
 
     def context(self, text="", now=None):
         self.talks.listed = self.talks.earlier()
