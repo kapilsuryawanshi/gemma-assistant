@@ -26,6 +26,16 @@ def _same_point(old, new):
     return bool(a) and a.lower().strip() == b.lower().strip() or len(old & new) >= 0.5 * len(old)
 
 
+DAY = re.compile(r"(?:jan|feb|mar|apr|may|june?|july?|aug|sep|oct|nov|dec|mon|tues?|wed|thu|fri|sat|sun)[a-z]*", re.I)
+
+
+def _moved(old, new):
+    """Is the new line the old one with only another date in it? Then it takes its place: the model often adds it."""
+    (a, old), (b, new) = ((m[0].lower() if (m := LABEL.match(ln)) else "", set(re.findall(r"\w+", LABEL.sub("", ln).lower()))) for ln in (old, new))
+    return (bool(a) and a == b and len(old & new) >= 2 and any(DAY.fullmatch(w) for w in old | new)
+            and all(DAY.fullmatch(w) or re.fullmatch(r"\d+(?:st|nd|rd|th)?", w) for w in old ^ new))
+
+
 def about_it(text, user, name):
     """A line that says what is so, and not who said it ("Jarvis suggested that X" becomes "X"). "" for one that
     only says that something was asked. The model is told to write it like that, and forgets it now and then."""
@@ -33,11 +43,11 @@ def about_it(text, user, name):
     label = m[0] if (m := LABEL.match(text)) else ""
     who = rf"(?:the )?(?:{re.escape(user)}|user|{AI}|assistant)"
     said = text[len(label):]
-    if re.match(rf"{who} (?:has |also )*(?:asked|asks|greeted|thanked|wondered)\b", said, re.I) or (
+    if re.match(r"(?:a|the|one) question\b.*\b(?:asked|raised|answered)\b", said, re.I) or re.match(rf"{who} (?:has |also )*(?:asked|asks|greeted|thanked|wondered)\b", said, re.I) or (
             re.fullmatch(rf"\*\*{who}:?\*\*:?\s*", label, re.I) and said.endswith("?")):
         return ""
     said = re.sub(rf"^{who} (?:has |also |then )*(?:said|says|explained|explains|noted|notes|mentioned|mentions|stated|states|confirmed|"
-                  r"confirms|answered|replied|suggested|suggests|recommended|recommends|advised|advises)(?: that\b|:)?\s+", "", said, flags=re.I)
+                  r"confirms|answered|replied|suggested|suggests|recommended|recommends|advised|advises|decided)(?: that\b| to\b|:)?\s+", "", said, flags=re.I)
     if re.fullmatch(rf"\*\*(?:the )?(?:{AI}|assistant):?\*\*:?\s*", label, re.I):
         label = ""
     return label + (said[:1].upper() + said[1:] if said != text[len(label):] else said)
@@ -125,6 +135,10 @@ class Document:
             doc.sections.append((heading, [t for t in kept if once(t)]))
         for heading, text in added:
             if once(text):
+                old = next(((some, i) for _, some in doc.sections for i, ln in enumerate(some) if _moved(ln, text)), None)
+                if old:
+                    old[0][old[1]] = text
+                    continue
                 place = next((some for h, some in doc.sections if h.lower() == heading.lower()), None)
                 if place is None:
                     place = []
@@ -167,9 +181,10 @@ def update(ask, doc, said, user, name):
         "the document already, otherwise a new short heading.\n"
         "- 'title': two to six words for what the whole conversation is about. "
         + (f"It's '{doc.title}' now. Keep that, unless another big subject was added: then name both.\n\n" if doc.title else "\n\n") +
-        "Write down: facts, names, numbers, dates (from when until when), wishes, decisions, who does what, open "
-        "questions, and above all the useful content of the AI's answers (every name that was recommended, steps, "
-        "explanations, options), short but with the details.\n"
+        "Write down: the useful content of the AI's answers (every name that was recommended, steps, explanations, "
+        "options), and the facts, names, numbers, dates (from when until when), wishes, decisions and open questions "
+        "in what the user says, short but with the details. For each person that's mentioned: what they do, and when "
+        "they're away.\n"
         "Leave out: greetings, thanks and jokes. When there's nothing worth keeping, the lists stay empty, which is fine.\n"
         "Say what is so, not who said, asked or suggested it: not 'The user asked about hotels and the AI suggested "
         "100 euros a night', but '**Hotels:** about 100 euros a night.'\n"

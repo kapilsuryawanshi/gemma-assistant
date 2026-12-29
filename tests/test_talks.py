@@ -41,6 +41,12 @@ def test_something_new_is_not_written_over_another_line():
     assert doc.lines() == ["**Budget:** 1800 euros for both", "**Return Date:** May 18", "**Remaining Budget:** 790 for food and trains"]
 
 
+def test_a_new_line_with_only_another_date_takes_the_place_of_the_old_one():
+    doc = Document("T", [("Trip", ["**Days:** Eight days, from May 9 to May 16.", "**Stick:** 16 GB costs 35 euros."])]).edited("", [], [
+        {"section": "Dates", "text": "**Days:** Eight days, from May 11 to May 18."}, {"section": "Trip", "text": "**Stick:** 32 GB costs 60 euros."}])
+    assert doc.lines() == ["**Days:** Eight days, from May 11 to May 18.", "**Stick:** 16 GB costs 35 euros.", "**Stick:** 32 GB costs 60 euros."]
+
+
 def test_nonsense_changes_nothing():
     doc = Document.parse(PAGE)
     assert doc.edited(None, [{"line": 9, "text": "x"}, {"line": 1, "text": ""}, {}],
@@ -509,9 +515,11 @@ def test_a_long_talk_without_a_pause_leaves_nothing_out(busy):
 @pytest.mark.parametrize("line, page", [
     ("**Hotels:** The AI suggested that about 100 euros a night is enough.", "**Hotels:** About 100 euros a night is enough."),
     ("**Memory:** Jarvis recommended two sticks of 16 GB.", "**Memory:** Two sticks of 16 GB."),
+    ("**Memory:** The user decided to get two 16 GB sticks.", "**Memory:** Get two 16 GB sticks."),
     ("**AI:** Use the error table.", "Use the error table."),
     ("**Kapil:** How do you say good morning?", ""),
     ("**Hotels:** The user asked about hotels.", ""),
+    ("**Activity:** A question about who would water the plants was raised.", ""),
     ("**Roles:** Kapil does the architecture, Jarvis the notes.", "**Roles:** Kapil does the architecture, AI the notes."),
     ("**Wake word:** it's 'Hey Jarvis'.", "**Wake word:** it's 'Hey Jarvis'."),
     ("**Kapil:** needs a visa.", "**Kapil:** needs a visa."),
