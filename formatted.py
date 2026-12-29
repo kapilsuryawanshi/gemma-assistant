@@ -1,16 +1,19 @@
-"""Text with simple formatting in a tkinter window: **bold**, `code`, lists, headings and code blocks. Used by
-the quick bar's answers and by the page about the conversation."""
+"""Text with simple formatting in a tkinter window: **bold**, `code`, lists, headings and code blocks, and
+links to emails. Used by the quick bar's answers and by the page about the conversation."""
 
 import os
 import re
 
 PANEL, MUTED = "#1A1F28", "#9AA4B2"
 BULLETS = ("bullet", "bullet2", "bullet3", "bullet4")  # by how many others they're under
-INLINE = re.compile(r"(\*\*[^*\n]+\*\*|`[^`\n]+`)")   # **bold** and `code` inside a line
+INLINE = re.compile(r"(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\(email:\w+\))")   # **bold**, `code` and a link to an email inside a line
+EMAIL_LINK = re.compile(r"\[([^\]\n]+)\]\(email:(\w+)\)")
+LINK = "#6EE1FF"
 
 
 class Formatted:
     """For a class with self.out, a tk.Text with a mark "answer" where the text starts, and self.font."""
+    on_email = None  # on_email(key): a link to an email (emails.py) was clicked
 
     def _format_tags(self):
         self.out.tag_configure("b", font=self.font(10, "bold"))
@@ -19,6 +22,9 @@ class Formatted:
         self.out.tag_configure("code", font=mono, background=PANEL)
         for deep in range(4):  # a bullet, and those under another one
             self.out.tag_configure(BULLETS[deep], lmargin1=10 + 18 * deep, lmargin2=26 + 18 * deep)
+        self.out.tag_configure("link", foreground=LINK, font=self.font(9, "underline"))
+        self.out.tag_bind("link", "<Enter>", lambda _e: self.out.configure(cursor="hand2"))
+        self.out.tag_bind("link", "<Leave>", lambda _e: self.out.configure(cursor="arrow"))
 
     def _render(self, text):
         """Write an answer at the end of the log: **bold**, `code`, lists, headings, code blocks."""
@@ -66,7 +72,11 @@ class Formatted:
         for part in INLINE.split(line):
             if not part:
                 continue
-            if len(part) > 4 and part.startswith("**") and part.endswith("**"):
+            if m := EMAIL_LINK.fullmatch(part):
+                key, tag = m[2], f"email-{m[2]}"
+                self.out.tag_bind(tag, "<ButtonRelease-1>", lambda _e, key=key: self.on_email and self.on_email(key))
+                self.out.insert("end", m[1], tags + ("link", tag))
+            elif len(part) > 4 and part.startswith("**") and part.endswith("**"):
                 self.out.insert("end", part[2:-2], tags + ("b",))
             elif len(part) > 2 and part.startswith("`") and part.endswith("`"):
                 self.out.insert("end", part[1:-1], tags + ("code",))

@@ -630,7 +630,7 @@ class QuickBar(Formatted):
 
     def __init__(self, root, anchor, on_submit, on_cancel=None, on_quiet=None, open_flag=None,
                  on_mic=None, camera=None, name="Assistant", settings_path=None, on_reads=None, reads=True, on_open=None,
-                 on_room=None, on_new=None, page_path=None, on_voice=None, mic_level=None, on_talk=None):
+                 on_room=None, on_new=None, page_path=None, on_voice=None, mic_level=None, on_talk=None, on_email=None):
         self.root, self.anchor = root, anchor          # anchor: the face window it sits next to
         self.name = name                               # the assistant's name, for the labels
         self.camera = camera                           # a shared Camera, or None for no camera
@@ -643,6 +643,7 @@ class QuickBar(Formatted):
         self.on_submit, self.on_cancel, self.on_quiet = on_submit, on_cancel, on_quiet
         self.settings_path = settings_path             # where the bar's size is remembered (None: not)
         self.on_open = on_open                         # called each time it opens
+        self.on_email = on_email                       # called with the key of an email whose link was clicked
         self.on_voice = on_voice                       # called when it shows your last spoken question and its answer
         self.on_new = on_new                           # called when you press New
         self.page_path, self.page = page_path, None    # the page about the conversation, and its window (page.py)
