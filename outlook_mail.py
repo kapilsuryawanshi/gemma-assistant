@@ -1,0 +1,293 @@
+"""Reads the emails in classic Outlook on this computer, and opens one there when you ask. Nothing leaves the computer.
+
+It works like outlook.py, which explains why this is a small program of its own. It has no code that writes, moves,
+marks, deletes or sends an email. To check that it works on your computer:
+
+    python outlook_mail.py
+
+Two things about emails that the calendar doesn't have:
+
+    Outlook may ask   Who sent an email and what it says are fields that Outlook protects. As long as Windows says that
+                      your antivirus is on and up to date, Outlook lets a program on this computer read them, unless
+                      your company has set it otherwise. Then it asks you each time, or refuses. When it asks,
+                      emails.py stops reading by itself, so that the question doesn't keep coming back. (Microsoft:
+                      learn.microsoft.com/office/vba/outlook/how-to/security/security-behavior-of-the-outlook-object-model)
+    Emails move       An email's own number in Outlook can change when it goes to another folder or an archive. So its
+                      internet ID, which stays the same, is kept too, and opening looks for that one if needed.
+"""
+
+import json
+import re
+import subprocess
+import sys
+import time
+from datetime import datetime, timedelta
+
+import outlook
+
+SECONDS = 60             # longest that a reading may take
+MOST_LOOKED_AT = 2000    # in one folder
+MOST_READ = 40           # emails in one reading; the rest comes with the next one
+MOST_TEXT = 12000        # characters of one email
+INBOX, SENT = 6, 5       # olFolderInbox, olFolderSentMail
+MAIL_ITEMS = 0           # olMailItem: what a mail folder holds
+PROPERTY = "http://schemas.microsoft.com/mapi/proptag/"
+MESSAGE_ID, HEADERS, TO_ME, CC_ME = "0x1035001F", "0x007D001F", "0x0057000B", "0x0058000B"
+ASKING = "[reading protected fields]"   # written to stderr before the first one, so that a question can be recognized
+
+WHY = {  # what's said when it doesn't work
+    "windows": "I can only read the emails in Outlook on Windows.",
+    "pywin32": "To read your emails I need the pywin32 package. Run pip install pywin32, then start me again.",
+    "closed": "Outlook isn't open, so I can't get to your emails. Please open Outlook and ask me again.",
+    "missing": "I can't find classic Outlook on this computer. The new Outlook doesn't let other programs read emails.",
+    "blocked": outlook.WHY["blocked"],
+    "asks": "Outlook asks for permission each time a program reads emails, so I've stopped reading them by myself. "
+            "Your company or your antivirus settings decide that. Once it's changed, say check my email.",
+    "denied": "Outlook refused to let me read your emails, so I've stopped trying. Your company may not allow it. "
+              "If that changes, say check my email.",
+    "busy": "Outlook is busy or shows a question, so I can't get to your emails right now. Please look at Outlook, then ask me again.",
+    "gone": "I can't find that email in Outlook any more. It may have been deleted, or moved to another mailbox.",
+    "failed": "Something went wrong with your Outlook emails. The details are in my window."}
+
+
+class MailError(Exception):
+    """why: a key of WHY. str() is what to say, detail is for the console."""
+    def __init__(self, why, detail=""):
+        self.why = why if why in WHY else "failed"
+        self.detail = detail
+        super().__init__(WHY[self.why])
+
+
+# ================================================================ for the assistant
+
+def read(since, known=(), seconds=SECONDS, most=MOST_READ):
+    """The emails that came into the inbox and that were sent since a moment, oldest first.
+    known: the 'id' of those that needn't be read again.
+    Returns {"mails": [...], "more": bool}: with more, there are newer ones that didn't fit."""
+    got = _ask({"do": "read", "since": f"{since:%Y-%m-%d %H:%M}", "known": list(known), "most": most}, seconds)
+    return {"mails": got["mails"], "more": got["more"]}
+
+
+def show(mail, seconds=SECONDS):
+    """Opens an email in Outlook. mail: {"id", "store", "mid"} as they were read."""
+    try:  # you've just asked for it, so Outlook's window may come to the front
+        import ctypes
+        ctypes.windll.user32.AllowSetForegroundWindow(-1)
+    except Exception:
+        pass
+    _ask({"do": "show", **{k: mail.get(k) or "" for k in ("id", "store", "mid")}}, seconds)
+
+
+def read_again(mail, seconds=SECONDS):
+    """One email with its text, as read() gives them. mail: {"id", "store", "mid", "box"}."""
+    got = _ask({"do": "again", "box": mail["box"], **{k: mail.get(k) or "" for k in ("id", "store", "mid")}}, seconds)
+    return got["mails"][0]
+
+
+def _ask(request, seconds):
+    if sys.platform != "win32":
+        raise MailError("windows")
+    try:
+        done = outlook.run_apart(__file__, request, seconds)
+    except subprocess.TimeoutExpired as e:
+        asks = ASKING.encode() in (e.stderr or b"")
+        raise MailError("asks" if asks else "busy", f"no answer in {seconds} seconds") from None
+    except OSError as e:
+        raise MailError("failed", str(e)) from e
+    return _result(done.stdout, done.stderr)
+
+
+def _result(out, err=b""):
+    try:
+        answer = json.loads(out)
+        if "error" not in answer:
+            return {"mails": answer["mails"], "more": answer["more"]}
+    except (ValueError, KeyError, TypeError):
+        raise MailError("failed", (err or out).decode("utf-8", "replace").strip()[-500:]) from None
+    raise MailError(answer["error"], answer.get("detail", ""))
+
+
+# ================================================================ in the process of its own
+
+def _property(item, tag, otherwise=""):
+    """A field that has no name of its own. Many emails don't have it, which is an error for Outlook."""
+    try:
+        return item.PropertyAccessor.GetProperty(PROPERTY + tag)
+    except Exception as e:
+        if outlook._why(e) != "failed":
+            raise
+        return otherwise
+
+
+def _guarded(told=[]):  # (one process, one reading: the list remembers that it was said)
+    if not told:
+        told.append(True)
+        sys.stderr.write(ASKING + "\n")
+        sys.stderr.flush()
+
+
+def _sender(item):
+    return {"name": str(item.SenderName or ""), "address": str(item.SenderEmailAddress or "")}
+
+
+def _full(item, box, meta):
+    """Everything about one email. This reads the protected fields."""
+    _guarded()
+    headers = str(_property(item, HEADERS) or "")
+    return {**meta, "box": box, "mid": str(_property(item, MESSAGE_ID) or ""), "from": _sender(item),
+            "to": [{"name": str(r.Name or ""), "address": str(r.Address or ""), "copy": int(r.Type) != 1} for r in item.Recipients],
+            "me": "to" if _property(item, TO_ME, False) else "copy" if _property(item, CC_ME, False) else "",
+            "bulk": bool(re.search(r"^(?:List-Unsubscribe:|Precedence:\s*(?:bulk|junk))", headers, re.I | re.M)),
+            "auto": ".oof" in meta["kind"].lower() or bool(re.search(r"^Auto-Submitted:\s*auto-replied", headers, re.I | re.M)),
+            "text": str(item.Body or "")[:MOST_TEXT]}
+
+
+def _open_fields(item, at, store):
+    """What Outlook doesn't protect."""
+    return {"id": str(item.EntryID), "store": store, "at": f"{at:%Y-%m-%d %H:%M}", "subject": str(item.Subject or ""),
+            "conversation": str(item.ConversationID or ""), "kind": str(item.MessageClass)}
+
+
+def _new_ones(folder, stamp, since, known):
+    """The emails in a folder since then, newest first: what isn't protected. (The emails themselves aren't
+    held on to: a mail server only lets a program have a few hundred open at a time.)"""
+    items = folder.Items
+    items.Sort(f"[{stamp}]", True)
+    store, out, broken, item = folder.StoreID, [], None, items.GetFirst()
+    for _ in range(MOST_LOOKED_AT):
+        if item is None:
+            break
+        try:
+            at = outlook._plain(getattr(item, stamp))
+            if at < since:
+                break
+            if str(item.MessageClass).upper().startswith("IPM.NOTE") and str(item.EntryID) not in known:  # not an invitation or a delivery report
+                out.append(_open_fields(item, at, store))
+        except Exception as e:
+            if outlook._why(e) != "failed":
+                raise
+            broken = e  # one broken item doesn't hide the others
+        item = items.GetNext()
+    if broken and not out:
+        raise broken
+    return out
+
+
+def read_mails(session, request):
+    since, known = datetime.strptime(request["since"], "%Y-%m-%d %H:%M"), set(request["known"])
+    found = []
+    for box, number, stamp in (("in", INBOX, "ReceivedTime"), ("sent", SENT, "SentOn")):
+        found += [(box, meta) for meta in _new_ones(session.GetDefaultFolder(number), stamp, since, known)]
+    found.sort(key=lambda f: f[1]["at"])
+    mails = []
+    for box, meta in found[:request["most"]]:
+        try:
+            mails.append(_full(session.GetItemFromID(meta["id"], meta["store"]), box, meta))
+        except Exception as e:
+            if outlook._why(e) != "failed":
+                raise
+            mails.append({**meta, "box": box, "broken": True})  # so that it isn't tried again and again
+    if mails and all(m.get("broken") for m in mails):
+        raise RuntimeError("not one email could be read")
+    return {"mails": mails, "more": len(found) > request["most"]}
+
+
+def _find(session, request):
+    """The email itself. If it isn't where it was, it's looked for in that mailbox. Raises MailError('gone')."""
+    try:
+        item = session.GetItemFromID(request["id"], request["store"])
+    except Exception as e:
+        if outlook._why(e) != "failed":
+            raise
+        item = _look_for(session, request["store"], request["mid"])
+    if item is None:
+        raise MailError("gone")
+    return item
+
+
+def read_one(session, request):
+    item = _find(session, request)
+    at = outlook._plain(item.ReceivedTime if request["box"] == "in" else item.SentOn)
+    return {"mails": [_full(item, request["box"], _open_fields(item, at, request["store"]))], "more": False}
+
+
+def show_mail(session, request):
+    """Opens it in a window of Outlook."""
+    item = _find(session, request)
+    item.Display()
+    try:
+        item.GetInspector.Activate()  # in front of the other windows, where Windows allows that
+    except Exception:
+        pass
+    return {"mails": [], "more": False}
+
+
+def _look_for(session, store, mid):
+    if not mid:
+        return None
+    wanted = '@SQL="' + PROPERTY + MESSAGE_ID + "\" = '" + mid.replace("'", "''") + "'"
+    try:
+        root = session.GetStoreFromID(store).GetRootFolder()
+    except Exception as e:
+        if outlook._why(e) != "failed":
+            raise
+        return None
+    folders = [root]
+    while folders:
+        folder = folders.pop(0)
+        try:
+            if folder.DefaultItemType == MAIL_ITEMS and (item := folder.Items.Find(wanted)) is not None:
+                return item
+            folders += list(folder.Folders)
+        except Exception as e:
+            if outlook._why(e) != "failed":
+                raise
+    return None
+
+
+def answer(request, app=None):
+    session = (app or outlook._connect()).GetNamespace("MAPI")
+    return {"show": show_mail, "again": read_one, "read": read_mails}[request["do"]](session, request)
+
+
+def _try(request):
+    """answer(), but again when Outlook was just busy, and with what's wrong instead of an exception."""
+    for wait in (0.5, 1, 2, 4, None):
+        try:
+            return answer(request)
+        except (outlook.OutlookError, MailError) as e:
+            return {"error": e.why, "detail": e.detail}
+        except Exception as e:
+            why = outlook._why(e)
+            if wait is None or why != "busy":
+                return {"error": why, "detail": f"{type(e).__name__}: {e}"}
+            time.sleep(wait)
+
+
+def main():
+    if sys.argv[1:] == ["--answer"]:
+        sys.stdout.write(json.dumps(_try(json.loads(sys.stdin.buffer.read()))))
+        return
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
+    print("Reading a few recent emails. If Outlook shows a question about a program that wants to use it, you can choose Allow.")
+    started = time.time()
+    try:
+        got = read(datetime.now() - timedelta(days=3), seconds=120, most=10)
+    except MailError as e:
+        print(f"\nIt doesn't work: {e}")
+        if e.detail:
+            print(f"Details: {e.detail}")
+        sys.exit(1)
+    mails = [m for m in got["mails"] if not m.get("broken")]
+    print(f"\nIt works: {len(mails)} emails from the last three days, in {time.time() - started:.0f} seconds." +
+          (" There are more, which is fine." if got["more"] else ""))
+    for m in mails:
+        who = m["from"]["name"] if m["box"] == "in" else "to " + ", ".join(t["name"] for t in m["to"])[:40]
+        print(f"  {m['at']}  {who}: {m['subject'][:60]}  ({len(m['text'])} characters)")
+    print("\nIf Outlook did ask you something, it will ask again each time, and the assistant can't read emails by itself.\n"
+          "To see which tasks it would make of your emails, without saving any, run: python emails.py")
+
+
+if __name__ == "__main__":
+    main()

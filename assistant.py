@@ -65,6 +65,7 @@ It speaks up on its own
     "cancel my reminder to stretch", "move the vendor reminder to 4 pm".
   - Routines: "every weekday at 9, go through my tasks and tell me what matters most".
   - Tells you what's on your Outlook calendar, finds free time, and briefs you before a meeting (meetings.py).
+  - Makes tasks of what your Outlook emails ask of you, and tells you who hasn't answered yours (emails.py).
   - Tasks: "add fix the login page to my tasks", "I finished the login page", "what's due today?".
 
 It can use the internet when you ask (web.py; --no-web turns that off)
@@ -91,6 +92,7 @@ Everything it knows lives in one folder (default: "Assistant" next to this scrip
     goal-plans.md        the plans for your goals, with dates (plans.json has the hours a week)
     goal-results.md      everything you did for your goals, for your appraisal form (made when you ask)
     tasks.json           your task list
+    emails.json          which emails your tasks came from, and whose answers you're waiting for (not the emails themselves)
     routines.json        what it does regularly on a schedule
     face.json            the face window's size, frame, keep-on-top and position
 
@@ -126,6 +128,7 @@ from calls import Calls
 from checkins import Checkins, Topic, note_day
 from conversation import COMPACT_CHUNK, Conversation
 from desktop import ask_for_folder, grab_screen_under_mouse, idle_seconds
+from emails import Emails
 from evidence import Evidence
 import filing
 from filing import Filing
@@ -388,6 +391,7 @@ def spoken_note(note):
 
 class Assistant:
     meetings = None  # your Outlook calendar (see meetings.py), where that can be read
+    emails = None    # your Outlook emails (see emails.py), likewise
 
     def __init__(self, args):
         self.args = args
@@ -437,6 +441,10 @@ class Assistant:
         if sys.platform == "win32" and not args.no_calendar:
             self.meetings = Meetings(settings=saved.get("calendar"), save=lambda s: self._save_setting("calendar", s), hours=work_hours(args.work_hours),
                                      next_task=self._task_for_free_time, related=self._related_to_meeting, note=self.presence.note)
+        self.emails = Emails(self.home.emails_path, self.tasks, self.home.user_name, settings=saved.get("email"),
+                             save=lambda s: self._save_setting("email", s), note=self.presence.note,
+                             on_checked=lambda text: self.jobs.put(("proactive", "mail", text)),
+                             reads=sys.platform == "win32" and not args.no_email)
         self.routines = Routines(self.home.routines_path, run=lambda i: self.jobs.put(("proactive", "routine", (i, True))),
                                  calendar=bool(self.meetings))
         self.checkins = Checkins(self.home.checkins_path, self.tasks, self.reminders, self.memory.care,
@@ -444,7 +452,7 @@ class Assistant:
                                  personalize=lambda text: personalize(text, self.home.user_name()),
                                  spoken_today=lambda: self.routines.spoken_today() if self.routines else [],
                                  recent=lambda: self.convo.messages()[-4:],
-                                 goals=self.goals, evidence=self.evidence, reviews=self.reviews, meetings=self.meetings)
+                                 goals=self.goals, evidence=self.evidence, reviews=self.reviews, meetings=self.meetings, emails=self.emails)
         self.behaviour = Behaviour(self.home)  # how you ask it to behave, in soul.md
         self.thinking = Thinking(bool(saved.get("thinking", False)), save=lambda on: self._save_setting("thinking", on),
                                  able=lambda: bool(self.models.able(args.model, "thinking")))
@@ -460,7 +468,7 @@ class Assistant:
                                  lambda prompt, schema: ollama_json(args.model, prompt, schema))
         self.reviews.finished = self.checkins.finished = self.finished
         self.earlier = EarlierTalks(self.convo, self.show_page) if self._paged() else None
-        for module in (self.earlier, self.planner, self.checkins, self.reviews, self.results, self.finished, self.evidence, self.goals, self.reminders, self.tasks, self.meetings, self.routines, self.behaviour, self.thinking, self.filing, self.web):  # an answer to a check-in comes first
+        for module in (self.earlier, self.planner, self.emails, self.checkins, self.reviews, self.results, self.finished, self.evidence, self.goals, self.reminders, self.tasks, self.meetings, self.routines, self.behaviour, self.thinking, self.filing, self.web):  # an answer to a check-in comes first
             if module:
                 self.toolbox.register(module)
         self.call_watch = Calls(self._not_calls)    # is another app using the microphone?
@@ -931,6 +939,7 @@ class Assistant:
 
     def _add(self, text, answer, aside=False, sources=""):
         """Keeps an exchange by voice, without the quick bar. aside: a command, which isn't for the page."""
+        sources = sources or self._email_links(answer)
         if not self._paged():
             self.convo.add(text, answer)
         elif not (aside and self._was_about_talks()):
@@ -942,10 +951,23 @@ class Assistant:
         if not self._paged():
             self.convo.add(f"({self.name} spoke up on its own: {kind})", text)
             return
-        self.convo.add_own(kind, text)
+        self.convo.add_own(kind, text, self._email_links(text))
         if "?" in text and kind != "reminder":
             self.awaiting = time.time()
         self._show_talks(reload=self.convo.talk.kind == "checkins")
+
+    def _email_links(self, said):
+        """Links to the emails that an answer is about, for the quick bar, or ''."""
+        return self.emails.links(said) if self.emails else ""
+
+    def on_bar_email(self, key):
+        """A link to an email was clicked in the quick bar (from the face window's thread)."""
+        def work():
+            said = self.emails.open(key)
+            if "is open" not in said:
+                self._say_unless_talking(said)
+        if self.emails:
+            threading.Thread(target=work, daemon=True).start()
 
     def _was_about_talks(self):
         """Was that a command such as "new conversation"? Those aren't kept in a conversation."""
@@ -1961,7 +1983,8 @@ class Assistant:
             face.bar_said(answer)
             self._show_talks(reload=True)
         else:
-            face.bar_stream(answer)
+            links = self._email_links(answer)
+            face.bar_stream(answer + (f"\n\n{links}" if links else ""))  # only to click on: not read aloud
             if not self.keep_quiet:
                 self._suggest(text, answer)
             face.bar_done(False)
@@ -1970,7 +1993,7 @@ class Assistant:
         self._end_reading()
         self.presence.set("idle")
         if not self.keep_quiet:
-            self._bar_messages({"role": "user", "content": text}, {"role": "assistant", "content": answer}, talk=self.ask_talk, aside=True)
+            self._bar_messages({"role": "user", "content": text}, {"role": "assistant", "content": answer}, talk=self.ask_talk, aside=True, sources=links)
         self.keep_quiet = False
         self.ask_last = self.last_interaction = time.time()
         self.next_checkin = time.time() + self._checkin_gap()
@@ -2123,7 +2146,7 @@ class Assistant:
         self.presence.set("idle")
         if not self.speaker.cancelled.is_set():
             self.presence.react("happy")
-        self.answers.append(text)
+        self.answers.append("\n\n".join(filter(None, [text, self._email_links(text)])))
         if copy:
             self.copy_reply(text)
 
@@ -2743,6 +2766,8 @@ class Assistant:
             return self._run_routine(*detail)
         if kind == "meeting":
             return self._brief_meeting(detail)
+        if kind == "mail":
+            return self._report_emails(detail)
         if kind == "reminder":
             if not self._remind(detail):
                 return False
@@ -2872,6 +2897,36 @@ class Assistant:
         self.last_proactive = self.last_interaction = time.time()
         self.next_checkin = time.time() + self._checkin_gap()
         return not self.speaker.cancelled.is_set()
+
+    # ---------------------------------------------------------- your emails (see emails.py)
+    def _report_emails(self, text):
+        """It has looked at the emails you asked it to check. Without a call first: you're waiting for this."""
+        self.say_fixed(text)
+        self.emails.told()
+        self._add_own("emails", text)
+        self.last_proactive = self.last_interaction = time.time()
+        self.next_checkin = time.time() + self._checkin_gap()
+        return not self.speaker.cancelled.is_set()
+
+    def _free_for_emails(self):
+        """May the model look at an email now? When you've asked for it, that needs no long quiet first."""
+        if not self.running:
+            return False
+        return self._quiet_for_background() or bool(self.emails.asked_for) and not (
+            self.busy.is_set() or self.talking.is_set() or self.wake_listening.is_set()) and self.jobs.empty()
+
+    def _look_at_emails(self):
+        self.bg_cancel.clear()  # (before the check, as in _background_loop)
+        if not self._free_for_emails():
+            return
+        self.bg_idle.clear()
+        try:
+            self.emails.work(lambda prompt, schema: ollama_json(self.args.model, prompt, schema, self.bg_cancel), self._free_for_emails)
+        except Interrupted:
+            self.emails.try_after = datetime.min  # you started talking: it goes on when it's quiet
+        except Exception as e:
+            self.presence.note(f"[email] {e}")
+        self.read_due = True
 
     # ---------------------------------------------------------- routines (see routines.py)
     def _queue_routine(self, returned):
@@ -3134,6 +3189,8 @@ class Assistant:
                 compact_due = compact_due or self.convo.needs_compaction()
             if self._read_ahead_due():
                 self._read_ahead()
+            if self.emails and self.emails.due() and (not pending or self.emails.asked_for):
+                self._look_at_emails()
             house = self.running and time.time() >= self.housekeeping_at  # the weekly tidy is due
             scan = False  # the daily look through the notes, for the check-ins
             if self.running and self.checkins and not self.args.no_proactive and time.time() >= self.next_scan:
@@ -3248,6 +3305,8 @@ class Assistant:
                 now = time.time()
                 if self.meetings:
                     self.meetings.keep_fresh()
+                if self.emails:
+                    self.emails.keep_fresh()
                 if idle > self.args.away * 60:
                     self.away = True
                     self.away_minutes = int(idle / 60)
@@ -3325,6 +3384,7 @@ def main():
     ap.add_argument("--no-learn", action="store_true", help="Don't learn memories automatically")
 
     ap.add_argument("--no-calendar", action="store_true", help="Never read your Outlook calendar")
+    ap.add_argument("--no-email", action="store_true", help="Never read your Outlook emails")
     ap.add_argument("--work-hours", default="{}-{}".format(*WORK_HOURS), help="Where it looks for free time in your calendar, e.g. 9-18 (default %(default)s)")
     ap.add_argument("--no-web", action="store_true", help="Never use the internet: no searching and no reading of web pages")
     ap.add_argument("--searxng", default="", help="Address of your own SearXNG to search with, e.g. http://localhost:8888 "

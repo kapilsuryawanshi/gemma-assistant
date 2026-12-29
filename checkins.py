@@ -135,18 +135,18 @@ def note_day(text, noted, today):
 
 class Checkins:
     def __init__(self, path, tasks, reminders=None, care=None, notes=None, personalize=None, spoken_today=None,
-                 goals=None, evidence=None, reviews=None, recent=None, meetings=None):
+                 goals=None, evidence=None, reviews=None, recent=None, meetings=None, emails=None):
         """notes() gives the memory notes as (day noted 'YYYY-MM-DD' or '', text), newest last.
         personalize(text) turns 'Kapil's' into 'your'. spoken_today() gives (time, name, text) for
         what the scheduled jobs said today. recent() gives the last messages of the
-        conversation. meetings: your calendar (meetings.py)."""
+        conversation. meetings: your calendar (meetings.py). emails: what your emails ask of you (emails.py)."""
         self.path, self.goals, self.evidence, self.reviews = Path(path), goals, evidence, reviews
         self.tasks, self.reminders, self.care = tasks, reminders, care
         self.notes = notes or (lambda: [])
         self.personalize = personalize or (lambda text: text)
         self.spoken_today = spoken_today or (lambda: [])
         self.recent = recent or (lambda: [])
-        self.meetings = meetings
+        self.meetings, self.emails = meetings, emails
         self.finished = None   # documents that may be evidence (finished.py)
         self.lock = threading.RLock()
         self.asked = None      # (topic, what was said, when) until you answer
@@ -337,8 +337,10 @@ class Checkins:
             out.append(Topic("document", "document", 79, ""))
         if self.reviews and self.reviews.due(now):  # worded in pick()
             out.append(Topic("review", "review", 82, ""))
+        out += self.emails.topics(now) if self.emails else []
+        asked = {t.key for t in out}
         for t in self.tasks.store.load():
-            if t["status"] == "done":
+            if t["status"] == "done" or f"task:{t['title']}" in asked:
                 continue
             title, high = _cap(t["title"]), t["priority"] == "high"
             due = date.fromisoformat(t["due"]) if t["due"] else None
@@ -410,6 +412,8 @@ class Checkins:
                 day = spoken_day(date.fromisoformat(t["due"]), today)
                 items.append(f"{t['title']}, for {self.goals.name(t['goal'])}, due {day}")
         said = [line] if self.meetings and (line := self.meetings.day_line(now)) else []
+        if self.emails and (new := self.emails.new_tasks_line()):
+            said.append(new)
         if items:
             said.append(f"Here's what matters today: {'; '.join(items[:BRIEF_ITEMS])}"
                         + (f"; and {left} more that {'is' if left == 1 else 'are'} due" if left > 0 else "") + ".")
@@ -464,9 +468,11 @@ class Checkins:
         self._change(change)
         if self.reviews and topic.kind != "review":
             self.reviews.planner.open = None  # 'yes' is now about this
+        if self.emails:
+            self.emails.raised(topic, now)
         if self.finished and topic.kind not in ("document", "review"):
             self.finished.open = None
-        if topic.kind not in ("mention", "goals", "review", "document"):  # goals.py, planning.py and finished.py wait for the answer themselves
+        if topic.kind not in ("mention", "goals", "review", "mail", "document"):  # goals.py, planning.py, emails.py and finished.py wait for the answer themselves
             self.asked = (topic, said, now)
         if topic.kind == "evidence":
             self.evidence.expect()

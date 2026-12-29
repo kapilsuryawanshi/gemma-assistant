@@ -54,6 +54,8 @@ The project is a handful of Python files plus whatever you download:
 | `checkins.py` | What it raises on its own during the day, and what you answer (keep it next to the others) |
 | `meetings.py` | Your Outlook calendar: what's on it, when you're free, and briefings before meetings (keep it next to the others) |
 | `outlook.py` | Reads the calendar of classic Outlook, and nothing else (keep it next to the others) |
+| `emails.py` | Your Outlook emails: makes tasks of what they ask of you, and follows up on yours (keep it next to the others) |
+| `outlook_mail.py` | Reads the emails in classic Outlook, and opens one there (keep it next to the others) |
 | `toolbox.py` | Function calling: how reminders and other features offer the model things it can do |
 | `filing.py` | The files in the folder you let it manage: which one you mean, and what's to be done with it (keep it next to the others) |
 | `workfolder.py` | What it can do in that folder, and nothing else: no deleting, no overwriting, nothing outside it (keep it next to the others) |
@@ -272,6 +274,7 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 | `--no-learn` | off | Don't learn memories from conversations automatically |
 
 | `--no-calendar` | off | Never read your [Outlook calendar](#your-outlook-calendar) |
+| `--no-email` | off | Never read your [Outlook emails](#your-outlook-emails) |
 | `--work-hours H-H` | `8-17` | Where it looks for free time in your calendar, e.g. `9-18` |
 | `--no-web` | off | Never use the internet: no searching, no reading of pages |
 | `--searxng URL` | – | Search with your own [SearXNG](https://docs.searxng.org/) instead, e.g. `http://localhost:8888`. Tavily and `ddgs` stay the backup. |
@@ -769,6 +772,34 @@ That prints your next seven days and the names of your other calendars, or says 
 - **Privacy:** the calendar is read every five minutes and kept in memory only. What it tells you is part of the conversation, which is saved like the rest. It reads titles, times, places and whether you accepted; not who's invited or what the invitation says, because Outlook may show a security question for those.
 - **The new Outlook** can't be read, because it doesn't let other programs in. A company can also block it for classic Outlook; `python outlook.py` then tells you.
 
+### Your Outlook emails
+
+On Windows it reads the inbox and the sent emails of **classic Outlook**, on your own computer. It makes tasks of what they ask of you, follows up on what you asked others, and opens the email behind a task for you. It can't write, send, move, mark or delete an email.
+
+**Check first whether it works on your computer**, with Outlook open:
+```bash
+python outlook_mail.py
+python emails.py
+```
+The first reads a few recent emails, or says what's wrong. The second shows which tasks and follow-ups it would make of your emails of the last two days, **without saving anything**. Newsletters and automatic replies are skipped.
+
+- **An email asks you for something:** that becomes a task by itself, with the day if the email names one. The next check-in says which ones are new. If one isn't yours, say *"that's not for me"*. It doesn't come back.
+- **You promised something** in an email you sent (*"I'll send you the plan tomorrow"*): that becomes a task too.
+- **You asked someone for something:** it waits for the answer in that conversation. Without one, it tells you after two working days, or after the day you named, and offers to open your email. *"I already got it"* ends that.
+- **You wrote back** to an email that a task came from: it asks whether the task is done. It never ticks one off by itself.
+- **Links:** in the sidebar, an answer about such a task or follow-up has a link under it that opens the email in Outlook. By voice: *"open that email"*, *"open the email about the cost estimate"*. If you've moved the email to another folder of the same mailbox, it's still found.
+- **Ask it:** *"What do my emails need from me?"*, *"who hasn't answered me yet?"*, *"did Tom reply about the quote?"*, *"did I get an email from Marta?"*, *"check my email"*.
+- **Turning it off:** *"stop making tasks from my emails"*, or start with `--no-email`.
+
+What to know about it:
+
+- **When:** it looks every five minutes while Outlook is open, and the model reads new emails once you've been quiet for 20 seconds. The first time it goes back one working day. After a break it catches up on at most seven days.
+- **A small model makes mistakes.** It can miss a request or make a task of something that isn't one. Every task has to quote a sentence that's really in the email, and a day has to be in there too.
+- **Only the inbox and the sent folder of your main mailbox** are read. Emails that a rule moves to another folder aren't.
+- **Privacy:** the emails go to the model on your computer and nowhere else. `emails.json` keeps who an email is from, its subject and where Outlook has it, but not what it says. The tasks and what it tells you are saved like the rest.
+- **Emails are strangers' text.** The model reads them in a separate call in which it can only fill in a form, so an email can't make it do anything. The worst it can do is put a strange task on your list.
+- **Outlook may ask for permission** when a program reads who sent an email or what it says. Normally it doesn't, as long as your antivirus is up to date, but a company can set it otherwise. Then the assistant stops reading by itself, so that the question doesn't keep coming back, and *"check my email"* tries again.
+
 ### Routines (scheduled jobs)
 
 Give the assistant a role, or something to keep an eye on, and it does that regularly on its own. Say what to do and how often:
@@ -855,7 +886,7 @@ A page is about its subject and changes in place, so it doesn't show when someth
 ```
 Assistant/
   settings.json         the assistant's name ({"name": "Jarvis"}), the speech bubble and clipboard
-                        choices ("wake_word", "hands_free", "speech_bubble", "copy_reply", "read_quick_bar"), the model you picked ("model"), its context window ("context"), "thinking", the calendars it reads ("calendar"), the folder it may manage ("folder")
+                        choices ("wake_word", "hands_free", "speech_bubble", "copy_reply", "read_quick_bar"), the model you picked ("model"), its context window ("context"), "thinking", the calendars it reads ("calendar"), whether it reads your emails ("email"), the folder it may manage ("folder")
                         and when memory was last tidied
                         ("not_a_call": apps that use the microphone without it being a call)
   soul.md               its mission, who it is and how it talks ({name} = its name; edit to change its personality)
@@ -880,6 +911,7 @@ Assistant/
   reviews.json          the day of the last weekly review
   goal-results.md       everything you did for your goals, for your appraisal form (made when you ask)
   tasks.json            your task list
+  emails.json           which emails your tasks came from, and whose answers you are waiting for (not what the emails say)
   checkins.json         what it asked you about, and what you said you were doing
   routines.json         what it does regularly on a schedule
   care.json             things going on in your life it will ask about (a sick child, an exam)
@@ -943,6 +975,7 @@ python tests/eval_thinking.py gemma4:e2b                # turning thinking on an
 python tests/eval_web.py                                 # the internet; add --live to really search
 python tests/eval_memory.py                              # finding the right memory notes
 python tests/eval_calendar.py                            # the calendar, with made-up meetings
+python tests/eval_emails.py                              # what it makes of emails, made-up ones (--voice: questions about them)
 python tests/eval_filing.py                              # managing a folder, with made-up files
 python tests/eval_goals.py                               # goals: reading a form, correcting it, linking tasks, talking
 ```
