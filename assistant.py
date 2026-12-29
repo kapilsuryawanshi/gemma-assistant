@@ -140,6 +140,7 @@ from results import Results
 from reviews import Reviews
 from routines import REPEATS, REPORT_SCHEMA, Routines, is_reminder, report_messages, task_facts, tidy_report, watched
 from single import SingleInstance
+from suggest import confirms, suggestions
 from talks import KEEP as PAGE_KEEP
 from talks import EarlierTalks, Talks
 from tasks import Tasks
@@ -175,6 +176,7 @@ DEFAULT_NAME = "Jarvis"       # the assistant's name until you pick one with --n
 IDLE_BEFORE_BACKGROUND = 20   # seconds of quiet before memory learning/summaries run
 JOURNAL_CHARS_PER_TURN = 2500 # cap on journal text loaded when you ask about a past day
 ASK_JOURNAL_AFTER = 1800      # a quick-bar conversation left alone this long is over: it gets a journal line
+SUGGEST_AGAIN = 1.0           # seconds after a tap of Right Ctrl before it goes on with what you could ask next
 SCREEN_WAIT = 3.0             # longest a voice reply waits for its screenshot (it's usually ready long before)
 
 VOICE_RULES = (
@@ -456,6 +458,9 @@ class Assistant:
         self.reading_ahead = threading.Lock()  # held while the model reads ahead (see _read_ahead)
         self.read_due = False                  # there's something new to read ahead, at the next idle moment
         self.read_bar = False                  # was the quick bar open when it last read ahead?
+        self.suggesting = threading.Event()    # set while the model writes what you could ask next (see _suggest)
+        self.suggest_count = 0                 # only the last request for those counts
+        self.suggest_lock = threading.Lock()   # held while either of the two changes
         self.told_room = None                  # the model and window size the "older messages" note was about
         self.bg_cancel = threading.Event()     # set = background memory work must stop now
         self.stt_lock = threading.Lock()       # one transcription at a time (live + final)
@@ -830,6 +835,7 @@ class Assistant:
 
     def on_bar_new(self):
         """New was pressed in the quick bar (called from the face window's thread)."""
+        self._no_suggestions()
         if self._paged():
             self.convo.rest(now=True)
 
@@ -891,6 +897,7 @@ class Assistant:
         """Is this an idle moment with something new to read ahead: after an answer or background work, or
         since the quick bar opened or closed? Then nothing is left to read when you start talking."""
         return (self.running and (self.read_due or self.read_bar != self.bar_is_open()) and self.jobs.empty()
+                and not self.suggesting.is_set()
                 and not self.busy.is_set() and not self.talking.is_set() and not self.wake_listening.is_set())
 
     def _say_unless_talking(self, text):
@@ -1008,6 +1015,7 @@ class Assistant:
 
     def on_ask(self, request):
         """The quick bar sent a request (called from the face window's thread)."""
+        self._no_suggestions()  # what you could have asked instead isn't needed any more
         self.stop_speaking()  # a new question: stop reading out the old answer
         self.ask_cancel.clear()
         self.bg_cancel.set()  # free the model for this
@@ -1051,6 +1059,67 @@ class Assistant:
             self.speaker.wait()
             self.reading = False
             self.presence.face.bar_speaking(False)
+
+    def on_bar_voice(self, question, answer):
+        """The quick bar shows your last spoken question (called from the face window's thread)."""
+        self._suggest(question, answer)
+
+    def _no_suggestions(self):
+        """The ones being written are no longer needed."""
+        with self.suggest_lock:
+            self.suggest_count += 1
+            self.suggesting.clear()
+
+    def _suggest(self, question, answer, earlier=""):
+        """Has the model write what you could ask next, for under this answer in the quick bar. It's done while the
+        answer is read out, and stops as soon as you talk or send something. Only the bar gets them: they're no
+        part of the conversation. Other work after an answer waits until self.suggesting is clear.
+        earlier: your question before this one."""
+        self._no_suggestions()
+        if not self.running or not needs_memory(question) and SMALL_TALK.search(question) or confirms(answer):
+            return  # after a "thanks" or an "okay, I'll remind you" there's nothing to go on with
+        with self.suggest_lock:
+            count = self.suggest_count
+            self.suggesting.set()
+
+        def gone_on():
+            return count != self.suggest_count or not self.running or not self.jobs.empty()
+
+        def talks():
+            return self.talking.is_set() or self.wake_listening.is_set()
+
+        def stop():
+            return gone_on() or talks()
+
+        def only_a_tap():
+            """You held the key, but nothing came of it: a tap of Right Ctrl, to stop the voice."""
+            while talks() and not gone_on():
+                time.sleep(0.05)
+            time.sleep(SUGGEST_AGAIN)  # what you said would be a job by now
+            return not stop() and not self.busy.is_set()
+
+        def work():
+            try:
+                while True:
+                    while self.reading_ahead.locked() and not stop():  # one at a time; that one makes answers faster
+                        time.sleep(0.05)
+                    try:
+                        found = suggestions(self.args.model, question, answer, earlier, stop,
+                                            wrote=bool(WRITING.search(question)))
+                        break
+                    except Interrupted:
+                        if gone_on() or not only_a_tap():
+                            return
+                if found and not gone_on():
+                    self.presence.face.bar_suggest(found)
+            except Exception as e:
+                self.presence.note(f"[suggestions] {e}")
+            finally:
+                with self.suggest_lock:
+                    if count == self.suggest_count:
+                        self.suggesting.clear()
+                self.read_due = True  # it may have pushed out what was read ahead
+        threading.Thread(target=work, daemon=True).start()
 
     def bar_is_open(self):
         return bool(self.presence.face and self.presence.face.bar_open.is_set())
@@ -1449,6 +1518,8 @@ class Assistant:
         stopped = self.ask_cancel.is_set()
         if found and reply.strip() and not stopped:
             face.bar_stream("\n\n" + found.source_list())  # only to look at: not read aloud or copied
+        if reply.strip() and not stopped:
+            self._suggest(req.get("instruction") or shown, reply, "" if req.get("new") else before)
         face.bar_done(stopped)
         if not stopped:
             self._read(aloud.finish())
@@ -1593,6 +1664,8 @@ class Assistant:
         face = self.presence.face
         self.presence.note(f"You (quick bar): {text[:120]}")
         face.bar_stream(answer)
+        if not self.keep_quiet:
+            self._suggest(text, answer)
         face.bar_done(False)
         aloud = ReadAloud()
         self._read(aloud.feed(answer) + aloud.finish())
