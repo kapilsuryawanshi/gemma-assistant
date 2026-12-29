@@ -132,7 +132,7 @@ from goals import Goals
 from home import HOME_FOLDER, Home, default_home
 from activity import days_asked, told
 from longspeech import LongSpeech
-from longtext import needs_text, part_size, take_notes
+from longtext import how_many, joined_texts, needs_text, part_size, take_notes
 from meetings import WORK_HOURS, Meetings, related_to
 from memory import Memory, fact_text, for_prompt, forget_words, split_fact, stamp_now
 from models import (DEFAULT_MODEL, Models, context_label, context_size, load, load_context_sizes, room_for, same_model,
@@ -877,18 +877,20 @@ class Assistant:
         source = req.get("source") or "a text"
         notes = take_notes(ask, req["context"], source, (req.get("instruction") or "").strip() or "What does it say?",
                            part_size(room, chars_per_token.get(model, 3.8)), self._notes_size(room, self.text_system_prompt()), progress)
-        req.update(context=notes or "(There's nothing about this in the text.)", in_parts=True)
+        req.update(files_in_it=how_many(req["context"]), context=notes or "(There's nothing about this in the text.)", in_parts=True)
 
     def _look_again(self, req):
         """A text you attached earlier isn't sent word for word any more, or never was because it's too long. When
         this request needs it, it goes along again."""
-        text, source = req.get("file") or ("", "")
+        files = req.get("files") or []
         question = (req.get("instruction") or "").strip()
-        if not text or not question or req.get("context") or req.get("images"):
+        if not files or not question or req.get("context") or req.get("images"):
             return
         sent = self._bar_history(self.text_system_prompt(), {"role": "user", "content": question})
-        if any(text.strip() in m["content"] for m in sent):
+        missing = [f for f in files if not any(f[0].strip() in m["content"] for m in sent)]
+        if not missing:
             return
+        text, source = joined_texts(missing)
         before = self.convo.messages() if self._paged() else self.ask_history
         last = [next((self._without_note(m["content"]) for m in reversed(before) if m["role"] == role), "") for role in ("user", "assistant")]
         self.presence.set("thinking", "Working out what to do")
@@ -960,11 +962,13 @@ class Assistant:
         if not face or not self._paged():
             return
         talk = self.convo.talk
-        reload = reload or talk is not self.shown_talk
+        same = talk is self.shown_talk
+        reload = reload or not same
         self.shown_talk, page = talk, self.convo.page_file()
         face.bar_conversations({
-            "list": [(t.id, t.name, t.last, t.kind) for t in self.convo.listing()], "current": talk.id, "name": talk.name,
-            "page": page, "movable": bool(self.convo.last_exchange())}, self.convo.exchanges() if reload else None)
+            "list": [(t.id, t.name, t.last, t.kind, t.pinned, t.folder) for t in self.convo.listing()], "current": talk.id, "name": talk.name,
+            "page": page, "movable": bool(self.convo.last_exchange()), "same": same,
+            "attached": None if same else self.convo.attached(talk.id)}, self.convo.exchanges() if reload else None)
 
     def _choose_talk(self, starting=True):
         """You're about to say something. It goes to the conversation you used last, but the answer to something it
@@ -979,14 +983,23 @@ class Assistant:
             self.convo.leave_checkins(ANSWER_SECONDS)
 
     def on_bar_talk(self, action, id=None, value=None):
-        """You did something in the list of conversations (called from the face window's thread)."""
+        """You did something in the list of conversations (called from the face window's thread). For a search, it returns
+        what was found."""
         convo = self.convo
-        self.picked = self.last_activity = time.time()
-        if action != "rename":
-            self._no_suggestions()
+        if action == "attached":  # what's attached to it is different now
+            return convo.attach(id, *value)
+        self.last_activity = time.time()
+        if action == "search":
+            return convo.search(value)
+        if action not in ("pin", "folder", "rename_folder"):  # (those only change the list)
+            self.picked = time.time()
+            if action != "rename":
+                self._no_suggestions()
         try:
-            {"select": lambda: convo.select(id), "new": convo.new, "rename": lambda: convo.rename(id, value),
-             "delete": lambda: convo.delete(id), "merge": lambda: convo.merge(id, value), "move": lambda: convo.move_last(id)}[action]()
+            {"select": lambda: convo.select(id), "new": lambda: convo.new(folder=value or ""), "rename": lambda: convo.rename(id, value),
+             "delete": lambda: convo.delete(id), "merge": lambda: convo.merge(id, value), "move": lambda: convo.move_last(id),
+             "pin": lambda: convo.pin(id, value), "folder": lambda: convo.put_in(id, value),
+             "rename_folder": lambda: convo.rename_folder(id, value)}[action]()
         except OSError as e:
             self.presence.note(f"[conversation] {e}")
             self.presence.face.bar_warn(f"That didn't work: {e.strerror or e}")
@@ -1626,12 +1639,16 @@ class Assistant:
         elif not action:
             parts.append("Help me with this.")
         if context:
+            context = context.strip()
+            if (count := req.get("files_in_it") or how_many(context)) > 1:
+                # (or gemma4:e2b answers from one of them. After the end of the text, this works badly)
+                context += f"\n\n(These are {count} files. Look in each of them, and say which file something is from.)"
             if req.get("in_parts"):
                 parts.append(f"{source} is too long to give you at once, so you've read it in parts. Answer from the notes you took. "
                              f"When they don't say something, say that you didn't find it in {source}. Don't mention the notes.\n"
-                             f"--- Your notes from {source} ---\n{context.strip()}\n--- End of notes ---")
+                             f"--- Your notes from {source} ---\n{context}\n--- End of notes ---")
             else:
-                parts.append(f"--- Text from {source} ---\n{context.strip()}\n--- End of text ---")
+                parts.append(f"--- Text from {source} ---\n{context}\n--- End of text ---")
         if images:
             parts.append(f"({len(images)} picture{'s' if len(images) > 1 else ''} attached.)")
         msg = {"role": "user", "content": "\n\n".join(parts)}

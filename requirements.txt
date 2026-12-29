@@ -32,6 +32,9 @@ trafilatura>=2.0       # takes the main text out of a web page
 # --- PDF files in the quick bar (optional; Word and PowerPoint files need no package) ---
 pypdfium2>=4.30        # takes the text out of a PDF, on this computer
 
+# --- Dropping files onto the quick bar (optional) ---
+tkinterdnd2>=0.4       # drag and drop for tkinter windows
+
 # --- Optional: run Piper on an NVIDIA GPU (only with --piper-cuda) ---
 # onnxruntime-gpu>=1.17
 

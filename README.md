@@ -168,6 +168,7 @@ What `requirements.txt` installs:
 | `pystray`, `Pillow` | Tray icon (optional; the assistant runs without it) |
 | `opencv-python` | The camera in the quick bar (optional) |
 | `pypdfium2` | Reading PDF files in the quick bar (optional) |
+| `tkinterdnd2` | Dragging files onto the quick bar (optional) |
 | `onnxruntime-gpu` *(commented out)* | Only if you want Piper on an NVIDIA GPU (`--piper-cuda`) |
 
 `winsound` (for the beeps) is part of Python on Windows and isn't installed with pip.
@@ -400,7 +401,7 @@ Some models, `gemma4:e2b` among them, can think silently before they answer. Tha
 | "Is thinking on?" | It tells you |
 
 - It's only for answers in conversation. Reminders, tasks, check-ins and memory work never wait for it, and neither does a "thank you".
-- While it does, the speech bubble, the quick bar and the console say **Thinking**. For any other request they say **Working on it**.
+- While it does, the speech bubble, the quick bar and the console say **Thinking**. For any other request they say **Working on it**. In the quick bar that's under the assistant's name, right where the answer will come, and so is anything else it's busy with, such as *Searching the web* or *Reading part 1 of 2*. While the answer is being written or read out, it's just below the text.
 - What it thinks isn't spoken, shown or saved. Tap Right Ctrl to stop it while it's thinking.
 - With `--timings`, the `[timing]` line ends with `thinking first`, so you can compare.
 
@@ -466,21 +467,23 @@ You talk to it like you do to the face, and it answers in writing as well as out
 - **The + menu** at the left of the box attaches a file, part of the screen or the camera, and sets whether answers are read aloud.
 - **Esc** closes the bar.
 - **Paste a long text** (more than a few lines) and it becomes the text to work on. **Paste a picture** and it's attached.
-- **Attach a file or picture** (+ menu): a [Word, PowerPoint or PDF file](#word-powerpoint-and-pdf-files), a text file (`.txt`, `.md`, `.csv`, `.eml`, …) or a picture. You can also copy a file in Explorer and press **Ctrl+V** in the bar.
+- **Attach files or pictures** (+ menu, or drag them from Explorer onto the bar): a [Word, PowerPoint or PDF file](#word-powerpoint-and-pdf-files), a text file (`.txt`, `.md`, `.csv`, `.eml`, …) or a picture. You can also copy files in Explorer and press **Ctrl+V** in the bar. Each one shows as a card in the text box, with a cross to take it off, and there can be up to 5 files and 4 pictures at once. Follow-ups can be about any of them. If something is wrong with a file, the bar says so under the box.
 - **Capture part of the screen** (+ menu): the screen dims; drag over the part you want, and it's attached as a picture (main screen only).
 - **Camera** (+ menu): a small live preview opens in the bar. While it's on, every request you send takes a fresh picture of what the camera sees, so you just say your question. Your message in the conversation is marked *[camera 21:30:05]*. Press **Turn off** beside the preview to stop; closing the bar turns it off too, so the camera light never stays on behind it.
 - **Make it bigger:** drag the diagonal grip in the bar's top-left corner up and to the left. The bar stays anchored above the face, so it grows away from it: wider, and with a taller conversation log. Double-click the grip to go back to the normal size. The size is remembered in `quickbar.json` in the assistant's folder.
 
 **The conversation**
 
-- Like a chat panel, the log sits at the top of the bar, with the attachments and the text box below it. Each request and its answer are added at the bottom of the log, so you can keep going: "make it friendlier", "now in Spanish", "add a line about the budget".
+- Like a chat panel, the log sits at the top of the bar, with the text box and its attachments below it. Each request and its answer are added at the bottom of the log, so you can keep going: "make it friendlier", "now in Spanish", "add a line about the budget".
 - The log grows with the conversation, and a **scroll bar** appears once it's longer than the bar can show. If you scroll up to reread something, it stays put while a new answer is written.
 - **What goes to the model** with every request: [the page](#your-conversation-as-a-page) about this conversation, at least the last 3 exchanges, and all that isn't on the page yet (10 exchanges at most, and fewer if the context window is too small for them).
 - **Document** (at the top) opens that page, so you can read along while it's being written.
-- **Attachments** (selected text, a file, a picture) are sent once and stay part of the conversation. If a text isn't in the messages that go to the model any more, the assistant looks in it again when your question needs that, as long as its card is in the bar. Only the newest picture is sent again with follow-ups, to keep answers quick.
+- **Attachments** (selected text, a file, a picture) are sent once and stay part of the conversation. If a text isn't in the messages that go to the model any more, the assistant looks in it again when your question needs that, as long as its card is in the bar. The cards stay with their conversation: they're there again when you come back to it, also after a restart. What you attached and hadn't sent yet comes along when you pick another conversation. The assistant keeps its own copy, so moving the file doesn't matter, but later changes to it only count when you attach it again. Only the newest picture is sent again with follow-ups, to keep answers quick.
 - **The list on the left** has all your conversations, the one you used last at the top. Click one to go on with it: its last exchanges come back in the log, and its page goes along with what you ask. The icon next to the grip hides the list, and that's remembered.
+- **Search** with the box above the list, or press **Ctrl+F**. It looks for all your words in the names, the pages and the last messages of every conversation, and shows the piece they're in. Click a result, or press **Enter** for the first one. **Esc** brings the whole list back.
+- **Pin and folders** are in the menu of a conversation (point at it and click the three dots, or right-click it). **Pin** keeps it at the top. **Move to folder** puts it in a folder, or in a new one. Click a folder to fold it; its own menu starts a new conversation in it, renames it, or removes it, which puts its conversations back in the list. A folder is there as long as something is in it. This only changes the list: the files stay in the `conversations` folder.
 - **You choose the conversation, not a timer.** What you say or type goes to the one that's selected, also days later, until you pick another one, press **New** or say *"new conversation"* (or *"start a new conversation about the garden"*). Pressing Ctrl+Alt+Space with text selected adds that text to it.
-- **Point at a conversation** and click the three dots (or right-click it) to **Rename**, **Merge into** another one, or **Delete** it. Merging puts everything from both pages on one page, and at a quiet moment the model gives it one introduction, and fewer headings when there are many. What you delete or merge is kept in `conversations/deleted` for 30 days: to get a page back, move its `.md` file to the `conversations` folder and start the assistant again.
+- **The same menu** lets you **Rename** a conversation, merge it into another one (**Merge into**), or **Delete** it. Merging puts everything from both pages on one page, and at a quiet moment the model gives it one introduction, and fewer headings when there are many. What you delete or merge is kept in `conversations/deleted` for 30 days: to get a page back, move its `.md` file to the `conversations` folder and start the assistant again.
 - **Asked in the wrong conversation?** Click **Move this question…** under the answer, or say *"move that to a new conversation"*. The question and its answer go to a new conversation or the one you pick, and what they added to the page here is taken off it again.
 - **Commands** such as reminders and tasks show in the log, but not on the page.
 - **Check-ins** have a conversation of their own, with everything the assistant brings up by itself. When it has asked you something and you answer within 3 minutes, the answer goes there. After that, the bar goes back to the conversation you were in.
@@ -850,6 +853,7 @@ Assistant/
   journal/*.md          the same from earlier versions: still read, not written any more
   conversations/*.md    the page of each conversation
   conversations/messages/  its last messages, for the app
+  conversations/attachments/  the texts and pictures attached to each
   conversations/deleted/   what you deleted or merged, for 30 days
   conversation.json     which conversation is selected
   reminders.json        pending reminders
@@ -866,7 +870,7 @@ Assistant/
   routines.json         what it does regularly on a schedule
   care.json             things going on in your life it will ask about (a sick child, an exam)
   face.json             whether the face is showing, and its size, frame shape, keep-on-top and position
-  quickbar.json         the quick bar's size, if you've resized it, and whether its list is hidden
+  quickbar.json         the quick bar's size, if you've resized it, whether its list is hidden, and which folders are folded
 ```
 
 All of these are plain text, and you can edit them any time:
