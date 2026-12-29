@@ -28,14 +28,15 @@ CASES = [("Let's continue about the trip.", "Portugal"), ("Can we go back to whe
 
 def main():
     folder = Path(tempfile.mkdtemp())
-    talks = Talks(Home(folder / "Assistant", folder), "gemma4:e2b", MagicMock(), "Jarvis")
+    home = Home(folder / "Assistant", folder)
     for name, heads in PAGES.items():
-        (talks.home.pages / f"{name}.md").write_text(Document(name[11:], [(h, ["..."]) for h in heads]).markdown(), encoding="utf-8")
+        (home.pages / f"{name}.md").write_text(Document(name[11:], [(h, ["..."]) for h in heads]).markdown(), encoding="utf-8")
+    talks = Talks(home, "gemma4:e2b", MagicMock(), "Jarvis")
     box = Toolbox(lambda messages, tools: ollama_tools("gemma4:e2b", messages, tools))
     box.register(EarlierTalks(talks, None))
     good = 0
     for text, wanted in CASES:
-        talks.talk, talks.closing = Talk(page=Document("Garden", [("Tomatoes", ["They need water."])]).markdown()), []
+        talks.talk = Talk(page=Document("Garden", [("Tomatoes", ["They need water."])]).markdown())
         said = box.use_tools(text)
         ok = (wanted in said) if wanted and said else said is None and wanted is None
         good += ok

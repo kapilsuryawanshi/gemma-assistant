@@ -19,7 +19,8 @@ The project is a handful of Python files plus whatever you download:
 | `memory.py` | What it remembers about you: learning, finding, tidying and forgetting notes |
 | `care.py` | What's going on in your life that it asks about, and keeping closed things closed |
 | `recall.py` | Finds the notes a question needs, and which notes are about the same thing, by meaning, with a small embedding model |
-| `talks.py` | The conversation you're having and the earlier ones, each kept as one page |
+| `talks.py` | Your conversations, each kept as one page |
+| `talklist.py` | The list of conversations in the quick bar |
 | `document.py` | Keeps such a page right: what the model may change and add |
 | `page.py` | The window that shows the page while you talk |
 | `formatted.py` | Bold, lists and headings, for the quick bar and that window |
@@ -341,7 +342,7 @@ This is **off by default**: when the assistant has finished speaking, the mic st
 
 ### Seeing what you both say
 
-- **Your words, while you talk:** the bubble also shows what you're saying, word by word as it's understood, with an amber edge and in grey. Words it got wrong at first are corrected in place. When you're done, it shows the clean final text for a moment, then **Working on it...** until the reply's first words, or **Thinking...** when the model really [thinks before it answers](#thinking-before-it-answers). This works for Right Ctrl, the wake word and hands-free replies. With the quick bar open, your words show there instead. (Your answer to "Hey …?" before a check-in isn't shown.)
+- **Your words, while you talk:** the bubble also shows what you're saying, word by word as it's understood, with an amber edge and in grey. Words it got wrong at first are corrected in place. When you're done, it shows the clean final text for a moment, then **Working on it...** until the reply's first words, or **Thinking...** when the model really [thinks before it answers](#thinking-before-it-answers). This works for Right Ctrl, the wake word and hands-free replies. That's for when the quick bar can't show them: holding Right Ctrl and the wake word [open the quick bar](#written-and-spoken-answers-the-quick-bar), and your words show there. (Your answer to "Hey …?" before a check-in isn't shown.)
   - If **Send my screen when I talk** is on and Windows can't leave the bubble out of screenshots, your words aren't shown in it, so they don't end up in the picture.
 - **Where:** at the bottom right of the screen, just above the taskbar. While the face is showing, the bubble sits next to the face instead.
 - **Speech bubble:** while it speaks, the bubble types out the words in step with the voice, sentence by sentence. It goes away by itself 3 seconds after the voice stops, whatever the length of the reply (`BUBBLE_HOLD` at the top of `face.py` sets this). Hover over it to keep it up; click it to close it. A long answer shows its newest part. It never takes the keyboard focus from what you're typing in, and like the face it's left out of screenshots.
@@ -401,8 +402,8 @@ While it's on, whenever you talk to the face (wake word, Right Ctrl, or answerin
 
 - **Which screen:** the monitor your **mouse pointer** is on, so with several monitors it's the one you're working on. Mixed scaling (e.g. a 150% laptop screen next to a 100% monitor) is handled.
 - **No face in it:** Windows is asked to leave the face window out of screen captures, so the picture shows whatever is behind it. This needs Windows 10 version 2004 or newer. On older systems the face's spot is blacked out instead, and the console says so.
-- **When:** it's taken while your speech is being transcribed, so it adds no waiting. It's used only for normal questions, not for commands like reminders or "remember that…". Only the current question carries a picture; the saved conversation keeps just the words.
-- **Not with the quick bar open:** while the bar is open, nothing is captured automatically. Use **Capture part of the screen** in its **+** menu when you want to show it something. The assistant's own greetings and check-ins never send the screen either.
+- **When:** it's taken as you start talking, just before the quick bar opens, so it adds no waiting. It's used only for normal questions, not for commands like reminders or "remember that…". Only the current question carries the picture; the saved conversation keeps just the words.
+- **The quick bar isn't in it either:** Windows leaves it out, like the face. On older systems that can't be done, so there a question goes without the screen while the bar is already open; use **Capture part of the screen** in its plus menu instead. The assistant's own greetings and check-ins never send the screen.
 - **The model has to read pictures.** If Ollama doesn't list "vision" for your model, voice questions go without a screenshot, and the console says so once.
 - **The console shows** `[screen] attached the screen under the mouse (2560x1440)` each time. To see exactly what it saw, start with `--screen-debug`. The latest screenshot is then saved as `last_screen.jpg` in the assistant's folder.
 - **Turning it off:** untick **Send my screen when I talk** in the tray menu (this also lets the face show up in screenshots again).
@@ -418,7 +419,7 @@ This is **off by default**: the mic isn't listening for it. Right-click the tray
 - **Doing without it:** with `--wake none` it isn't loaded at all, and it isn't in the tray menu.
 - **Where it runs:** on the CPU. It uses a few percent of one core and never touches the GPU, so the language model keeps the whole card.
 - **Privacy:** the audio is checked on your computer, 80 ms at a time, and nothing is kept until the wake word is heard.
-- **The quick bar:** saying the wake word while the quick bar is open sends your words to the bar, the same as holding Right Ctrl.
+- **The quick bar:** the wake word opens it, the same as holding Right Ctrl.
 
 #### Your own wake word (e.g. "Hey Gemma" or "Hey Friday")
 
@@ -436,6 +437,7 @@ You talk to it like you do to the face, and it answers in writing as well as out
 
 | How | What happens |
 |---|---|
+| **Hold Right Ctrl, or say the wake word** | Opens the bar at once, with the name of the conversation at the top, so you see where your question goes. The keyboard stays with the app you're in. If nothing was said, it closes again. |
 | **Ctrl+Alt+Space** in any app | Copies the text you have selected (an email in Outlook, a paragraph in a browser) and opens the bar next to the face with that text in it: *From Outlook: "Could we move the…" · 48 words*. Your clipboard is put back the way it was afterwards. |
 | **Left-click the tray icon** | Opens or closes the bar |
 | **Click the face** (when it's showing) | Opens or closes the bar. (Dragging still moves the face.) |
@@ -461,14 +463,17 @@ You talk to it like you do to the face, and it answers in writing as well as out
 
 **The conversation**
 
-- Like a chat panel, the **Conversation** log sits at the top of the bar, with the attachments and the text box below it. Each request and its answer are added at the bottom of the log, so you can keep going: "make it friendlier", "now in Spanish", "add a line about the budget".
+- Like a chat panel, the log sits at the top of the bar, with the attachments and the text box below it. Each request and its answer are added at the bottom of the log, so you can keep going: "make it friendlier", "now in Spanish", "add a line about the budget".
 - The log grows with the conversation, and a **scroll bar** appears once it's longer than the bar can show. If you scroll up to reread something, it stays put while a new answer is written.
 - **What goes to the model** with every request: [the page](#your-conversation-as-a-page) about this conversation, at least the last 3 exchanges, and all that isn't on the page yet (10 exchanges at most, and fewer if the context window is too small for them).
 - **Document** (at the top) opens that page, so you can read along while it's being written.
 - **Attachments** (selected text, a file, a picture) are sent once and stay part of the conversation. The text is sent again just before it would drop out of the last 10 exchanges. Only the newest picture is sent again with follow-ups, to keep answers quick.
-- **New** clears the log and starts a fresh conversation, with an empty page. Coming back after more than **30 minutes** also starts fresh. Pressing Ctrl+Alt+Space with new text selected adds that text to the current conversation; press **New** first if you want a clean start.
-
-- **Your last spoken question** and its answer are in the log when you open the bar, so you can read the answer, or go on from it ("make that an email"). A "thanks" in between doesn't replace it. It isn't added when you open the bar with selected text, to keep that request on its own.
+- **The list on the left** has all your conversations, the one you used last at the top. Click one to go on with it: its last exchanges come back in the log, and its page goes along with what you ask. The icon next to the grip hides the list, and that's remembered.
+- **You choose the conversation, not a timer.** What you say or type goes to the one that's selected, also days later, until you pick another one, press **New** or say *"new conversation"* (or *"start a new conversation about the garden"*). Pressing Ctrl+Alt+Space with text selected adds that text to it.
+- **Point at a conversation** and click the three dots (or right-click it) to **Rename**, **Merge into** another one, or **Delete** it. Merging puts everything from both pages on one page, and at a quiet moment the model gives it one introduction, and fewer headings when there are many. What you delete or merge is kept in `conversations/deleted` for 30 days: to get a page back, move its `.md` file to the `conversations` folder and start the assistant again.
+- **Asked in the wrong conversation?** Click **Move this question…** under the answer, or say *"move that to a new conversation"*. The question and its answer go to a new conversation or the one you pick, and what they added to the page here is taken off it again.
+- **Commands** such as reminders and tasks show in the log, but not on the page.
+- **Check-ins** have a conversation of their own, with everything the assistant brings up by itself. When it has asked you something and you answer within 3 minutes, the answer goes there. After that, the bar goes back to the conversation you were in.
 
 **The answer**
 
@@ -484,13 +489,13 @@ You talk to it like you do to the face, and it answers in writing as well as out
 
 **Commands work here too.** Reminders, tasks, goals, routines, *"remember that…"* and *"forget about…"* are really carried out, as when you speak. If one doesn't work, it says that nothing has changed. A request that asks for a text (*"write an email asking Bob to remind me"*) or comes with a text or picture is never taken for a command.
 
-**What it knows here.** Its personality (`soul.md`) and core facts about you apply, so replies are written as you. Like the spoken conversation, each request also brings along the memory notes it touches (family, work, …) and your pending reminders; the console shows `[memory] using …` when it does. What you say out loud and what you do in the quick bar share one page. Word for word, only your last spoken question and its answer come along, if they're in the log. Nothing from the quick bar is added to memory unless you ask it to remember something.
+**What it knows here.** Its personality (`soul.md`) and core facts about you apply, so replies are written as you. Like the spoken conversation, each request also brings along the memory notes it touches (family, work, …) and your pending reminders; the console shows `[memory] using …` when it does. It learns about you from what you say, as before. What you type or attach isn't added to memory unless you ask it to remember something.
 
 **Pictures** (a captured area, a pasted screenshot, the camera) only work if the model can read images. If it can't, the bar shows Ollama's error message.
 
 **Long texts.** Ollama only gives the model a limited amount of text at once (its *context length*). If you paste something long, the bar warns you, and the model may ignore part of it. To allow more, pick a larger size under **Context window** in the tray menu (see [The context window](#the-context-window)).
 
-**The camera** needs `opencv-python` (`pip install opencv-python`); use `--camera 1` if the wrong camera opens. Frames never leave your computer. No check-ins happen while the bar is open.
+**The camera** needs `opencv-python` (`pip install opencv-python`); use `--camera 1` if the wrong camera opens. Frames never leave your computer. No check-ins happen while you're using the bar; once you've left it alone for 5 minutes, they can.
 
 ### Status display
 
@@ -715,7 +720,7 @@ The assistant remembers you across sessions:
   - **And by exact words.** A note with the same words as your question moves up, most of all for words that few notes have, such as names and project codes (*PAY-417*).
   - The console shows what went along, by topic: `[memory] using 4 notes (work 3, projects 1)`.
   - This takes a few hundredths of a second, on the processor, so it uses no graphics memory. It's skipped for short reactions like *"thank you"* or *"haha, that's funny"*, which need no notes. With `--timings`, the console splits the wait: `[timing] transcribe 0.8s, memory choice 0.1s, answer 2.0s (first words 2.1s) with gemma4:e2b`.
-  - **The model reads ahead.** Right after an answer, and when the quick bar opens or closes, it reads its instructions and the conversation so far (the quick bar's own when that's open), so when you ask something it only has to read what you said. If something is still unread when you start talking, it's read then. A model that doesn't fit on the graphics card uses the processor too, where Whisper runs, so then it stops reading while your words are being shown, or they'd appear late. After each answer, `--timings` also shows what the time went on: `[timing] read 3,400 tokens (2,850 of them earlier) in 1.7s, wrote 40 in 1.2s, loading 0.0s`.
+  - **The model reads ahead.** Right after an answer, and when you pick another conversation, it reads its instructions and the conversation so far, so when you ask something it only has to read what you said. If something is still unread when you start talking, it's read then. A model that doesn't fit on the graphics card uses the processor too, where Whisper runs, so then it stops reading while your words are being shown, or they'd appear late. After each answer, `--timings` also shows what the time went on: `[timing] read 3,400 tokens (2,850 of them earlier) in 1.7s, wrote 40 in 1.2s, loading 0.0s`.
   - **Without `embeddinggemma`** (or if Ollama can't keep it loaded next to the chat model), all core facts are sent, and the chat model picks up to 3 whole topics by their descriptions (the lines under **## Topics** in `memory.md`). That works too, but takes seconds per question. The console says so when it starts.
   - This works the same in the quick bar.
 - **Every note is dated.** Each fact is stored with when it was noted: `- [2026-12-23 01:02] Has a sister named Priya.` The model sees the date (*"(noted 2026-12-23) Has a sister named Priya."*) and is told that when notes disagree, the newer one is right, so it can tell a fresh fact from one that may be out of date. Notes from older versions, or ones you add by hand without a date, still work.
@@ -727,12 +732,13 @@ The assistant remembers you across sessions:
 
 ### Your conversation as a page
 
-The model only knows what's sent along with each question. Sending everything that was said would soon fill its context window, so while you talk the assistant keeps **one page about the conversation**: not who said what, but what it came to, with a heading for each subject and a bullet for each point. When you change your mind, the line changes with you. The page goes along with each question, together with the last 3 exchanges word for word, so "make that shorter" still works.
+The model only knows what's sent along with each question. Sending everything that was said would soon fill its context window, so the assistant keeps **one page for each conversation**: not who said what, but what it came to, with a heading for each subject and a bullet for each point. When you change your mind, the line changes with you. The page goes along with each question, together with the last 3 exchanges word for word, so "make that shorter" still works.
 
-- **Read along:** click **Document** at the top of the quick bar, or say *"show me the conversation document"*. The window follows the page while you talk. It's a Markdown file, `conversation.md` in the assistant's folder; **Open the file** opens it in the program you use for those.
+- **Read along:** click **Document** at the top of the quick bar, or say *"show me the conversation document"*. The window follows the page while you talk, and when you pick another conversation. It's a Markdown file in the `conversations` folder, named after the day it started and the subject; **Open the file** opens it in the program you use for those. You can change it there, too: that counts from the next time you pick that conversation or start the assistant.
 - **It's a little behind.** It's updated at quiet moments (after 20 seconds of quiet when there are 2 new exchanges, or after a minute when there's one), so it never makes you wait. If you talk on without a pause, it's updated once 3 exchanges are waiting, while an answer is being read out or right after it. It stops when you talk. What isn't on it yet goes along word for word.
-- **After 10 quiet minutes the conversation is over,** or right away when you press **New** in the quick bar. The page moves to the `conversations` folder, named after the day and the subject, and the next conversation starts with an empty one. Small talk that led to nothing leaves no file.
-- **Going on with an earlier one:** say *"let's continue about the trip"* or *"back to where we left off with the laptop"*, and that page is back. Otherwise the model doesn't see earlier pages. What matters in the long run is in its [memory](#memory) and [the journal](#the-journal) anyway.
+- **It stays one page.** A pause doesn't end a conversation: it goes on until you [pick another one or start a new one](#written-and-spoken-answers-the-quick-bar). Small talk that led to nothing gets no page.
+- **Going on with another one:** click it in the list, or say *"let's continue about the trip"* or *"back to where we left off with the laptop"*. The model only sees the page of the conversation you're in. What matters in the long run is in its [memory](#memory) and [the journal](#the-journal) anyway. *"Call this conversation Appraisal"* renames it.
+- **Pages from before you could choose** are in the list too. If one conversation was split over several of them, merge them.
 - **What's on it:** mainly what the answers said, and your facts, choices and corrections. It reads like notes on the subject, without who asked or said what. The assistant is called "AI" on it, whatever its name is.
 - **Lists stay as they were written:** a template, an outline or the slides of a presentation goes on the page as it was in the answer, with its sub-points. When you have one part refined (*"refine slide 5"*), the new version goes under slide 5 and takes the place of the old one, and a list about the same slides is added to those slides.
 - **How it's updated:** the model gets the page with a number for each line, and says which lines to change and what to add. A line about something you cancelled says so. All other lines stay exactly as they are, because a small model that rewrites a whole page loses facts on the way. When there are too many headings, the lines are put under fewer. The page itself can be about 14,000 characters long. The model gets at most about 1 character for each token of its context window (8,000 with 8k): when the page is longer, the examples and the deepest points of the lists are left out of what it gets, but they stay on the page. Only when that isn't enough, the longest section is shortened, and lines with a name or a number that would get lost stay.
@@ -748,8 +754,7 @@ A short, dated record of what happened, one file per day in `journal/`. It's pla
 **What goes in:**
 - **Only what's worth looking back on:** something you finished, a decision, a plan, a result, a problem, news, or something you looked up. Small talk, jokes and "working on it" are left out, so a quiet stretch adds nothing.
 - **Everything once:** the assistant sees what's already in that day's journal, and an entry that says the same as an earlier one is dropped. A change (*needs to book the flight*, then *booked the flight*) is a new entry.
-- **Spoken conversation:** entries are written from messages that no longer go along word for word, and from the rest once the conversation is over. The time in front is when you said it.
-- **Quick bar conversations:** entries are written when one ends, marked *(quick bar)*. A conversation ends when you press **New**, when it has been left alone for 30 minutes with the bar closed, or when you quit. They are written in the background while you're quiet, so it never slows you down.
+- **When:** entries are written from messages that no longer go along word for word, and from the rest once you've been quiet for 10 minutes or have gone on with another conversation. The time in front is when you said it. They're written in the background, so they never slow you down.
 
 **What it's used for:**
 - **Asking about the past.** Ask *"what did we talk about yesterday?"*, *"what was I working on last week?"*, *"remind me what we decided on Monday"* or *"what did I say on December 20th?"*, out loud or in the quick bar. The journal for those days goes along with your question, and the console shows `[journal] using …`. Recent talk that hasn't been folded into the journal yet is included too, so yesterday's chat is there even if it was short. If nothing was written down for those days, it says so instead of guessing.
@@ -769,9 +774,10 @@ Assistant/
   memory.md             index: core facts + one line per topic file
   memories/*.md         one file per topic, created as it learns
   journal/YYYY-MM-DD.md short summaries of each day's spoken and quick-bar conversations
-  conversation.md       the page about the conversation you're having
-  conversations/        the pages of earlier conversations
-  conversation.json     the same conversation for the app, with its last messages
+  conversations/*.md    the page of each conversation
+  conversations/messages/  its last messages, for the app
+  conversations/deleted/   what you deleted or merged, for 30 days
+  conversation.json     which conversation is selected
   reminders.json        pending reminders
   goals.md              your goals, pasted in by you; it adds the IDs once you confirm them
   goals-outline.md      how it read your goals, to check (written again each time)
@@ -786,7 +792,7 @@ Assistant/
   routines.json         what it does regularly on a schedule
   care.json             things going on in your life it will ask about (a sick child, an exam)
   face.json             whether the face is showing, and its size, frame shape, keep-on-top and position
-  quickbar.json         the quick bar's size, if you've resized it
+  quickbar.json         the quick bar's size, if you've resized it, and whether its list is hidden
 ```
 
 All of these are plain text, and you can edit them any time:

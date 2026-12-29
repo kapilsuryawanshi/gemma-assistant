@@ -1,4 +1,4 @@
-"""The conversation as a page: how it's kept up to date, when a talk is over, and going on with an earlier one."""
+"""Each conversation as a page: how it's kept up to date, and choosing, moving and merging conversations."""
 import json
 import queue
 import threading
@@ -10,7 +10,7 @@ import assistant
 import talks
 from document import Document, about_it, grouped, shorten, update
 from ollama_client import Interrupted
-from talks import EarlierTalks, Talks
+from talks import EarlierTalks, Talks, together
 from web import Web
 
 PAGE = """# Trip to Portugal
@@ -150,7 +150,7 @@ def test_the_last_messages_stay_and_older_ones_are_only_on_the_page(convo):
     assert len(convo.messages()) == 10 and not convo.so_far()
     work(convo)
     assert [m["content"] for m in convo.messages()] == ["c", "re c", "d", "re d", "e", "re e"]
-    assert "fact 1" in convo.so_far() and convo.home.page_path.read_text(encoding="utf-8").startswith("# Trip\n\n_Started ")
+    assert "fact 1" in convo.so_far() and convo.page_file().read_text(encoding="utf-8").startswith("# Trip\n\n_Started ")
     first = convo.messages()[0]
     say(convo, "f")
     assert convo.messages()[0] == first  # nothing moves until the page changes, so Ollama can reuse it
@@ -181,36 +181,53 @@ def test_what_leaves_the_messages_goes_in_the_journal_and_until_then_can_be_aske
     assert [t["content"] for t in convo.not_journaled(day)][::2] == ["d", "e", "f"]
 
 
-def test_a_talk_ends_after_ten_quiet_minutes(convo):
+def files(c):
+    return sorted(p.name[11:] for p in c.home.pages.glob("*.md"))
+
+
+def test_a_long_pause_does_not_end_a_conversation(convo):
     say(convo, "a", "b")
     work(convo)
-    say(convo, "c")
-    convo.now[0] += 599
-    assert not convo.rest()
-    convo.now[0] += 2
-    assert convo.rest() and not convo.rest()
-    assert convo.messages() == [] and not convo.so_far() and not convo.home.page_path.exists()
-    page, = convo.home.pages.iterdir()  # there at once, and what it was behind with is added later
-    assert page.name.endswith(" Trip.md") and "fact 2" not in page.read_text(encoding="utf-8")
+    convo.now[0] += 3 * 86400
+    work(convo)  # (the last messages go in the journal once it's quiet)
+    assert any("daily journal" in p and "Kapil: b" in p for p in convo.prompts)
+    assert "fact 1" in convo.so_far() and len(convo.messages()) == 4
+    say(convo, "c", "d")
     work(convo)
-    assert "fact 2" in page.read_text(encoding="utf-8") and not convo.closing
-    assert any("daily journal" in p and "Kapil: c" in p for p in convo.prompts)
+    assert len(convo.all) == 1 and files(convo) == ["Trip.md"]
+
+
+def test_nothing_goes_in_the_journal_twice(convo):
+    say(convo, *"abcdef")
+    for _ in range(3):
+        convo.now[0] += 700
+        work(convo)
+    journaled = " ".join(p for p in convo.prompts if "daily journal" in p)
+    assert all(journaled.count(f"Kapil: {w}\n") + journaled.count(f"Kapil: {w} ") <= 1 for w in "abcdef")
+    assert not convo.not_journaled(convo.turns[0]["date"])
+
+
+def test_only_so_many_messages_are_kept(convo):
+    for i in range(60):
+        say(convo, f"n{i}")
+        work(convo)
+    assert talks.SHOWN <= len(convo.turns) <= talks.SHOWN + 10 and len(convo.exchanges()) >= talks.SHOWN / 2
 
 
 def test_two_talks_with_the_same_title_are_two_files(convo):
     for word in "ab":
         say(convo, word)
-        convo.rest(now=True)
+        convo.new()
         work(convo)
-    assert len(list(convo.home.pages.iterdir())) == 2
+    assert files(convo) == ["Trip (2).md", "Trip.md"]
 
 
-def test_small_talk_leaves_no_file(convo):
+def test_small_talk_leaves_no_page(convo):
     convo.answers += [{"title": "Greeting", "new": []}]
     say(convo, "hello")
-    convo.rest(now=True)
+    convo.new()
     work(convo)
-    assert not list(convo.home.pages.iterdir())
+    assert not files(convo) and convo.all[0].name == "Greeting"
 
 
 def test_nothing_is_lost_when_it_is_started_again(convo):
@@ -218,20 +235,51 @@ def test_nothing_is_lost_when_it_is_started_again(convo):
     work(convo)
     say(convo, "c")
     again = convo.make()
-    assert again.messages() == convo.messages() and again.so_far() == convo.so_far()
-    convo.rest(now=True)
+    assert again.messages() == convo.messages() and again.so_far() == convo.so_far() and again.talk.id == convo.talk.id
+    convo.new()
     again = convo.make()
-    assert len(again.closing) == 1 and not again.messages()
+    assert len(again.all) == 1 and not again.messages()
     work(again)
-    assert not again.closing
+    assert not again.all[0].waiting() and "fact" in again.all[0].markdown()
+
+
+def test_what_you_change_in_the_file_counts(convo):
+    say(convo, "a", "b")
+    work(convo)
+    convo.page_file().write_text("# My trip\n\n## Notes\n\n- mine\n", encoding="utf-8")
+    again = convo.make()
+    assert "- mine" in again.so_far() and again.talk.name == "My trip"
+
+
+def test_the_files_from_before_become_conversations(convo):
+    (convo.home.pages / "2026-12-28 Appraisal Plan.md").write_text(
+        "# Appraisal Plan\n\n_Started December 28, 2026 at 09:30. Last updated December 28, 2026 at 10:05._\n\n## Goals\n\n- Two\n", encoding="utf-8")
+    turn = {"time": "Mon 10:00", "date": "2026-12-28"}
+    old = {"summary": "All of it.", "turns": [{"role": "user", "content": "q", "bar": True, **turn}, {"role": "assistant", "content": "x", "bar": True, **turn}],
+           "page": PAGE, "file": None, "started": 1_798_000_000.0, "last": 1_798_000_100.0, "lists": [], "closing": []}
+    convo.home.conversation_path.write_text(json.dumps(old), encoding="utf-8")
+    convo.home.page_path.write_text(PAGE, encoding="utf-8")
+    for c in (convo.make(), convo.make()):  # once, also when it's started again
+        assert [t.name for t in c.all] == ["Appraisal Plan", "Trip to Portugal"] or [t.name for t in c.all] == ["Trip to Portugal", "Appraisal Plan"]
+        assert c.talk.name == "Trip to Portugal" and c.messages()[0]["content"] == "q" and c.summary == "All of it."
+        assert not c.home.page_path.exists() and len(files(c)) == 2
+        plan = next(t for t in c.all if t.name == "Appraisal Plan")
+        assert f"{assistant.datetime.fromtimestamp(plan.last):%H:%M}" == "10:05"
 
 
 def test_a_conversation_from_before_there_were_pages(convo):
     old = [{"role": "user", "content": "old", "time": "Mon 10:00", "date": "2026-12-21"}, {"role": "assistant", "content": "x"}]
     convo.home.conversation_path.write_text(json.dumps({"summary": "All of it.", "turns": old}), encoding="utf-8")
     c = convo.make()
-    assert c.messages()[0]["content"] == "old" and c.rest()  # it's over, but still gets its journal
+    assert c.messages()[0]["content"] == "old" and c.talk.name == "old"
     assert json.loads(convo.home.conversation_path.read_text(encoding="utf-8"))["summary"] == "All of it."
+
+
+def test_a_broken_file_does_not_stop_the_rest(convo):
+    say(convo, "a", "b")
+    work(convo)
+    (convo.folder / "x.json").write_text("{", encoding="utf-8")
+    assert len(convo.make().all) == 1
 
 
 def test_an_interruption_changes_nothing(convo):
@@ -246,14 +294,18 @@ def test_a_failure_is_tried_again_later_but_not_forever(convo):
     say(convo, "a", "b")
     work(convo)
     say(convo, "c")
-    convo.rest(now=True)
+    convo.new()
     convo.answers += [ValueError("not JSON")] * 3
-    for _ in range(2):
+    for _ in range(3):
         convo.compact()
-        assert not convo.needs_compaction() and convo.closing
+        assert not convo.needs_compaction()
         convo.now[0] += 61
-    convo.compact()
-    assert not convo.closing and len(list(convo.home.pages.iterdir())) == 1
+    work(convo)  # the journal is still written
+    assert convo.all[0].waiting() and len(files(convo)) == 1
+    convo.select(convo.all[0].id)  # and when you go on with it, it's tried again
+    convo.now[0] += 61
+    work(convo)
+    assert not convo.all[0].waiting()
 
 
 def test_what_it_brings_up_itself_does_not_go_on_the_page_without_an_answer(convo):
@@ -288,12 +340,13 @@ def test_what_is_forgotten_goes_and_an_update_does_not_bring_it_back(convo, monk
 
 @pytest.fixture
 def two(convo):
-    """A talk about a trip that's put away, and one about a laptop going on."""
+    """A conversation about a trip, and one about a laptop going on."""
     convo.answers += [{"title": "Trip to Portugal", "new": [{"section": "Dates", "text": "May 11"}]},
                       {"title": "Slow laptop", "new": [{"section": "Memory", "text": "32 GB"}]}]
     say(convo, "a", "b")
-    convo.rest(now=True)
     work(convo)
+    convo.new()
+    convo.now[0] += 5
     say(convo, "c", "d")
     work(convo)
     return convo
@@ -303,28 +356,178 @@ def test_going_on_with_an_earlier_talk(two):
     tool = EarlierTalks(two, lambda: True)
     assert tool.about("Let's continue about the trip") and not tool.about("What's the capital of Peru?")
     assert "1. Trip to Portugal (from " in tool.context() and "is about: Slow laptop" in tool.context()
-    assert tool.tools[0].handler(number=1).startswith("Okay, back to Trip to Portugal")
-    assert "May 11" in two.so_far() and len(two.closing) == 1  # the laptop is put away
+    assert tool.tools[0].handler(number=1).startswith("Okay, back to Trip to Portugal") and two.handled
+    assert "May 11" in two.so_far() and [m["content"] for m in two.messages()][::2] == ["a", "b"]
     say(two, "e", "f")
     work(two)
-    two.rest(now=True)
-    work(two)
-    assert len(list(two.home.pages.iterdir())) == 2  # the same file, not a third one
-
-
-def test_going_on_right_away_brings_back_the_messages_too(convo):
-    say(convo, "a", "b")
-    work(convo)
-    convo.rest(now=True)
-    EarlierTalks(convo, None).context()
-    convo.go_on_with(1)
-    assert len(convo.messages()) == 4 and not convo.closing
+    assert files(two) == ["Slow laptop.md", "Trip to Portugal.md"]  # the same file, not a third one
 
 
 def test_an_earlier_talk_about_the_same_does_not_replace_this_one(two):
     EarlierTalks(two, None).context()
     two.talk.doc.title = "Trip to Portugal"
     assert two.go_on_with(1) is None and "32 GB" in two.so_far()
+
+
+# ---- choosing, naming, deleting, merging and moving
+
+def names(c):
+    return [t.name for t in c.listing()]
+
+
+def test_the_one_you_used_last_is_at_the_top(two):
+    assert names(two) == ["Slow laptop", "Trip to Portugal"]
+    two.now[0] += 5
+    two.select(two.listing()[1].id)
+    say(two, "e")
+    assert names(two) == ["Trip to Portugal", "Slow laptop"]
+    two.new()
+    assert names(two)[0] == "New conversation" and two.talk.id is None
+    two.new()  # it's empty still, so it stays
+    assert len(two.listing()) == 3 and not two.select("nothing")
+
+
+def test_renaming_also_renames_the_file_and_the_model_does_not_change_it_back(two):
+    two.rename(two.talk.id, "  My  laptop ")
+    assert files(two) == ["My laptop.md", "Trip to Portugal.md"]
+    two.rename(two.talk.id, "My laptop!")
+    assert files(two) == ["My laptop.md", "Trip to Portugal.md"]
+    say(two, "e", "f")
+    work(two)
+    assert two.talk.name == "My laptop!" and two.page_file().read_text(encoding="utf-8").startswith("# My laptop!\n")
+    assert two.make().talk.name == "My laptop!"
+
+
+def test_deleting_keeps_the_files_for_a_while(two):
+    gone = two.talk
+    two.delete(gone.id)
+    assert names(two) == ["New conversation", "Trip to Portugal"] and files(two) == ["Trip to Portugal.md"]
+    assert {p.suffix for p in two.deleted.iterdir()} == {".md", ".json"}
+    two.add("late", "answer", talk=gone)  # an answer that was still being written
+    assert len(two.all) == 1 and names(two.make()) == ["New conversation", "Trip to Portugal"]
+    two.now[0] += 400 * 86400
+    two.make()
+    assert not list(two.deleted.iterdir())
+
+
+def test_merging_keeps_every_line_and_all_messages(two):
+    trip, laptop = two.listing()[1], two.talk
+    laptop.doc.sections.append(("Dates", ["May 11", "May 18"]))
+    two.merge(laptop.id, trip.id)
+    assert two.talk is trip and trip.doc.sections == [("Dates", ["May 11", "May 18"]), ("Memory", ["32 GB"])]
+    assert [m["content"] for m in two.messages()][::2] == ["b", "c", "d"]
+    assert files(two) == ["Trip to Portugal.md"] and names(two.make()) == ["Trip to Portugal"]
+    assert trip.untidy
+    work(two)
+    assert not trip.untidy and not two.merge(trip.id, trip.id)
+
+
+def test_pages_that_are_put_together_have_one_introduction():
+    a = Document("A", [("", ["\u00b6 About a."]), ("Slides", ["**Slide 1:** x", "  deep"])], ["Slides"])
+    b = Document("B", [("", ["\u00b6 About b."]), ("slides", ["**Slide 1:** x", "  deep", "**Slide 2:** y"]), ("More", ["z"])], ["More"])
+    both = together(a, b)
+    assert both.sections == [("", ["\u00b6 About a."]), ("Slides", ["**Slide 1:** x", "  deep", "**Slide 2:** y"]), ("More", ["z"])]
+    assert both.title == "A" and both.lists == {"Slides", "More"} and len(a.sections) == 2
+    assert together(Document(), b).title == "B" and together(Document(), b).intro() == "About b."
+
+
+def test_a_question_that_is_not_on_the_page_yet_can_be_moved(two):
+    say(two, "What about Lisbon?")
+    laptop, before = two.talk, two.so_far()
+    assert two.move_last()
+    assert two.talk is not laptop and [m["content"] for m in two.messages()] == ["What about Lisbon?", "re What about Lisbon?"]
+    assert len(laptop.turns) == 4 and laptop.doc.markdown() == before and two.talk.name == "What about Lisbon?"
+
+
+def test_a_question_that_is_on_the_page_already_leaves_it_again(two):
+    laptop, trip = two.talk, two.listing()[1]
+    two.answers += [{"title": "Slow laptop and Lisbon", "new": [{"section": "Memory", "text": "a fan"}, {"section": "Lisbon", "text": "trams"}]}]
+    say(two, "And the fan?", "What about Lisbon?")
+    work(two)
+    assert "trams" in two.so_far()
+    two = two.make()  # (also after it was started again)
+    laptop, trip = two.talk, two.listing()[1]
+    assert two.move_last(trip.id) and two.talk is trip
+    assert "trams" not in laptop.doc.markdown() and laptop.name == "Slow laptop" and "32 GB" in laptop.doc.markdown()
+    assert [t["content"] for t in laptop.waiting()] == ["And the fan?", "re And the fan?"]  # that's done again
+    assert [t["content"] for t in trip.waiting()] == ["What about Lisbon?", "re What about Lisbon?"]
+
+
+def test_moving_the_only_question_leaves_no_empty_conversation(convo):
+    assert not convo.move_last()
+    say(convo, "a")
+    convo.move_last()
+    assert len(convo.all) == 1
+
+
+# ---- commands, and what it says by itself
+
+def test_a_command_is_not_on_the_page_but_goes_along_for_a_while(convo):
+    say(convo, "a", "b")
+    convo.add("Remind me at 5", "Okay.", aside=True)
+    work(convo)
+    assert not any("Remind me" in p for p in convo.prompts if "daily journal" not in p)
+    assert convo.messages()[-1]["content"] == "Okay." and convo.last_exchange()[0]["content"] == "b"
+    convo.new()
+    convo.add("Remind me at 6", "Okay.", aside=True)
+    assert convo.talk.name == "New conversation"
+
+
+def test_what_it_says_by_itself_has_its_own_conversation(two):
+    laptop = two.talk
+    two.add_own("checkin", "How is the report going?")
+    assert two.talk is laptop and "report" not in str(two.messages())
+    assert not two.leave_checkins(0) and two.answer_checkins()
+    assert two.talk.name == "Check-ins" and two.exchanges() == [("", "How is the report going?")]
+    say(two, "It's done.")
+    assert not two.leave_checkins(180)
+    two.now[0] += 181
+    assert two.leave_checkins(180) and two.talk is laptop
+    two.select(two.checkins().id)  # you chose it, so it stays
+    two.now[0] += 9999
+    assert not two.leave_checkins(180)
+    assert two.earlier() == [t for t in two.listing() if not t.kind]
+
+
+def test_the_page_of_the_check_ins_has_the_question_with_your_answer(convo):
+    convo.add_own("checkin", "How is the report going?")
+    work(convo)
+    convo.answer_checkins()
+    say(convo, "It's done.")
+    convo.now[0] += 61
+    work(convo)
+    page, = [p for p in convo.prompts if "daily journal" not in p]
+    assert "How is the report going?" in page and "It's done." in page
+
+
+def test_check_ins_without_an_answer_do_not_pile_up(convo):
+    for i in range(50):
+        convo.add_own("checkin", f"Question {i}?")
+        convo.now[0] += 700
+        work(convo)
+    assert len(convo.checkins().turns) <= talks.SHOWN + 4 and not convo.prompts
+
+
+@pytest.mark.parametrize("text, name", [
+    ("New conversation", "New conversation"), ("Please start a new chat.", "New conversation"), ("Jarvis, start a new conversation about the garden", "Garden"),
+    ("Open another conversation called Tax return, please", "Tax return"), ("Can you start a new thread?", "New conversation")])
+def test_starting_a_new_one_by_voice(two, text, name):
+    tool = EarlierTalks(two, None)
+    assert tool.command(text).startswith("Okay") and two.talk.name == name and two.handled
+    assert tool.command("What's a thread?") is None and not two.handled
+
+
+@pytest.mark.parametrize("text", ["Write a new conversation between two pirates", "How do I start a new conversation with my boss?", "Move the meeting to Friday"])
+def test_other_things_start_nothing(two, text):
+    assert EarlierTalks(two, None).command(text) is None and two.talk.name == "Slow laptop"
+
+
+def test_moving_and_renaming_by_voice(two):
+    tool = EarlierTalks(two, None)
+    tool.command("Rename this conversation to my new laptop")
+    assert two.talk.name == "New laptop"
+    tool.command("Move that to a new conversation")
+    assert two.talk.name == "d" and len(two.all) == 3
 
 
 @pytest.mark.parametrize("number", [0, -1, 7, "trip", None])
@@ -349,7 +552,7 @@ def app(convo):
     a.memory = types.SimpleNamespace(core_block=lambda: "core", care=types.SimpleNamespace(
         not_closed=lambda texts: [t for t in texts if "flu" not in t]))
     a.presence = types.SimpleNamespace(note=lambda *_: None, face=None)
-    convo.on_change, convo.on_over = a._page_changed, a._talk_over
+    convo.on_change, a.read_due = a._page_changed, False
     return a
 
 
@@ -366,24 +569,25 @@ def test_the_page_comes_last_and_leaves_out_what_you_closed(app):
         assert prompt.endswith("## S\n\n- the trip\n") and "the flu" not in prompt
 
 
-def test_the_quick_bar_shares_the_page_but_not_the_messages(app):
+def test_voice_and_the_quick_bar_share_one_conversation(app):
+    app.args.no_learn = True
     for i, word in enumerate("abcdef"):
         bar_says(app, word, attached=i == 0)
-    assert len(app._bar_history("")) == 12 and app.convo.messages() == []
+    assert len(app._bar_history("")) == 12 == len(app.convo.messages()) and not app.ask_history
     work(app.convo)
     assert "User: a\n" in app.convo.prompts[0] and "[note]" not in app.convo.prompts[0]
-    sent = app._bar_history("")
     # what was attached, and the last three exchanges
-    assert [m["content"][-1] for m in sent[::2]] == ["a", "d", "e", "f"] and set(sent[0]) == {"role", "content"}
-    assert app.convo.turns == []  # the bar has its own journal
-    app.convo.rest(now=True)
-    assert len(app._bar_history("")) == 12  # its page is gone, so all of it goes along again
+    assert [m["content"][-1] for m in app._bar_history("")[::2]] == ["a", "d", "e", "f"]
 
 
-def test_new_in_the_quick_bar_ends_the_talk(app):
-    say(app.convo, "a")
-    app.on_bar_new()
-    assert app.convo.messages() == [] and len(app.convo.closing) == 1
+def test_only_the_newest_picture_goes_along_and_none_is_saved(app):
+    for word in "ab":
+        app._bar_messages({"role": "user", "content": word, "images": ["x"]}, {"role": "assistant", "content": "re"}, True)
+    sent = app._bar_history("")
+    assert "images" not in sent[0] and "picture was attached" in sent[0]["content"] and sent[2]["images"] == ["x"]
+    assert "images" not in app.convo.messages()[2]
+    again = app.convo.make()
+    assert "picture was attached" in again.messages()[2]["content"] and "images" not in again.turns[2]
 
 
 def test_words_can_be_added_while_the_page_is_being_written(app, monkeypatch):
@@ -432,8 +636,7 @@ def test_what_is_on_the_page_is_not_searched_for(online, text, here):
 def test_go_search_the_web_is_about_what_you_were_just_talking_about(online):
     recent = online.convo.just_now()
     assert online.web.must("Go search the web", recent) and "the trams in Porto" in [m["content"] for m in recent]
-    online.convo.now[0] += 11 * 60  # the talk is over
-    online.convo.rest()
+    online.convo.new()
     assert online.convo.just_now() == [] and not online._from_this_talk("When is Tomas away?")
 
 
@@ -442,14 +645,88 @@ def test_a_question_about_a_search_result_goes_to_the_web(online):
     assert not online._from_this_talk("What does the second one say about flights to Lisbon?")
 
 
-def test_the_bar_counts_its_room_again_when_the_page_is_put_away(app):
-    asked = []
-    app.presence.face = types.SimpleNamespace(bar_open=types.SimpleNamespace(is_set=lambda: True),
-                                              bar_check_room=lambda: asked.append(len(app._bar_history(""))))
-    bar_says(app, "hello")
-    app.ask_history[0]["old"] = True  # it's on the page
-    assert app.convo.rest(now=True)
-    assert asked[-1] == 2  # without the page, it goes along word for word again
+# ---- what the quick bar shows
+
+@pytest.fixture
+def shown(app):
+    """app.shown: what the quick bar was sent."""
+    app.shown = []
+    app.presence.face = types.SimpleNamespace(bar_open=threading.Event(), bar_ready=threading.Event(), bar_capture_hidden=False, bar_check_room=lambda: None,
+                                              bar_conversations=lambda state, log: app.shown.append((state, log)))
+    app.convo.answers.append({"title": "Trip", "new": [{"section": "S", "text": "x"}]})
+    say(app.convo, "a", "b")
+    work(app.convo)
+    app.suggest_lock, app.suggest_count, app.suggesting = threading.Lock(), 0, threading.Event()
+    return app
+
+
+def test_the_log_is_only_loaded_for_another_conversation(shown):
+    trip = shown.convo.talk
+    shown._show_talks()
+    state, log = shown.shown[-1]
+    assert state["name"] == "Trip" and state["movable"] and state["page"] == shown.convo.page_file()
+    bar_says(shown, "c")
+    assert shown.shown[-1][1] is None
+    shown.on_bar_talk("new")
+    assert shown.shown[-2][1] == [] or shown.shown[-1][1] == []
+    shown.shown.clear()
+    shown.on_bar_talk("select", trip.id)
+    assert [q for q, _ in shown.shown[0][1]] == ["a", "b", "c"] and shown.shown[0][0]["current"] == trip.id
+    shown.on_bar_talk("rename", trip.id, "Lisbon")
+    assert shown.shown[-1][0]["name"] == "Lisbon" and shown.shown[-1][1] is None
+
+
+def test_an_answer_stays_with_its_question_when_you_pick_another_conversation(shown):
+    trip = shown.ask_talk = shown.convo.talk
+    shown.on_bar_talk("new")
+    shown._bar_messages({"role": "user", "content": "q"}, {"role": "assistant", "content": "late"}, talk=shown.ask_talk)
+    assert trip.turns[-1]["content"] == "late" and not shown.convo.turns
+
+
+def test_the_answer_to_a_check_in_goes_with_the_check_ins(shown):
+    trip = shown.convo.talk
+    shown._add_own("reminder", "Call Priya?")
+    shown._choose_talk()
+    assert shown.convo.talk is trip  # a reminder needs no answer
+    shown._add_own("checkin", "How is the report going?")
+    shown._choose_talk()
+    assert shown.convo.talk.kind == "checkins" and shown.shown[-1][1] == [("", "Call Priya?"), ("", "How is the report going?")]
+    shown.on_bar_talk("select", trip.id)  # no, I want to ask something else
+    shown._choose_talk()
+    assert shown.convo.talk is trip
+
+
+def test_talking_opens_the_bar(shown):
+    face, opened = shown.presence.face, []
+    face.bar_open_for_voice = lambda: opened.append(1)
+    assert not shown._open_for_voice() and not opened  # there's no quick bar yet
+    face.bar_ready.set()
+    assert shown._open_for_voice() and opened == [1] and shown.voice_opens
+
+
+def test_the_screenshot_is_taken_before_the_bar_opens(shown):
+    face, order, done = shown.presence.face, [], threading.Event()
+    face.bar_ready.set()
+    face.bar_open_for_voice = lambda: (order.append("open"), done.set())
+    shown.screen_on = True
+    shown._start_screen_grab = lambda: order.append("picture")
+    shown._open_for_voice()
+    assert done.wait(2) and order == ["picture", "open"]
+
+
+def test_a_command_about_conversations_is_not_kept(shown):
+    trip, n = shown.convo.talk, len(shown.convo.talk.turns)
+    said, streamed = [], []
+    face = shown.presence.face
+    face.bar_said, face.bar_stream, face.bar_done = said.append, streamed.append, lambda _s: None
+    shown._read = shown._checkin_gap = lambda *_: 0
+    shown.presence.set = lambda *_: None
+    shown.ask_talk = trip
+    shown._fixed_in_bar("New conversation", EarlierTalks(shown.convo, None).command("New conversation"))
+    assert said == ["Okay, this is a new conversation."] and not streamed and shown.shown[-1][1] == []
+    assert len(trip.turns) == n and not shown.convo.turns
+    shown._fixed_in_bar("Remind me at 5", "Okay, at 5.")
+    assert streamed == ["Okay, at 5."] and trip.turns[-1].get("aside")
 
 
 # ---- talking on without a pause
@@ -534,3 +811,14 @@ def test_the_model_does_not_see_the_name_of_the_assistant(convo):
     say(convo, "a", "b")
     work(convo)
     assert "User: a\nAI: re a" in convo.prompts[0] and "Jarvis" not in convo.prompts[0]
+
+
+@pytest.mark.parametrize("text, asks", [
+    ("Let's get back to the tomatoes.", False), ("Let's continue about the trip.", True),
+    ("Resume the previous conversation about my computer.", True), ("Back to the budget.", True)])
+def test_what_is_only_on_this_page_does_not_go_to_another_conversation(two, text, asks):
+    """asks: the model may pick one of the others."""
+    two.new("Garden")
+    two.talk.doc = Document("Garden", [("Tomatoes", ["**Budget:** 20 euros."])])
+    next(t for t in two.all if t is not two.talk).doc = Document("Trip", [("Money", ["**Budget:** 900 euros."])])
+    assert EarlierTalks(two, None).about(text) is asks
