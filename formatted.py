@@ -5,6 +5,7 @@ import os
 import re
 
 PANEL, MUTED = "#1A1F28", "#9AA4B2"
+BULLETS = ("bullet", "bullet2", "bullet3", "bullet4")  # by how many others they're under
 INLINE = re.compile(r"(\*\*[^*\n]+\*\*|`[^`\n]+`)")   # **bold** and `code` inside a line
 
 
@@ -16,11 +17,12 @@ class Formatted:
         self.out.tag_configure("h", font=self.font(11, "bold"), spacing1=4)
         mono = ("Consolas", 10) if os.name == "nt" else ("DejaVu Sans Mono", 9)
         self.out.tag_configure("code", font=mono, background=PANEL)
-        self.out.tag_configure("bullet", lmargin1=10, lmargin2=26)
+        for deep in range(4):  # a bullet, and those under another one
+            self.out.tag_configure(BULLETS[deep], lmargin1=10 + 18 * deep, lmargin2=26 + 18 * deep)
 
     def _render(self, text):
         """Write an answer at the end of the log: **bold**, `code`, lists, headings, code blocks."""
-        o, in_code = self.out, False
+        o, in_code, indents = self.out, False, []
         lines = text.split("\n")
         for i, line in enumerate(lines):
             nl = "\n" if i < len(lines) - 1 else ""
@@ -32,15 +34,29 @@ class Formatted:
                 continue
             m = re.match(r"\s*#{1,6}\s+(.*)", line)
             if m:
+                indents = []
                 self._inline(m.group(1), ("h",))
                 o.insert("end", nl, "h")
                 continue
-            m = re.match(r"\s*(?:[-*\u2022]|(\d+[.)]))\s+(.*)", line)
+            m = re.match(r"(\s*)(?:[-*\u2022]|(\d+[.)]))\s+(.*)", line)
             if m:
-                o.insert("end", (m.group(1) or "\u2022") + "  ", "bullet")
-                self._inline(m.group(2), ("bullet",))
-                o.insert("end", nl, "bullet")
+                indent = len(m.group(1).expandtabs(4))
+                while indents and indent < indents[-1]:
+                    indents.pop()
+                if not indents or indent > indents[-1]:
+                    indents.append(indent)
+                tag = BULLETS[min(len(indents), len(BULLETS)) - 1]
+                o.insert("end", (m.group(2) or "\u2022") + "  ", tag)
+                self._inline(m.group(3), (tag,))
+                o.insert("end", nl, tag)
                 continue
+            if indents and line.strip() and line.startswith("  "):  # a paragraph under a bullet
+                tag = BULLETS[min(len(indents), len(BULLETS) - 1)]
+                self._inline(line.strip(), (tag,))
+                o.insert("end", nl, tag)
+                continue
+            if line.strip():
+                indents = []  # a list that comes after this starts again
             self._inline(line, ())
             o.insert("end", nl)
         while o.compare("end-2c", ">", "answer") and o.get("end-2c") == "\n":
