@@ -183,8 +183,11 @@ class Results:
 
     sounds_like = ("make the document with the results for my appraisal", "write my appraisal responses")
 
+    def rules_out(self, text):
+        return not self.goals.ready
+
     def about(self, text):
-        return self.goals.ready and bool(_ABOUT.search(text) and _GOALS.search(text) and _MAKE.search(text))
+        return not self.rules_out(text) and bool(_ABOUT.search(text) and _GOALS.search(text) and _MAKE.search(text))
 
     def context(self, text="", now=None):
         self.asked = text or self.asked

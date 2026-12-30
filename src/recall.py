@@ -63,7 +63,7 @@ class NoteSearch:
     def prepare(self):
         """Embeds all notes, so the first question doesn't wait for it. Runs in the background."""
         try:
-            with self.lock, self._keeping_chat_model():
+            with self.lock, self.keeping_chat_model():
                 self.ready = True  # (taken back when the chat model was pushed out)
                 self._embed_notes(self._texts(), timeout=300)
         except Exception as e:
@@ -75,7 +75,7 @@ class NoteSearch:
         self.presence.note(f"[memory] the chat model picks whole topics, which is slower ({why})")
 
     @contextmanager
-    def _keeping_chat_model(self):
+    def keeping_chat_model(self):
         """Stops using this model if Ollama throws the chat model out for it (OLLAMA_MAX_LOADED_MODELS=1,
         say): loading that again for every answer would be far slower than what this saves."""
         chat = self.chat_model()
@@ -117,7 +117,7 @@ class NoteSearch:
             questions = [said[:1500]]
             if before and LEANS_BACK.search(said):
                 questions.append(before[-500:] + " " + said[:1500])
-            with self._keeping_chat_model():
+            with self.keeping_chat_model():
                 self._embed_notes(texts, timeout=15)
                 asked = self._embed([QUESTION + q for q in questions], timeout=15)
             meaning = (np.stack([self.vectors[text] for *_, text in texts]) @ asked.T).max(axis=1)

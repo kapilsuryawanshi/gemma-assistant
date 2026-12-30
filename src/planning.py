@@ -657,8 +657,11 @@ class Planner:
 
     sounds_like = ("make a plan for my goal", "break this goal down into steps", "I'm late with my plan, give it new dates")
 
+    def rules_out(self, text):
+        return not self.goals.ready
+
     def about(self, text):
-        return self.goals.ready and (bool(_PLAN.search(text)) or self._proposing() and text.startswith(self.asked) and not _ORDER.search(text))
+        return not self.rules_out(text) and (bool(_PLAN.search(text)) or self._proposing() and text.startswith(self.asked) and not _ORDER.search(text))
 
     def instead_of(self, text):
         """While a proposal is open, 'remove the workshop' is about the plan, not about the task list."""

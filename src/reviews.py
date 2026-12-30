@@ -163,6 +163,9 @@ class Reviews:
 
     sounds_like = ("let's do my weekly review", "what did I work on last week?", "did my week go well?")
 
+    def rules_out(self, text):
+        return not self.goals.ready
+
     def about(self, text):
         return self.goals.ready and bool(_REVIEW.search(text)) or self._worked(text)
 

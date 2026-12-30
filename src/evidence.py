@@ -346,8 +346,11 @@ class Evidence:
 
     sounds_like = ("I completed the project, log it as evidence", "keep this as an achievement", "what did I achieve for my goals?")
 
+    def rules_out(self, text):
+        return not self.goals.ready
+
     def about(self, text):
-        if not self.goals.ready:
+        if self.rules_out(text):
             return False
         waits = (self.open or {}).get("kind") == "details" or self.expected
         return bool(waits and text.startswith(self.asked)) or bool(_TALK.search(text) or _LOG.search(text) or _DID.search(text))

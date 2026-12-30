@@ -119,6 +119,8 @@ class Background:
         app = self.app
         if app._read_ahead_due():
             self.check("read ahead", app._read_ahead)
+        if app.choosing.to_prepare() and not app._in_use():
+            app.choosing.prepare()
         if app.choosing.due() and app._quiet_for_background():
             self.check("choosing", app.choosing.write)
         if app.emails and self.check("email", app.emails.due) and (not self.pending or app.emails.asked_for):

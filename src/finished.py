@@ -502,8 +502,11 @@ class Finished:
 
     sounds_like = ("look for finished documents that count for my goals",)
 
+    def rules_out(self, text):
+        return not self.goals.ready
+
     def about(self, text):
-        return bool(self.goals.ready and (self.open and self.asked and text.startswith(self.asked) or _ASKS.search(text)))
+        return bool(not self.rules_out(text) and (self.open and self.asked and text.startswith(self.asked) or _ASKS.search(text)))
 
     def context(self, text="", now=None):
         if not (question := self.open):

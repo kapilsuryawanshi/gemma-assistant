@@ -635,8 +635,11 @@ class Web:
     sounds_like = ("what's the weather tomorrow?", "who won the match?", "what does it cost now?", "who is the prime minister now?",
                    "look this up online")
 
+    def rules_out(self, text):
+        return bool(REPEATS.search(text))  # 'every morning, tell me the news' is a routine
+
     def about(self, text):
-        if REPEATS.search(text):  # 'every morning, tell me the news' is a routine
+        if self.rules_out(text):
             return False
         return bool(_WEB.search(text) or _FRESH.search(text) or _FACT.search(text) or said_url(text) or self._recent() and _FOLLOW.search(text))
 
