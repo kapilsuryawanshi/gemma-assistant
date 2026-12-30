@@ -92,7 +92,8 @@ ACCENT, ACCENT_SOFT, ON_ACCENT = "#6EE1FF", "#173842", "#0E1116"
 WARN, ERROR = "#FFC864", "#FF8A7A"
 
 WRITING, SPEAKING = "Writing\u2026", "Speaking\u2026 Esc or tap Right Ctrl to stop"  # shown under its name
-LOG_MAX_LINES = 18          # the conversation log grows up to this many lines, then scrolls (normal size)
+LOG_LINES = 18              # the conversation log's height in lines (normal size) ...
+UNDER_LINES = 6             # ... and what the bar has room for besides: what you could ask next, for example
 DEFAULT_COLS = 52           # the box's and the log's width in characters (normal size)
 LONG_PASTE = 280            # pasted text longer than this becomes "the text to work on"
 MAX_IMAGES = 4
@@ -668,7 +669,6 @@ class QuickBar(Formatted):
         self.shown = False
         self.result = ""
         self.question = ""       # what you sent, shown above the answer
-        self.out_lines = 0
         family = "Segoe UI" if os.name == "nt" else "DejaVu Sans"
         self.font = lambda size, weight="normal": (family, size, weight)
         try:
@@ -677,10 +677,10 @@ class QuickBar(Formatted):
             self.k = 1.0
         size = self._load_size()
         self.cols = int(min(200, max(40, size.get("cols", DEFAULT_COLS))))
-        self.max_lines = int(min(80, max(6, size.get("lines", LOG_MAX_LINES))))
+        self.lines = int(min(80, max(6, size.get("lines", LOG_LINES))))
         self.listed = size.get("list", True)           # the list of conversations is showing
         self.closed = set(size.get("closed", ()))      # the folders in it that are folded
-        self.sized = "cols" in size  # resized by you: the log keeps that height instead of growing
+        self.sized = "cols" in size  # resized by you, so the size is remembered
         self._grab, self._resize_job = None, None
         self._build()
 
@@ -707,6 +707,7 @@ class QuickBar(Formatted):
         w.bind("<Escape>", self._escape)
         body = self.body = tk.Frame(w, bg=BG, padx=14, pady=12)
         body.pack(side="right", padx=1, pady=1, fill="both", expand=True)
+        body.pack_propagate(False)  # its size is set in _fit_size, whatever is in it. The log takes what the rest leaves
         self.side = TalkList(w, self.font, self.k, self._talk_action, lambda row, name: Tooltip(row, name, self.font(9)),
                              self.closed, self._save_size)
         w.bind("<Control-f>", self._search)
@@ -737,8 +738,6 @@ class QuickBar(Formatted):
         self.room = tk.Label(head, bg=BG, fg=MUTED, font=self.font(8))  # how much of the context window is used
         self.room_tip = Tooltip(self.room, "", self.font(9))
 
-        tk.Frame(body, bg=BG).pack(fill="both", expand=True)  # what's left when the list is higher than the conversation
-
         # the camera preview (shown only while the camera is on)
         self.cam_box = tk.Frame(body, bg=BG)
         view_ring = tk.Frame(self.cam_box, bg=BORDER)
@@ -756,14 +755,16 @@ class QuickBar(Formatted):
                  font=self.font(8), justify="left", anchor="w").pack(anchor="w", pady=(2, 6))
         self._button(cam_text, "Turn off", self._camera_off, small=True).pack(anchor="w")
 
-        # keeps the bar's width (see _fit_width)
-        self.width_box = tk.Frame(body, bg=BG, height=1)
-        self.width_box.pack()
+        # From the bottom up: notes, the text box, the camera. What's packed last (the log) gets what's left.
+        self.note_box = tk.Frame(body, bg=BG)
+        self.note_box.pack(side="bottom", fill="x")
+        self.note = tk.Label(self.note_box, bg=BG, fg=WARN, font=self.font(9), justify="left",
+                             anchor="w", wraplength=400)
 
         # where you type, with the plus menu and the mic in it; your words show here while you talk.
         # While the mic icon records, the text sits above the icons (see _mic_paint).
         self.type_box = box = RoundedBox(body, scale=self.k)
-        box.pack(fill="x", pady=(8, 0))
+        box.pack(side="bottom", fill="x", pady=(8, 0))
         self.attach_box = tk.Frame(box, bg=PANEL)  # the cards of what's attached, above the text (see _refresh_attachments)
         self.attach_box.columnconfigure((0, 1), weight=1, uniform="cards")
         pad = round(box.PAD * self.k)
@@ -797,22 +798,23 @@ class QuickBar(Formatted):
         self.hint.place(x=8, y=4, bordermode="outside")  # (a little to the right of the cursor)
         w.bind("<<Paste>>", self._paste_elsewhere)
 
-        self.note_box = tk.Frame(body, bg=BG)
-        self.note_box.pack(fill="x")
-        self.note = tk.Label(self.note_box, bg=BG, fg=WARN, font=self.font(9), justify="left",
-                             anchor="w", wraplength=400)
-
         # the conversation log (hidden until the first request); a scroll bar appears once it's long.
         # Like a chat panel, it sits at the top, above the attachments, the box and the buttons
         # (see _begin), so the newest answer is right above where you type.
         self.res = tk.Frame(body, bg=BG)
         log_box = tk.Frame(self.res, bg=BG)
-        log_box.pack(fill="x", pady=(6, 0))
-        self.out = tk.Text(log_box, height=3, width=self.cols, wrap="word", bg=BG, fg=TEXT, relief="flat", bd=0,
+        tk.Frame(self.res, bg=BORDER, height=1).pack(side="bottom", fill="x", pady=(12, 4))  # divides it from the box
+        log_box.pack(fill="both", expand=True, pady=(6, 0))  # (what comes under it is packed before it, from the bottom up)
+        self.out = tk.Text(log_box, height=1, width=1, wrap="word", bg=BG, fg=TEXT, relief="flat", bd=0,
                            font=self.font(10), padx=0, pady=4, highlightthickness=0, cursor="arrow",
                            selectbackground="#2E5560", state="disabled", yscrollcommand=self._log_scrolled)
-        self.log_bar = tk.Scrollbar(log_box, orient="vertical", command=self.out.yview)
-        self.out.pack(side="left", fill="x", expand=True)
+        self.log_bar = tk.Scrollbar(log_box, orient="vertical", command=self._drag_bar)
+        self.out.pack(side="left", fill="both", expand=True)
+        self.at_end = True  # the end of the log stays in sight, until you scroll up to read something
+        for event in ("<Configure>", "<<WidgetViewSync>>"):  # (tkinter works out how high long texts are a moment later)
+            self.out.bind(event, self._settle)
+        for event in ("<MouseWheel>", "<Button-4>", "<Button-5>", "<Key>", "<B1-Motion>"):
+            self.out.bind(event, lambda _e: self.out.after_idle(self._you_scrolled), add="+")
         self.out.bind("<Button-1>", lambda _e: self.out.focus_set(), add="+")  # so Ctrl+C copies a selection
         self.out.tag_configure("who", foreground=ACCENT, font=self.font(8, "bold"))
         self.out.tag_configure("q", foreground=SOFT, font=self.font(10, "italic"))
@@ -823,14 +825,15 @@ class QuickBar(Formatted):
         self._format_tags()
         self.res_buttons = tk.Frame(self.res, bg=BG)
         self.log_box = log_box
-        tk.Frame(self.res, bg=BORDER, height=1).pack(fill="x", pady=(12, 4))  # divides it from the box
         self.stop_button = self._button(self.res_buttons, "Stop", self.stop)  # (while it's writing)
         self.stop_button.pack(side="left")
         self.next_box = tk.Frame(self.res, bg=BG)  # what you could ask next (see suggest)
         self.move_link = tk.Label(self.res, text="Move this question\u2026", bg=BG, fg=MUTED, font=self.font(9), cursor="hand2")
         self.move_link.bind("<ButtonRelease-1>", self._move_pressed)
         Tooltip(self.move_link, "Put your last question and its answer in another conversation", self.font(9))
-        self._fit_width()
+        w.update_idletasks()
+        self.rest = head.winfo_reqheight() + box.winfo_reqheight() + 56   # how high all but the log is (56: the space around them)
+        self._fit_size()
         self._show_list()
         self.drops = self._accept_drops()
 
@@ -854,8 +857,6 @@ class QuickBar(Formatted):
         if lines != int(self.input.cget("height")):
             self.input.configure(height=lines)
             self.input.see("insert")
-            if self.shown:
-                self.place()
 
     def _key(self, event):
         """What you type while you're talking would be overwritten by your words, so it's left out."""
@@ -939,8 +940,6 @@ class QuickBar(Formatted):
         if self.talk_id != before and not other:
             self._keep_attachments()  # it has an id now
         self._show_move()
-        if self.shown:
-            self.place()
 
     def _keep_attachments(self, id=None, sent=False):
         """What's attached stays with its conversation, also when it's closed. sent: only what was sent."""
@@ -967,7 +966,6 @@ class QuickBar(Formatted):
         self.busy, self.result, self.question, self.end_status = False, "", "", ""
         self._drop_suggestions()
         self.res_buttons.pack_forget()
-        self.log_bar.pack_forget()
         o = self.out
         o.configure(state="normal")
         o.delete("1.0", "end")
@@ -981,9 +979,7 @@ class QuickBar(Formatted):
                 o.configure(state="disabled")
         else:
             self.res.pack_forget()
-        o.see("end")
-        self._fit()
-        o.see("end")
+        self._to_end()
         if other or self.told:  # (it's loaded again each time the bar opens, also after you've picked a file: what's wrong
             self.clear_note()   # with that file has to stay)
         if not self.told and not exchanges and self.page_path and os.path.exists(self.page_path):
@@ -1033,11 +1029,11 @@ class QuickBar(Formatted):
         self.head.update_idletasks()
         taken = sum(c.winfo_reqwidth() + 10 for c in self.head.pack_slaves() if c is not self.title)
         font = tkfont.Font(font=self.font(11, "bold"))
-        self.title.configure(text=cut(self.talk_name, font, max(60, self.width_box.winfo_reqwidth() - taken - 10)))
+        self.title.configure(text=cut(self.talk_name, font, max(60, self.width - taken - 10)))
 
     def _show_move(self):
         if self.movable and not self.busy and self.res.winfo_manager():
-            self.move_link.pack(anchor="e", pady=(6, 0), after=self.log_box)
+            self.move_link.pack(side="bottom", anchor="e", pady=(6, 0), before=self.log_box)
         else:
             self.move_link.pack_forget()
 
@@ -1215,7 +1211,7 @@ class QuickBar(Formatted):
 
     def _card_width(self):
         """Two next to each other in the box."""
-        return max(150, (self.width_box.winfo_reqwidth() - round(2 * self.type_box.PAD * self.k)) // 2 - 4)
+        return max(150, (self.width - round(2 * self.type_box.PAD * self.k)) // 2 - 4)
 
     def _refresh_attachments(self):
         for child in self.attach_box.winfo_children():
@@ -1241,8 +1237,6 @@ class QuickBar(Formatted):
             self.attach_box.grid_remove()
         self._keep_attachments()
         self.check_room()
-        if self.shown:
-            self.place()
 
     # files dragged onto the bar
     def _accept_drops(self):
@@ -1405,11 +1399,10 @@ class QuickBar(Formatted):
         self.clear_note()
         self.cam_photo = None
         self.cam_view.configure(image="", text="Starting\u2026")
-        self.cam_box.pack(fill="x", pady=(8, 0), before=self.width_box)
+        self.cam_box.pack(side="bottom", fill="x", pady=(8, 0), after=self.type_box)
         if not self.cam_ticking:
             self.cam_ticking = True
             self._camera_tick()
-        self.place()
         self._focus()
 
     def _camera_off(self):
@@ -1419,8 +1412,6 @@ class QuickBar(Formatted):
         self.cam_photo = None
         self.cam_view.configure(image="", text="")
         self.cam_box.pack_forget()
-        if self.shown:
-            self.place()
 
     def _camera_tick(self):
         if not self._camera_live():
@@ -1626,8 +1617,6 @@ class QuickBar(Formatted):
                 self.wave.grid_remove()
                 self.send_button.grid_remove()
                 self.mic_button.set_look(tip="Talk: click, or hold it down")
-        if self.shown:
-            self.place()
 
     def _set_input(self, text):
         self.input.delete("1.0", "end")
@@ -1647,7 +1636,7 @@ class QuickBar(Formatted):
         if not self.file:
             return
         try:
-            data = {**({"cols": self.cols, "lines": self.max_lines} if self.sized else {}), **({} if self.listed else {"list": False}),
+            data = {**({"cols": self.cols, "lines": self.lines} if self.sized else {}), **({} if self.listed else {"list": False}),
                     **({"closed": sorted(self.closed)} if self.closed else {})}
             if not data:  # back to the normal size: nothing to remember
                 self.file.remove()
@@ -1659,7 +1648,7 @@ class QuickBar(Formatted):
     def _resize_start(self, e):
         char_w = max(1, tkfont.Font(font=self.font(11)).measure("0"))
         line_h = max(1, tkfont.Font(font=self.font(10)).metrics("linespace"))
-        self._grab = (e.x_root, e.y_root, self.cols, self.max_lines, char_w, line_h)
+        self._grab = (e.x_root, e.y_root, self.cols, self.lines, char_w, line_h)
 
     def _resize_drag(self, e):
         """Dragging the grip up and left makes the bar wider and its conversation taller."""
@@ -1668,9 +1657,9 @@ class QuickBar(Formatted):
         x0, y0, cols, lines, char_w, line_h = self._grab
         sw, sh = self.win.winfo_screenwidth(), self.win.winfo_screenheight()
         max_cols = max(40, int((sw - 120) / char_w))
-        max_lines = max(6, int((sh - 320) / line_h))  # leaves room for the box and the buttons
+        max_lines = max(6, int((sh - 18 - self.rest) / line_h) - UNDER_LINES)
         self.cols = int(min(max_cols, max(40, cols + (x0 - e.x_root) / char_w)))
-        self.max_lines = int(min(max_lines, max(6, lines + (y0 - e.y_root) / line_h)))
+        self.lines = int(min(max_lines, max(6, lines + (y0 - e.y_root) / line_h)))
         self.sized = True
         if self._resize_job is None:  # redraw at most every 30 ms while dragging
             self._resize_job = self.win.after(30, self._apply_size)
@@ -1683,24 +1672,24 @@ class QuickBar(Formatted):
         self._save_size()
 
     def _resize_reset(self, _e=None):
-        self.cols, self.max_lines, self.sized = DEFAULT_COLS, LOG_MAX_LINES, False
+        self.cols, self.lines, self.sized = DEFAULT_COLS, LOG_LINES, False
         self._apply_size()
         self._save_size()
 
     def _apply_size(self):
         self._resize_job = None
-        self.out.configure(width=self.cols)
-        self._fit_width()
-        self.out_lines = 0  # make _fit set the log's height again
-        self._fit()
+        self._fit_size()
         if self.shown:
             self.place()
 
-    def _fit_width(self):
-        """The bar is as wide as self.cols characters in the text box's font."""
-        width = self.cols * tkfont.Font(font=self.font(11)).measure("0") + 18
-        self.width_box.configure(width=width)
-        self.note.configure(wraplength=max(300, width - 24))
+    def _fit_size(self):
+        """The bar is as wide as self.cols characters in the text box's font, and has room for self.lines lines of the
+        conversation and what's under them. What's in it doesn't change that: it would jump while you read, or when you
+        pick another conversation."""
+        self.width = self.cols * tkfont.Font(font=self.font(11)).measure("0") + 18
+        self.note.configure(wraplength=max(300, self.width - 24))
+        high = self.rest + (self.lines + UNDER_LINES) * tkfont.Font(font=self.font(10)).metrics("linespace")
+        self.body.configure(width=self.width + 28, height=min(high, self.win.winfo_screenheight() - 18))
         self._fit_name()
 
     def _new_pressed(self):
@@ -1725,15 +1714,12 @@ class QuickBar(Formatted):
         self._show_log()
         self._write_question(self.question or "(help with this)")
         self._show_status(WORKING + "\u2026")
-        self.out.see("end")
-        self.res_buttons.pack(fill="x", pady=(8, 0), after=self.log_box)
-        self._fit()
-        self.place()
+        self._to_end()
+        self.res_buttons.pack(side="bottom", fill="x", pady=(8, 0), before=self.log_box)
 
     def _show_log(self):
         if not self.res.winfo_manager():
-            self.res.pack(fill="x", before=self.cam_box if self.cam_box.winfo_manager() else self.width_box)  # above the box
-            self.win.update_idletasks()  # the log needs its real width before _fit counts its lines
+            self.res.pack(fill="both", expand=True)
 
     def _write_question(self, q):
         """Your question, and where the answer to it starts. "": it spoke up by itself."""
@@ -1758,7 +1744,6 @@ class QuickBar(Formatted):
         """What it's doing now, as the last line of the log: right under its name, or under what it has written so
         far. It's no part of the answer, which is written in above it (see _append). "": nothing."""
         o = self.out
-        at_bottom = o.yview()[1] >= 0.999
         o.configure(state="normal")
         o.delete("status", "end-1c")
         if text and o.get("1.0", "end-1c"):
@@ -1767,9 +1752,8 @@ class QuickBar(Formatted):
             o.mark_gravity("status", "right")  # what's written there comes before it
             o.tag_configure("status", foreground=color)
         o.configure(state="disabled")
-        if at_bottom:
+        if self.at_end:
             o.see("end")
-        self._fit()
 
     def stream(self, fragment):
         if not self.busy:
@@ -1784,24 +1768,36 @@ class QuickBar(Formatted):
 
     def _append(self, text, tag=None):
         """Add to the end of the answer; follow along only if you haven't scrolled up to read."""
-        at_bottom = self.out.yview()[1] >= 0.999
         self.out.configure(state="normal")
         self.out.insert("status", text, tag or "")
         self.out.configure(state="disabled")
-        if at_bottom:
+        if self.at_end:
             self.out.see("end")
-        self._fit()
 
     def _log_scrolled(self, first, last):
-        """The log's scroll position changed: show the scroll bar once there's more than fits.
-        (It stays until New, so the text doesn't jump back and forth as it rewraps.)"""
+        """The log's scroll position changed. The scroll bar is there when there's more than fits."""
         self.log_bar.set(first, last)
-        if self.out_lines < self.max_lines:
-            return  # the log is still growing with the text (see _fit), so it all fits
-        if (float(first) > 0.0 or float(last) < 1.0) and not self.log_bar.winfo_ismapped():
+        if float(first) <= 0.0 and float(last) >= 1.0:
+            self.log_bar.pack_forget()
+        elif not self.log_bar.winfo_manager():
             self.log_bar.pack(side="right", fill="y", before=self.out)
-            if self.shown:
-                self.place()
+
+    def _settle(self, _event=None):
+        """The log got higher or lower, or it's known now how high its text is."""
+        if self.at_end:
+            self.out.see("end")
+        self._log_scrolled(*self.out.yview())
+
+    def _to_end(self):
+        self.at_end = True
+        self.out.see("end")
+
+    def _drag_bar(self, *how):
+        self.out.yview(*how)
+        self._you_scrolled()
+
+    def _you_scrolled(self):
+        self.at_end = self.out.yview()[1] >= 0.999
 
     def done(self, stopped=False):
         if not self.busy:
@@ -1831,8 +1827,6 @@ class QuickBar(Formatted):
     def warn(self, message):
         self.note.configure(text=message, fg=WARN)
         self.note.pack(fill="x", pady=(8, 0))
-        if self.shown:
-            self.place()
 
     def clear_note(self):
         self.note.pack_forget()
@@ -1876,8 +1870,6 @@ class QuickBar(Formatted):
         """The answer is complete: nothing left to stop."""
         self.res_buttons.pack_forget()
         self._show_move()
-        self._fit()
-        self.place()
 
     # ------------------------------------------------------------ what you could ask next
     def suggest(self, prompts):
@@ -1885,15 +1877,13 @@ class QuickBar(Formatted):
         if self.busy or not self.result or not self.res.winfo_manager():
             return  # you've gone on already
         self._drop_suggestions()
-        width = max(300, self.width_box.winfo_reqwidth() - 24)
+        width = max(300, self.width - 24)
         for text in prompts:
             b = self._button(self.next_box, text, lambda text=text: self._pick(text), small=True)
             b.configure(fg=ACCENT, anchor="w", justify="left", wraplength=width, pady=3)
             b.pack(fill="x", pady=(4, 0))
         if prompts:
-            self.next_box.pack(fill="x", pady=(6, 0), after=self.log_box)
-        if self.shown:
-            self.place()
+            self.next_box.pack(side="bottom", fill="x", pady=(6, 0), before=self.log_box)
 
     def _pick(self, text):
         draft = self.input.get("1.0", "end-1c")  # (sending empties the box, and this isn't what was in it)
@@ -1910,28 +1900,12 @@ class QuickBar(Formatted):
     def _format_answer(self):
         """Redraw the streamed (plain) answer with its formatting, keeping the scroll position."""
         o = self.out
-        top, at_bottom = o.yview()[0], o.yview()[1] >= 0.999
+        top = o.yview()[0]
         o.configure(state="normal")
         o.delete("answer", "end-1c")
         self._render(self.result.strip())
         o.configure(state="disabled")
-        if at_bottom:
+        if self.at_end:
             o.see("end")
         else:
             o.yview_moveto(top)
-        self._fit()
-
-    def _fit(self):
-        """Grow the conversation log with the text, up to max_lines (then it scrolls). Once you've
-        resized the bar, the log keeps the height you gave it."""
-        try:
-            n = self.out.count("1.0", "end", "displaylines")
-            n = n[0] if isinstance(n, tuple) else n
-        except tk.TclError:
-            n = None
-        lines = self.max_lines if self.sized else max(3, min(self.max_lines, n or 3))
-        if lines != self.out_lines:
-            self.out_lines = lines
-            self.out.configure(height=lines)
-            if self.shown:
-                self.place()
