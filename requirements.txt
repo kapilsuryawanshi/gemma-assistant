@@ -1,4 +1,4 @@
-# Python dependencies for the local voice assistant (assistant.py)
+# Python dependencies for the local voice assistant (src/assistant.py)
 # Install with:  pip install -r requirements.txt
 # Python 3.10 - 3.12 recommended.
 
