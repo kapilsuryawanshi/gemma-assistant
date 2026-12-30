@@ -76,7 +76,7 @@ It can use the internet when you ask (web.py; --no-web turns that off)
   "Search the web for ...", "who was Ada Lovelace?" (Wikipedia), "what's the weather in Pune?", "read example.com and tell me ...",
   "google ..." and "open the first one" (in your own browser).
 
-Everything it knows lives in one folder (default: "Assistant" next to this script):
+Everything it knows lives in one folder (default: "Assistant" next to the src folder):
   Assistant/
     settings.json        the assistant's name and the tray menu's wake word / hands-free / speech bubble / clipboard choices
     soul.md              its mission, who it is and how it talks (yours to edit; {name} = its name)
@@ -88,6 +88,7 @@ Everything it knows lives in one folder (default: "Assistant" next to this scrip
     conversations/messages/  their last few messages, for the app
     conversations/deleted/   what you deleted or merged, kept for 30 days
     conversation.json    which conversation is selected
+    choices.json         which features your requests were offered to, for 30 days (see choosing.py)
     reminders.json       pending reminders
     goals.md             your goals: paste them in, and it gives each one an ID once you confirm
     goals-outline.md     how it read them, to check (goals.json is the same for the app)
@@ -123,6 +124,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -135,6 +137,7 @@ from audio import (MIC_RATE, SENTENCE_END, PushToTalk, Speaker, WhisperSTT, beep
 from behaviour import Behaviour
 from calls import Calls
 from checkins import Checkins, Topic, note_day
+from choosing import Choosing
 from dates import days_asked, spoken_day
 from debrief import Debriefs
 from desktop import ask_for_folder, grab_screen_under_mouse, idle_seconds
@@ -514,6 +517,7 @@ class Assistant:
         for module in (self.skills, self.earlier, self.debriefs, self.wrapup, self.reports, self.planner, self.sorter, self.emails, self.checkins, self.reviews, self.results, self.finished, self.evidence, self.goals, self.reminders, self.tasks, self.meetings, self.routines, self.behaviour, self.thinking, self.filing, self.steps, self.web):  # an answer to a check-in comes first
             if module:
                 self.toolbox.register(module)
+        self.choosing = Choosing(self.home.choices_path, self.memory.search, self.toolbox, self.presence.note, on=not args.no_learn)
         self.call_watch = Calls(self._not_calls)    # is another app using the microphone?
         self.reminders_queued = set()          # due reminders on their way (when, what)
         self.reminders_called = set()          # the ones it already called your name for
@@ -1857,7 +1861,11 @@ class Assistant:
         if self.filing:
             self.filing.attached = bool(req.get("files"))
         try:
-            answer = self._skill_in_bar(req, text) if req.get("skill") else self._bar_command(text)
+            if req.get("skill"):
+                answer = self._skill_in_bar(req, text)
+            else:
+                with self._noting_choice(text):
+                    answer = self._bar_command(text)
         except Interrupted:
             self.streamed = ""
             self.presence.face.bar_done(True)
@@ -1877,6 +1885,18 @@ class Assistant:
             return False
         self._fixed_in_bar(req.get("shown") or text, answer)
         return True
+
+    @contextmanager
+    def _noting_choice(self, text):
+        """Which features this request was offered to, and what was called, goes into choices.json (see choosing.py)."""
+        try:
+            request = self.choosing.hear(text)
+        except Exception as e:  # these are only notes: the request goes on without them
+            self.presence.note(f"[choosing] {type(e).__name__}: {e}")
+            request = None
+        yield
+        if request:
+            self.choosing.handled(request)
 
     # ---------------------------------------------------------- skills (see skills.py)
     def _skill_in_bar(self, req, text):
@@ -2226,6 +2246,7 @@ class Assistant:
         about a past day, or as something newly learned."""
         about = self.memory.mentions(phrase, notes)
         self.convo.forget(about)
+        self.choosing.forget(about)
         self.background.put(("forget", about))
 
     def _forget(self, phrase, ask=True, notes=None):
@@ -2299,6 +2320,7 @@ class Assistant:
 
     def _new_reminder(self, heard):
         """Sets the reminder that was asked for. Returns what to say."""
+        self.toolbox.called = "set_reminder"
         if not (parsed := self.reminders.parse(heard)):
             return "Sorry, I didn't catch when. Try something like, remind me at three PM to call the vendor."
         self.reminders.add(*parsed)
@@ -2641,7 +2663,8 @@ class Assistant:
         elif self.presence.face:
             self.presence.face.bubble_unheard()  # (in case it was turned off while you talked)
         try:
-            return self.handle_text(text, screen)
+            with self._noting_choice(text):
+                return self.handle_text(text, screen)
         finally:
             if self.presence.face:
                 self.presence.face.bubble_settled()  # done, also when there was nothing to say
@@ -3302,6 +3325,8 @@ class Assistant:
             compact_due = compact_due or check("conversation", self.convo.needs_compaction)
             if self._read_ahead_due():
                 check("read ahead", self._read_ahead)
+            if self.choosing.due() and self._quiet_for_background():
+                check("choosing", self.choosing.write)
             if self.emails and check("email", self.emails.due) and (not pending or self.emails.asked_for):
                 self._look_at_emails()
             if self.sorter and self.running and not pending and check("sort", self.sorter.due):

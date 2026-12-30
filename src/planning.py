@@ -655,6 +655,8 @@ class Planner:
     def _proposing(self):
         return bool(self.draft and (question := self.open) and question["what"] in ("save", "move") and question["typed"] == self.typed)
 
+    sounds_like = ("make a plan for my goal", "break this goal down into steps", "I'm late with my plan, give it new dates")
+
     def about(self, text):
         return self.goals.ready and (bool(_PLAN.search(text)) or self._proposing() and text.startswith(self.asked) and not _ORDER.search(text))
 

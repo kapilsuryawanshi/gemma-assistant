@@ -206,6 +206,8 @@ class Behaviour:
     def drop_question(self):
         self.waiting, self.fresh = None, False
 
+    sounds_like = ("from now on, keep your answers short", "don't call me that any more", "always answer formally")
+
     def about(self, text):
         text = text.replace("\u2019", "'")
         if _RULE_TALK.search(text):

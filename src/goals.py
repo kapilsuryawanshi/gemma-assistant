@@ -971,6 +971,8 @@ class Goals:
     def drop_question(self):
         self.waiting = None
 
+    sounds_like = ("what are my goals this year?", "how is my first goal going?", "am I going to make my objectives?")
+
     def about(self, text):
         return bool(self.waiting) or bool(_GOAL_TALK.search(text))
 

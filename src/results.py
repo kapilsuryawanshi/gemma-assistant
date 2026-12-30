@@ -181,6 +181,8 @@ class Results:
         self.asked = text
         return None
 
+    sounds_like = ("make the document with the results for my appraisal", "write my appraisal responses")
+
     def about(self, text):
         return self.goals.ready and bool(_ABOUT.search(text) and _GOALS.search(text) and _MAKE.search(text))
 

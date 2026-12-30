@@ -902,6 +902,8 @@ class Routines:
     def drop_question(self):
         self.waiting = None
 
+    sounds_like = ("every morning at nine, tell me the news", "do this every week", "stop doing that every day", "what do you do on a schedule?")
+
     def about(self, text):
         if _ABOUT.search(text) or REPEATS.search(text):
             return True

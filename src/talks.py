@@ -957,6 +957,8 @@ class EarlierTalks:
             return f"Okay, it's called {self.talks.talk.name} now."
         return None
 
+    sounds_like = ("let's continue our conversation about the trip", "go back to what we talked about yesterday")
+
     def about(self, text):
         return bool(_CONTINUE.search(text)) and bool(self.talks.earlier()) and not self.talks.only_here(text)
 

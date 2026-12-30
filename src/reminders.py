@@ -479,6 +479,9 @@ class Reminders:
             Tool("list_reminders", "Read out the reminders, when the user asks which ones there are.", lambda: self.read_out(self.asked[1]), {}),
         ]
 
+    sounds_like = ("remind me at four to call the bank", "let me know when it's time to leave", "tell me in ten minutes to take the bread out",
+                   "don't let me forget this at noon")
+
     def about(self, text):
         """Could this be about a reminder: does it say so, or name something that's pending?"""
         text = heard_reminder(text)

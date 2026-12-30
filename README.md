@@ -32,6 +32,7 @@ The files in `src`:
 | `phrases.py` | What short answers mean (a yes, a no, an undo) and which words are the same, for all features |
 | `dates.py` | Which day is meant by 'tomorrow', 'last Friday' or 'December 28', and how a day is said, for all features |
 | `questions.py` | A question that it asked you, which stays open for a few minutes |
+| `choosing.py` | Which features a request could be for, by its meaning. It only takes notes for now |
 | `store.py` | Saves what it keeps in files, so that a damaged or locked file is never overwritten |
 | `memory.py` | What it remembers about you: learning, finding, tidying and forgetting notes |
 | `care.py` | What's going on in your life that it asks about, and keeping closed things closed |
@@ -1069,6 +1070,7 @@ Assistant/
   conversations/attachments/  the texts and pictures attached to each
   conversations/deleted/   what you deleted or merged, for 30 days
   conversation.json     which conversation is selected
+  choices.json          which features your requests were offered to, for 30 days (see "Adding functions")
   reminders.json        pending reminders
   goals.md              your goals, pasted in by you; it adds the IDs once you confirm them
   goals-outline.md      how it read your goals, to check (written again each time)
@@ -1142,11 +1144,17 @@ Tests listed as `xfailed` are known bugs: each describes what should happen, and
 
 Things the assistant can do are functions the model picks from. Each feature keeps its own in its own file, as a list of `Tool`s, and is added with one line in `Assistant.__init__`: `self.toolbox.register(feature)`. From then on the model is told about them. The top of `toolbox.py` describes what a feature needs; `Reminders` in `reminders.py`, `Tasks` in `tasks.py`, `Checkins` in `checkins.py` and `Routines` in `routines.py` are examples.
 
+The model only sees the functions of the features a request could be for, because a small model chooses better from few. Each feature says so by its own words (`about`). They miss what's put differently: *"I owe Priya the slides"* is for the tasks. So each feature also has a few examples (`sounds_like`), and `choosing.py` compares those with a request by meaning, with `embeddinggemma`. **For now it only takes notes** in `choices.json` in the assistant's folder, and chooses nothing. The notes have what you asked, stay on your computer, go after 30 days, and leave out what you have it forget. With `--no-learn` there are none. To see what the meaning would have added:
+```bash
+python src/choosing.py
+```
+
 Don't add a function for each way of asking. A function does one simple thing; for everything with several items, conditions or calculations, a feature offers its items and basic operations to `steps.py` as a kit. `TaskKit` in `taskkit.py` is a small example, and the top of the class `Steps` lists what a kit has.
 
 To see how reliably a model picks the right one, with Ollama running:
 ```bash
 python tests/eval_tools.py gemma4:e2b functiongemma     # reminders
+python tests/eval_choosing.py --call gemma4:e2b          # is a request offered to the right feature?
 python tests/eval_tasks.py gemma4:e2b functiongemma     # tasks
 python tests/eval_checkins.py gemma4:e2b                # check-ins
 python tests/eval_routines.py gemma4:e2b                # routines: setting them up, and doing them

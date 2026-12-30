@@ -500,6 +500,8 @@ class Finished:
         if (question := self.open) and question["turn"] != self.turn:  # one asked just now belongs to the answer
             self.open = None
 
+    sounds_like = ("look for finished documents that count for my goals",)
+
     def about(self, text):
         return bool(self.goals.ready and (self.open and self.asked and text.startswith(self.asked) or _ASKS.search(text)))
 

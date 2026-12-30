@@ -1132,6 +1132,8 @@ class Reports:
                 and bool(re.search(r"\btime ?-?sheets?\b|\b(?:my|our|a new|the new) (?:\w+ ){0,2}(?:reports?|updates?)\b", first, re.I) or any(is_in(n, first) for n in self.names()))
                 and not re.search(r"^\W*(?:write|summari[sz]e|translate|fix|correct|improve|proofread|rewrite|reply)\b", first, re.I))
 
+    sounds_like = ("fill in my timesheet", "I worked two hours on that project", "write my status report")
+
     def about(self, text):
         text = text.replace("\u2019", "'")
         if self.open and self.heard and text.startswith(self.heard):

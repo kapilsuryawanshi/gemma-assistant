@@ -344,6 +344,8 @@ class Evidence:
         if (question := self.open) and question["turn"] != self.turn:  # one asked just now belongs to the answer
             self.open = None
 
+    sounds_like = ("I completed the project, log it as evidence", "keep this as an achievement", "what did I achieve for my goals?")
+
     def about(self, text):
         if not self.goals.ready:
             return False

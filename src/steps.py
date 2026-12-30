@@ -525,6 +525,8 @@ class Steps:
         self.asked = ""
         self.changed = []      # the modules that it just changed something in
 
+    sounds_like = ("rename all these files with the date in front", "mark every task of that project as done")
+
     def about(self, text):
         if _HOW_TO.match(text):
             return False

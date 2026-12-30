@@ -928,6 +928,8 @@ class Sorter:
         words = content_words(text)
         return any(sum(any(same_word(w, v) for w in words) for v in set(content_words(t["title"]))) >= 1 for t in self.tasks.store.load() if t["status"] != "done")
 
+    sounds_like = ("what do others want from me?", "help me decide on this request", "write a reply that says no to them")
+
     def about(self, text):
         text = text.replace("\u2019", "'")
         if self._is_open() and self.heard and text.startswith(self.heard) and not _QUESTION.search(text) and len(text.split()) <= 25:

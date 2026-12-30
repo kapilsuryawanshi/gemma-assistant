@@ -19,6 +19,8 @@ and may have:
 
     for_skills            functions that only a skill can use (see skills.py), as in tools
 
+    sounds_like           a few examples of what people say to it, for choosing by meaning (see choosing.py)
+
     instead_of(text)      names of other modules' functions to leave out for this sentence, because this
                           module has a better one ('remind me every day' isn't a reminder for once)
     drop_question()       forget a question that's still open, because another module took over
@@ -83,6 +85,7 @@ class Toolbox:
         self.call_model = call_model
         self.modules = []
         self.steps = None   # steps.Steps, for what no single function can do
+        self.called = None  # the function that was called last, or "command" when it was done without the model (for choosing.py)
 
     def register(self, module):
         taken = {t.name for m in self.modules for t in m.tools}
@@ -96,6 +99,7 @@ class Toolbox:
         for module in self.modules:
             if answer := module.command(text, now):
                 self._took(module)
+                self.called = "command"
                 return answer
         return None
 
@@ -127,6 +131,7 @@ class Toolbox:
                 several = tool.simple.startswith("change") and any(n == name and a != arguments for n, a in calls)   # 'invoices to Finance, scans to Scans'
                 if tool.simple and self.steps and self.steps in modules and (several or too_much(tool.simple, text)):
                     module, tool, arguments = self.steps, self.steps.tools[0], {"request": text}
+                self.called = tool.name
                 answer = tool.run(arguments if isinstance(arguments, dict) else {})
                 if isinstance(answer, Unable) and self.steps and module is not self.steps:
                     better = self.steps.instead(text, answer)

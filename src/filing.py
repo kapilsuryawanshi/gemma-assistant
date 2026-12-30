@@ -1137,6 +1137,8 @@ class Filing:
     def drop_question(self):
         self.waiting, self.fresh = None, False
 
+    sounds_like = ("where is that document?", "what does the contract say about this?", "clean up the folder", "save this in a file")
+
     def about(self, text):
         if REPEATS.search(text):
             return False

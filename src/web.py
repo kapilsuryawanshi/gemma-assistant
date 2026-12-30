@@ -632,6 +632,9 @@ class Web:
             return self.google_in_browser(query=self.query)
         return None
 
+    sounds_like = ("what's the weather tomorrow?", "who won the match?", "what does it cost now?", "who is the prime minister now?",
+                   "look this up online")
+
     def about(self, text):
         if REPEATS.search(text):  # 'every morning, tell me the news' is a routine
             return False

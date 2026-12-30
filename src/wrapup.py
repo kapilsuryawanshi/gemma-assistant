@@ -363,6 +363,8 @@ class WrapUp:
     def _answers(self, text):
         return bool(self.open) and bool(self.heard) and text.replace("\u2019", "'").startswith(self.heard)
 
+    sounds_like = ("let's wrap up the day", "I'm finished working for today", "what are my top three for tomorrow?")
+
     def about(self, text):
         if self._answers(text):
             return True

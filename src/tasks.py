@@ -664,6 +664,9 @@ class Tasks:
         self.waiting = self.linking = None
         self.fresh = False
 
+    sounds_like = ("add a task to my to-do list", "I finished that task", "what do I still have to do?", "move this task to next week",
+                   "note down that I have to call the bank", "what should I do first?")
+
     def about(self, text):
         if TASK_TALK.search(text) or (self.store.can_undo and re.search(r"\bundo\b", text, re.I)):
             return True
