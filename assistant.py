@@ -1828,7 +1828,8 @@ class Assistant:
             face.bar_warn(self.picture_warning())
         think = self._think(req.get("instruction") or "")
         self.presence.set("thinking", THINKING if think else "Writing in the quick bar")
-        face.bar_status((THINKING if think else WORKING) + "\u2026")
+        looked = "" if not found else "Read the page. " if found.one_page else "Searched the web. "
+        face.bar_status(looked + (THINKING if think else WORKING) + "\u2026")
         reply, aloud = "", ReadAloud()
         may_search = not found and self._for_the_web(req)
         try:
