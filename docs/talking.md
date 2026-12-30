@@ -1,0 +1,77 @@
+# Talking to it
+
+## Ask something by voice
+
+Hold **Right Ctrl** in any app, speak, and let go. You can talk for as long as you like.
+
+| Do this | What happens |
+|---|---|
+| Hold **Right Ctrl**, speak, let go | It answers, written and spoken |
+| Tap **Right Ctrl** | The voice stops |
+| Double-tap **Right Ctrl** | Do not disturb goes on or off |
+| Right Ctrl with another key, such as C | Nothing: your normal shortcuts still work |
+
+Your words appear on the screen while you talk. It may correct a few of them when you're done.
+
+Each answer to a question of yours is also put on the clipboard. To stop that, untick **Copy replies to the clipboard** in the tray menu.
+
+## Use the wake word
+
+Right-click the tray icon and tick **Listen for "Hey Jarvis"**. Then say "Hey Jarvis" and your question, in one breath or after the beep. A pause of about 1.5 seconds ends it.
+
+It's off until you turn it on. The listening happens on your computer, and nothing is kept until it hears the wake word. Another wake word needs [its own small model](../README.md#your-own-wake-word-eg-hey-gemma-or-hey-friday).
+
+## Have a conversation without keys
+
+Tick **Hands-free: listen for my reply after speaking** in the tray menu. After each answer it chimes and listens for about 6 seconds, so you can just answer.
+
+## Answer when it calls you
+
+When the assistant has something to say, it first asks *"Hey Kapil?"* (with your name) and listens for about six seconds.
+
+- **Say yes**, *"go ahead"* or *"what's up?"* and it goes on. You can also answer within three minutes with Right Ctrl.
+- **Say no, or nothing**, and it tries again: after 2 minutes for a reminder, after 10 to 15 minutes for anything else.
+
+## Keep it quiet
+
+| For… | Do this |
+|---|---|
+| now | Double-tap **Right Ctrl**, or tick **Do not disturb** in the tray menu. Reminders still come. |
+| calls | Nothing. While another app uses your microphone, it says nothing by itself, not even reminders. They come after the call. (Windows only) |
+| certain hours | Start it with `--quiet 22-7`. Reminders, and routines with a set time, still come. |
+| always | Start it with `--no-proactive`. Only reminders and your own routines speak up. |
+| all spoken answers in the quick bar | Untick **Read answers aloud** in the **+** menu |
+
+If it stays quiet all day because an app such as a noise remover always uses the microphone, see [It never speaks up](troubleshooting.md#it-never-speaks-up).
+
+## Let it see your screen
+
+Tick **Send my screen when I talk** in the tray menu. From then on, a picture of the screen under your mouse goes along with what you say:
+
+- *"What does this error mean?"*
+- *"Which of these should I pick?"*
+
+It's off until you turn it on, and off again after a restart. The pictures go to the model on your computer and aren't kept. While it's on, the assistant's face doesn't show in screen sharing either.
+
+## Get a more careful answer
+
+| Say | What happens |
+|---|---|
+| *"Think carefully: should I take on this project?"* | It thinks before this one answer, which takes longer |
+| *"Turn thinking on"* | It thinks before every answer |
+| *"Quick answer: what's 15% of 80?"* | No thinking for this one |
+| *"Turn thinking off"* | Back to normal |
+
+The model has to be able to do this. The **Model** menu shows which ones can.
+
+## What the tray icon shows
+
+| Color | Meaning |
+|---|---|
+| Grey | Idle |
+| Red | Listening |
+| Amber | Working on it |
+| Green | Speaking |
+| Purple | Do not disturb |
+
+There's also an animated face. Tick **Show face** in the tray menu if you'd like to see it. Drag it where you want it, and right-click it for its size and sounds.
