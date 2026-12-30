@@ -521,7 +521,6 @@ class Tasks:
         items = self.store.load()
         about = []  # how the filter is said: 'high priority', 'in Website', 'due today'
         status_text = (argument(status) or "").lower()
-        when = (argument(due) or "").lower()
         if status_text in ("open", "all", "remaining", "unfinished", "incomplete"):
             status = None
         values, problem = self._read(priority, status, None)
@@ -544,37 +543,20 @@ class Tasks:
             items = [t for t in items if t["project"] == project]
             about.append(f"in {project}")
         if self._has_goals and (wanted := argument(goal)):
-            if re.search(r"\b(?:un|not )linked\b|\bno[ _]goal\b|\bwithout\b", wanted, re.I):
-                items = [t for t in items if t["goal"] in (None, NO_GOAL)]
-                about.append("without a goal")
-            elif id := self._goal(wanted):
-                items = [t for t in items if t["goal"] in self.goals.under(id)]
-                about.append(f"for {self.goals.name(id)}")
-        if when:
-            if "overdue" in when or "late" in when.split():
-                items = [t for t in items if t["due"] and due_day_of(t) < today and t["status"] != "done"]
-                about.append("overdue")
-            elif "week" in when and not re.search(r"\bin\b", when):
-                monday = today - timedelta(days=today.weekday()) + timedelta(days=7 if "next" in when else 0)
-                first = monday if "next" in when else date.min  # 'this week' includes what's overdue
-                items = [t for t in items if t["due"] and first <= due_day_of(t) <= monday + timedelta(days=6)]
-                about.append("due next week" if "next" in when else "due this week")
-            elif day := parse_due(when, today):
-                # 'what's due today' includes what's overdue
-                items = [t for t in items if t["due"] and (due_day_of(t) == day or (day == today and due_day_of(t) < day))]
-                about.append(f"due {spoken_day(day, today)}")
-            else:
+            items, said = self._for_goal(items, wanted)
+            about += said
+        if when := (argument(due) or "").lower():
+            items, said = self._due_in(items, when, today)
+            if not said:
                 return f"I didn't understand the due date {due}. Try today, this week or overdue."
+            about.append(said)
         what = (kind + "task{}" + (" " + " ".join(about) if about else ""))
         if not items:
             return f"You don't have any {what.format('s')}."
         items.sort(key=self._order)
         self.show(items)
         intro = f"You have {len(items)} {what.format('' if len(items) == 1 else 's')}"
-        group_by_said, group_by = group_by, _choice(argument(group_by) or "", GROUPINGS, {"due date": "due", "projects": "project",
-                                                              "priorities": "priority", "statuses": "status"})
-        if self._has_goals and re.search(r"\b(?:goals?|objectives?)\b", argument(group_by_said) or "", re.I):
-            group_by = "goal"
+        group_by = self._grouping(argument(group_by) or "")
         read, left = items[:SPOKEN_TASKS], len(items) - SPOKEN_TASKS
         more = f" There {'is' if left == 1 else 'are'} {left} more." if left > 0 else ""
         if not group_by:
@@ -585,6 +567,34 @@ class Tasks:
         parts = [f"{name[1]}: {'; '.join(self._line(t, priority, group_by) for t in groups[name])}."
                  for name in sorted(groups)]
         return f"{intro}. {' '.join(parts)}{more}"
+
+    def _for_goal(self, items, wanted):
+        """(those for this goal, how that's said)"""
+        if re.search(r"\b(?:un|not )linked\b|\bno[ _]goal\b|\bwithout\b", wanted, re.I):
+            return [t for t in items if t["goal"] in (None, NO_GOAL)], ["without a goal"]
+        if id := self._goal(wanted):
+            return [t for t in items if t["goal"] in self.goals.under(id)], [f"for {self.goals.name(id)}"]
+        return items, []
+
+    @staticmethod
+    def _due_in(items, when, today):
+        """(those due then, how that's said) for 'overdue', 'next week' or a day. The second is empty if it isn't a time."""
+        if "overdue" in when or "late" in when.split():
+            return [t for t in items if t["due"] and due_day_of(t) < today and t["status"] != "done"], "overdue"
+        if "week" in when and not re.search(r"\bin\b", when):
+            monday = today - timedelta(days=today.weekday()) + timedelta(days=7 if "next" in when else 0)
+            first = monday if "next" in when else date.min  # 'this week' includes what's overdue
+            return [t for t in items if t["due"] and first <= due_day_of(t) <= monday + timedelta(days=6)], "due next week" if "next" in when else "due this week"
+        if day := parse_due(when, today):
+            # 'what's due today' includes what's overdue
+            return [t for t in items if t["due"] and (due_day_of(t) == day or (day == today and due_day_of(t) < day))], f"due {spoken_day(day, today)}"
+        return items, ""
+
+    def _grouping(self, said):
+        """'project', 'priority', 'status', 'due' or 'goal', or None."""
+        if self._has_goals and re.search(r"\b(?:goals?|objectives?)\b", said, re.I):
+            return "goal"
+        return _choice(said, GROUPINGS, {"due date": "due", "projects": "project", "priorities": "priority", "statuses": "status"})
 
     def _as_evidence(self, task):
         return self.evidence.task_done(task) if self.evidence else ""

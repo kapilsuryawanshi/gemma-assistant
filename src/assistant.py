@@ -135,6 +135,7 @@ from pynput import keyboard
 
 from audio import (MIC_RATE, SENTENCE_END, PushToTalk, Speaker, WhisperSTT, beep, joined,
                    listen_for_followup, missed_tone, transcribe_with_ollama)
+from background import Background
 from behaviour import Behaviour
 from calls import Calls
 from checkins import Checkins, Topic, note_day
@@ -156,7 +157,7 @@ from activity import told
 from longspeech import LongSpeech
 from longtext import how_many, joined_texts, needs_text, part_size, take_notes
 from meetings import WORK_HOURS, Meetings, related_to
-from memory import Memory, fact_text, for_prompt, split_fact, stamp_now
+from memory import Memory, fact_text, for_prompt, split_fact
 from models import (DEFAULT_MODEL, Models, context_label, context_size, load, load_context_sizes, room_for, same_model,
                     set_context_size, spoken_name, starting_model, unload)
 from ollama_client import (OLLAMA, CutOff, Interrupted, TooLong, all_on_graphics_card, chars_per_token, context_room, context_sizes,
@@ -213,9 +214,6 @@ LIVE_WORDS_EVERY = 0.4        # seconds from one live transcription to the next 
 
 NO_MIC = "I can't hear you, because the microphone doesn't open. Please check that it's connected and that Windows allows it."
 DEFAULT_NAME = "Jarvis"       # the assistant's name until you pick one with --name
-LEARN_AT_ONCE = 6    # exchanges in one model call that learns from them
-LEARN_AGAIN = 60     # seconds before what couldn't be learned is tried again ...
-LEARN_TRIES = 10     # ... each time a minute later, and how often in a row (about 45 minutes in all)
 IDLE_BEFORE_BACKGROUND = 20   # seconds of quiet before memory learning/summaries run
 PAST_CHARS_PER_TURN = 2500    # cap on what's loaded when you ask about a past day
 SUGGEST_AGAIN = 1.0           # seconds after a tap of Right Ctrl before it goes on with what you could ask next
@@ -458,14 +456,10 @@ class Assistant:
         self.call_watch = Calls(self._not_calls)    # is another app using the microphone?
         self.reminders_queued = set()          # due reminders on their way (when, what)
         self.reminders_called = set()          # the ones it already called your name for
-        self.next_goals = 0.0                  # when to see if goals.md has new lines
-        self.next_documents = time.time() + 120  # when to see if you finished a document
-        self.next_scan = 0.0                   # when to see if the notes need looking through (check-ins)
 
         self.room_asked = 0                    # how often the bar asked for its room (only the last one is answered)
         self.ask_cancel = threading.Event()    # set = stop with the request from the quick bar that's being handled
         self.last_asked = self.ask_cancel      # the same for the newest request, which may still be waiting
-        self.housekeeping_at = self._next_housekeeping()  # the weekly memory tidy (Sunday 00:00)
         self.jobs = queue.Queue()              # main work: speech, quick-bar requests, proactive events
         self.background = queue.Queue()        # memory learning and summarizing
         self.bg_idle = threading.Event()
@@ -494,7 +488,7 @@ class Assistant:
         self.greeted_on = None
         self.away = False
 
-        threading.Thread(target=self._background_loop, daemon=True).start()
+        threading.Thread(target=Background(self).loop, daemon=True).start()
         threading.Thread(target=self._proactive_loop, daemon=True).start()
         self.ptt = PushToTalk(self, args.mic)
         if self.presence.face and args.ask_key.lower() != "none":
@@ -1720,22 +1714,8 @@ class Assistant:
         self.last_interaction = time.time()
         self.next_checkin = time.time() + self._checkin_gap()
 
-        sent = msg
-        if not found and (shot := self._screen_result(self.voice_shot if req.get("voice") else None)):  # only with this question
-            sent = {**msg, "content": msg["content"] + SCREENSHOT, "images": [*msg.get("images", ()), shot]}
-        if asks_memory(req.get("instruction") or "") and not req.get("context") and not req.get("images"):
-            sent = {**sent, "content": sent["content"] + FROM_NOTES}
-        messages = [{"role": "system", "content": system}] + self._bar_history(system, sent) + [sent]
-        if found:
-            messages = self._web_messages(found, written=True)
-        pictures = sum(len(m.get("images") or []) for m in messages)
-        approx = sum(len(m["content"]) for m in messages) // 4 + 300 * pictures
-        size = context_size(self.args.model)
-        if not context_room(self.args.model) and approx > (size * 85 // 100 if size else self.args.ask_tokens):
-            face.bar_warn(f"That's a lot of text (about {approx:,} tokens). If the answer ignores part of "
-                          "it, pick a larger context window in the tray menu.")
-        if req.get("images") and self.model_sees_pictures() is False:
-            face.bar_warn(self.picture_warning())
+        messages = self._bar_request(req, msg, system, found)
+        self._warn_in_bar(req, messages)
         think = self._think(req.get("instruction") or "")
         self.presence.set("thinking", THINKING if think else "Writing in the quick bar")
         looked = "" if not found else "Read the page. " if found.one_page else "Searched the web. "
@@ -1748,13 +1728,8 @@ class Assistant:
             if may_search:
                 start, frags = first_sentence(frags)
                 if self.web.needs_web(req["instruction"], start) and not self.ask_cancel.is_set():
-                    frags.close()  # it can't know this: search instead
-                    self.presence.note("[web] the model doesn't know this: searching")
-                    done = self.commands.search_now(req["instruction"].strip(), typed=True) or Done(NOT_SEARCHED)
-                    if isinstance(done, Done):
-                        self._done_in_bar(req, done)
-                    else:
-                        self._answer_in_bar(req, done)
+                    frags.close()  # it can't know this
+                    self._search_in_bar(req)
                     return
             for frag in frags:
                 if not reply and not frag.strip():
@@ -1780,14 +1755,7 @@ class Assistant:
         if not stopped:
             self._read(aloud.finish())
         if reply.strip():
-            attached = bool(req.get("context") or req.get("images"))
-            self._bar_messages(msg, {"role": "assistant", "content": reply.strip()}, attached, talk=self.ask_talk, shown=shown,
-                               sources=found.source_list() if found and not stopped else "")
-            if not stopped and self.toolbox.about(reply):
-                self.offered = (shown, reply, time.time())  # a "yes" next may mean: do what you offered
-            if req.get("voice") and not stopped and not attached and not self.args.no_learn:
-                # (what you type is only remembered when you ask for that; what a page says isn't about you)
-                self.background.put(("learn", shown, "(answered from the internet)" if found else reply))
+            self._keep_bar_answer(req, msg, reply.strip(), shown, found, stopped)
             face.bar_check_room()  # now, not only once it's been read out
         self._end_reading()
         self.presence.set("idle")
@@ -1797,6 +1765,48 @@ class Assistant:
             if not stopped:
                 self.presence.react("happy")
                 self.copy_reply(reply)
+
+    def _bar_request(self, req, msg, system, found):
+        """All that goes to the model: the instructions, the conversation, and your request with what belongs to it."""
+        if found:
+            return self._web_messages(found, written=True)
+        sent = msg
+        if shot := self._screen_result(self.voice_shot if req.get("voice") else None):  # only with this question
+            sent = {**msg, "content": msg["content"] + SCREENSHOT, "images": [*msg.get("images", ()), shot]}
+        if asks_memory(req.get("instruction") or "") and not req.get("context") and not req.get("images"):
+            sent = {**sent, "content": sent["content"] + FROM_NOTES}
+        return [{"role": "system", "content": system}] + self._bar_history(system, sent) + [sent]
+
+    def _warn_in_bar(self, req, messages):
+        """Says it when the text may be too long, or when the model can't see your pictures."""
+        pictures = sum(len(m.get("images") or []) for m in messages)
+        approx = sum(len(m["content"]) for m in messages) // 4 + 300 * pictures
+        size = context_size(self.args.model)
+        if not context_room(self.args.model) and approx > (size * 85 // 100 if size else self.args.ask_tokens):
+            self.presence.face.bar_warn(f"That's a lot of text (about {approx:,} tokens). If the answer ignores part of "
+                                        "it, pick a larger context window in the tray menu.")
+        if req.get("images") and self.model_sees_pictures() is False:
+            self.presence.face.bar_warn(self.picture_warning())
+
+    def _search_in_bar(self, req):
+        """The model turned out not to know it: searches the web and answers with that."""
+        self.presence.note("[web] the model doesn't know this: searching")
+        done = self.commands.search_now(req["instruction"].strip(), typed=True) or Done(NOT_SEARCHED)
+        if isinstance(done, Done):
+            self._done_in_bar(req, done)
+        else:
+            self._answer_in_bar(req, done)
+
+    def _keep_bar_answer(self, req, msg, reply, shown, found, stopped):
+        """The answer joins the conversation, and what you said may be learned from."""
+        attached = bool(req.get("context") or req.get("images"))
+        self._bar_messages(msg, {"role": "assistant", "content": reply}, attached, talk=self.ask_talk, shown=shown,
+                           sources=found.source_list() if found and not stopped else "")
+        if not stopped and self.toolbox.about(reply):
+            self.offered = (shown, reply, time.time())  # a "yes" next may mean: do what you offered
+        if req.get("voice") and not stopped and not attached and not self.args.no_learn:
+            # (what you type is only remembered when you ask for that; what a page says isn't about you)
+            self.background.put(("learn", shown, "(answered from the internet)" if found else reply))
 
     def _bar_failed(self, e, hint=""):
         """There's no answer in the quick bar: says why."""
@@ -2638,41 +2648,6 @@ class Assistant:
         self.next_checkin = time.time() + self._checkin_gap()
         return not self.speaker.cancelled.is_set()
 
-    def _free_for_emails(self):
-        """May the model look at an email now? When you've asked for it, that needs no long quiet first."""
-        if not self.running:
-            return False
-        return self._quiet_for_background() or bool(self.emails.asked_for) and not (
-            self.busy.is_set() or self.talking.is_set() or self.wake_listening.is_set()) and self.jobs.empty()
-
-    def _look_at_emails(self):
-        self.bg_cancel.clear()  # (before the check, as in _background_loop)
-        if not self._free_for_emails():
-            return
-        self.bg_idle.clear()
-        try:
-            self.emails.work(lambda prompt, schema: ollama_json(self.args.model, prompt, schema, self.bg_cancel), self._free_for_emails)
-        except Interrupted:
-            self.emails.try_after = datetime.min  # you started talking: it goes on when it's quiet
-        except Exception as e:
-            self.presence.note(f"[email] {e}")
-        self.read_due = True
-
-    def _judge_actions(self):
-        """Compares new actions with your goals, so that this is ready when you go through them (see triage.py)."""
-        self.bg_cancel.clear()  # (before the check, as in _background_loop)
-        if not self._quiet_for_background():
-            self.sorter.next_look = datetime.min
-            return
-        self.bg_idle.clear()
-        try:
-            self.sorter.work(lambda prompt, schema: ollama_json(self.args.model, prompt, schema, self.bg_cancel), self._quiet_for_background)
-        except Interrupted:
-            self.sorter.next_look = datetime.min
-        except Exception as e:
-            self.presence.note(f"[sort] {e}")
-        self.read_due = True
-
     # ---------------------------------------------------------- routines (see routines.py)
     def _queue_routine(self, returned):
         """Starts the routine that's due, if this is a good moment. Reminders, the daily greeting and
@@ -2881,37 +2856,11 @@ class Assistant:
         self.presence.stop()
 
     # ---------------------------------------------------------- background memory work
-    def _next_housekeeping(self):
-        """When the weekly memory tidy is due (a time.time() value): the most recent Sunday 00:00
-        if it hasn't run since then (so a week is never skipped when the computer was off),
-        otherwise next Sunday 00:00. It runs at the first quiet moment after that."""
-        now = datetime.now()
-        sunday = datetime.combine(now.date() - timedelta(days=(now.weekday() + 1) % 7), datetime.min.time())
-        try:
-            last = datetime.strptime(self.home.load_settings().get("memory_housekeeping", ""), "%Y-%m-%d %H:%M")
-        except (TypeError, ValueError):
-            last = None
-        if last is None or last < sunday:
-            return sunday.timestamp()
-        return (sunday + timedelta(days=7)).timestamp()
-
-    def _housekeeping(self, cancel):
-        self.presence.note("[memory] weekly tidy: merging duplicates and dropping outdated notes...")
-        changed = self.memory.housekeeping(cancel)
-        try:
-            self.home.change_settings(memory_housekeeping=stamp_now())
-        except OSError as e:
-            self.presence.note(f"[memory] couldn't note when the tidy ran: {e}")
-        self.housekeeping_at = self._next_housekeeping()
-        self.presence.note(f"[memory] weekly tidy done: {changed} file{'s' if changed != 1 else ''} changed")
-
     def wait_for_background(self, timeout=20):
         self.bg_idle.wait(timeout)
 
     def _quiet_for_background(self):
-        return (not self.busy.is_set() and not self.talking.is_set() and self.jobs.empty()
-                and not self.wake_listening.is_set()
-                and time.time() - self.last_activity > IDLE_BEFORE_BACKGROUND)
+        return not self._in_use() and time.time() - self.last_activity > IDLE_BEFORE_BACKGROUND
 
     def _catch_up(self):
         """If you talk on without a pause, the page of the conversation is worked on while an answer is being read
@@ -2925,149 +2874,6 @@ class Assistant:
                 self.read_due = True  # what goes along is different now
         except Interrupted:
             self.read_due = True
-
-    def _background_loop(self):
-        """Memory learning and summaries wait until you've been quiet for a bit, so they never
-        compete with a conversation for the GPU. Exchanges are learned in one batch."""
-        pending, compact_due, results, unsorted = [], False, False, []
-        again = []      # what couldn't be learned, because the model didn't answer: the exchanges
-        learn_at = 0.0  # when to try those again
-        tries = 0       # how often that happened in a row
-        trouble = {}    # what went wrong when it looked whether there's something to do, so that it's said once
-
-        def check(what, look):
-            """look(), which says whether there's something to do. If a file can't be read, for instance, that must not end
-            this thread, because then nothing is learned any more until the next start."""
-            try:
-                found = look()
-            except Exception as e:
-                if trouble.get(what) != str(e):
-                    trouble[what] = str(e)
-                    self.presence.note(f"[{what}] {type(e).__name__}: {e}")
-                return False
-            trouble.pop(what, None)
-            return found
-        while True:
-            try:
-                job = self.background.get(timeout=1)
-                if job[0] == "learn":
-                    pending.append((job[1], job[2]))
-                elif job[0] == "compact":
-                    compact_due = True
-                elif job[0] == "results":
-                    results = True
-                elif job[0] == "sort":
-                    unsorted.append(job[1])
-                elif job[0] == "forget":  # what was said about it before isn't learned any more
-                    pending = [p for p in pending if not any(job[1](t) for t in p[:2])]
-                    again = [p for p in again if not any(job[1](t) for t in p[:2])]
-            except queue.Empty:
-                pass
-            if again and (time.time() >= learn_at or not self.running):
-                pending, again = again + pending, []
-            compact_due = compact_due or check("conversation", self.convo.needs_compaction)
-            if self._read_ahead_due():
-                check("read ahead", self._read_ahead)
-            if self.choosing.due() and self._quiet_for_background():
-                check("choosing", self.choosing.write)
-            if self.emails and check("email", self.emails.due) and (not pending or self.emails.asked_for):
-                self._look_at_emails()
-            if self.sorter and self.running and not pending and check("sort", self.sorter.due):
-                self._judge_actions()
-            house = self.running and time.time() >= self.housekeeping_at  # the weekly tidy is due
-            scan = False  # the daily look through the notes, for the check-ins
-            if self.running and self.checkins and not self.args.no_proactive and time.time() >= self.next_scan:
-                self.next_scan = time.time() + 60
-                scan = check("check-in", self.checkins.scan_due)
-            sort = False  # goals.md has lines that weren't there before
-            if self.running and self.goals and time.time() >= self.next_goals:
-                self.next_goals = time.time() + 30
-                sort = check("goals", lambda: self.goals.settled() and self.goals.needs_sorting())
-            documents = False  # you finished one that may be evidence for a goal
-            if self.running and self.finished and not self.args.no_proactive and time.time() >= self.next_documents:
-                self.next_documents = time.time() + 300
-                documents = check("finished", self.finished.look_due)
-            if not pending and not compact_due and not house and not scan and not sort and not results and not unsorted and not documents:
-                self.bg_idle.set()
-                continue
-            # Cleared before the quiet check: if you start talking a moment later, the event
-            # is set again and the model call below stops instead of making you wait.
-            self.bg_cancel.clear()
-            if self.running and not self._quiet_for_background():
-                if scan:
-                    self.next_scan = 0.0  # try again at the next quiet moment
-                if sort:
-                    self.next_goals = 0.0
-                if documents:
-                    self.next_documents = 0.0
-                check("conversation", self._catch_up)
-                continue
-            cancel = self.bg_cancel if self.running else None  # when quitting, always finish
-            self.bg_idle.clear()
-            batch = []
-            try:
-                if pending:
-                    batch, pending = pending[:LEARN_AT_ONCE], pending[LEARN_AT_ONCE:]
-                    saved = self.memory.learn_from(batch, cancel)
-                    if saved is None:  # the model didn't answer: it's kept, but not for ever
-                        tries += 1
-                        if tries < LEARN_TRIES and self.running:
-                            again, learn_at = batch + again, time.time() + LEARN_AGAIN * tries
-                        else:
-                            self.presence.note(f"[memory] nothing could be learned from {len(batch)} exchange{'s' if len(batch) != 1 else ''}")
-                            tries = 0
-                    else:
-                        tries = 0
-                    batch = []
-                    if saved:
-                        self.presence.note("[memory] + " + " | ".join(saved))
-                while unsorted and (not self.running or self._quiet_for_background()):
-                    if saved := self.memory.sort_note(unsorted[0], cancel):
-                        self.presence.note("[memory] sorted: " + " | ".join(saved))
-                    unsorted.pop(0)  # (an interruption keeps it for later)
-                if compact_due:
-                    compact_due = False
-                    while self.convo.needs_compaction() and (not self.running or self._quiet_for_background()):
-                        self.convo.compact(cancel)
-                    if self.convo.needs_compaction():
-                        compact_due = True
-                if results and self.running and not pending and self._quiet_for_background():
-                    results = False
-                    try:
-                        if self.results.write_drafts(lambda prompt, schema: ollama_json(self.args.model, prompt, schema, cancel)):
-                            self.presence.note(f"[results] the drafts are in {self.home.results_path.name}")
-                    except Interrupted:
-                        results = True
-                        raise
-                if results and not self.running:
-                    results = False  # quitting: the file is there, with plain drafts
-                if sort and not pending and self._quiet_for_background():
-                    self.next_goals = time.time() + 600  # if it fails, not again every minute
-                    self.goals.sort_lines(lambda prompt, schema: ollama_json(self.args.model, prompt, schema, cancel))
-                    self.next_goals = 0.0
-                    self.presence.note('[goals] read goals.md. Say "read my goals" to hear what was found')
-                if scan and not pending and self._quiet_for_background():
-                    self.next_scan = time.time() + 600  # if it fails, not again every minute
-                    found = self.checkins.scan(lambda prompt, schema: ollama_json(self.args.model, prompt, schema, cancel),
-                                               self.home.user_name())
-                    self.presence.note("[check-in] from memory, for today: " +
-                                       (" | ".join(i["note"] for i in found) or "nothing"))
-                if documents and not pending and self._quiet_for_background():
-                    self.next_documents = time.time() + 1800  # if it fails, not again every few minutes
-                    found = self.finished.look(lambda prompt, schema: ollama_json(self.args.model, prompt, schema, cancel))
-                    self.presence.note("[finished] documents that may be evidence: " + (", ".join(found) or "none"))
-                if house and not pending and self._quiet_for_background():
-                    self._housekeeping(cancel)  # interrupted: it runs again at the next quiet moment
-            except Interrupted:
-                # You started talking: put the work back and finish it at the next quiet moment.
-                pending = batch + pending
-                compact_due = check("conversation", self.convo.needs_compaction)
-                self.next_scan = self.next_goals = self.next_documents = 0.0
-            except Exception as e:
-                self.presence.note(f"[memory] {e}")
-            self.read_due = True  # it may have changed the notes, or pushed out what was read
-            if not pending and not compact_due and not unsorted:
-                self.bg_idle.set()
 
     # ---------------------------------------------------------- proactive scheduler
     def _checkin_gap(self):
@@ -3086,51 +2892,63 @@ class Assistant:
         while self.running:
             time.sleep(5)
             try:
-                idle = idle_seconds()
-                call = self.on_a_call()
-                if not call:
-                    self._queue_reminders(away=idle > self.args.away * 60)
-                now = time.time()
-                if self.meetings:
-                    self.meetings.keep_fresh()
-                if self.emails:
-                    self.emails.keep_fresh()
-                if idle > self.args.away * 60:
-                    self.away = True
-                    self.away_minutes = int(idle / 60)
-                    continue
-                returned = self.away and idle < 5
-                if returned:
-                    self.away = False
-                if self.meetings:
-                    if not (self.busy.is_set() or self.talking.is_set() or self.wake_listening.is_set()) and self.jobs.empty() and self._queue_briefing():
-                        continue
-                    if self.meetings.in_meeting():
-                        continue  # greetings, routines and check-ins wait until it's over
-                if (self.busy.is_set() or self.talking.is_set() or not self.jobs.empty()
-                        or self.wake_listening.is_set() or self.bar_is_open() and now - self.last_activity < BAR_IN_USE):
-                    continue  # (no check-ins while you're talking or using the quick bar)
-                if call:
-                    continue  # it all stays due, except a welcome back
-                if self.debriefs and idle < 60 and now - self.last_activity > 30 and self._queue_debrief():
-                    continue
-                if self._queue_routine(returned):
-                    continue
-                if self.dnd or self._quiet_now() or self.args.no_proactive:
-                    continue
-                today = datetime.now().date()
-                if self.greeted_on != today and idle < 5 and datetime.now().hour >= 5:
-                    self.greeted_on = today
-                    self.jobs.put(("proactive", "morning", ""))
-                elif returned and now - self.last_proactive > 120:
-                    self.jobs.put(("proactive", "welcome", self.away_minutes))
-                elif (self.checkin_waiting and now < self.yes_until and now - self.last_activity > 30
-                      or idle < 60 and now - self.last_proactive > 600 and not self.routines.due_soon()
-                      and (now > self.next_checkin and not (self.wrapup and self.wrapup.over())  # then it waits until tomorrow
-                           or self.wrapup and self.wrapup.due() and now > self.hold_until and now - self.last_activity > 60)):
-                    self.jobs.put(("proactive", "checkin", int((now - self.last_interaction) / 60)))
+                self._look_around()
             except Exception as e:
                 self.presence.note(f"[proactive] {e}")
+
+    def _look_around(self):
+        """Every 5 seconds: is there something to say by itself? At most one thing at a time, the most urgent first."""
+        idle, now = idle_seconds(), time.time()
+        gone = idle > self.args.away * 60
+        call = self.on_a_call()
+        if not call:
+            self._queue_reminders(away=gone)
+        if self.meetings:
+            self.meetings.keep_fresh()
+        if self.emails:
+            self.emails.keep_fresh()
+        if gone:
+            self.away = True
+            self.away_minutes = int(idle / 60)
+            return
+        returned = self.away and idle < 5
+        if returned:
+            self.away = False
+        if self.meetings:
+            if not self._in_use() and self._queue_briefing():
+                return
+            if self.meetings.in_meeting():
+                return  # greetings, routines and check-ins wait until it's over
+        if self._in_use() or self.bar_is_open() and now - self.last_activity < BAR_IN_USE:
+            return  # (no check-ins while you're talking or using the quick bar)
+        if call:
+            return  # it all stays due, except a welcome back
+        if self.debriefs and idle < 60 and now - self.last_activity > 30 and self._queue_debrief():
+            return
+        if self._queue_routine(returned) or self.dnd or self._quiet_now() or self.args.no_proactive:
+            return
+        today = datetime.now().date()
+        if self.greeted_on != today and idle < 5 and datetime.now().hour >= 5:
+            self.greeted_on = today
+            self.jobs.put(("proactive", "morning", ""))
+        elif returned and now - self.last_proactive > 120:
+            self.jobs.put(("proactive", "welcome", self.away_minutes))
+        elif self._checkin_due(idle, now):
+            self.jobs.put(("proactive", "checkin", int((now - self.last_interaction) / 60)))
+
+    def _in_use(self):
+        """Are you talking to it, or is it busy with something for you?"""
+        return self.busy.is_set() or self.talking.is_set() or self.wake_listening.is_set() or not self.jobs.empty()
+
+    def _checkin_due(self, idle, now):
+        quiet = now - self.last_activity
+        if self.checkin_waiting and now < self.yes_until and quiet > 30:
+            return True
+        if idle >= 60 or now - self.last_proactive <= 600 or self.routines.due_soon():
+            return False
+        if now > self.next_checkin and not (self.wrapup and self.wrapup.over()):  # then it waits until tomorrow
+            return True
+        return bool(self.wrapup and self.wrapup.due() and now > self.hold_until and quiet > 60)
 
 
 # ================================================================ entry point

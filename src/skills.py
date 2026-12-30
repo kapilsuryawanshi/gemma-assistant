@@ -258,6 +258,47 @@ class Skills:
         if len(content_words(request)) < 2 and not attached:
             return "What would you like me to plan and carry out?"
         request = request or f"Help me with the text from {source}"
+        good, steps = self._plan(skill, request, attached, source)
+        writes = [s for s in steps if s["kind"] == "write"]
+        shown = "**Plan**\n" + "\n".join(f"{n}. {self._step_said(s)}" for n, s in enumerate(steps, 1))
+        self.on_plan(shown)
+
+        # 1. looking things up. The functions for all steps are chosen before the first one runs
+        found = self._look_up(steps, now)
+
+        # 2. writing
+        parts, outline = [], "\n".join(f"- {s['title']}: {s['what']}" for s in writes)
+        known = self._looked_up(found, attached, source)
+        values = dict(name=self.name(), request=request, good=good)
+
+        def write_part(s, extra=""):
+            before = "\n\n".join(f"## {t['title']}\n{text}" for t, text in parts if t is not s)[-max(1500, self.room() - len(known)):]
+            text = self.write(self.book.fill(skill.name, "part.md", **values, material="", plan=outline, found=known + "\n" if known else "",
+                                             before=f"\nWhat's written so far:\n\n{before}\n" if before else "", title=s["title"], what=s["what"]) + extra)
+            return re.sub(rf"\A\s*(?:#+\s*|\*\*)?{re.escape(s['title'])}(?:\*\*)?:?[ \t]*\n", "", str(text or ""), flags=re.I).strip()
+        for s in writes:
+            self.on_status(f"Step {steps.index(s) + 1} of {len(steps)}: writing {s['title']}")
+            parts.append((s, write_part(s)))
+
+        # 3. checking it once, and writing the parts with a problem again
+        if len(parts) > 1:
+            self._improve(skill, parts, values, write_part)
+        result = "\n\n".join(f"## {s['title']}\n\n{text}" if len(parts) > 1 else text for s, text in parts)
+        if new := self._own_figures(result, f"{request} {known} {now:%Y}"):
+            result += f"\n\n---\n\nTo check: these figures aren't from you or from what I looked up: {', '.join(new)}."
+
+        # 4. what should change, after your yes. With text of someone else in it, the result isn't shown to the model here
+        later = self._changes(steps, now, "" if found or attached else result)
+        copied = self.copy(result)
+        if self.typed:
+            return self._with_changes(f"{shown}\n\n---\n\n{result}", later, request)
+        said = f"I made a plan with {len(steps)} steps and carried it out: {joined(s['title'] for s in writes)}. The result is in the sidebar" + (" and on the clipboard." if copied else ".")
+        said = self._with_changes(said, later, request)
+        self._shown = (said, f"{shown}\n\n---\n\n{result}")
+        return said
+
+    def _plan(self, skill, request, attached, source):
+        """(what a good result is, the steps): looking up first, then writing, then what should change."""
         user, tools = self.name(), self._tools()
         sources = [said for tool, said in _SOURCES.items() if tool in tools]
         self.on_status("Making a plan")
@@ -274,10 +315,11 @@ class Skills:
             writes = [{"kind": "write", "title": "Result", "what": request}]
             steps += writes
         steps.sort(key=lambda s: ("look_up", "write", "change").index(s["kind"]))
-        shown = "**Plan**\n" + "\n".join(f"{n}. {self._step_said(s)}" for n, s in enumerate(steps, 1))
-        self.on_plan(shown)
+        return good, steps
 
-        # 1. looking things up. The functions for all steps are chosen before the first one runs
+
+    def _look_up(self, steps, now):
+        """What the functions say: [(what was looked up, the answer)]."""
         chosen = []
         for n, s in enumerate(steps, 1):
             if s["kind"] == "look_up":
@@ -294,42 +336,27 @@ class Skills:
                     found.append((what, said))
             except (OSError, ValueError, KeyError) as e:
                 self.note(f"[skills] {name}: {type(e).__name__}: {e}")
+        return found
 
-        # 2. writing
-        parts, outline = [], "\n".join(f"- {s['title']}: {s['what']}" for s in writes)
-        known = self._looked_up(found, attached, source)
-        values = dict(name=user, request=request, good=good)
+    def _improve(self, skill, parts, values, write_part):
+        """The model reads the whole once, and writes the parts with a problem again. Changes parts."""
+        self.on_status("Checking the result")
+        draft = "\n\n".join(f"## {s['title']}\n{text}" for s, text in parts)
+        checked = self.ask_model(self.book.fill(skill.name, "check.md", **values, draft=draft[:self.room() + 3000]), {
+            "type": "object", "required": ["parts"], "properties": {"parts": {"type": "array", "maxItems": len(parts), "items": {
+                "type": "object", "required": ["title", "problem"], "properties": {"title": {"type": "string", "enum": list(dict.fromkeys(s["title"] for s, _ in parts))}, "problem": {"type": "string"}}}}}})
+        wrong = {p.get("title"): str(p.get("problem") or "").strip() for p in checked.get("parts") or [] if isinstance(p, dict)}
+        again = [s["title"] for s, _ in parts if len(wrong.get(s["title"], "")) > 15][:MOST_AGAIN]
+        for i, (s, text) in enumerate(parts):
+            if s["title"] in again:
+                problem = wrong[s["title"]]
+                self.on_status(f"Improving {s['title']}")
+                self.note(f"[skills] {s['title']}: {problem}")
+                better = write_part(s, f"\n\nThis is your first version:\n\n{text}\n\nThis is wrong with it: {problem}\nWrite the part again without that problem, and keep what was good.")
+                parts[i] = (s, better if len(better) > len(text) // 3 else text)
 
-        def write_part(s, extra=""):
-            before = "\n\n".join(f"## {t['title']}\n{text}" for t, text in parts if t is not s)[-max(1500, self.room() - len(known)):]
-            text = self.write(self.book.fill(skill.name, "part.md", **values, material="", plan=outline, found=known + "\n" if known else "",
-                                             before=f"\nWhat's written so far:\n\n{before}\n" if before else "", title=s["title"], what=s["what"]) + extra)
-            return re.sub(rf"\A\s*(?:#+\s*|\*\*)?{re.escape(s['title'])}(?:\*\*)?:?[ \t]*\n", "", str(text or ""), flags=re.I).strip()
-        for s in writes:
-            self.on_status(f"Step {steps.index(s) + 1} of {len(steps)}: writing {s['title']}")
-            parts.append((s, write_part(s)))
-
-        # 3. checking it once, and writing the parts with a problem again
-        if len(parts) > 1:
-            self.on_status("Checking the result")
-            draft = "\n\n".join(f"## {s['title']}\n{text}" for s, text in parts)
-            checked = self.ask_model(self.book.fill(skill.name, "check.md", **values, draft=draft[:self.room() + 3000]), {
-                "type": "object", "required": ["parts"], "properties": {"parts": {"type": "array", "maxItems": len(parts), "items": {
-                    "type": "object", "required": ["title", "problem"], "properties": {"title": {"type": "string", "enum": list(dict.fromkeys(s["title"] for s in writes))}, "problem": {"type": "string"}}}}}})
-            wrong = {p.get("title"): str(p.get("problem") or "").strip() for p in checked.get("parts") or [] if isinstance(p, dict)}
-            again = [s["title"] for s in writes if len(wrong.get(s["title"], "")) > 15][:MOST_AGAIN]
-            for i, (s, text) in enumerate(parts):
-                if s["title"] in again:
-                    problem = wrong[s["title"]]
-                    self.on_status(f"Improving {s['title']}")
-                    self.note(f"[skills] {s['title']}: {problem}")
-                    better = write_part(s, f"\n\nThis is your first version:\n\n{text}\n\nThis is wrong with it: {problem}\nWrite the part again without that problem, and keep what was good.")
-                    parts[i] = (s, better if len(better) > len(text) // 3 else text)
-        result = "\n\n".join(f"## {s['title']}\n\n{text}" if len(parts) > 1 else text for s, text in parts)
-        if new := self._own_figures(result, f"{request} {known} {now:%Y}"):
-            result += f"\n\n---\n\nTo check: these figures aren't from you or from what I looked up: {', '.join(new)}."
-
-        # 4. what should change, after your yes. With text of someone else in it, the result isn't shown to the model here
+    def _changes(self, steps, now, result):
+        """The calls for what should change: [(function, arguments)]. result: the text it's about, or ""."""
         later = []
         for s in steps:
             if s["kind"] == "change":
@@ -337,14 +364,8 @@ class Skills:
                 can = {t: x for t, x in self._tools().items() if t in MAY_PROPOSE}
                 near = {t: x for t, x in can.items() if x[0].about(s["what"])} or can
                 later += self._choose(near, s["what"], "Do this for the user by calling functions. Call one for each thing that has to change." + (
-                    "" if found or attached else f"\nIt's about this text, which you just wrote for them:\n\n{result[:self.room()]}"), now)
-        copied = self.copy(result)
-        if self.typed:
-            return self._with_changes(f"{shown}\n\n---\n\n{result}", later, request)
-        said = f"I made a plan with {len(steps)} steps and carried it out: {joined(s['title'] for s in writes)}. The result is in the sidebar" + (" and on the clipboard." if copied else ".")
-        said = self._with_changes(said, later, request)
-        self._shown = (said, f"{shown}\n\n---\n\n{result}")
-        return said
+                    f"\nIt's about this text, which you just wrote for them:\n\n{result[:self.room()]}" if result else ""), now)
+        return later
 
     @staticmethod
     def _own_figures(text, known):

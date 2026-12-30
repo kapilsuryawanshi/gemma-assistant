@@ -135,21 +135,8 @@ def _read_times(t, part):
     return sorted(set(filter(None, times))), rest
 
 
-def parse_schedule(text, now=None, repeats=None):
-    """(schedule, was a time of day said?), or None if this isn't a repeating schedule.
-    repeats: it's already known to repeat, so 'Friday at 5' is every Friday."""
-    now = now or datetime.now()
-    text = _START.sub(" ", text)  # see _start_of
-    t = _clean(text)
-    if not (repeats or REPEATS.search(t)):
-        return None
-    part = next((p for p in ("morning", "afternoon", "evening", "night") if re.search(rf"\b{p}s?\b|\b{p}ly\b", t)), None)
-
-    if _END.search(re.sub(rf"\b{_DAY_NAME} (?:until|till|through) {_DAY_NAME}\b", " ", t)):
-        raise BadSchedule("I can't end a routine on a given day by myself. Give me the schedule without the end, "
-                          "and tell me to stop it when it's over.")
-
-    # ---- every so many minutes or hours
+def _every_so_often(t):
+    """(so many minutes, the rest of the text) for 'every 2 hours', or (None, the text)."""
     minutes = None
     if m := re.search(r"\b(?:every|each) (?:(\d+(?:\.\d+)?|other|couple of|few|half an?|half) ?-?)?"
                       r"(minute|min|hour|hr)s?\b(?: and (?:a half|(\d+) minutes))?|\bhourly\b|\b(?:once )?(?:an|per) hour\b", t):
@@ -164,8 +151,12 @@ def parse_schedule(text, now=None, repeats=None):
             raise BadSchedule(f"The most often I can do something is every {SHORTEST_GAP} minutes.")
         if minutes > 12 * 60:
             raise BadSchedule("For something that rare, please give me a time of day, like every day at 9.")
+    return minutes, t
 
-    # ---- which days
+
+def _which_days(t, every_day):
+    """(the days of the week, the rest of the text) for 'weekdays except Friday'. every_day: it's every day if it names none.
+    None: it doesn't say."""
     t = re.sub(r"\b(?:week ?days?|(?:work|business) ?days?|working days?)\b", " weekdays ", t)
     days, off = None, set()
     if m := re.search(r"\b(?:except|but not|excluding|apart from)\b(.*)", t):
@@ -183,25 +174,30 @@ def parse_schedule(text, now=None, repeats=None):
     elif "weekend" in t:
         days = {5, 6}
     elif re.search(r"\b(?:daily|nightly|(?:every|each) ?(?:single )?(?:day|morning|afternoon|evening|night|noon|midnight)|"
-                   r"mornings|afternoons|evenings|nights|(?:a|per) day)\b", t) or minutes or off:
+                   r"mornings|afternoons|evenings|nights|(?:a|per) day)\b", t) or every_day or off:
         days = set(range(7))
     if days is not None:
         days = sorted(days - off)
+    return days, t
 
-    if minutes:
-        window = [None, None]
-        if m := re.search(r"\b(?:between|from) (\d{1,2})(?::(\d\d))? ?(am|pm)? (?:and|to|until|till|-) (\d{1,2})(?::(\d\d))? ?(am|pm)?", t):
-            window = [_clock(int(m[1]), int(m[2] or 0), m[3], None), _clock(int(m[4]), int(m[5] or 0), m[6], None)]
-            if None in window or window[0] >= window[1]:
-                raise BadSchedule("I didn't understand between which times. Try something like between 9 AM and 5 PM.")
-        elif part:
-            raise BadSchedule("For that, please tell me between which times, like every hour between 9 AM and noon.")
-        elif re.search(r"\b\d", t):  # something about times that would otherwise be ignored
-            raise BadSchedule("I didn't understand all of that. Try something like every 2 hours between 9 AM and 5 PM.")
-        return {"kind": "every", "minutes": minutes, "days": days, "from": window[0], "to": window[1]}, True
 
-    # ---- once in so many days, weeks or months
-    gap = month = None
+def _between(t, part):
+    """[from, to] for 'between 9 and 5'. [None, None]: all day."""
+    window = [None, None]
+    if m := re.search(r"\b(?:between|from) (\d{1,2})(?::(\d\d))? ?(am|pm)? (?:and|to|until|till|-) (\d{1,2})(?::(\d\d))? ?(am|pm)?", t):
+        window = [_clock(int(m[1]), int(m[2] or 0), m[3], None), _clock(int(m[4]), int(m[5] or 0), m[6], None)]
+        if None in window or window[0] >= window[1]:
+            raise BadSchedule("I didn't understand between which times. Try something like between 9 AM and 5 PM.")
+    elif part:
+        raise BadSchedule("For that, please tell me between which times, like every hour between 9 AM and noon.")
+    elif re.search(r"\b\d", t):  # something about times that would otherwise be ignored
+        raise BadSchedule("I didn't understand all of that. Try something like every 2 hours between 9 AM and 5 PM.")
+    return window
+
+
+def _once_in(t, days):
+    """(so many days or None, the days of the week, the rest of the text) for 'every other Friday'."""
+    gap = None
     if m := re.search(r"\b(?:every|each) (other|\d+|couple of|few) (day|week|month|" + _DAY_NAME + r")s?\b|"
                       r"\b(biweekly|fortnightly|every fortnight)\b", t):
         n = {"other": 2, "couple of": 2, "few": 3, None: 2}.get(m[1]) or int(m[1])
@@ -213,26 +209,52 @@ def parse_schedule(text, now=None, repeats=None):
         if unit == "day":
             days = None if gap else list(range(7))
         t = t.replace(m[0], " ")
-    if re.search(r"\bmonth(?:ly|s)?\b", t):
-        if m := re.search(rf"\b(first|second|third|fourth|last|1st|2nd|3rd|4th) ({_DAY_NAME})\b", t):
-            nth = _NTH.get(m[1]) or int(m[1][0])
-            month = {"nth": nth, "weekday": WEEKDAYS.index(m[2])}
-            t = t.replace(m[0], " ")
-        elif m := re.search(r"\b(\d{1,2})(?:st|nd|rd|th)\b|\b(first|last)(?: day)?\b|\bday (\d{1,2})\b", t):
-            day = int(m[1] or m[3] or {"first": 1, "last": 31}[m[2]])
-            if not 1 <= day <= 31:
-                raise BadSchedule("There's no such day of the month.")
-            month = {"day": day}
-            t = t.replace(m[0], " ")
-        elif days is not None:
-            raise BadSchedule("I didn't understand which day of the month. Try something like the first Monday of every month.")
-        else:
-            month = {"day": 1}
-    if re.search(r"\b(?:\d+ times|twice|thrice)\b", t):
-        t = re.sub(r"\b(?:\d+ times|twice|thrice)\b", " ", t)
-        several = True
+    return gap, days, t
+
+
+def _day_of_month(t, days):
+    """(which day, the rest of the text) for 'the first Monday of every month', or (None, the text)."""
+    if not re.search(r"\bmonth(?:ly|s)?\b", t):
+        return None, t
+    if m := re.search(rf"\b(first|second|third|fourth|last|1st|2nd|3rd|4th) ({_DAY_NAME})\b", t):
+        nth = _NTH.get(m[1]) or int(m[1][0])
+        month = {"nth": nth, "weekday": WEEKDAYS.index(m[2])}
+        t = t.replace(m[0], " ")
+    elif m := re.search(r"\b(\d{1,2})(?:st|nd|rd|th)\b|\b(first|last)(?: day)?\b|\bday (\d{1,2})\b", t):
+        day = int(m[1] or m[3] or {"first": 1, "last": 31}[m[2]])
+        if not 1 <= day <= 31:
+            raise BadSchedule("There's no such day of the month.")
+        month = {"day": day}
+        t = t.replace(m[0], " ")
+    elif days is not None:
+        raise BadSchedule("I didn't understand which day of the month. Try something like the first Monday of every month.")
     else:
-        several = False
+        month = {"day": 1}
+    return month, t
+
+
+def parse_schedule(text, now=None, repeats=None):
+    """(schedule, was a time of day said?), or None if this isn't a repeating schedule.
+    repeats: it's already known to repeat, so 'Friday at 5' is every Friday."""
+    now = now or datetime.now()
+    text = _START.sub(" ", text)  # see _start_of
+    t = _clean(text)
+    if not (repeats or REPEATS.search(t)):
+        return None
+    part = next((p for p in ("morning", "afternoon", "evening", "night") if re.search(rf"\b{p}s?\b|\b{p}ly\b", t)), None)
+
+    if _END.search(re.sub(rf"\b{_DAY_NAME} (?:until|till|through) {_DAY_NAME}\b", " ", t)):
+        raise BadSchedule("I can't end a routine on a given day by myself. Give me the schedule without the end, "
+                          "and tell me to stop it when it's over.")
+
+    minutes, t = _every_so_often(t)
+    days, t = _which_days(t, every_day=bool(minutes))
+    if minutes:
+        start, end = _between(t, part)
+        return {"kind": "every", "minutes": minutes, "days": days, "from": start, "to": end}, True
+    gap, days, t = _once_in(t, days)
+    month, t = _day_of_month(t, days)
+    t, several = re.subn(r"\b(?:\d+ times|twice|thrice)\b", " ", t)
 
     times, _ = _read_times(t, part)
     said = bool(times) or bool(part)
