@@ -1,4 +1,4 @@
-"""Seeing your own words while you talk: which recording is shown, and where (bubble or quick bar)."""
+"""Seeing your own words while you talk: which recording is shown, and when."""
 
 import threading
 import time
@@ -32,11 +32,12 @@ def app(monkeypatch):
     monkeypatch.setattr(assistant, "beep", lambda *_: None)
     monkeypatch.setattr(assistant, "missed_tone", lambda: None)
     a = object.__new__(assistant.Assistant)
-    a.running, a.bubble_on, a.screen_on, a.hearing = True, True, False, None
+    a.running, a.bubble_on, a.screen_on, a.hearing = True, False, False, None
     a.args, a.name, a.wake = SimpleNamespace(model="m", stt="ollama"), "Jarvis", None
     a.presence = SimpleNamespace(face=FakeFace(), set=lambda *_: None, note=lambda *_: None, react=lambda *_: None)
     a.convo = FakeTalks()
-    a.presence.face.bar_ready = threading.Event()  # (it isn't there, so your words are in the bubble)
+    a.presence.face.bar_ready, a.presence.face.bubble_open = threading.Event(), threading.Event()
+    a.presence.face.bar_open.set()
     a.speaker = SimpleNamespace(interrupt=lambda: None, reset=lambda: None)
     a.stt_lock, a.talking = threading.Lock(), threading.Event()
     a.abort_followup, a.bg_cancel = threading.Event(), threading.Event()
@@ -56,62 +57,51 @@ def wait_for(check):
     return False
 
 
-def test_right_ctrl_shows_your_words_in_the_bubble(app):
+def test_right_ctrl_shows_your_words(app):
     face = app.presence.face
     app.on_talk_start()
-    assert face.said("bubble_heard") == [("",)]  # "Listening..."
+    assert face.said("bar_open_for_voice") == [(False,)]  # it says "Listening..." itself
     app.ptt.frames.append(SECOND)
-    assert wait_for(lambda: ("1 seconds",) in face.said("bubble_heard"))
+    assert wait_for(lambda: ("1 seconds",) in face.said("bar_partial"))
     app.ptt.frames.append(SECOND)
-    assert wait_for(lambda: ("2 seconds",) in face.said("bubble_heard"))
+    assert wait_for(lambda: ("2 seconds",) in face.said("bar_partial"))
     app.on_talk_end(np.concatenate(app.ptt.frames).flatten())
     app.ptt.frames.append(SECOND)
     time.sleep(0.1)
-    assert ("3 seconds",) not in face.said("bubble_heard")  # done talking: no more live words
+    assert ("3 seconds",) not in face.said("bar_partial")  # done talking: no more live words
     assert app.jobs.get_nowait()[0] == "speech"
 
 
-def test_with_the_bar_open_they_show_there(app):
-    face = app.presence.face
-    face.bar_open.set()
-    app.on_wake([SECOND])
-    assert wait_for(lambda: ("1 seconds",) in face.said("bar_partial"))
-    assert not face.said("bubble_heard")
-
-
-def test_a_reply_being_read_is_only_replaced_by_words(app):
+def test_after_a_reply_the_box_only_changes_once_there_are_words(app):
     frames = []
     app.show_words(frames, at_once=False)
     time.sleep(0.05)
-    assert not app.presence.face.said("bubble_heard")
+    assert not app.presence.face.said("bar_partial")
     frames.append(SECOND)
-    assert wait_for(lambda: app.presence.face.said("bubble_heard") == [("1 seconds",)])
+    assert wait_for(lambda: app.presence.face.said("bar_partial") == [("1 seconds",)])
 
 
 def test_nothing_said_takes_them_away(app):
     app.on_wake([])
     app.on_wake_end(None)
     assert app.hearing is None
-    assert app.presence.face.said("bubble_unheard")
+    assert app.presence.face.said("bar_listening")[-1] == (False,)
 
 
-@pytest.mark.parametrize("bubble_on, screen_on, hidden, shown", [
-    (True, False, False, True), (False, False, False, False),
-    (True, True, False, False),   # they'd be in the screenshot that goes along
-    (True, True, True, True)])
-def test_when_the_bubble_may_show_them(app, bubble_on, screen_on, hidden, shown):
-    app.bubble_on, app.screen_on, app.presence.face.capture_hidden = bubble_on, screen_on, hidden
-    app.show_words([])
-    assert bool(app.presence.face.said("bubble_heard")) == shown
-
-
-def test_the_final_words_are_shown_before_the_answer(app):
+def test_what_you_said_goes_to_the_bar(app):
     app.address_names = lambda: ["jarvis"]
-    app.handle_text = lambda text, screen: app.presence.face.calls.append(("answer", text))
     app.transcribe = lambda *_: "Jarvis, what's due today?"
     app.handle_speech(SECOND.flatten())
-    assert app.presence.face.calls == [
-        ("bubble_heard", "what's due today?", True), ("answer", "what's due today?"), ("bubble_settled",)]
+    assert app.presence.face.said("bar_spoken") == [("what's due today?",)]
+
+
+def test_without_a_window_it_is_answered_out_loud(app):
+    said = []
+    app.presence.face.bar_open.clear()
+    app.address_names, app.handle_text = lambda: ["jarvis"], lambda text, screen: said.append(text)
+    app.transcribe = lambda *_: "Jarvis, what's due today?"
+    app.handle_speech(SECOND.flatten())
+    assert said == ["what's due today?"]
 
 
 def test_a_recording_can_be_read_while_it_grows():
@@ -132,10 +122,10 @@ def test_live_words_use_the_quicker_transcription(app):
             return "quick"
     app.transcribe = LongSpeech(Whisper())
     app.on_wake([SECOND])
-    assert wait_for(lambda: ("quick",) in app.presence.face.said("bubble_heard"))
+    assert wait_for(lambda: ("quick",) in app.presence.face.said("bar_partial"))
     app.address_names, app.handle_text = lambda: ["jarvis"], lambda *_: None
     app.handle_speech(SECOND.flatten())
-    assert app.presence.face.said("bubble_heard")[-1] == ("full", True)
+    assert app.presence.face.said("bar_spoken") == [("full",)]
 
 
 # ---------------------------------------------------------------- reading ahead doesn't hold up your words
@@ -144,8 +134,9 @@ def reader(app, monkeypatch):
     """The app with a read_ahead that goes on until it's stopped. app.stopped: how each one ended."""
     app.args.stt, app.busy, app.wake_listening = "whisper", threading.Event(), threading.Event()
     app.suggesting = threading.Event()
-    app.reading_ahead, app.read_due, app.read_bar = threading.Lock(), True, False
+    app.reading_ahead, app.read_due, app.read_bar = threading.Lock(), True, True
     app.system_prompt, app._history = lambda: "s", lambda _s: []
+    app.text_system_prompt, app._bar_history = app.system_prompt, app._history
     app.stopped, app.on_card = [], False
     app.started = threading.Event()
     monkeypatch.setattr(assistant, "all_on_graphics_card", lambda _m: app.on_card)
@@ -178,9 +169,11 @@ def test_your_words_go_before_reading_ahead(reader):
     assert reader._read_ahead_due()  # it goes on now
 
 
-@pytest.mark.parametrize("on_card, bubble", [(True, True), (False, False)])
-def test_reading_ahead_goes_on_when_it_holds_nothing_up(reader, on_card, bubble):
-    reader.on_card, reader.bubble_on = on_card, bubble
+@pytest.mark.parametrize("on_card, shown", [(True, True), (False, False)])
+def test_reading_ahead_goes_on_when_it_holds_nothing_up(reader, on_card, shown):
+    reader.on_card = on_card
+    if not shown:
+        reader.presence.face.bar_open.clear()
     reader.on_talk_start()
     assert wait_for(lambda: reader.stopped == [False])
 
@@ -188,7 +181,7 @@ def test_reading_ahead_goes_on_when_it_holds_nothing_up(reader, on_card, bubble)
 def test_it_reads_ahead_again_when_the_quick_bar_opens_or_closes(reader):
     reader.read_due = False
     assert not reader._read_ahead_due()
-    reader.presence.face.bar_open.set()
+    reader.presence.face.bar_open.clear()
     assert reader._read_ahead_due()
     reader.busy.set()
     assert not reader._read_ahead_due()

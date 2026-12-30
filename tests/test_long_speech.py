@@ -89,7 +89,9 @@ def test_silent_pieces_are_left_out():
 @pytest.mark.parametrize("shown", [True, False])
 def test_long_speech_is_written_out_while_you_talk(app, shown):  # noqa: F811
     engine = Engine()
-    app.transcribe, app.bubble_on = LongSpeech(engine), shown
+    app.transcribe = LongSpeech(engine)
+    if not shown:
+        app.presence.face.bar_open.clear()
     frames = [speech(40).reshape(-1, 1)]
     app.show_words(frames)
     assert wait_for(lambda: engine.full)

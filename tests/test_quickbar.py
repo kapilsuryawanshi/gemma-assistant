@@ -1,4 +1,4 @@
-"""The quick bar's voice-first controls and the speech bubble, in real (but unseen) windows.
+"""The quick bar's voice-first controls, in real (but unseen) windows.
 Skipped where there's no screen."""
 
 import time
@@ -291,99 +291,12 @@ def test_dragging_the_grip_changes_the_size_and_it_fits_the_screen(bar):
     assert (bar.win.winfo_height(), bar.win.winfo_width()) == (high, wide)
 
 
-# ---------------------------------------------------------------- the speech bubble
-@pytest.fixture
-def bubble(root):
-    return face.SpeechBubble(root, lambda: (400, 400, 200, 200), lambda: (0, 0, 1200, 900))
-
-
-def test_your_words_come_one_by_one_and_are_corrected_in_place(bubble, root):
-    seen = []
-    bubble._show = lambda text: seen.append(text) if text not in seen[-1:] else None
-    bubble.heard("")
-    bubble.heard("move the few")
-    assert pump(root, lambda: seen[-1] == "You: move the few")
-    bubble.heard("Move the review to")
-    assert pump(root, lambda: seen[-1] == "You: Move the review to")
-    assert seen == ["Listening\u2026", "You: move", "You: move the", "You: move the few",
-                    "You: Move the review", "You: Move the review to"]
-
-
-def test_after_your_words_it_works_on_it_until_the_reply_speaks(bubble, root, monkeypatch):
-    monkeypatch.setattr(face, "HEARD_HOLD", 0.05)
-    bubble.heard("")
-    bubble.done(stopped=True)  # the reply you interrupted ends now: your words stay
-    bubble.heard("what's due")
-    assert bubble.visible and bubble.last.startswith("You: ")
-    bubble.heard("What's due today?", final=True)
-    bubble.begin()
-    assert pump(root, lambda: bubble.last == "You: What's due today?")
-    assert pump(root, lambda: bubble.last == "Working on it.") and bubble.visible
-    assert pump(root, lambda: bubble.last == "Working on it..")
-    bubble.say("Two tasks.", 0.3)
-    assert pump(root, lambda: bubble.last == "Two tasks.") and bubble.edge == face.BUBBLE_EDGE
-    bubble.settled()
-    assert bubble.visible  # the reply stays its few seconds
-
-
-@pytest.mark.parametrize("ending", ["done", "settled"])
-def test_without_a_reply_the_waiting_ends(bubble, root, monkeypatch, ending):
-    monkeypatch.setattr(face, "HEARD_HOLD", 0.05)
-    bubble.heard("Hello?", final=True)
-    assert pump(root, lambda: bubble.words == "waiting")
-    getattr(bubble, ending)()
-    assert not bubble.visible
-
-
-def test_a_quick_end_still_shows_what_it_heard_for_a_moment(bubble, root, monkeypatch):
-    monkeypatch.setattr(face, "HEARD_HOLD", 0.05)
-    bubble.heard("Open the chat", final=True)
-    bubble.settled()
-    assert bubble.visible
-    assert pump(root, lambda: not bubble.visible)
-    assert not bubble.last.startswith("Working")
-
-
-def test_it_says_thinking_only_for_the_request_the_model_thinks_about(bubble, root, monkeypatch):
-    monkeypatch.setattr(face, "HEARD_HOLD", 0.05)
-    bubble.heard("Think carefully, is it worth it?", final=True)
-    assert pump(root, lambda: bubble.last == "Working on it.")
-    bubble.thinking()  # known a moment later, once it's clear what kind of request it is
-    assert pump(root, lambda: bubble.last.startswith("Thinking"))
-    bubble.say("Yes.", 0.1)
-    bubble.heard("")
-    bubble.heard("Thanks, and when is it due?", final=True)
-    assert pump(root, lambda: bubble.last.startswith(("Thinking", "Working")))
-    assert bubble.last == "Working on it."
-
-
-def test_with_the_face_hidden_the_bubble_sits_above_the_taskbar(root, monkeypatch):
-    monkeypatch.setattr(face, "work_area", lambda _root: (0, 0, 1000, 700))
-    b = face.SpeechBubble(root, lambda: None, lambda: (0, 0, 1000, 760))
-    b.heard("")
-    root.update()
-    m = face.BUBBLE_MARGIN * b.k
-    assert abs(b.win.winfo_rootx() + b.win.winfo_width() - (1000 - m)) <= 1
-    assert abs(b.win.winfo_rooty() + b.win.winfo_height() - (700 - m)) <= 1
-
-
 def test_the_face_is_hidden_until_turned_on_and_that_is_remembered(root, tmp_path, monkeypatch):
     monkeypatch.setattr(face.threading, "Thread", lambda **_: SimpleNamespace(start=lambda: None))
     settings = tmp_path / "face.json"
     assert not face.Face(settings_path=settings).visible
     settings.write_text('{"visible": true}')
     assert face.Face(settings_path=settings).visible
-
-
-def test_clicked_away_words_stay_away_until_the_next_recording(bubble):
-    bubble.heard("")
-    bubble.close()
-    bubble.heard("still talking")
-    assert not bubble.visible
-    bubble.heard("")
-    assert bubble.visible
-    bubble.unheard()
-    assert not bubble.visible
 
 
 # ---------------------------------------------------------------- the last spoken exchange, in the bar
@@ -611,7 +524,7 @@ def test_what_is_wrong_with_a_file_stays_when_the_conversation_is_loaded_again(r
     monkeypatch.setattr(quickbar, "bring_to_front", lambda _win: None)
     state = {"list": [("a", "Plan", 1, "")], "current": "a", "name": "Plan", "page": None, "movable": False}
     todo = []
-    b = quickbar.QuickBar(root, root, on_submit=print, on_talk=lambda *_: None, on_open=lambda: todo.append(state))
+    b = quickbar.QuickBar(root, root, on_submit=print, on_talk=lambda *_: None, on_open=lambda *_: todo.append(state))
     b.open()
     b.conversations(todo.pop(), [("q", "a")])
     (tmp_path / "Note.txt").write_text("hello")

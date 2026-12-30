@@ -33,7 +33,7 @@ On the left is the list of conversations (talklist.py), which the icon next to t
 Ctrl+F searches them.
 What you say goes to the one that's selected, with its name at the top, until you pick another one or press
 New. "Move this question", under the last answer, puts it in another conversation. Holding Right Ctrl or
-saying the wake word opens the bar, without taking the keyboard from the app you're in.
+saying the wake word opens it as a small speech bubble (bubble.py), without taking the keyboard from the app you're in.
 Attachments are sent once and then stay in the conversation; an attached text is sent again
 when a question needs it and it isn't in the messages that go along any more. Remove one with its x.
 Answers are read aloud while they're written; the plus menu turns that off (and on again), and it's
@@ -65,6 +65,7 @@ from tkinter import filedialog
 from tkinter import font as tkfont
 
 import filetext
+from bubble import BUBBLE_LINES, BUBBLE_WIDTH, Bubble
 from formatted import Formatted
 from longtext import joined_texts
 from onscreen import LIVE_SECONDS, WORKING, WordByWord, work_area
@@ -383,6 +384,14 @@ def icon_send():
     return [[(12, 19), (12, 5)], [(6, 11), (12, 5), (18, 11)]]
 
 
+def icon_close():
+    return [[(6, 6), (18, 18)], [(18, 6), (6, 18)]]
+
+
+def icon_expand():
+    return [[(14, 4), (20, 4), (20, 10)], [(20, 4), (13.5, 10.5)], [(10, 20), (4, 20), (4, 14)], [(4, 20), (10.5, 13.5)]]
+
+
 def icon_grip():
     """Diagonal lines in the top-left corner: drag here to resize."""
     return [[(5, 15), (15, 5)], [(5, 21), (21, 5)], [(5, 9), (9, 5)]]
@@ -625,12 +634,14 @@ def _spoken(name):
     return name[:1].upper() + name[1:]
 
 
-class QuickBar(Formatted):
-    """The window. Create it and call its methods only from the tkinter thread."""
+class QuickBar(Bubble, Formatted):
+    """The window. Create it and call its methods only from the tkinter thread. It's also the speech bubble (bubble.py)."""
+
+    BAR_EDGE, BUBBLE_EDGE = BORDER, ACCENT
 
     def __init__(self, root, anchor, on_submit, on_talk, on_cancel=None, on_quiet=None, open_flag=None,
                  on_mic=None, camera=None, name="Assistant", settings_path=None, on_reads=None, reads=True, on_open=None,
-                 on_room=None, mic_level=None, on_email=None, skills=None):
+                 on_room=None, mic_level=None, on_email=None, skills=None, bubble_flag=None, on_close=None):
         self.root, self.anchor = root, anchor          # anchor: the face window it sits next to
         self.name = name                               # the assistant's name, for the labels
         self.camera = camera                           # a shared Camera, or None for no camera
@@ -642,7 +653,8 @@ class QuickBar(Formatted):
         self.on_reads, self.reads = on_reads, reads    # answers are read aloud; on_reads(False) = not any more
         self.on_submit, self.on_cancel, self.on_quiet = on_submit, on_cancel, on_quiet
         self.file = JsonStore(settings_path, note=lambda text: None) if settings_path else None   # where the bar's size is remembered (None: not)
-        self.on_open = on_open                         # called each time it opens
+        self.on_open = on_open                         # on_open(small, grown) each time it opens. small: as a bubble; grown: it was one
+        self.on_close = on_close                       # called when you close the bubble
         self.on_email = on_email                       # called with the key of an email whose link was clicked
         self.page_path, self.page = None, None    # the page about the conversation, and its window (page.py)
         self.on_talk = on_talk                         # on_talk(action, id, value): you picked, renamed, ... a conversation
@@ -654,6 +666,7 @@ class QuickBar(Formatted):
         self.capture_hidden = self.hide_capture = False  # is it, and should it be, left out of screenshots
         self.on_room = on_room                         # asks what's left of the context window (see check_room)
         self.open_flag = open_flag                     # threading.Event, set while the bar shows
+        self.bubble_flag = bubble_flag                 # the same for when it's a bubble
         self.texts = []                # what's attached: see _add_text. "sent": it's in this conversation already
         self.kept = (None, ([], []))   # (a conversation, what was attached to it) as it was saved last
         self.skills, self.skill = skills, None   # skills() gives [(name, what it does)]; the one picked for the next request
@@ -682,6 +695,7 @@ class QuickBar(Formatted):
         self.closed = set(size.get("closed", ()))      # the folders in it that are folded
         self.sized = "cols" in size  # resized by you, so the size is remembered
         self._grab, self._resize_job = None, None
+        self._init_bubble()
         self._build()
 
     # ------------------------------------------------------------ building
@@ -791,7 +805,7 @@ class QuickBar(Formatted):
         self.input.bind("<<Paste>>", self._paste)
         self.input.bind("<<Modified>>", self._input_changed)
         self.input.bind("<Configure>", self._fit_input)
-        self.hint_text = f"Ask {self.name} a question or start a task\u2026"
+        self.hint_text = self.bar_hint = f"Ask {self.name} a question or start a task\u2026"
         self.hint = tk.Label(self.input, text=self.hint_text, bg=PANEL,
                              fg=MUTED, font=self.font(11), bd=0, padx=0, pady=0, cursor="xterm")
         self.hint.bind("<ButtonPress-1>", lambda _e: self._focus())
@@ -831,6 +845,7 @@ class QuickBar(Formatted):
         self.move_link = tk.Label(self.res, text="Move this question\u2026", bg=BG, fg=MUTED, font=self.font(9), cursor="hand2")
         self.move_link.bind("<ButtonRelease-1>", self._move_pressed)
         Tooltip(self.move_link, "Put your last question and its answer in another conversation", self.font(9))
+        self._build_bubble(IconButton, icon_expand, icon_close)
         w.update_idletasks()
         self.rest = head.winfo_reqheight() + box.winfo_reqheight() + 56   # how high all but the log is (56: the space around them)
         self._fit_size()
@@ -899,7 +914,7 @@ class QuickBar(Formatted):
     # ------------------------------------------------------------ what's left of the context window
     def check_room(self):
         """Ask how much of the context window the next request leaves free; show_room gets the answer."""
-        if self.on_room is None or not self.shown or self.busy:
+        if self.on_room is None or not self.shown or self.small or self.busy:
             return
         text = joined_texts(self._texts(sent=False))[0]
         self.on_room({"text": text, "pictures": sum(not im[2] for im in self.images)})
@@ -926,11 +941,21 @@ class QuickBar(Formatted):
         """state: "list" (see TalkList.show), and for the conversation that's selected: "current" (its id), "name",
         "page" (the file with its page), "movable" (can the last question go to another one?), "same" (it's the one that
         was selected before: a new one gets its id with the first question) and "attached" (see Talks.attached).
+        "bubble": this is the one for the bubble, and "kind": see Talk.
         exchanges: what was said in it, to show instead of what's in the log now."""
+        if bool(state.get("bubble")) != self.small:
+            return  # it was meant for the other shape, which gets it again when it opens
         before = self.talk_id
         other = state["current"] != before and not state.get("same")
         self.talk_id, self.talk_name, self.page_path, self.movable = state["current"], state["name"], state["page"], state["movable"]
         self.others = [(id, name) for id, name, _last, kind, *_ in state["list"] if id not in (None, self.talk_id) and not kind]
+        if self.small:  # it shows what was said since it opened, unless you asked for another conversation
+            self.movable = False
+            if other and not state.get("kind") and exchanges is not None:
+                self._load(exchanges, False)
+            if self.talk_id != before:
+                self._keep_attachments()
+            return
         self.side.show(state["list"], self.talk_id)
         if self.page is not None:
             self.page.follow(self.page_path)
@@ -966,10 +991,8 @@ class QuickBar(Formatted):
         self.busy, self.result, self.question, self.end_status = False, "", "", ""
         self._drop_suggestions()
         self.res_buttons.pack_forget()
+        self._clear_log()
         o = self.out
-        o.configure(state="normal")
-        o.delete("1.0", "end")
-        o.configure(state="disabled")
         if exchanges:
             self._show_log()
             for question, answer in exchanges:
@@ -982,7 +1005,7 @@ class QuickBar(Formatted):
         self._to_end()
         if other or self.told:  # (it's loaded again each time the bar opens, also after you've picked a file: what's wrong
             self.clear_note()   # with that file has to stay)
-        if not self.told and not exchanges and self.page_path and os.path.exists(self.page_path):
+        if not self.small and not self.told and not exchanges and self.page_path and os.path.exists(self.page_path):
             self.told = "What was said before isn't here word for word, but the AI knows its page: click Document to read it."
         if self.told:
             self.note.configure(text=self.told, fg=SOFT)
@@ -990,9 +1013,24 @@ class QuickBar(Formatted):
             self.told = ""
         self.check_room()
 
+    def _clear_log(self):
+        self.out.configure(state="normal")
+        self.out.delete("1.0", "end")
+        self.out.configure(state="disabled")
+
     def said(self, text):
         """The answer to something about the conversations themselves ("new conversation"), which is no part of one.
         It shows up once the log is there again."""
+        if self._is_dropped():
+            return
+        if self.small:
+            if self.busy:
+                self.stream(text)
+                self.done()
+            else:  # it shows another conversation already
+                self.note.configure(text=text, fg=SOFT)
+                self.note.pack(fill="x", pady=(8, 0))
+            return
         self.busy, self.result, self.told = False, "", text
 
     def _talk_action(self, action, id=None, value=None):
@@ -1062,15 +1100,15 @@ class QuickBar(Formatted):
         self._show()
 
     def toggle(self):
-        if self.shown:
+        if self.shown and not self.small:
             self.close()
         else:
             self.open()
 
-    def open_for_voice(self):
-        """You've started talking, in whatever app you're in: open next to it, and show your words."""
+    def open_for_voice(self, small=False):
+        """You've started talking, in whatever app you're in: open next to it, and show your words. small: as a bubble."""
         if not self.shown:
-            self._show(quietly=True)
+            self._show(quietly=True, small=small)
             self.by_voice = True
         self.listening(True)
 
@@ -1089,13 +1127,20 @@ class QuickBar(Formatted):
                 ok = False
         self.capture_hidden = self.hide_capture and ok
 
-    def _show(self, quietly=False):
-        """quietly: the keyboard stays with the app you're in."""
+    def _show(self, quietly=False, small=False):
+        """quietly: the keyboard stays with the app you're in. small: as a bubble."""
+        grown = self.small and not small
+        if grown:
+            self._to_bar()
+        elif small and not self.small:
+            self._to_bubble()
         self.shown, self.by_voice = True, False
+        if self.bubble_flag is not None:  # (before the other one: nobody may take a bubble for the bar)
+            self.bubble_flag.set() if small else self.bubble_flag.clear()
         if self.open_flag is not None:
             self.open_flag.set()
         if self.on_open:
-            self.on_open()
+            self.on_open(small, grown)
         self.check_room()
         self.place()  # before it appears, so it never shows up somewhere else first
         if quietly:
@@ -1119,9 +1164,10 @@ class QuickBar(Formatted):
         return self.close()
 
     def close(self, _event=None):
+        small = self.small
         if self.busy:
             self.stop()
-        elif self.speaking_now:
+        elif self.speaking_now or small:  # (after "Hey Kapil?" it's listening, and that ends too)
             self._quiet()
         self._mic_stop(drop=True)
         self._drop_dictation()
@@ -1130,11 +1176,18 @@ class QuickBar(Formatted):
         self.shown = False
         if self.open_flag is not None:
             self.open_flag.clear()
+        if self.bubble_flag is not None:
+            self.bubble_flag.clear()
         self.win.withdraw()
+        if small:
+            self._to_bar(closing=True)
+            if self.on_close:
+                self.on_close()
         return "break"
 
     def place(self):
-        """Sit just above the face, right edges lined up (below it if there's no room above)."""
+        """Sit just above the face, right edges lined up (below it if there's no room above). The bubble also gets its
+        size here, in one go: it grows upwards while it's being written in."""
         w = self.win
         w.update_idletasks()
         bw, bh = w.winfo_reqwidth(), w.winfo_reqheight()
@@ -1149,7 +1202,7 @@ class QuickBar(Formatted):
         y = ay - bh - 10
         if y < 8:
             y = min(ay + ah + 10, sh - bh - 8)
-        w.geometry(f"+{x}+{max(8, y)}")
+        w.geometry((f"{bw}x{bh}" if self.small else "") + f"+{x}+{max(8, y)}")
 
     # ------------------------------------------------------------ what to work on
     def _add_text(self, text, source, size=None):
@@ -1310,7 +1363,7 @@ class QuickBar(Formatted):
             parent=self.win, title=f"Attach files for {self.name}",
             filetypes=[("Documents, text and pictures", " ".join("*" + e for e in filetext.KINDS + TEXT_FILES + IMAGE_FILES)),
                        ("All files", "*.*")])
-        self._show()  # the file dialog takes focus away
+        self._show(small=self.small)  # the file dialog takes focus away
         self._open_files(paths)
 
     def _open_files(self, paths):
@@ -1379,7 +1432,7 @@ class QuickBar(Formatted):
                 self._add_image(img, "screen area")
             elif err:
                 self.warn(f"Couldn't capture the screen: {err}")
-            self._show()
+            self._show(small=self.small)
 
         pick_screen_area(self.root, self.font, done)
 
@@ -1491,7 +1544,8 @@ class QuickBar(Formatted):
         self.input.delete("1.0", "end")
         self._refresh_attachments()
         self._begin()
-        self.on_submit(request)
+        self.asked += 1
+        self.on_submit({**request, "number": self.asked})
 
     # ------------------------------------------------------------ talking into the bar
     def listening(self, on=True):
@@ -1686,6 +1740,10 @@ class QuickBar(Formatted):
         """The bar is as wide as self.cols characters in the text box's font, and has room for self.lines lines of the
         conversation and what's under them. What's in it doesn't change that: it would jump while you read, or when you
         pick another conversation."""
+        if self.small:
+            self.width = round(BUBBLE_WIDTH * self.k)
+            self.note.configure(wraplength=self.width - 24)
+            return
         self.width = self.cols * tkfont.Font(font=self.font(11)).measure("0") + 18
         self.note.configure(wraplength=max(300, self.width - 24))
         high = self.rest + (self.lines + UNDER_LINES) * tkfont.Font(font=self.font(10)).metrics("linespace")
@@ -1706,7 +1764,7 @@ class QuickBar(Formatted):
     # ------------------------------------------------------------ the answer (calls from the assistant)
     def _begin(self):
         """A request went out: add it to the log; the answer is written in under it."""
-        self.busy = True
+        self.busy, self.call_there = True, False
         self.result = ""
         self.clear_note()
         self._drop_suggestions()
@@ -1737,7 +1795,7 @@ class QuickBar(Formatted):
         o.configure(state="disabled")
 
     def status(self, text):
-        if self.busy:  # (else it's too late: the answer is there, or you pressed Stop)
+        if self.busy and not self._is_dropped():  # (else it's too late: the answer is there, or you pressed Stop)
             self._show_status(text)
 
     def _show_status(self, text, color=ACCENT):
@@ -1756,7 +1814,7 @@ class QuickBar(Formatted):
             o.see("end")
 
     def stream(self, fragment):
-        if not self.busy:
+        if not self.busy or self._is_dropped():
             return
         first = not self.result
         if first:
@@ -1779,14 +1837,16 @@ class QuickBar(Formatted):
         self.log_bar.set(first, last)
         if float(first) <= 0.0 and float(last) >= 1.0:
             self.log_bar.pack_forget()
-        elif not self.log_bar.winfo_manager():
+        elif not self.log_bar.winfo_manager() and not (self.small and int(self.out.cget("height")) < BUBBLE_LINES):  # (a bubble grows first)
             self.log_bar.pack(side="right", fill="y", before=self.out)
+        self._fit_soon()
 
     def _settle(self, _event=None):
         """The log got higher or lower, or it's known now how high its text is."""
         if self.at_end:
             self.out.see("end")
         self._log_scrolled(*self.out.yview())
+        self._fit_soon()
 
     def _to_end(self):
         self.at_end = True
@@ -1800,7 +1860,7 @@ class QuickBar(Formatted):
         self.at_end = self.out.yview()[1] >= 0.999
 
     def done(self, stopped=False):
-        if not self.busy:
+        if self._is_dropped() or not self.busy:
             return
         self.busy = False
         self._show_status("")
@@ -1817,6 +1877,8 @@ class QuickBar(Formatted):
         self._written()
 
     def error(self, message):
+        if self._is_dropped():
+            return
         self.busy = False
         self.result = self.end_status = ""
         self._unsend()

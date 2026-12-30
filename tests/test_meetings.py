@@ -407,11 +407,11 @@ def a(home, monkeypatch, m):
     a = object.__new__(assistant.Assistant)
     a.home, a.meetings, a.name, a.said = home, m, "Jarvis", []
     a.args = types.SimpleNamespace(no_proactive=False, quiet="", checkin=45)
-    a.presence, a.jobs = types.SimpleNamespace(note=lambda *_: None, set=lambda *_: None), queue.Queue()
+    a.presence, a.jobs = types.SimpleNamespace(note=lambda *_: None, set=lambda *_: None, face=None), queue.Queue()
     a.speaker = types.SimpleNamespace(cancelled=threading.Event())
     a.dnd, a.checkins, a.reminder_hold, a.hold_until, a.yes_until = False, None, 0.0, 0.0, 0.0
     a.checkin_waiting, a.called, a.next_checkin = False, None, 0.0
-    a.say_fixed = lambda text, copy=False: a.said.append(text)
+    a.say_fixed = lambda text, copy=False, call=False: a.said.append(text)
     a._add_own = lambda kind, text: None
     a._related_to_meeting = lambda title: []
     start = datetime.now().replace(second=0, microsecond=0) + timedelta(minutes=8)

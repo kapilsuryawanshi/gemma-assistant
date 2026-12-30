@@ -29,7 +29,7 @@ def app(home, monkeypatch):
         a._no_suggestions = lambda: None
         a.presence = types.SimpleNamespace(note=print, face=None)
         a.convo = talks.Talks(home, "m", a.presence, "Jarvis", on_change=a._page_changed)
-        a.bar = quickbar.QuickBar(root, root, on_submit=lambda r: a.requests.append(r), on_talk=a.on_bar_talk, on_open=lambda: a._show_talks(reload=True))
+        a.bar = quickbar.QuickBar(root, root, on_submit=lambda r: a.requests.append(r), on_talk=a.on_bar_talk, on_open=lambda *_: a._show_talks(reload=True))
         a.requests = []
         a.presence.face = types.SimpleNamespace(bar_conversations=a.bar.conversations, bar_check_room=lambda: None, bar_open=types.SimpleNamespace(is_set=lambda: False))
         a.bar.open()

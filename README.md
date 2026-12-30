@@ -53,13 +53,14 @@ The files in `src`:
 | `ollama_client.py` | Calls to the language model |
 | `models.py` | The tray menu's list of models, and switching between them |
 | `wording.py` | Greetings, and cleaning up text before it's spoken |
-| `onscreen.py` | Shared by the bubble and the quick bar: your words appearing one by one |
+| `onscreen.py` | Your words appearing one by one, and what it says while you wait |
 | `suggest.py` | The three things you could ask next, under an answer in the quick bar |
 | `filetext.py` | Takes the text out of Word, PowerPoint and PDF files |
 | `longtext.py` | Reads a text that's too long for the context window in parts |
 | `streams.py` | Opens and closes the microphone and the speakers safely |
 | `face.py` | The animated face window |
 | `quickbar.py` | The quick bar, the chat panel for written answers |
+| `bubble.py` | The speech bubble: the quick bar in a small shape, for a quick exchange |
 | `tasks.py` | The task list |
 | `goals.py` | Your goals: reads `goals.md`, gives each goal an ID, and knows which one is meant |
 | `finished.py` | Documents you finished, suggested as evidence, and what you worked on in a week |
@@ -381,13 +382,17 @@ This is **off by default**: when the assistant has finished speaking, the mic st
 
 ### Seeing what you both say
 
-- **Your words, while you talk:** the bubble also shows what you're saying, word by word as it's understood, with an amber edge and in grey. Words it got wrong at first are corrected in place. When you're done, it shows the clean final text for a moment, then **Working on it...** until the reply's first words, or **Thinking...** when the model really [thinks before it answers](#thinking-before-it-answers). This works for Right Ctrl, the wake word and hands-free replies. That's for when the quick bar can't show them: holding Right Ctrl and the wake word [open the quick bar](#written-and-spoken-answers-the-quick-bar), and your words show there. (Your answer to "Hey …?" before a check-in isn't shown.)
-  - If **Send my screen when I talk** is on and Windows can't leave the bubble out of screenshots, your words aren't shown in it, so they don't end up in the picture.
-- **Where:** at the bottom right of the screen, just above the taskbar. While the face is showing, the bubble sits next to the face instead.
-- **Speech bubble:** while it speaks, the bubble types out the words in step with the voice, sentence by sentence. It goes away by itself 3 seconds after the voice stops, whatever the length of the reply (`BUBBLE_HOLD` at the top of `face.py` sets this). Hover over it to keep it up; click it to close it. A long answer shows its newest part. It never takes the keyboard focus from what you're typing in, and like the face it's left out of screenshots.
-- It shows every spoken reply: answers, greetings, check-ins and reminders. Tap Right Ctrl to stop the voice, and the bubble keeps what was said so far, then closes after the same 3 seconds. As soon as you start talking, your own words take its place. It isn't shown while the quick bar is open, because the bar already shows the conversation.
+- **The speech bubble** opens at the bottom right of the screen, just above the taskbar (or next to the face, while that's showing):
+  - when the assistant speaks up by itself: a check-in, a reminder, a greeting, a routine. It types out the words in step with the voice.
+  - when you hold Right Ctrl or say the wake word. Your words show in its text box as they're understood, are sent when you're done, and the answer comes right under them.
+- **Answer right there:** it has the same text box as the quick bar, with the plus menu (files, screen, camera, skills) and the mic. Type and press Enter, click the mic, or hold Right Ctrl. You can go on for as long as you like without opening the quick bar.
+- **It stays until you close it**, with the cross in the corner or Esc. That also stops the voice. If you say nothing after holding Right Ctrl, it closes again by itself. A tap of Right Ctrl only stops the voice; the whole text is still there to read.
+- **Answering later:** a question from a check-in that you closed is there when you open the quick bar, for 12 hours or until you answer it or pick another conversation. Everything it says by itself is in the **Check-ins** conversation. When you missed *"Hey Kapil?"*, press **Yes, go ahead** in the bubble.
+- **Quick exchanges are separate:** each new bubble starts with a clean slate, so a quick question doesn't end up in the conversation you were having in the quick bar. The last 20 or so stay in **Quick chats** in the list of conversations, to look back at.
+- **Going on in the quick bar:** the arrows next to the cross (or Ctrl+Alt+Space, a click on the tray icon, or *"open the sidebar"*) open the exchange there, and it becomes a conversation of its own.
+- While the quick bar is open, that's used instead of the bubble. The bubble never takes the keyboard focus from what you're typing in, until you click in it, and like the face it's left out of screenshots.
 - **Copied to the clipboard:** each answer to a question you asked, spoken or in the quick bar, is put on the clipboard as soon as it's finished, ready to paste. The console shows `[clipboard] reply copied`. Its own greetings, check-ins and reminders are *not* copied, so they never overwrite something you copied yourself. Neither are short confirmations like "Got it, I'll remember that."
-- **Turning them off:** untick **Show what you both say (speech bubble)** or **Copy replies to the clipboard** in the tray menu. Both are on by default, and your choice is remembered in `settings.json`.
+- **Turning them off:** untick **Show what you both say (speech bubble)** or **Copy replies to the clipboard** in the tray menu. Without the bubble, holding Right Ctrl opens the quick bar. Both are on by default, and your choice is remembered in `settings.json`.
 
 ### Switching models
 
@@ -441,7 +446,7 @@ While it's on, whenever you talk to the face (wake word, Right Ctrl, or answerin
 
 - **Which screen:** the monitor your **mouse pointer** is on, so with several monitors it's the one you're working on. Mixed scaling (e.g. a 150% laptop screen next to a 100% monitor) is handled.
 - **No face in it:** Windows is asked to leave the face window out of screen captures, so the picture shows whatever is behind it. This needs Windows 10 version 2004 or newer. On older systems the face's spot is blacked out instead, and the console says so.
-- **When:** it's taken as you start talking, just before the quick bar opens, so it adds no waiting. It's used only for normal questions, not for commands like reminders or "remember that…". Only the current question carries the picture; the saved conversation keeps just the words.
+- **When:** it's taken as you start talking, just before the speech bubble opens, so it adds no waiting. It's used only for normal questions, not for commands like reminders or "remember that…". Only the current question carries the picture; the saved conversation keeps just the words.
 - **The quick bar isn't in it either:** Windows leaves it out, like the face. On older systems that can't be done, so there a question goes without the screen while the bar is already open; use **Capture part of the screen** in its plus menu instead. The assistant's own greetings and check-ins never send the screen.
 - **The model has to read pictures.** If Ollama doesn't list "vision" for your model, voice questions go without a screenshot, and the console says so once.
 - **The console shows** `[screen] attached the screen under the mouse (2560x1440)` each time. To see exactly what it saw, start with `--screen-debug`. The latest screenshot is then saved as `last_screen.jpg` in the assistant's folder.
@@ -458,7 +463,7 @@ This is **off by default**: the mic isn't listening for it. Right-click the tray
 - **Doing without it:** with `--wake none` it isn't loaded at all, and it isn't in the tray menu.
 - **Where it runs:** on the CPU. It uses a few percent of one core and never touches the GPU, so the language model keeps the whole card.
 - **Privacy:** the audio is checked on your computer, 80 ms at a time, and nothing is kept until the wake word is heard.
-- **The quick bar:** the wake word opens it, the same as holding Right Ctrl.
+- **The speech bubble:** the wake word opens it, the same as holding Right Ctrl.
 
 #### Your own wake word (e.g. "Hey Gemma" or "Hey Friday")
 
@@ -476,7 +481,7 @@ You talk to it like you do to the face, and it answers in writing as well as out
 
 | How | What happens |
 |---|---|
-| **Hold Right Ctrl, or say the wake word** | Opens the bar at once, with the name of the conversation at the top, so you see where your question goes. The keyboard stays with the app you're in. If nothing was said, it closes again. |
+| **The arrows in the [speech bubble](#seeing-what-you-both-say)** | Go on in the bar with a quick exchange that started there. (Holding Right Ctrl or saying the wake word opens the bubble, not the bar. While the bar is open, what you say goes there.) |
 | **Ctrl+Alt+Space** in any app | Copies the text you have selected (an email in Outlook, a paragraph in a browser) and opens the bar next to the face with that text in it: *From Outlook: "Could we move the…" · 48 words*. Your clipboard is put back the way it was afterwards. |
 | **Left-click the tray icon** | Opens or closes the bar |
 | **Click the face** (when it's showing) | Opens or closes the bar. (Dragging still moves the face.) |
@@ -514,7 +519,7 @@ You talk to it like you do to the face, and it answers in writing as well as out
 - **The same menu** lets you **Rename** a conversation, merge it into another one (**Merge into**), or **Delete** it. Merging puts everything from both pages on one page, and at a quiet moment the model gives it one introduction, and fewer headings when there are many. What you delete or merge is kept in `conversations/deleted` for 30 days: to get a page back, move its `.md` file to the `conversations` folder and start the assistant again.
 - **Asked in the wrong conversation?** Click **Move this question…** under the answer, or say *"move that to a new conversation"*. The question and its answer go to a new conversation or the one you pick, and what they added to the page here is taken off it again.
 - **Commands** such as reminders and tasks show in the log, but not on the page.
-- **Check-ins** have a conversation of their own, with everything the assistant brings up by itself. When it has asked you something and you answer within 3 minutes, the answer goes there. After that, the bar goes back to the conversation you were in.
+- **Check-ins** have a conversation of their own, with everything the assistant brings up by itself. What you answer in the speech bubble goes there, and so does what you say in the bar within 3 minutes after it asked you something. After that, the bar goes back to the conversation you were in.
 
 **The answer**
 

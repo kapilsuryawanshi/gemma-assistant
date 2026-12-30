@@ -387,6 +387,11 @@ class Sorter:
         return min(days, key=lambda d: (load[d.isoformat()], d))
 
     # ================================================================ going through them
+    def hold(self):
+        """What it asked is still in sight (see questions.hold)."""
+        if datetime.now() < self.until:
+            self.until = datetime.now() + ANSWER_WITHIN
+
     def _is_open(self):
         return bool(self.item) and datetime.now() < self.until
 

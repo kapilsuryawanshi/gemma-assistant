@@ -215,7 +215,7 @@ def heard(home):
     a.toolbox = Toolbox(lambda messages, schemas: a.sent.append((messages, schemas)) or a.calls)
     for module in (a.checkins, a.reminders, a.tasks):
         a.toolbox.register(module)
-    a.say_fixed = lambda text, copy=False: None
+    a.say_fixed = lambda text, copy=False, call=False: None
     a.messages_for = lambda text, *_, **__: text
     a.system_prompt = lambda **_: ""
     a._screen_result = lambda _: None
@@ -398,7 +398,7 @@ def called(heard, monkeypatch):
     """call(answer): a check-in that calls the name first, and what's heard then (None: silence)."""
     del heard.has_a_moment
     heard.spoken, heard.wake, heard.offered = [], None, None
-    heard.say_fixed = lambda text, copy=False: heard.spoken.append(text)
+    heard.say_fixed = lambda text, copy=False, call=False: heard.spoken.append(text)
     heard.home.user_name = lambda: "Kapil"
     heard.abort_followup, heard.talking = threading.Event(), threading.Event()
     heard.stt_lock, heard.args.mic = threading.Lock(), None
