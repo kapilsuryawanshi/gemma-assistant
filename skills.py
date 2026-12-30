@@ -29,6 +29,7 @@ from toolbox import Tool
 
 ANSWER_WITHIN = timedelta(minutes=5)
 MOST_CALLS = 6              # functions in one job
+MOST_AGAIN = 2   # parts of a plan that are written again after the check. A small model finds something to say about every part
 MOST_STEPS = 7              # of a plan
 FOUND_CHARS = 2500          # characters of one thing that was looked up
 ROOM = 9000                 # characters of everything that was looked up or written before, in one question
@@ -313,8 +314,10 @@ class Skills:
                 "type": "object", "required": ["parts"], "properties": {"parts": {"type": "array", "maxItems": len(parts), "items": {
                     "type": "object", "required": ["title", "problem"], "properties": {"title": {"type": "string", "enum": list(dict.fromkeys(s["title"] for s in writes))}, "problem": {"type": "string"}}}}}})
             wrong = {p.get("title"): str(p.get("problem") or "").strip() for p in checked.get("parts") or [] if isinstance(p, dict)}
+            again = [s["title"] for s in writes if len(wrong.get(s["title"], "")) > 15][:MOST_AGAIN]
             for i, (s, text) in enumerate(parts):
-                if len(problem := wrong.get(s["title"], "")) > 15:
+                if s["title"] in again:
+                    problem = wrong[s["title"]]
                     self.on_status(f"Improving {s['title']}")
                     self.note(f"[skills] {s['title']}: {problem}")
                     better = write_part(s, f"\n\nThis is your first version:\n\n{text}\n\nThis is wrong with it: {problem}\nWrite the part again without that problem, and keep what was good.")
