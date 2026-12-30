@@ -985,10 +985,13 @@ class Emails:
 
     sounds_like = ("do I have new mail?", "did she answer my email?", "who am I waiting for?", "open the email from the bank")
 
+    def rules_out(self, text):
+        return bool(_WRITES.search(text.replace("\u2019", "'")))
+
     def about(self, text):
-        text = text.replace("\u2019", "'")
-        if _WRITES.search(text):
+        if self.rules_out(text):
             return False
+        text = text.replace("\u2019", "'")
         if _ABOUT.search(text):
             return True
         words = content_words(text)  # 'Priya sent the test results'

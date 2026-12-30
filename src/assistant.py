@@ -459,6 +459,7 @@ class Assistant:
             if module:
                 self.toolbox.register(module)
         self.choosing = Choosing(self.home.choices_path, self.memory.search, self.toolbox, self.presence.note, on=not args.no_learn)
+        self.toolbox.by_meaning = self.choosing.near
         self.call_watch = Calls(self._not_calls)    # is another app using the microphone?
         self.reminders_queued = set()          # due reminders on their way (when, what)
         self.reminders_called = set()          # the ones it already called your name for

@@ -221,26 +221,74 @@ def test_it_opens_above_the_taskbar_when_the_face_is_hidden(root, monkeypatch):
     assert b.win.winfo_rooty() + b.win.winfo_height() == 700 - 12
 
 
-def test_the_first_request_does_not_open_a_tall_empty_log(bar):
-    bar.spoken("Write a short note to Sam that the review moves to Thursday.")
-    bar.win.update()
-    assert int(bar.out.cget("height")) <= 4 and not showing(bar.log_bar)
+def test_the_bar_keeps_its_size_and_place_whatever_is_in_it(bar):
+    def now():
+        bar.win.update()
+        return bar.win.winfo_geometry(), bar.win.winfo_reqwidth(), bar.win.winfo_reqheight()
+    empty = now()
+    bar._load([("Hi.", "Hello.")], other=True)
+    assert now() == empty
+    bar._load([("Explain " * 60, "a long line of an answer " * 40)] * 5, other=True)
+    assert now() == empty
+    bar.submit("More.")
+    assert now() == empty
+    bar.stream("line\n" * 60)
+    bar.done()
+    bar.suggest(["Make it shorter", "Tell me more about " + "that " * 30, "What's next?"])
+    assert now() == empty
+    bar._set_input("one\ntwo\nthree\nfour")
+    bar._add_text("a long text", "Outlook")
+    bar.warn("Something is wrong. " * 20)
+    assert now() == empty
+    bar._load([], other=True)
+    assert now() == empty
 
 
-def test_opening_on_a_short_spoken_answer_has_no_scroll_bar(bar):
-    bar.close()
-    bar.open()
-    bar._load([("Move the review to Thursday and tell Sam.", "Done. I'll remind you to tell Sam.")], other=True)
-    bar.win.update()
-    assert int(bar.out.cget("height")) <= 4 and not showing(bar.log_bar)
-
-
-def test_a_long_answer_gets_a_scroll_bar(bar):
+def test_the_end_of_the_answer_stays_in_sight_when_the_log_gets_lower(bar):
     bar.spoken("Explain.")
     bar.stream("line\n" * 60)
     bar.done()
     bar.win.update()
-    assert int(bar.out.cget("height")) == bar.max_lines and showing(bar.log_bar)
+    high = bar.out.winfo_height()
+    bar.suggest(["Make it shorter", "Tell me more"])
+    assert pump(bar.win, lambda: bar.out.winfo_height() < high and bar.out.yview()[1] == 1.0)
+    bar._drag_bar("moveto", 0)  # reading back: it stays there
+    bar.win.update()
+    bar._set_input("one\ntwo\nthree")
+    bar.win.update()
+    assert bar.out.yview()[0] == 0.0
+    bar._load([("Explain.", "a long line of an answer " * 60)] * 6, other=True)  # another conversation starts at its end
+    assert pump(bar.win, lambda: bar.out.yview()[1] == 1.0)
+
+
+def test_the_scroll_bar_is_there_only_when_it_does_not_all_fit(bar):
+    bar.close()
+    bar.open()
+    bar._load([("Move the review to Thursday and tell Sam.", "Done. I'll remind you to tell Sam.")], other=True)
+    assert pump(bar.win, lambda: not showing(bar.log_bar))
+    bar.spoken("Explain.")
+    bar.stream("line\n" * 60)
+    bar.done()
+    assert pump(bar.win, lambda: showing(bar.log_bar))
+    bar._load([("Hi.", "Hello.")], other=True)
+    assert pump(bar.win, lambda: not showing(bar.log_bar))
+
+
+def test_dragging_the_grip_changes_the_size_and_it_fits_the_screen(bar):
+    bar.win.update()
+    high, wide = bar.win.winfo_height(), bar.win.winfo_width()
+    bar._resize_start(SimpleNamespace(x_root=500, y_root=500))
+    bar._resize_drag(SimpleNamespace(x_root=400, y_root=440))
+    bar._resize_end()
+    bar.win.update()
+    assert bar.win.winfo_height() > high and bar.win.winfo_width() > wide
+    bar.lines = 80
+    bar._apply_size()
+    bar.win.update()
+    assert bar.win.winfo_height() <= bar.win.winfo_screenheight()
+    bar._resize_reset()
+    bar.win.update()
+    assert (bar.win.winfo_height(), bar.win.winfo_width()) == (high, wide)
 
 
 # ---------------------------------------------------------------- the speech bubble

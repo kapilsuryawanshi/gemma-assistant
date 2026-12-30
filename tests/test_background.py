@@ -139,3 +139,14 @@ def test_what_today_went_to_is_judged_at_a_quiet_moment(loop):
     loop.focus.work.return_value = [types.SimpleNamespace(text="fixing the printer", goal=None, verdict="other")]
     loop.start()
     loop.until(lambda: "[focus] fixing the printer: other" in str(loop.presence.note.call_args_list))
+
+
+def test_the_examples_for_choosing_are_read_when_you_are_not_talking(loop):
+    loop.choosing, talking = MagicMock(), [True]
+    loop.choosing.due.return_value = False
+    loop._in_use = lambda: talking[0]
+    loop.worker.turn()
+    assert not loop.choosing.prepare.called
+    talking[0] = False
+    loop.worker.turn()
+    assert loop.choosing.prepare.called

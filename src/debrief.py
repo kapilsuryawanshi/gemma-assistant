@@ -45,7 +45,7 @@ _LEAD = re.compile(_POLITE + r"(?:(?:a|the|my|me|quick) )*(?:meeting )?de-?brief
 _ABOUT = re.compile(r"\bde-?brief\w*\b|\b(?:meetings?|call|sync|workshop|review|session|interview|demo)\b.{0,80}\b(?:decided?|agreed|decisions?|outcomes?|came out|action (?:items|points)|"
                     r"next steps|will|has to|have to|needs? to|is going to|concluded|promised|owes?)\b|\b(?:decided?|agreed|decisions?|outcomes?|came out of|action (?:items|points)|"
                     r"promised|(?:notes?|results?) (?:from|of))\b.{0,80}\b(?:meetings?|call|sync|workshop|review|session|interview|demo)\b|"
-                    r"\bwhat (?:did|have) (?:we|i) (?:decide|agree)\w*\b|\b(?:which|what|any|the|our) decisions?\b|\b(?:ask\w*|remind\w*)\b.{0,30}\bafter (?:my |each |every |the |a |this )?(?:\w+ )?meetings?\b", re.I)
+                    r"\b(?:which|what|any|the|our) decisions?\b|\b(?:ask\w*|remind\w*)\b.{0,30}\bafter (?:my |each |every |the |a |this )?(?:\w+ )?meetings?\b", re.I)
 _SETTING = re.compile(r"\b(?:stop|don'?t|do not|never|no more|quit|start|again|always|turn (?:on|off))\b", re.I)
 _OFF = re.compile(r"\b(?:stop|don'?t|do not|never|no more|quit|turn off|no longer)\b", re.I)
 _LEAVE = re.compile(r"\b(?:stop|don'?t|do not|never|no need to)\b(?: \w+){0,3} (?:ask|debrief)\w*\b", re.I)
@@ -672,7 +672,7 @@ class Debriefs:
         self.open = None
 
     sounds_like = ("the meeting is over, I'll tell you what we decided", "what came out of the meeting with them?",
-                   "we agreed that they do the design")
+                   "we agreed that they do the design", "in the meeting we decided to wait", "the call ended with a promise from them")
 
     def about(self, text):
         return bool(_ABOUT.search(text.replace("\u2019", "'")))

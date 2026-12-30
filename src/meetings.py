@@ -41,15 +41,11 @@ UNSURE, DECLINED, NOT_ANSWERED = 2, 4, 5           # your answer to the invitati
 
 PARTS = {"morning": (6, 12), "afternoon": (12, 17), "evening": (17, 22), "tonight": (17, 22)}
 
-_ABOUT = re.compile(
-    r"\b(?:calendars?|meetings?|appointments?|agenda|availab\w+|outlook|double[- ]booked|invit(?:e|es|ed|ation|ations)|free (?:time|slots?|hours?|stretch\w*)|time slots?)\b|"
-    r"\bmy (?:\w+ )?(?:schedule|day|week)\b|\b(?:schedule|book|reschedule)\b|"
-    r"\b(?:i|me|we|i'm|i am) (?:\w+ ){0,3}(?:free|busy|booked)\b|\bfree (?:today|tomorrow|this|next|on|at|between|from|for|to)\b|"
-    r"\b(?:do|did|will|have) (?:i|we) (?:have |got )?(?:\w+ ){0,3}?(?:anything|something|nothing|plans?|time)\b|\bwhat(?:'s| is| do i have| have i got|'s there| is there)? (?:\w+ ){0,2}?(?:on (?:for |at )?(?:today|tomorrow|\w+day|this|next)|"
-    r"(?:next|coming up|planned|happening|scheduled|going on)|today|tomorrow|this (?:morning|afternoon|evening|week)|(?:on |next )?\w+day)\b|"
-    r"\b(?:attend|squeeze in|fit in)\b|\bplans? for (?:today|tomorrow|this|next|\w+day)\b|\b(?:minute|hour|quick) call\b|"
-    r"\bnext (?:call|session|sync)\b|\b(?:find|block|make|got|is there) (?:me )?(?:\w+ ){0,3}?(?:hours?|minutes|time|slot|room) (?:for|to|today|tomorrow|this|on)\b|"
-    r"\b(?:when|where|what time|move|cancel|shift|push|postpone|join)\b.*\b(?:call|sync|review|stand-?up|session|demo|workshop|training|interview)\b", re.I)
+_ABOUT = re.compile(r"\b(?:calendars?|meetings?|appointments?|agenda|availab\w+|outlook|double[- ]booked|invit(?:e|es|ed|ation|ations)|free (?:time|slots?|hours?|stretch\w*)|time slots?)\b|"
+                    r"\bmy (?:\w+ )?(?:schedule|day|week)\b|\b(?:schedule|book|reschedule)\b|"
+                    r"\bwhat(?:'s| is| do i have| have i got|'s there| is there)? (?:\w+ ){0,2}?(?:on (?:for |at )?(?:today|tomorrow|\w+day|this|next)|(?:next|coming up|planned|happening|scheduled|going on)|today|tomorrow|this (?:morning|afternoon|evening|week)|(?:on |next )?\w+day)\b|"
+                    r"\b(?:find|block|make|got|is there) (?:me )?(?:\w+ ){0,3}?(?:hours?|minutes|time|slot|room) (?:for|to|today|tomorrow|this|on)\b|"
+                    r"\b(?:when|where|what time|move|cancel|shift|push|postpone|join)\b.*\b(?:call|sync|review|stand-?up|session|demo|workshop|training|interview)\b", re.I)
 # ... and these, together with the title of something in the calendar: 'move the budget sync to 4'
 _ENTRY = re.compile(r"\b(?:move|cancel|shift|push|postpone|accept|decline|reschedule|join|when|where|what time|how long)\b", re.I)
 # 'I spent the whole day in meetings' tells something and asks nothing
@@ -775,9 +771,13 @@ class Meetings:
 
     sounds_like = ("what meetings do I have today?", "am I free tomorrow afternoon?", "when do I meet the bank?")
 
+    def rules_out(self, text):
+        text = text.replace("\u2019", "'")
+        return bool(_TELLS.match(text) or _ELSEWHERE.search(text) and not re.search(r"\bcalendar\b", text, re.I))
+
     def about(self, text):
         text = text.replace("\u2019", "'")
-        if _TELLS.match(text) or _ELSEWHERE.search(text) and not re.search(r"\bcalendar\b", text, re.I):
+        if self.rules_out(text):
             return False
         return bool(_ABOUT.search(text)) or bool(_ENTRY.search(text)) and bool(self._title_words(text))
 

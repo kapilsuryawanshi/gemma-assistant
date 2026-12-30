@@ -52,7 +52,7 @@ _DAY = r"\b(?:today|so far|(?:my|the|this) (?:work ?)?day|this (?:morning|aftern
 _FOCUS = re.compile(rf"\b(?:off|on) track\b|\bdrift\w*\b|\bside-?track\w*\b|\bdistract\w*\b|\bnudges?\b(?! \w+ about)|\bnudging\b|\bfocus(?:ed)? (?:check|nudg\w*|remind\w*)\b|"
                     rf"\b(?:goals?|objectives?|focused)\b.*{_DAY}|{_DAY}.*\b(?:goals?|objectives?|focused)\b|"
                     rf"\bwhere (?:did|does|has|is) (?:all )?(?:my|the) (?:time|day)\b|\b(?:my|the) time (?:go|goes|going|went|gone)\b", re.I)
-_SWITCH = re.compile(r"\b(?:stop|don'?t|do not|never|no more|turn|start|again|off|on|quit|without)\b", re.I)
+_SWITCH = re.compile(r"\b(?:stop|don'?t|do not|never|no more|turn|start|again|off|on|quit|without|leave me)\b", re.I)
 _EDITS = re.compile(r"\b(?:due|priority|status|renam\w*|blocked|stuck|project|postpone|move|(?:mon|tues|wednes|thurs|fri|satur|sun)day|next week|tomorrow)\b", re.I)
 _ALL = re.compile(r"\b(?:all|both|everything|they|these|those)\b", re.I)
 _LATER = re.compile(r"\b(?:later|not (?:now|yet|right now)|in (?:a|an|half|\d+) ?\w*|after)\b", re.I)
@@ -413,10 +413,13 @@ class Focus:
     def drop_question(self):
         self.open = None
 
-    sounds_like = ("am I on track with my goals today?", "where did my time go today?", "stop nudging me about my goals")
+    sounds_like = ("am I on track with my goals today?", "am I getting distracted from my goals?", "stop nudging me about my goals")
 
     def _answers(self, text):
         return bool(self.open) and bool(self.heard) and text.replace("\u2019", "'").startswith(self.heard)
+
+    def rules_out(self, text):
+        return not self.goals.ready
 
     def about(self, text):
         return self.goals.ready and (self._answers(text) or bool(_FOCUS.search(text)))

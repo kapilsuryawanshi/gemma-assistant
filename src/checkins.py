@@ -51,11 +51,8 @@ _EVERY_YEAR = re.compile(r"\b(?:birthday|anniversary)\b", re.I)
 _NUMBER_OR_DAY = re.compile(rf"\d+|\b(?:{_WEEKDAY}|{_MONTH}|today|tonight|tomorrow|yesterday)\b", re.I)
 
 # Could this be about your day? Broad on purpose: the model decides (see 'about').
-_DAY_TALK = re.compile(
-    r"\b(?:i'm|i am|i've been|i have been|i was) (?:now |currently |still |just |about to )*"
-    r"(?:work|do|start|writ|read|prepar|review|fix|clean|cook|study|focus|debug|test)\w*|"
-    r"\bwhat (?:did|have|had|was) i (?:\w+ )?(?:do|done|doing|work\w*|get|gotten|accomplish\w*|achieve\w*)\b|"
-    r"\b(?:focus|priorities|agenda|matters|my day|the day)\b|\bimportant\b.*\btoday\b|\btoday\b.*\bimportant\b", re.I)
+_DAY_TALK = re.compile(r"\b(?:i'm|i am|i've been|i have been|i was) (?:now |currently |still |just |about to )*(?:work|do|start|writ|read|prepar|review|fix|clean|cook|study|focus|debug|test)\w*|"
+                       r"\b(?:focus|priorities|agenda|matters|my day|the day)\b", re.I)
 _STOP_ASKING = re.compile(r"\b(?:stop|never|quit|forget|don'?t (?:ever )?(?:ask|bring|mention|remind)|any ?more|again)\b", re.I)
 _LEAVE_IT = re.compile(r"^(?:please |no,? |ok(?:ay)?,? )*(?:stop|don't|do not|never) (?:ever )?(?:ask|remind|bother|nag)(?:ing)? me"
                        r"(?: about (?:it|this|that))?(?: (?:again|any ?more|ever))*(?:,? please)?[\s.!]*$|"

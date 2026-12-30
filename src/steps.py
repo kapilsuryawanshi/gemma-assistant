@@ -527,8 +527,11 @@ class Steps:
 
     sounds_like = ("rename all these files with the date in front", "mark every task of that project as done")
 
+    def rules_out(self, text):
+        return bool(_HOW_TO.match(text))
+
     def about(self, text):
-        if _HOW_TO.match(text):
+        if self.rules_out(text):
             return False
         if any(k.about(text) for k in self.kits):
             return True

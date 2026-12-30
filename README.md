@@ -34,7 +34,7 @@ The files in `src`:
 | `dates.py` | Which day is meant by 'tomorrow', 'last Friday' or 'December 28', and how a day is said, for all features |
 | `questions.py` | A question that it asked you, which stays open for a few minutes |
 | `commands.py` | What isn't answered in conversation: which reminder, task, file, search or note you ask for, by voice and typed |
-| `choosing.py` | Which features a request could be for, by its meaning. It only takes notes for now |
+| `choosing.py` | Which features a request could be for, by its meaning |
 | `store.py` | Saves what it keeps in files, so that a damaged or locked file is never overwritten |
 | `memory.py` | What it remembers about you: learning, finding, tidying and forgetting notes |
 | `care.py` | What's going on in your life that it asks about, and keeping closed things closed |
@@ -503,7 +503,7 @@ You talk to it like you do to the face, and it answers in writing as well as out
 **The conversation**
 
 - Like a chat panel, the log sits at the top of the bar, with the text box and its attachments below it. Each request and its answer are added at the bottom of the log, so you can keep going: "make it friendlier", "now in Spanish", "add a line about the budget".
-- The log grows with the conversation, and a **scroll bar** appears once it's longer than the bar can show. If you scroll up to reread something, it stays put while a new answer is written.
+- **The bar keeps its size,** also when you pick another conversation, short or long. A **scroll bar** appears once there's more than the log can show. If you scroll up to reread something, it stays put while a new answer is written.
 - **What goes to the model** with every request: [the page](#your-conversation-as-a-page) about this conversation, at least the last 3 exchanges, and all that isn't on the page yet (10 exchanges at most, and fewer if the context window is too small for them).
 - **Document** (at the top) opens that page, so you can read along while it's being written.
 - **Attachments** (selected text, a file, a picture) are sent once and stay part of the conversation. If a text isn't in the messages that go to the model any more, the assistant looks in it again when your question needs that, as long as its card is in the bar. The cards stay with their conversation: they're there again when you come back to it, also after a restart. What you attached and hadn't sent yet comes along when you pick another conversation. The assistant keeps its own copy, so moving the file doesn't matter, but later changes to it only count when you attach it again. Only the newest picture is sent again with follow-ups, to keep answers quick.
@@ -1162,7 +1162,9 @@ Tests listed as `xfailed` are known bugs: each describes what should happen, and
 
 Things the assistant can do are functions the model picks from. Each feature keeps its own in its own file, as a list of `Tool`s, and is added with one line in `Assistant.__init__`: `self.toolbox.register(feature)`. From then on the model is told about them. The top of `toolbox.py` describes what a feature needs; `Reminders` in `reminders.py`, `Tasks` in `tasks.py`, `Checkins` in `checkins.py` and `Routines` in `routines.py` are examples.
 
-The model only sees the functions of the features a request could be for, because a small model chooses better from few. Each feature says so by its own words (`about`). They miss what's put differently: *"I owe Priya the slides"* is for the tasks. So each feature also has a few examples (`sounds_like`), and `choosing.py` compares those with a request by meaning, with `embeddinggemma`. **For now it only takes notes** in `choices.json` in the assistant's folder, and chooses nothing. The notes have what you asked, stay on your computer, go after 30 days, and leave out what you have it forget. With `--no-learn` there are none. To see what the meaning would have added:
+The model only sees the functions of the features a request could be for, because a small model chooses better from few. Each feature says so by its own words (`about`). They miss what's put differently: *"I owe Priya the slides"* is for the tasks. So each feature also has a few examples (`sounds_like`), and `choosing.py` compares those with a request by meaning, with `embeddinggemma`. At most three features are added that way, and none when the request is closer to small talk. So `about` only needs the plain words for a feature, such as *calendar* or *meeting*, and what's put in another way belongs in `sounds_like`. A feature can rule itself out (`rules_out`), for example while no folder is picked. Without `embeddinggemma`, and in the first moments after the start, only the words count.
+
+What was chosen for a request, and which function was called, is noted in `choices.json` in the assistant's folder. The notes have what you asked, stay on your computer, go after 30 days, and leave out what you have it forget. With `--no-learn` there are none. To see where the meaning made a difference:
 ```bash
 python src/choosing.py
 ```

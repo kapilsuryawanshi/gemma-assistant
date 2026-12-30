@@ -161,7 +161,7 @@ class Commands:
         if typed and len(text) >= LONG and not files:
             return None
         modules, recent = self.modules(text, typed), self.recent(typed)
-        if any(m.about(heard) for m in modules) and (done := self.use_tools(heard, only=modules, recent=recent)):
+        if app.toolbox.offered(heard, modules) and (done := self.use_tools(heard, only=modules, recent=recent)):
             return done
         if not typed and self.may_be_online(text) and app.web.maybe(text) and not app.web.about(text) and (done := self.use_tools(text, only=[app.web], recent=recent)):
             return done
