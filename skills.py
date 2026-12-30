@@ -350,8 +350,8 @@ class Skills:
             return re.sub(r"[.,](?=\d{3}\b)", "", n)
         number = r"\d+(?:[.,]\d+)*"
         there, out = {plain(n) for n in re.findall(number, known)}, []
-        text = re.sub(r"(?m)^\s*(?:[-*]\s+)?(?:\*\*)?\d+[.)]\s|\(\d\)|\[[^\]]*\]|\b(?:phase|step|part|option|week|day|sprint|stage|priority|tier|level|version|q)s?\s?\d+(?:\s?(?:-|\u2013|to|and)\s?\d+)?", " ", text, flags=re.I)
-        for m in re.finditer(rf"([$\u20ac\u00a3]\s?)?\b({number})(?:\s?(?:-|\u2013|to)\s?({number}))?(\s?%)?([ -][a-z]+)?", text):
+        text = re.sub(r"(?m)^\s*(?:[-*]\s+)?(?:\*\*)?\d+[.)]\s|\(\d\)|\[[^\]]*\]|\b(?:phase|step|part|option|week|month|day|sprint|stage|priority|tier|level|version|section|q)s?\s?\d+(?:\.\d+)?(?:\s?(?:-|\u2013|to|and)\s?\d+)?", " ", text, flags=re.I)
+        for m in re.finditer(rf"([$\u20ac\u00a3]\s?)?\b({number})(?:\s?(?:-|\u2013|to)\s?({number}))?(\s?%)?([ -][A-Za-z]+)?", text):
             if any(n and plain(n) not in there for n in m.groups()[1:3]):
                 said = m[0] if m[5] and not (m[1] or m[4]) else m[0][:m.start(5) - m.start()] if m[5] else m[0]
                 if said not in out:

@@ -873,7 +873,7 @@ Name the open tasks for this client first, then the emails of this week, then th
 
 **What a skill can't do.** These limits are in the code, whatever a skill says: every other change needs your *yes*, nothing can delete files or send emails, and a name or number in a worded answer has to come from what was looked up. The functions are chosen before anything is read, so the text of an email or a file can't choose or change a skill.
 
-**The plan skill takes much longer** than a direct answer, because each part is written on its own and then checked. Use it for work that you would otherwise go back and forth about, not for a quick question. Figures that aren't from you are listed at the end, so that you can check them.
+**The plan skill isn't better for everything.** In tests with three made-up requests, its texts were more concrete about difficult points and named the figures to check, but a direct answer was easier to read and sometimes more complete. It took about as long as a long direct answer, and up to three times as long as a short one. Use it when you want to see the plan first, or when something has to be looked up or changed along the way. Figures that aren't from you are listed at the end, so that you can check them.
 
 ### Your Outlook calendar
 
