@@ -10,7 +10,7 @@ from unittest import mock
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 for _name in ("sounddevice", "piper", "pynput"):
     try:
         importlib.import_module(_name)

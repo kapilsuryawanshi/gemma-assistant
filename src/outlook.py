@@ -3,7 +3,7 @@
 It asks the Outlook that's already open, through the automation that Windows has for it (COM, with the pywin32
 package). It never starts Outlook, and has no code that writes to it. To see what it gets:
 
-    python outlook.py
+    python src/outlook.py
 
 Two choices that matter:
 

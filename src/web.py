@@ -5,7 +5,7 @@ works without a key, or through your own SearXNG with --searxng. The ddgs librar
 result pages of ordinary search engines, which often block it. Facts and background come from Wikipedia,
 through its own search API. To see how each of them does:
 
-    python web.py weather in Pune tomorrow
+    python src/web.py weather in Pune tomorrow
 
 Python downloads the pages and keeps their main
 text; the model never sees HTML and has no browser. Pages that need a login, or JavaScript to show their

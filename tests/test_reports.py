@@ -544,7 +544,7 @@ def test_every_part_of_the_standard_formats_is_known():
 
 def test_no_format_of_a_date_that_windows_lacks():
     for name in ("reports.py", "workfacts.py"):
-        assert not re.search(r"%-[a-zA-Z]", open(name, encoding="utf-8").read())
+        assert not re.search(r"%-[a-zA-Z]", (assistant.PROGRAM / "src" / name).read_text(encoding="utf-8"))
 
 
 # ================================================================ in the assistant

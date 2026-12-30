@@ -19,16 +19,17 @@ The other files are questions for the model, or fixed texts, that a feature uses
 in by the code. A file of yours without one that it needs isn't used, because then the model wouldn't see the email, for
 instance. What the model may answer, the checks on that, and what needs your yes are all in the code: no skill can change those.
 
-This file only needs store.py of the other parts, so they can all import it freely.
+This file only needs paths.py and store.py of the other parts, so they can all import it freely.
 """
 
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from paths import PROGRAM
 from store import write_safely
 
-BUILT_IN = Path(__file__).resolve().parent / "skills"
+BUILT_IN = PROGRAM / "skills"
 WISHES = "wishes.md"
 MOST_WISHES, LONGEST_WISH = 8, 200
 LONGEST_BODY = 4000     # characters of the instructions that a small model gets

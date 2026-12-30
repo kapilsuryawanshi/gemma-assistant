@@ -3,7 +3,7 @@
 It works like outlook.py, which explains why this is a small program of its own. It has no code that writes, moves,
 marks, deletes or sends an email. To check that it works on your computer:
 
-    python outlook_mail.py
+    python src/outlook_mail.py
 
 Two things about emails that the calendar doesn't have:
 
@@ -366,7 +366,7 @@ def main():
         who = m["from"]["name"] if m["box"] == "in" else "to " + ", ".join(t["name"] for t in m["to"])[:40]
         print(f"  {m['at']}  {who}: {m['subject'][:60]}  ({len(m['text'])} characters)")
     print("\nIf Outlook did ask you something, it will ask again each time, and the assistant can't read emails by itself.\n"
-          "To see which tasks it would make of your emails, without saving any, run: python emails.py")
+          "To see which tasks it would make of your emails, without saving any, run: python src/emails.py")
 
 
 if __name__ == "__main__":

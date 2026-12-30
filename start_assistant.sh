@@ -66,4 +66,4 @@ if ! ollama list | awk '{print $1}' | grep -qx "embeddinggemma:latest"; then
     ollama pull embeddinggemma || echo "That didn't work; the assistant will be a little slower." >&2
 fi
 
-exec "$PYTHON" assistant.py --timings --stt whisper --voice "$VOICE" --wake hey_jarvis "$@"
+exec "$PYTHON" src/assistant.py --timings --stt whisper --voice "$VOICE" --wake hey_jarvis "$@"

@@ -56,7 +56,7 @@ def test_it_happens_once(tmp_path):
 
 
 def test_a_new_soul_is_the_short_one(home):
-    template = (assistant.Path(assistant.__file__).parent / "template" / "soul.md").read_text(encoding="utf-8")
+    template = (assistant.PROGRAM / "template" / "soul.md").read_text(encoding="utf-8")
     assert home.soul_path.read_text(encoding="utf-8") == template == DEFAULT_SOUL
     assert not (home.root / "soul.before-formal.md").exists()
 

@@ -459,7 +459,7 @@ def test_a_mission_that_was_taken_out_stays_out(tmp_path):
 def test_a_new_soul_has_the_mission_once(home):
     assert home.soul("Jarvis").count("## Your mission") == 1
     assert not (home.root / "soul.before-mission.md").exists()
-    template = (assistant.Path(assistant.__file__).parent / "template" / "soul.md").read_text(encoding="utf-8")
+    template = (assistant.PROGRAM / "template" / "soul.md").read_text(encoding="utf-8")
     assert MISSION in template
 
 

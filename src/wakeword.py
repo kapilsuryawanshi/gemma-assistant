@@ -14,6 +14,7 @@ import requests
 import sounddevice as sd
 
 from audio import MIC_RATE, capture_speech
+from paths import PROGRAM
 from streams import close_stream, open_stream
 
 WAKE_FRAME = 1280             # openWakeWord listens in 80 ms pieces of 16 kHz audio
@@ -50,10 +51,10 @@ class WakeWord:
         self.enabled = enabled           # off: the mic stays closed (the tray menu switches it)
         self.abort = threading.Event()   # set when Right Ctrl takes over during a wake recording
         self.quiet_until = 0.0
-        self.folder = Path(folder or Path(__file__).resolve().parent / WAKE_FOLDER)
+        self.folder = Path(folder or PROGRAM / WAKE_FOLDER)
         path = Path(spec)
         if path.suffix.lower() == ".onnx":   # your own model
-            for candidate in (path, Path(__file__).resolve().parent / path, self.folder / path.name):
+            for candidate in (path, PROGRAM / path, self.folder / path.name):
                 if candidate.is_file():
                     path = candidate
                     break

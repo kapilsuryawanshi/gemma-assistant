@@ -9,12 +9,25 @@ A voice assistant that runs on your own computer. Hold **Right Ctrl** in any app
 
 The assistant's **name is a setting** (default **Jarvis**). It's used in every window title, menu and label ("Ask Jarvis", "Quit Jarvis"), and in its personality file. See [Choosing a name](#choosing-a-name).
 
-The project is a handful of Python files plus whatever you download:
+What's in the folder:
+
+| | |
+|---|---|
+| `src/` | The program itself, in Python (see below) |
+| `Start Assistant.bat` | Windows launcher (starts the assistant in a minimized window) |
+| `start_assistant.sh` | Linux/macOS launcher |
+| `skills/` | The built-in skills, a folder for each |
+| `requirements.txt` | Python dependencies |
+| `requirements-dev.txt`, `pytest.ini`, `ruff.toml`, `tests/`, `.github/` | The automated tests and checks (only needed if you change the code) |
+| `en_GB-alan-medium.onnx` (+ `.onnx.json`) | Piper voice, downloaded during setup |
+| `Assistant/` | The assistant's memory and settings folder, created on first run |
+
+The files in `src`:
 
 | File | What it is |
 |---|---|
 | `assistant.py` | The assistant itself: starts everything, and decides what to say and when |
-| `reminders.py` | Reminders (keep this file and the ones below next to `assistant.py`) |
+| `reminders.py` | Reminders |
 | `home.py` | The `Assistant` folder: settings, `soul.md`, the memory files and the old journal |
 | `phrases.py` | What short answers mean (a yes, a no, an undo) and which words are the same, for all features |
 | `dates.py` | Which day is meant by 'tomorrow', 'last Friday' or 'December 28', and how a day is said, for all features |
@@ -37,51 +50,45 @@ The project is a handful of Python files plus whatever you download:
 | `ollama_client.py` | Calls to the language model |
 | `models.py` | The tray menu's list of models, and switching between them |
 | `wording.py` | Greetings, and cleaning up text before it's spoken |
-| `onscreen.py` | Shared by the bubble and the quick bar: your words appearing one by one (keep it next to the others) |
-| `suggest.py` | The three things you could ask next, under an answer in the quick bar (keep it next to the others) |
-| `filetext.py` | Takes the text out of Word, PowerPoint and PDF files (keep it next to the others) |
-| `longtext.py` | Reads a text that's too long for the context window in parts (keep it next to the others) |
-| `streams.py` | Opens and closes the microphone and the speakers safely (keep it next to the others) |
-| `face.py` | The animated face window (keep it next to `assistant.py`) |
-| `quickbar.py` | The quick bar, the chat panel for written answers (keep it next to the others) |
-| `Start Assistant.bat` | Windows launcher (starts the assistant in a minimized window) |
-| `start_assistant.sh` | Linux/macOS launcher |
-| `tasks.py` | The task list (keep it next to the others) |
-| `goals.py` | Your goals: reads `goals.md`, gives each goal an ID, and knows which one is meant (keep it next to the others) |
-| `finished.py` | Documents you finished, suggested as evidence, and what you worked on in a week (keep it next to the others) |
-| `evidence.py` | Evidence for your goals: what you did, the result and where the proof is (keep it next to the others) |
-| `planning.py` | Plans for your goals: steps with dates, checked against your hours (keep it next to the others) |
-| `reviews.py` | The weekly review of your goals (keep it next to the others) |
-| `reports.py` | Drafts of your timesheet, your status report and any other report that you give a format for (keep it next to the others) |
-| `workfacts.py` | What you did in a period, and how many hours went where, for those reports (keep it next to the others) |
-| `results.py` | The goal results file, for your appraisal form (keep it next to the others) |
-| `calls.py` | Notices when you're in a call, so it stays quiet (keep it next to the others) |
-| `checkins.py` | What it raises on its own during the day, and what you answer (keep it next to the others) |
-| `meetings.py` | Your Outlook calendar: what's on it, when you're free, and briefings before meetings (keep it next to the others) |
-| `outlook.py` | Reads the calendar of classic Outlook, and nothing else (keep it next to the others) |
-| `debrief.py` | What came out of a meeting: decisions, your tasks and what others owe you (keep it next to the others) |
-| `emails.py` | Your Outlook emails: makes tasks of what they ask of you, and follows up on yours (keep it next to the others) |
-| `triage.py` | What to do with what others want from you: compares it with your goals, and drafts replies and reminders (keep it next to the others) |
-| `outlook_mail.py` | Reads the emails in classic Outlook, and opens one there (keep it next to the others) |
+| `onscreen.py` | Shared by the bubble and the quick bar: your words appearing one by one |
+| `suggest.py` | The three things you could ask next, under an answer in the quick bar |
+| `filetext.py` | Takes the text out of Word, PowerPoint and PDF files |
+| `longtext.py` | Reads a text that's too long for the context window in parts |
+| `streams.py` | Opens and closes the microphone and the speakers safely |
+| `face.py` | The animated face window |
+| `quickbar.py` | The quick bar, the chat panel for written answers |
+| `tasks.py` | The task list |
+| `goals.py` | Your goals: reads `goals.md`, gives each goal an ID, and knows which one is meant |
+| `finished.py` | Documents you finished, suggested as evidence, and what you worked on in a week |
+| `evidence.py` | Evidence for your goals: what you did, the result and where the proof is |
+| `planning.py` | Plans for your goals: steps with dates, checked against your hours |
+| `reviews.py` | The weekly review of your goals |
+| `reports.py` | Drafts of your timesheet, your status report and any other report that you give a format for |
+| `workfacts.py` | What you did in a period, and how many hours went where, for those reports |
+| `results.py` | The goal results file, for your appraisal form |
+| `calls.py` | Notices when you're in a call, so it stays quiet |
+| `checkins.py` | What it raises on its own during the day, and what you answer |
+| `meetings.py` | Your Outlook calendar: what's on it, when you're free, and briefings before meetings |
+| `outlook.py` | Reads the calendar of classic Outlook, and nothing else |
+| `debrief.py` | What came out of a meeting: decisions, your tasks and what others owe you |
+| `emails.py` | Your Outlook emails: makes tasks of what they ask of you, and follows up on yours |
+| `triage.py` | What to do with what others want from you: compares it with your goals, and drafts replies and reminders |
+| `outlook_mail.py` | Reads the emails in classic Outlook, and opens one there |
 | `toolbox.py` | Function calling: how reminders and other features offer the model things it can do |
-| `steps.py` | Requests that no single function does: the model writes a small program for them, which can only use what a feature offers (keep it next to the others) |
-| `filekit.py`, `taskkit.py` | What such a program can use for files and for tasks (keep them next to the others) |
-| `filing.py` | The files in the folders you let it manage: which one you mean, and what's to be done with it (keep it next to the others) |
-| `workfolder.py` | What it can do in those folders, and nothing else: no deleting, no overwriting, nothing outside them (keep it next to the others) |
-| `fileindex.py` | The list of all files in those folders, kept up to date while files change (keep it next to the others) |
-| `filehistory.py` | On which days each file was changed (keep it next to the others) |
-| `filedates.py` | Which days you mean in a question about files (keep it next to the others) |
-| `web.py` | The internet: searching, reading pages, and opening them in your browser (keep it next to the others) |
-| `single.py` | Makes sure only one assistant runs at a time (keep it next to the others) |
-| `behaviour.py` | How you've asked it to behave: the rules it adds to `soul.md` (keep it next to the others) |
-| `thinking.py` | Whether the model thinks before it answers (keep it next to the others) |
-| `routines.py` | Scheduled jobs: what it does regularly on its own (keep it next to the others) |
-| `skills.py`, `skillbook.py` | [Skills](#skills): choosing one, doing its job, and reading their files (keep them next to the others) |
-| `skills/` | The built-in skills, a folder for each (keep it next to the others) |
-| `requirements.txt` | Python dependencies |
-| `requirements-dev.txt`, `pytest.ini`, `ruff.toml`, `tests/`, `.github/` | The automated tests and checks (only needed if you change the code) |
-| `en_GB-alan-medium.onnx` (+ `.onnx.json`) | Piper voice, downloaded during setup |
-| `Assistant/` | The assistant's memory and settings folder, created on first run |
+| `steps.py` | Requests that no single function does: the model writes a small program for them, which can only use what a feature offers |
+| `filekit.py`, `taskkit.py` | What such a program can use for files and for tasks |
+| `filing.py` | The files in the folders you let it manage: which one you mean, and what's to be done with it |
+| `workfolder.py` | What it can do in those folders, and nothing else: no deleting, no overwriting, nothing outside them |
+| `fileindex.py` | The list of all files in those folders, kept up to date while files change |
+| `filehistory.py` | On which days each file was changed |
+| `filedates.py` | Which days you mean in a question about files |
+| `web.py` | The internet: searching, reading pages, and opening them in your browser |
+| `single.py` | Makes sure only one assistant runs at a time |
+| `behaviour.py` | How you've asked it to behave: the rules it adds to `soul.md` |
+| `thinking.py` | Whether the model thinks before it answers |
+| `routines.py` | Scheduled jobs: what it does regularly on its own |
+| `skills.py`, `skillbook.py` | [Skills](#skills): choosing one, doing its job, and reading their files |
+| `paths.py` | Where the program is, for what it finds next to `src` |
 
 > **Coming from the earlier version** (`gemma_assistant.py`, `Start Gemma.bat`)? Delete the old `gemma_*.py` files and the old launchers. On first start, the old `Gemma` memory folder is renamed to `Assistant` automatically, so memories, journal and reminders carry over. Your `soul.md` is updated so its name follows the setting (a backup is kept as `soul.md.bak`). To keep the old name, start once with `--name Gemma`.
 
@@ -201,7 +208,7 @@ With your virtual environment active, run this in the project folder:
 python -m piper.download_voices en_GB-alan-medium
 ```
 
-You can also download the two files by hand from the Piper voices collection on Hugging Face (<https://huggingface.co/rhasspy/piper-voices>, under `en/en_GB/alan/medium/`). Save `en_GB-alan-medium.onnx` and `en_GB-alan-medium.onnx.json` next to `assistant.py`.
+You can also download the two files by hand from the Piper voices collection on Hugging Face (<https://huggingface.co/rhasspy/piper-voices>, under `en/en_GB/alan/medium/`). Save `en_GB-alan-medium.onnx` and `en_GB-alan-medium.onnx.json` next to `Start Assistant.bat`.
 
 This voice needs Piper 1.5 or newer: older versions load it but get vowels such as those in "day" and "my" wrong. If you installed the requirements earlier, update them with `python -m pip install -r requirements.txt`. The voice's model card also says it's not licensed for commercial use.
 
@@ -210,7 +217,7 @@ To use a different voice (for example the American `en_US-lessac-medium`, the ea
 ### Step 6 – Whisper and wake word models (automatic)
 
 - With `--stt whisper`, which both launchers use, `faster-whisper` downloads the `base.en` model (about 150 MB) from Hugging Face the first time it runs. It runs on the CPU, which leaves the GPU free for the language model.
-- Unless you start with `--wake none`, the assistant downloads three small model files (about 2 MB in all) into a **`wakewords`** folder next to `assistant.py` the first time: `hey_jarvis_v0.1.onnx`, `melspectrogram.onnx` and `embedding_model.onnx`. After that it works offline. (openWakeWord 0.6 no longer includes these files itself; they come from its v0.5.1 release on GitHub.) If the download is blocked, download those three files from the **Assets** list of openWakeWord's v0.5.1 release on GitHub (<https://github.com/dscripka/openWakeWord/releases>) and save them in the `wakewords` folder.
+- Unless you start with `--wake none`, the assistant downloads three small model files (about 2 MB in all) into a **`wakewords`** folder next to `src` the first time: `hey_jarvis_v0.1.onnx`, `melspectrogram.onnx` and `embedding_model.onnx`. After that it works offline. (openWakeWord 0.6 no longer includes these files itself; they come from its v0.5.1 release on GitHub.) If the download is blocked, download those three files from the **Assets** list of openWakeWord's v0.5.1 release on GitHub (<https://github.com/dscripka/openWakeWord/releases>) and save them in the `wakewords` folder.
 
 ### Step 7 – Start the assistant
 
@@ -234,7 +241,7 @@ Press **Ctrl+C** in the terminal to quit.
 
 **Directly, from any OS:**
 ```bash
-python assistant.py --stt whisper --voice en_GB-alan-medium.onnx
+python src/assistant.py --stt whisper --voice en_GB-alan-medium.onnx
 ```
 
 When you see `Jarvis is ready`, hold **Right Ctrl** and talk. (To say **"Hey Jarvis"** instead, turn on [the wake word](#the-wake-word) first.)
@@ -278,7 +285,7 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 | `--tool-model NAME` | same as `--model` | Another Ollama model for picking which function to call (see [Adding functions](#adding-functions)) |
 | `--voice PATH` | `en_GB-alan-medium.onnx` | Path to the Piper `.onnx` voice |
 | `--stt {ollama,whisper}` | `ollama` (launchers use `whisper`) | Speech-to-text engine: the Ollama model, or local Whisper. (`gemma` still works as the old name for `ollama`.) |
-| `--home PATH` | `Assistant` folder next to the script | Where the assistant keeps its memory, conversations, reminders and settings |
+| `--home PATH` | `Assistant` folder next to `src` | Where the assistant keeps its memory, conversations, reminders and settings |
 | `--mic N` | system default | Microphone device number |
 | `--list-mics` | – | List audio devices with their numbers, then exit |
 | `--checkin MIN` | `45` | Roughly how many minutes between unprompted check-ins |
@@ -306,7 +313,7 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 
 To find your microphone number:
 ```bash
-python assistant.py --list-mics
+python src/assistant.py --list-mics
 ```
 
 ### Troubleshooting
@@ -454,7 +461,7 @@ This is **off by default**: the mic isn't listening for it. Right-click the tray
 Each phrase needs its own small model. Training one takes about an hour, once:
 
 1. Train it with openWakeWord's training tools. The original Colab notebook is outdated, so use a maintained one, such as the community "openwakeword-colab-2026" notebook or the `livekit-wakeword` tool. You type the phrase, and the tool generates synthetic voice samples, trains, and exports a small `.onnx` file.
-2. Put the file in the `wakewords` folder (or next to `assistant.py`), e.g. `hey_friday.onnx`.
+2. Put the file in the `wakewords` folder (or next to `src`), e.g. `hey_friday.onnx`.
 3. Start with `--wake hey_friday.onnx --name Friday`, or change `--wake` in the launcher.
 
 ### Written and spoken answers: the quick bar
@@ -569,7 +576,7 @@ Attach one and ask, for example *"what are the risks and gaps in this proposal?"
   | Do not disturb | Asleep, purple |
   | Woken (wake word, or talked to while dozing) | Startled wide eyes for a moment |
 
-  It uses `tkinter`, which comes with the python.org installer on Windows (keep "tcl/tk and IDLE" ticked). Run `python face.py` on its own for a demo of every mood. Timings and colors are at the top of `face.py`.
+  It uses `tkinter`, which comes with the python.org installer on Windows (keep "tcl/tk and IDLE" ticked). Run `python src/face.py` on its own for a demo of every mood. Timings and colors are at the top of `face.py`.
 
 ### Speaking up on its own
 
@@ -587,7 +594,7 @@ While another app is using your microphone, the assistant holds back everything 
 - **To see it:** the tray icon says *"quiet while Teams uses the microphone"*, and the console shows `[call] Teams is using the microphone: staying quiet until it's done`.
 - **How it knows:** Windows notes which apps use the microphone (**Settings > Privacy & security > Microphone** shows the same). The assistant only reads those notes, every 5 seconds. It doesn't listen to the call. If an app crashed during a call, that call counts as over.
 - **What it can't see:** a call you joined without a microphone, or on your phone.
-- **An app that always uses the microphone**, such as a noise remover or a dictation tool, would keep the assistant quiet all day. Run `python calls.py` to see the app's name, and list it in `settings.json`: `"not_a_call": ["nvidia broadcast.exe"]`.
+- **An app that always uses the microphone**, such as a noise remover or a dictation tool, would keep the assistant quiet all day. Run `python src/calls.py` to see the app's name, and list it in `settings.json`: `"not_a_call": ["nvidia broadcast.exe"]`.
 - This works on Windows only.
 
 ### Check-ins
@@ -788,7 +795,7 @@ Where the answer came from is listed under it in the quick bar, also for the las
 - Be right every time. A small model can misread a page, tables above all, so check what matters at the source.
 - Work in [routines](#routines-scheduled-jobs).
 
-**Where searches go.** To [Tavily](https://docs.tavily.com/documentation/keyless), a search service made for programs. It works without an account, up to a limit. If you reach it, create a free key (1,000 searches a month, no credit card), run `setx TAVILY_API_KEY tvly-...` and start the assistant from a new window. When Tavily doesn't answer, the free [`ddgs`](https://pypi.org/project/ddgs/) library tries public search engines such as DuckDuckGo and Brave, which often block programs. If that fails too, the assistant offers Google in your browser. `python web.py weather in Pune` shows how each does from your computer.
+**Where searches go.** To [Tavily](https://docs.tavily.com/documentation/keyless), a search service made for programs. It works without an account, up to a limit. If you reach it, create a free key (1,000 searches a month, no credit card), run `setx TAVILY_API_KEY tvly-...` and start the assistant from a new window. When Tavily doesn't answer, the free [`ddgs`](https://pypi.org/project/ddgs/) library tries public search engines such as DuckDuckGo and Brave, which often block programs. If that fails too, the assistant offers Google in your browser. `python src/web.py weather in Pune` shows how each does from your computer.
 
 To keep searches off Tavily, run your own SearXNG, add `json` to `search: formats:` in its `settings.yml`, and start with `--searxng`. The other two are then only used when it fails. Another search engine is one function in `web.py`.
 
@@ -883,7 +890,7 @@ On Windows it reads the calendar of **classic Outlook**, on your own computer. I
 
 **Setting it up:** run `python -m pip install -r requirements.txt` once more (it adds `pywin32`), keep Outlook open, and check it with:
 ```bash
-python outlook.py
+python src/outlook.py
 ```
 That prints your next seven days and the names of your other calendars, or says what's wrong.
 
@@ -895,7 +902,7 @@ That prints your next seven days and the names of your other calendars, or says 
 - **Other calendars:** it starts with your main one. *"What other calendars do I have?"*, *"use my Personal calendar too"* and *"stop reading my Personal calendar"* change that. Your choice is kept in `settings.json`.
 - **When Outlook is closed** it answers from what it read in the last twelve hours, and says so. It never starts Outlook.
 - **Privacy:** the calendar is read every five minutes and kept in memory only. What it tells you is part of the conversation, which is saved like the rest. It reads titles, times, places and whether you accepted; not who's invited or what the invitation says, because Outlook may show a security question for those.
-- **The new Outlook** can't be read, because it doesn't let other programs in. A company can also block it for classic Outlook; `python outlook.py` then tells you.
+- **The new Outlook** can't be read, because it doesn't let other programs in. A company can also block it for classic Outlook; `python src/outlook.py` then tells you.
 
 ### After a meeting
 
@@ -917,8 +924,8 @@ On Windows it reads the inbox and the sent emails of **classic Outlook**, on you
 
 **Check first whether it works on your computer**, with Outlook open:
 ```bash
-python outlook_mail.py
-python emails.py
+python src/outlook_mail.py
+python src/emails.py
 ```
 The first reads a few recent emails, or says what's wrong. The second shows which tasks and follow-ups it would make of your emails of the last two days, **without saving anything**. Newsletters and automatic replies are skipped, but not when a tool writes that someone mentioned you, answered you or needs your approval.
 
@@ -1101,7 +1108,7 @@ All of these are plain text, and you can edit them any time:
 - **Fix a memory:** edit the line in `memories/…`. Keep the `[date time]` at the start if it's there; it tells the assistant how old the note is.
 - **Set your own name:** the first time it runs, the assistant creates `memory.md` with a placeholder name ("Name is Kapil."). Change it to your own name under **## Core**.
 
-If an older `Gemma` folder sits next to the script from an earlier version, it is renamed to `Assistant` automatically. An even older `soul.md` / `memory.md` next to the script is moved into the folder too.
+If an older `Gemma` folder sits next to `src` from an earlier version, it is renamed to `Assistant` automatically. An even older `soul.md` / `memory.md` there is moved into the folder too.
 
 ### Privacy and performance
 
