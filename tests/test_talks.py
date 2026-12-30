@@ -632,7 +632,7 @@ def test_a_question_about_a_search_result_goes_to_the_web(online):
 def shown(app):
     """app.shown: what the quick bar was sent."""
     app.shown = []
-    app.presence.face = types.SimpleNamespace(bar_open=threading.Event(), bar_ready=threading.Event(), bar_capture_hidden=False, bar_check_room=lambda: None,
+    app.presence.face = types.SimpleNamespace(bar_open=threading.Event(), bubble_open=threading.Event(), bar_ready=threading.Event(), bar_capture_hidden=False, bar_check_room=lambda: None,
                                               bar_conversations=lambda state, log: app.shown.append((state, log)))
     app.convo.answers.append({"title": "Trip", "new": [{"section": "S", "text": "x"}]})
     say(app.convo, "a", "b")
@@ -679,16 +679,18 @@ def test_the_answer_to_a_check_in_goes_with_the_check_ins(shown):
 
 def test_talking_opens_the_bar(shown):
     face, opened = shown.presence.face, []
-    face.bar_open_for_voice = lambda: opened.append(1)
+    face.bar_open_for_voice = opened.append
     assert not shown._open_for_voice() and not opened  # there's no quick bar yet
     face.bar_ready.set()
-    assert shown._open_for_voice() and opened == [1] and shown.voice_opens
+    assert shown._open_for_voice() and opened == [False] and shown.voice_opens and not shown.convo.talk.kind
+    shown.bubble_on = True
+    assert shown._open_for_voice() and opened == [False, True] and shown.convo.talk.kind == "quick"
 
 
 def test_the_screenshot_is_taken_before_the_bar_opens(shown):
     face, order, done = shown.presence.face, [], threading.Event()
     face.bar_ready.set()
-    face.bar_open_for_voice = lambda: (order.append("open"), done.set())
+    face.bar_open_for_voice = lambda _small: (order.append("open"), done.set())
     shown.screen_on = True
     shown._start_screen_grab = lambda: order.append("picture")
     shown._open_for_voice()

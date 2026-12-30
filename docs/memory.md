@@ -1,0 +1,40 @@
+# Memory
+
+The assistant remembers you from one day to the next. Everything it knows is in text files on your own computer.
+
+## Teach it something
+
+- **By itself:** when you've stopped talking for about 20 seconds, it picks lasting facts out of what you said: people, work, preferences, dates.
+- **By asking:** *"Remember that my sister's name is Priya"*. That's saved at once.
+
+You don't have to repeat yourself. It finds the notes that fit your question, also when you use other words.
+
+## Ask what it knows
+
+- *"What do you know about me?"*
+- *"What do you remember about my sister?"*
+- *"What did we talk about yesterday?"*
+- *"What was I working on last week?"*
+- *"What did we talk about on Monday?"*
+
+## Make it forget
+
+| Say | What happens |
+|---|---|
+| *"Forget about Priya"* | Removes the notes about Priya |
+| *"Delete the note about my uncle's sleeping time"* | Removes that note |
+| *"Undo that"* | Brings back what it just forgot (within 10 minutes) |
+| *"Restore that memory"* | Does the same, for up to 30 days |
+
+*"Forget it"* alone removes nothing, because it doesn't say what.
+
+Forgotten notes stay in `forgotten.json` for at least 30 days, so that you can get them back. To remove them for good right away, delete that file.
+
+## Correct it by hand
+
+Right-click the tray icon and choose **Open Jarvis's folder**.
+
+- `memory.md` has the most important facts. The first eight always go along with your question, so keep your name, place and job at the top.
+- `memories` has one file per subject. Change or delete a line there, and keep the date at the start of it.
+
+To stop it from learning by itself, start it with `--no-learn`. *"Remember that…"* still works.

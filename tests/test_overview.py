@@ -23,8 +23,8 @@ def bar(monkeypatch):
         said = run()
         b.track_said(*(said if isinstance(said, tuple) else (said, None)))
     b = quickbar.QuickBar(root, root, on_submit=lambda r: b.sent.append(r["instruction"]), on_talk=lambda *a: b.did.append(a), name="Jarvis",
-                          on_overview=lambda tab: b.asked.append(tab) or b.tracked(tab, b.pages.get(tab, [])), on_track=act)
-    b.sent, b.did, b.asked, b.pages = [], [], [], dict(PAGES)
+                          on_overview=lambda tab: b.looked.append(tab) or b.tracked(tab, b.pages.get(tab, [])), on_track=act)
+    b.sent, b.did, b.looked, b.pages = [], [], [], dict(PAGES)
     b.open()
     talk(b, "a", [("Hi", "Hello.")])
     yield b
@@ -121,8 +121,35 @@ def test_picking_a_conversation_shows_it(bar):
     bar.open_overview()
     talk(bar, "a", [("Hi", "Hello."), ("", "By the way.")])  # it said something by itself
     assert bar._in_overview()
-    talk(bar, "b", [])
-    assert not bar._in_overview()
+    talk(bar, "b", [])  # the first list after the start, for example
+    assert bar._in_overview()
+    bar.side.pick("a")
+    assert not bar._in_overview() and bar.did == [("select", "a", None)]
+
+
+def test_a_bubble_grows_into_the_bar_for_it(bar):
+    bar.close()
+    bar.open_for_voice(small=True)
+    assert bar.small
+    bar.open_overview("tasks")
+    assert titles(bar) == ["Send it"] and not bar.small and bar._in_overview()
+
+
+def test_a_new_bubble_is_as_low_as_whats_in_it(bar):
+    bar.close()
+    bar._show(small=True)
+    bar.root.update()
+    empty = bar.win.winfo_reqheight()
+    for _ in range(2):
+        bar.tell_begin()
+        bar.tell("One sentence after another. " * 30, 1)
+        bar.tell_done("One sentence after another. " * 30)
+        bar.root.update()
+        assert bar.win.winfo_reqheight() > empty
+        bar.close()
+        bar._show(small=True)
+        bar.root.update()
+        assert bar.win.winfo_reqheight() == empty
 
 
 def test_it_opens_the_bar_and_closes_with_it(bar):

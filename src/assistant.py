@@ -24,11 +24,10 @@ Controls
   tray menu; drag it to move it, right-click it for more.
 
 What you both say, on screen
-  While you talk, a speech bubble next to the face shows your words as they're understood, so you
-  can see what it heard, and then that it's working on it. (With the quick bar open, they show there instead.)
-  The bubble then types out each reply in step with the voice (for when you have no headphones
-  on) and goes away by itself a few seconds after the voice stops (hover over it to keep it,
-  click to close it).
+  A speech bubble (bubble.py) opens when it speaks up by itself, and when you hold Right Ctrl or say the wake
+  word. It shows your words as they're understood and types out what it says in step with the voice, and it has
+  the quick bar's text box, so you can answer right there. It stays until you close it. (With the quick bar
+  open, that's used instead.)
   Its spoken answers to you are also copied to the clipboard (not its own greetings and
   check-ins). Both can be turned off in the tray menu; the choice is kept in settings.json.
 
@@ -170,6 +169,7 @@ from onscreen import THINKING, WORKING
 from paths import PROGRAM
 from planning import Planner
 from presence import Presence
+from questions import hold
 from reminders import (Reminders, answers_call, reminder_time,
                        spoken_when)
 from reports import Reports
@@ -221,6 +221,7 @@ DEFAULT_NAME = "Jarvis"       # the assistant's name until you pick one with --n
 IDLE_BEFORE_BACKGROUND = 20   # seconds of quiet before memory learning/summaries run
 PAST_CHARS_PER_TURN = 2500    # cap on what's loaded when you ask about a past day
 SUGGEST_AGAIN = 1.0           # seconds after a tap of Right Ctrl before it goes on with what you could ask next
+STILL_TO_ANSWER = 12 * 3600   # the quick bar opens with what it asked you for so long, if you didn't answer
 BAR_IN_USE = 300              # seconds after you last used the quick bar in which it doesn't speak up by itself
 SCREEN_WAIT = 3.0             # longest a voice reply waits for its screenshot (it's usually ready long before)
 
@@ -290,7 +291,7 @@ PAGE_INTRO = ("# This conversation so far\nThe notes below say what this convers
               "for questions about it, and don't read them out. When two lines differ, the lower one is newer. The messages "
               "that follow are newer still: where they say something else, that counts. \"AI\" in them is you.")
 # saying "open the chat" (or "show the chat") opens the quick bar, the assistant's chat panel
-OPEN_CHAT = re.compile(r"\b(?:open|show|start)\b.{0,20}\bchat\b", re.I)
+OPEN_CHAT = re.compile(r"\b(?:open|show|start)\b.{0,20}\b(?:chat|sidebar|quick bar)\b", re.I)
 
 
 # ================================================================ the assistant
@@ -553,7 +554,6 @@ class Assistant:
         self.bg_cancel.set()  # free the model now, while you're still talking
         self.last_activity = time.time()
         self.presence.react("wake")
-        self._bubble_clear()  # the last reply's bubble goes before the screenshot is taken
         beep(880, 60)
         self.presence.set("listening", "Listening (just talk; a pause ends it)")
         self.show_words(frames, at_once=not self._open_for_voice())
@@ -591,7 +591,6 @@ class Assistant:
         self.talking.set()
         self.abort_followup.set()
         self.speaker.interrupt()
-        self._bubble_clear()  # the last reply's bubble goes before the screenshot is taken
         beep(880, 60)
         self.presence.set("listening", "Listening (release Right Ctrl when done)")
         self.show_words(self.ptt.frames, at_once=not self._open_for_voice())
@@ -602,12 +601,16 @@ class Assistant:
         return self.bar_is_open() or self.presence.face is not None and self.presence.face.bar_ready.is_set()
 
     def _open_for_voice(self):
-        """You've started talking: opens the quick bar, so that you see which conversation this goes to, and your
-        words. Not without a window."""
+        """You've started talking: opens the speech bubble with your words, for a quick exchange. When the quick bar is
+        open, or the bubble is turned off, it's the quick bar. Not without a window."""
         self.voice_shot, self.voice_opens = None, 0.0
         if not self._asks_in_bar():
             return False
-        self._choose_talk()
+        small = self.bubble_on and not self.sidebar_is_open()
+        if small:
+            self._choose_for_bubble()
+        else:
+            self._choose_talk()
         self.voice_opens = now = time.time()
 
         def work():
@@ -615,7 +618,7 @@ class Assistant:
                 self.voice_shot = self._start_screen_grab()
                 self._screen_result(self.voice_shot)
             if self.voice_opens == now:  # (not if nothing came of it)
-                self.presence.face.bar_open_for_voice()
+                self.presence.face.bar_open_for_voice(small)
         if self.screen_on:
             threading.Thread(target=work, daemon=True).start()
         else:
@@ -919,7 +922,12 @@ class Assistant:
         """Keeps what it said by itself."""
         if self.debriefs and kind not in ("debrief", "reminder"):
             self.debriefs.drop_question()  # what you say next isn't about the meeting any more
-        self.convo.add_own(kind, text, self._email_links(text))
+        links = self._email_links(text)
+        self.convo.add_own(kind, text, links)
+        if self.bubble_on and not self.sidebar_is_open():
+            self.spoke_up = True
+            if links and self.presence.face:
+                self.presence.face.bubble_more(links)
         if "?" in text and kind != "reminder":
             self.awaiting = time.time()
         self._show_talks(reload=self.convo.talk.kind == "checkins")
@@ -1000,18 +1008,50 @@ class Assistant:
         self.shown_talk, page = talk, self.convo.page_file()
         face.bar_conversations({
             "list": [(t.id, t.name, t.last, t.kind, t.pinned, t.folder) for t in self.convo.listing()], "current": talk.id, "name": talk.name,
-            "page": page, "movable": bool(self.convo.last_exchange()), "same": same,
+            "bubble": self.in_bubble, "kind": talk.kind, "page": page, "movable": bool(self.convo.last_exchange()), "same": same,
             "attached": None if same else self.convo.attached(talk.id)}, self.convo.exchanges() if reload else None)
 
-    def _choose_talk(self, starting=True):
+    def _choose_talk(self, starting=True, opening=False):
         """You're about to say something. It goes to the conversation you used last, but the answer to something it
         asked you goes with the check-ins, and after that it goes back.
-        starting=False: you've said it already."""
+        starting=False: you've said it already. opening: the quick bar opens. What it asked and you didn't answer
+        (you closed the bubble, for instance) is there then, and waits for as long as you don't pick another one."""
         now, asked = time.time(), self.called[0] if self.called else 0.0
-        if max(self.awaiting, asked) > self.picked and now - max(self.awaiting, asked) < ANSWER_SECONDS:
+        waits = self.awaiting > self.picked and now - self.awaiting < STILL_TO_ANSWER and (
+            opening or self.convo.talk.kind == "checkins")
+        if waits or max(self.awaiting, asked) > self.picked and now - max(self.awaiting, asked) < ANSWER_SECONDS:
             self.convo.answer_checkins()
         elif starting:
             self.convo.leave_checkins(ANSWER_SECONDS)
+
+    def _choose_for_bubble(self):
+        """You're about to say something in the speech bubble. That's an answer to what it said there (or just now), more
+        of the exchange that's in it, or the start of a new one."""
+        if not self.bubble_is_open():
+            self.in_bubble = self.spoke_up = False
+        just_asked = self.awaiting > self.picked and time.time() - self.awaiting < ANSWER_SECONDS
+        new, self.in_bubble = not self.in_bubble, True  # (first: the bar has to know that it's not for there)
+        if self.spoke_up or new and just_asked:
+            self.convo.answer_checkins()
+        elif new:
+            self.convo.start_quick()
+        self.spoke_up = False
+
+    def on_bar_close(self):
+        """You closed the speech bubble (called from the face window's thread)."""
+        self.in_bubble = self.spoke_up = False
+        self.last_activity = time.time()
+        self.convo.go_back()
+        self.shown_talk = None  # the bar has to get it again
+        self._show_talks(reload=True)
+
+    def _keep_questions(self):
+        """What it asked is still in the bubble: you can answer it for as long as it's there."""
+        if self.spoke_up and self.bubble_is_open() and not self._in_use():
+            for module in self.toolbox.modules:
+                getattr(module, "hold", lambda module=module: hold(module))()
+            if self.offered and time.time() - self.offered[2] < ANSWER_SECONDS:
+                self.offered = (*self.offered[:2], time.time())
 
     def on_bar_talk(self, action, id=None, value=None):
         """You did something in the list of conversations (called from the face window's thread). For a search, it returns
@@ -1168,28 +1208,23 @@ class Assistant:
         self.presence.note(f"[copy replies to the clipboard] {'ON' if self.copy_on else 'OFF'}")
         self.presence.refresh_menu()
 
-    def _bubble_begin(self):
-        """A spoken reply is starting. It goes into the bubble unless that's off or the quick bar
-        is open (the bar shows the words itself)."""
+    def _bubble_begin(self, call=False):
+        """It's going to say something, which shows in the speech bubble unless that's off or the quick bar is open.
+        call: it only calls your name."""
         face = self.presence.face
-        self.bubble_now = bool(face and self.bubble_on and not self.bar_is_open())
-        if face:
-            face.bubble_begin()
-
-    def _bubble_clear(self):
-        """You've started talking: the previous reply's bubble goes away at once, so it's never in
-        the screenshot sent with your question (the model would read its old words off it)."""
-        if self.presence.face:
-            self.presence.face.bubble_hide()
+        self.bubble_now = bool(face and self.bubble_on)
+        if self.bubble_now:
+            face.bubble_begin(call)
 
     def _bubble_text(self, words, seconds):
         """A sentence starts playing (called from the voice's playback thread)."""
         if self.bubble_now and self.presence.face:
             self.presence.face.bubble_say(words, seconds)
 
-    def _bubble_end(self):
+    def _bubble_end(self, text=""):
+        """text: all of what it said, or would have said if you hadn't stopped it."""
         if self.bubble_now and self.presence.face:
-            self.presence.face.bubble_done(stopped=self.speaker.cancelled.is_set())
+            self.presence.face.bubble_done(text)
         self.bubble_now = False
 
     def copy_reply(self, text):
@@ -1235,11 +1270,25 @@ class Assistant:
         self.presence.note("[start] already running, so the second start opened the chat")
         self.open_quickbar()
 
-    def on_bar_open(self):
-        """The quick bar has just opened (called from the face window's thread)."""
-        self.bg_cancel.set()  # background work goes on at the next quiet moment
+    def on_bar_open(self, small=False, grown=False):
+        """The quick bar has just opened (called from the face window's thread). small: as a speech bubble. grown: it was
+        one, and what's in that goes on here."""
         self.last_activity = time.time()
-        self._choose_talk()
+        if small:
+            if self.in_bubble:
+                self._show_talks()
+            return
+        self.bg_cancel.set()  # background work goes on at the next quiet moment
+        spoke_up, in_bubble = self.spoke_up, self.in_bubble
+        self.spoke_up = self.in_bubble = False
+        if grown and in_bubble and not spoke_up:
+            self.convo.keep_quick(answering=self.in_bar or not self.jobs.empty())
+        else:
+            self.shown_talk = None  # the bar has to get it again
+            if not (grown and spoke_up and self.convo.answer_checkins()):
+                if self.convo.talk.kind == "quick":
+                    self.convo.go_back()
+                self._choose_talk(opening=True)
         self._show_talks(reload=True)
         self._read_ahead()
 
@@ -1249,6 +1298,11 @@ class Assistant:
         self.stop_speaking()  # a new question: stop reading out the old answer
         self.last_asked = request["stop"] = threading.Event()  # its own: an earlier request that you stopped stays stopped
         self.bg_cancel.set()  # free the model for this
+        if self.bubble_is_open():
+            self._choose_for_bubble()
+        if self.convo.talk.kind == "checkins":
+            self.awaiting = 0.0  # this is the answer
+        request["talk"] = self.convo.talk
         self.jobs.put(("ask", request))
 
     def on_bar_cancel(self):
@@ -1359,21 +1413,21 @@ class Assistant:
     def bar_is_open(self):
         return bool(self.presence.face and self.presence.face.bar_open.is_set())
 
-    # ---------------------------------------------------------- your words, while you talk
-    def _words_in_bubble(self):
-        """Can what you say be shown in the bubble? Not when it would end up in the screenshot
-        that goes along with it (Windows can't always leave the bubble out of captures)."""
-        face = self.presence.face
-        return bool(face and self.bubble_on and (not self.screen_on or face.capture_hidden))
+    def bubble_is_open(self):
+        return self.bar_is_open() and self.presence.face.bubble_open.is_set()
 
+    def sidebar_is_open(self):
+        """The quick bar in its own shape."""
+        return self.bar_is_open() and not self.presence.face.bubble_open.is_set()
+
+    # ---------------------------------------------------------- your words, while you talk
     def _showing_words(self):
         """Are your words being shown while you talk, right now?"""
-        return self.hearing is not None and (self.bar_is_open() or self._words_in_bubble())
+        return self.hearing is not None and self.bar_is_open()
 
     def show_words(self, frames, at_once=True):
-        """You're being recorded into frames: show your words while you talk, in the quick bar if
-        it's open, else in the speech bubble. at_once=False: only once there are words, so that a
-        reply still being read stays up."""
+        """You're being recorded into frames: show your words while you talk, in the text box of the quick
+        bar or the speech bubble. at_once=False: only once there are words."""
         self.hearing = frames
         if at_once and self.presence.face:
             self._show_heard("")
@@ -1384,8 +1438,6 @@ class Assistant:
         if self.bar_is_open():
             face.bar_listening(True)
             face.bar_partial(text)
-        elif self._words_in_bubble():
-            face.bubble_heard(text)
 
     def _live_words(self, frames):
         """Again and again, transcribe what's been said so far and show it. The final
@@ -1395,8 +1447,7 @@ class Assistant:
         while self.hearing is frames and self.running:
             # at least a short break: if you're done talking, the final transcription can start then
             time.sleep(max(LIVE_WORDS_EVERY / 4, began + LIVE_WORDS_EVERY - time.monotonic()))
-            showing = self.bar_is_open() or self._words_in_bubble()
-            transcribe = self.transcribe.live if showing else self.transcribe.prepare
+            transcribe = self.transcribe.live if self.bar_is_open() else self.transcribe.prepare
             audio = joined(frames)
             if (self.hearing is not frames or audio is None or len(audio) < MIC_RATE * 0.5
                     or len(audio) - shown < MIC_RATE * 0.3):
@@ -1417,7 +1468,6 @@ class Assistant:
         self.hearing, self.voice_opens = None, 0.0
         if self.presence.face:
             self.presence.face.bar_listening(False)
-            self.presence.face.bubble_unheard()
 
     # ---------------------------------------------------------- pictures
     def model_sees_pictures(self):
@@ -1683,6 +1733,8 @@ class Assistant:
         if face is None:
             return
         self.speaker.reset()
+        if number := req.pop("number", None):
+            face.bar_answering(number)
         self.ask_cancel = req.pop("stop", None) or threading.Event()
         self.in_bar = True
         try:
@@ -1692,9 +1744,17 @@ class Assistant:
 
     def _handle_ask(self, req):
         face = self.presence.face
-        self.ask_talk = self.convo.talk  # it stays with this one, whatever you pick next
+        talk = req.pop("talk", None)
+        self.ask_talk = self.convo.talk if talk is None else talk  # it stays with this one, whatever you pick next
         called, self.called = self.called, None
-        if called and time.time() - called[0] < CALL_ANSWER_SECONDS and answers_call(req.get("instruction") or "", self.address_names()):
+        if self.bubble_is_open() and OPEN_CHAT.search(req.get("instruction") or "") and len(req["instruction"].split()) <= 8:
+            face.bar_stream("Okay, it's open.")
+            face.bar_done(False)
+            self.convo.keep_quick()  # (this isn't part of it)
+            self.in_bubble = False
+            face.open_bar()
+            return
+        if called and (self.bubble_is_open() or time.time() - called[0] < CALL_ANSWER_SECONDS) and answers_call(req.get("instruction") or "", self.address_names()):
             self._said_yes_to_call()
             face.bar_stream("Okay.")
             face.bar_done(False)
@@ -1999,8 +2059,6 @@ class Assistant:
             spoken.append(sentence)
             self.speaker.say(sentence)
         self.presence.set("thinking", THINKING if think else WORKING)
-        if think and self.presence.face:
-            self.presence.face.bubble_thinking()
         try:
             frags = strip_context_echo(stream_chat(self.args.model, messages, cancel=self.speaker.cancelled, think=think))
             if asked is None:  # it speaks up by itself, and may ask you something
@@ -2039,7 +2097,7 @@ class Assistant:
         except NeedsWeb:
             self.presence.note("")
             self.speaker.wait()  # for what it said before that
-            self._bubble_end()
+            self._bubble_end(" ".join(spoken))
             return None
         except CutOff:
             cut_off, buffer = True, ""  # half a sentence isn't worth saying
@@ -2054,7 +2112,7 @@ class Assistant:
                 self.did_not_fit = True  # (it has said what's wrong)
                 stopped = self.speaker.cancelled.is_set()
                 self.speaker.wait()
-                self._bubble_end()
+                self._bubble_end(" ".join(spoken))
                 if not stopped:
                     self.say_trouble(what_went_wrong(e, self.args.model))
                 return ""
@@ -2069,7 +2127,7 @@ class Assistant:
             self.speaker.say(sorry)
         self.presence.set("speaking", "Speaking")
         self._read_out()
-        self._bubble_end()
+        self._bubble_end(" ".join(spoken))
         self.presence.set("idle")
         if reply and not self.speaker.cancelled.is_set():
             self.presence.react("happy")
@@ -2087,19 +2145,20 @@ class Assistant:
                            f"loading {last_answer.get('load_duration', 0) / 1e9:.1f}s")
 
     def say_trouble(self, text):
-        """Something doesn't work: say it, and show it when the quick bar is open."""
-        if self.bar_is_open():
+        """Something doesn't work: say it, and show it when the quick bar is open (the bubble shows what it says anyway)."""
+        if self.sidebar_is_open():
             self.presence.face.bar_warn(text)
         self.say_fixed(text)
 
-    def say_fixed(self, text, copy=False):
+    def say_fixed(self, text, copy=False, call=False):
+        """call: it only calls your name."""
         self.speaker.reset()
-        self._bubble_begin()
+        self._bubble_begin(call)
         self.presence.note(f"{self.name}: {text}")
         self.presence.set("speaking", "Speaking")
         self.speaker.say(text)
         self.speaker.wait()
-        self._bubble_end()
+        self._bubble_end(text)
         self.presence.set("idle")
         if not self.speaker.cancelled.is_set():
             self.presence.react("happy")
@@ -2125,7 +2184,10 @@ class Assistant:
     ask_talk = None     # the conversation that the quick bar's request belongs to
     voice_opens = 0.0   # when the quick bar was opened because you started talking; 0: it wasn't
     voice_shot = None   # the screenshot for what you're saying to the quick bar (a future)
-    awaiting = 0.0      # when it asked you something by itself
+    awaiting = 0.0      # when it asked you something by itself, until you answer
+    bubble_on = False   # what it says by itself, and quick exchanges, are shown in the speech bubble
+    in_bubble = False   # the conversation that's going on is the one in the speech bubble
+    spoke_up = False    # it said something by itself in the bubble, and you didn't react to that yet
     picked = 0.0        # when you last picked a conversation yourself
     screen_on = False  # questions by voice come with a screenshot
     told_no_mic = False  # it said that the microphone didn't open for a reply
@@ -2336,28 +2398,20 @@ class Assistant:
             missed_tone()
             return False
         text = strip_address(text, self.address_names())  # "Hey Jarvis, ..." -> "..."
-        self._choose_talk(starting=False)  # (it may have asked you something just before you started talking)
+        if not self.in_bubble:
+            self._choose_talk(starting=False)  # (it may have asked you something just before you started talking)
         while opens and not self.bar_is_open() and time.time() - opens < SCREEN_WAIT:
             time.sleep(0.02)  # it's opening
         self.voice_opens = 0.0
         if self.bar_is_open():
             # The quick bar is open: what you said is the instruction for it, answered in writing.
             self.presence.note(f"You (said to the quick bar): {text}")
-            self.presence.face.bubble_unheard()  # (in case the bar was opened while you talked)
             self.presence.set("idle")
             self.presence.face.bar_spoken(text)
             return False
-        if self._words_in_bubble():
-            self.presence.face.bubble_heard(text, final=True)  # then "Working on it" until the reply starts
-        elif self.presence.face:
-            self.presence.face.bubble_unheard()  # (in case it was turned off while you talked)
         self.speaker.reset()  # from here on, a tap of Right Ctrl means: stop with this
-        try:
-            with self._noting_choice(text):
-                return self.handle_text(text, screen)
-        finally:
-            if self.presence.face:
-                self.presence.face.bubble_settled()  # done, also when there was nothing to say
+        with self._noting_choice(text):
+            return self.handle_text(text, screen)
 
     def _seed_care(self):
         """The first greeting after updating: look through what came up in the last week and the last
@@ -2402,7 +2456,7 @@ class Assistant:
         room (a meeting) all mean not now. What was heard isn't kept."""
         name = self.home.user_name()
         self.abort_followup.clear()  # before the call, so that Right Ctrl during it counts
-        self.say_fixed(f"Hey {name}?" if name != "the user" else "Hey, do you have a moment?")
+        self.say_fixed(f"Hey {name}?" if name != "the user" else "Hey, do you have a moment?", call=True)
         if self.speaker.cancelled.is_set():
             return False
         self.presence.set("listening", "Do you have a moment? Say yes")
@@ -2475,6 +2529,8 @@ class Assistant:
         self.last_proactive, self.hold_until = now, now + wait * 60
         self.checkin_waiting = self.checkin_waiting or kind == "checkin"
         self.next_checkin = self.hold_until if self.checkin_waiting else max(self.next_checkin, self.hold_until)
+        if self.bubble_is_open():
+            self.presence.face.bar_suggest(["Yes, go ahead"])  # you may see it later
         self.presence.note(f"[{'check-in' if kind == 'checkin' else kind}] not now; trying again in "
                            f"{REMIND_AGAIN_MINUTES if reminder else wait:.0f} minutes")
         return False
@@ -2935,6 +2991,7 @@ class Assistant:
 
     def _look_around(self):
         """Every 5 seconds: is there something to say by itself? At most one thing at a time, the most urgent first."""
+        self._keep_questions()
         idle, now = idle_seconds(), time.time()
         gone = idle > self.args.away * 60
         call = self.on_a_call()

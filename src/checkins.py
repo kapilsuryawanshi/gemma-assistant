@@ -651,6 +651,11 @@ class Checkins:
             return f"Okay, I won't bring that up again: {self.personalize(item['about']).rstrip('.')}."
         return None
 
+    def hold(self):
+        """The check-in is still in sight (see questions.hold)."""
+        if self.asked and datetime.now() - self.asked[2] <= ANSWER_WITHIN:
+            self.asked = (*self.asked[:2], datetime.now())
+
     def drop_question(self):
         self.asked = self.answering = None
 
