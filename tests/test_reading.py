@@ -1,5 +1,6 @@
 """The quick bar's answers are read aloud while they're being written."""
 
+import queue
 import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -125,3 +126,49 @@ def test_the_bubble_says_thinking_only_when_the_model_thinks(app, think, shown):
     app.stream = iter(())
     app.speak_reply([], think=think)
     assert app.statuses == shown
+
+
+@pytest.fixture
+def asks(app, monkeypatch):
+    """The quick bar sends requests, and they're handled one after another, as in the app."""
+    app.jobs, app.bg_cancel, app._no_suggestions, app.stop_speaking = queue.Queue(), threading.Event(), lambda: None, lambda: None
+    app.stopped, app.presence.face.bar_done = [], lambda stopped: app.stopped.append(stopped)
+
+    def stream(_model, _messages, cancel, **_):
+        app.during()
+        return iter([] if cancel.is_set() else ["Yes."])
+    monkeypatch.setattr(assistant, "stream_chat", stream)
+    app.during = lambda: None
+    app.work = lambda: app.handle_ask(app.jobs.get_nowait()[1])
+    return app
+
+
+def test_what_you_stopped_stays_stopped_when_you_ask_something_else(asks):
+    def stop_and_ask():
+        asks.during = lambda: None
+        asks.on_bar_cancel()
+        asks.on_ask({"instruction": "second"})
+    asks.during = stop_and_ask
+    asks.on_ask({"instruction": "first"})
+    asks.work()
+    asks.work()
+    assert asks.stopped == [True, False]
+
+
+def test_a_request_that_still_waits_can_be_stopped(asks):
+    asks.on_ask({"instruction": "first"})
+    asks.on_bar_cancel()
+    asks.work()
+    assert asks.stopped == [True]
+
+
+def test_a_function_call_is_stopped_the_same_way(app):
+    app.by_itself, app.talking = False, threading.Event()
+    assert app._stops() is app.speaker.cancelled
+    seen = []
+    app._handle_ask = lambda req: seen.append(app._stops() is app.ask_cancel is req_stop)
+    req_stop = threading.Event()
+    app.handle_ask({"instruction": "q", "stop": req_stop})
+    assert seen == [True] and app._stops() is app.speaker.cancelled
+    app.by_itself = True
+    assert app._stops() is app.talking

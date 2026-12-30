@@ -450,7 +450,7 @@ class Assistant:
         self.memory = Memory(self.home, args.model, self.presence, self.name)
         self.convo = Talks(self.home, args.model, self.presence, self.name, self._page_changed)
         self.reminders = Reminders(self.home, args.model)
-        self.toolbox = Toolbox(lambda messages, tools: ollama_tools(args.tool_model or args.model, messages, tools))
+        self.toolbox = Toolbox(lambda messages, tools: ollama_tools(args.tool_model or args.model, messages, tools, cancel=self._stops()))
         self.goals = Goals(self.home.goals_path, lambda prompt, schema: ollama_json(args.model, prompt, schema))
         self.goals.create()
         self.tasks = Tasks(self.home.tasks_path, goals=self.goals)
@@ -467,12 +467,12 @@ class Assistant:
                              save=lambda s: self._save_setting("email", s), note=self.presence.note,
                              on_checked=lambda text: self.jobs.put(("proactive", "mail", text)),
                              reads=sys.platform == "win32" and not args.no_email,
-                             ask_model=lambda prompt, schema: ollama_json(args.model, prompt, schema, self._stops_skill()))
+                             ask_model=lambda prompt, schema: ollama_json(args.model, prompt, schema, self._stops()))
         self.sorter = Sorter(self.home.triage_path, self.tasks, self.emails, self.goals, self.home.user_name, lambda prompt, schema: ollama_json(args.model, prompt, schema),
                              room=self.meetings.room_today if self.meetings else None, copy=self._copy_draft)
         BOOK.yours, BOOK.note = self.home.skills_folder, self.presence.note
-        self.skills = Skills(BOOK, self.toolbox, lambda prompt, schema: ollama_json(args.model, prompt, schema, self._stops_skill()),
-                             lambda prompt: ollama_chat(args.model, [{"role": "user", "content": prompt}], cancel=self._stops_skill(), most=800), self.home.user_name,
+        self.skills = Skills(BOOK, self.toolbox, lambda prompt, schema: ollama_json(args.model, prompt, schema, self._stops()),
+                             lambda prompt: ollama_chat(args.model, [{"role": "user", "content": prompt}], cancel=self._stops(), most=800), self.home.user_name,
                              self.presence.note, self._skill_status, self._skill_plan, self._copy_draft, self._skill_room)
         self.routines = Routines(self.home.routines_path, run=lambda i: self.jobs.put(("proactive", "routine", (i, True))),
                                  calendar=bool(self.meetings), skills=self.skills)
@@ -493,12 +493,12 @@ class Assistant:
                                                 write=lambda prompt, schema: ollama_json(args.tool_model or args.model, prompt, schema),
                                                 place=self._weather_place, keep_place=lambda place: self._save_setting("weather_place", place))
         self.filing = Filing(saved.get("folders") or saved.get("folder"), (self.home.root, PROGRAM),  # ("folder": when there was only one)
-                             write=lambda prompt: ollama_chat(args.model, [{"role": "user", "content": prompt}], cancel=self._stops_filing()),
-                             choose=lambda prompt, schema: ollama_json(args.model, prompt, schema, self._stops_filing()),
+                             write=lambda prompt: ollama_chat(args.model, [{"role": "user", "content": prompt}], cancel=self._stops()),
+                             choose=lambda prompt, schema: ollama_json(args.model, prompt, schema, self._stops()),
                              last_answer=self._last_answer, talk=self._talk_so_far, note=self.presence.note, on_start=self._filing_started,
                              history=FileHistory(self.home.file_history_path, self.presence.note), watch=True)
-        self.filing.stopped = lambda: self._stops_filing().is_set()
-        self.steps = Steps(lambda messages, again: ollama_chat(args.tool_model or args.model, messages, temperature=0.8 if again else 0, most=600, cancel=self._stops_filing()),
+        self.filing.stopped = lambda: self._stops().is_set()
+        self.steps = Steps(lambda messages, again: ollama_chat(args.tool_model or args.model, messages, temperature=0.8 if again else 0, most=600, cancel=self._stops()),
                            note=self.presence.note, on_start=self._filing_started, stopped=self.filing.stopped)
         self.steps.kits = [FileKit(self.filing), TaskKit(self.tasks, self.emails.mail)]
         self.toolbox.steps = self.steps
@@ -526,7 +526,8 @@ class Assistant:
         self.next_scan = 0.0                   # when to see if the notes need looking through (check-ins)
 
         self.room_asked = 0                    # how often the bar asked for its room (only the last one is answered)
-        self.ask_cancel = threading.Event()    # set = stop writing the quick-bar answer
+        self.ask_cancel = threading.Event()    # set = stop with the request from the quick bar that's being handled
+        self.last_asked = self.ask_cancel      # the same for the newest request, which may still be waiting
         self.housekeeping_at = self._next_housekeeping()  # the weekly memory tidy (Sunday 00:00)
         self.jobs = queue.Queue()              # main work: speech, quick-bar requests, proactive events
         self.background = queue.Queue()        # memory learning and summarizing
@@ -1279,12 +1280,13 @@ class Assistant:
         """The quick bar sent a request (called from the face window's thread)."""
         self._no_suggestions()  # what you could have asked instead isn't needed any more
         self.stop_speaking()  # a new question: stop reading out the old answer
-        self.ask_cancel.clear()
+        self.last_asked = request["stop"] = threading.Event()  # its own: an earlier request that you stopped stays stopped
         self.bg_cancel.set()  # free the model for this
         self.jobs.put(("ask", request))
 
     def on_bar_cancel(self):
         self.ask_cancel.set()
+        self.last_asked.set()
         self.stop_speaking()  # it's read out while it's being written
 
     def on_bar_reads(self, on):
@@ -1714,6 +1716,15 @@ class Assistant:
         if face is None:
             return
         self.speaker.reset()
+        self.ask_cancel = req.pop("stop", None) or threading.Event()
+        self.in_bar = True
+        try:
+            self._handle_ask(req)
+        finally:
+            self.in_bar = False
+
+    def _handle_ask(self, req):
+        face = self.presence.face
         self.ask_talk = self.convo.talk  # it stays with this one, whatever you pick next
         called, self.called = self.called, None
         if called and time.time() - called[0] < CALL_ANSWER_SECONDS and answers_call(req.get("instruction") or "", self.address_names()):
@@ -1913,9 +1924,10 @@ class Assistant:
         answer = self.skills.use(skill, text, attached=attached, source=source)
         return answer or "There's nothing to report."
 
-    def _stops_skill(self):
-        """What's set when you stop it: a scheduled job stops when you start talking."""
-        return self.talking if self.by_itself else self.ask_cancel if self.skills.typed else self.speaker.cancelled
+    def _stops(self):
+        """What's set when you stop what it's working on: with Stop in the quick bar, or a tap of Right Ctrl. A scheduled
+        job stops when you start talking."""
+        return self.talking if self.by_itself else self.ask_cancel if self.in_bar else self.speaker.cancelled
 
     def _skill_status(self, text):
         self.presence.set("thinking", text)
@@ -2315,6 +2327,7 @@ class Assistant:
     filing = None  # the files in the folder you picked (filing.py)
     not_heard = {}     # {the id of a scheduled job: what its skill did, that you still have to hear}
     by_itself = False  # a scheduled job is running: it leaves your clipboard alone
+    in_bar = False     # a request from the quick bar is being handled
     streamed = ""     # what's in the quick bar already of the answer that it's working on (see _skill_plan)
     offered = None  # what you said, the reply that offered to do something, and when
 
@@ -2408,8 +2421,6 @@ class Assistant:
         recent: see _pick_tool."""
         self.presence.set("thinking", "Working out what to do")
         started = time.time()
-        if self.web or self.filing:
-            self.speaker.reset()  # from here on, a tap of Right Ctrl means: stop looking
         if self.web:
             self.web.stopped = lambda: self.speaker.cancelled.is_set() or self.talking.is_set()
         try:
@@ -2434,10 +2445,6 @@ class Assistant:
         return bool(answer)
 
     # ---------------------------------------------------------- your files (see filing.py)
-    def _stops_filing(self):
-        """What's set when you stop it: in the quick bar, or by tapping Right Ctrl."""
-        return self.ask_cancel if self.filing.typed else self.speaker.cancelled
-
     def _filing_started(self, what):
         doing = {"read": "Reading the file", "write": "Writing the file", "sort": "Looking at the names", "search": "Looking through your files", "plan": "Working out the steps"}[what]
         self.presence.set("thinking", doing)
@@ -2662,6 +2669,7 @@ class Assistant:
             self.presence.face.bubble_heard(text, final=True)  # then "Working on it" until the reply starts
         elif self.presence.face:
             self.presence.face.bubble_unheard()  # (in case it was turned off while you talked)
+        self.speaker.reset()  # from here on, a tap of Right Ctrl means: stop with this
         try:
             with self._noting_choice(text):
                 return self.handle_text(text, screen)

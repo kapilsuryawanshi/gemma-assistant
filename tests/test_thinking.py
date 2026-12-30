@@ -1,7 +1,5 @@
 """Thinking before an answer: for one answer, or turned on and off."""
 
-import json
-from types import SimpleNamespace
 
 import pytest
 
@@ -76,28 +74,17 @@ def test_other_talk_does_not_ask_the_model(text):
 def stream(monkeypatch):
     sent = []
 
-    def post(_url, json=None, **_):
-        sent.append(json["think"])
-        lines = replies[json["think"]]
-        return SimpleNamespace(status_code=200, iter_lines=lambda: iter(lines))
-
-    class Reply:
-        def __init__(self, r):
-            self.r = r
-
-        def __enter__(self):
-            return self.r
-
-        def __exit__(self, *_):
-            return False
+    def answers(body, *_, **__):
+        sent.append(body["think"])
+        yield from replies[body["think"]]
 
     replies = {}
-    monkeypatch.setattr(ollama_client.requests, "post", lambda *a, **k: Reply(post(*a, **k)))
+    monkeypatch.setattr(ollama_client, "answers", answers)
     return replies, sent
 
 
 def line(done=False, **message):
-    return json.dumps({"message": message, "done": done}).encode()
+    return {"message": message, "done": done}
 
 
 def test_the_thoughts_are_not_part_of_the_answer(stream):

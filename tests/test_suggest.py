@@ -29,7 +29,6 @@ def test_what_only_says_that_it_is_done(answer, done):
 
 def test_the_prompt_has_the_end_of_the_chat(monkeypatch):
     asked = []
-    monkeypatch.setattr(suggest_module, "read_ahead", lambda *_: True)
     monkeypatch.setattr(suggest_module, "ollama_chat", lambda _m, messages, **_k: asked.append(messages) or {"messages": ["And now?"]})
     assert suggestions("m", "Why {that}?", "x" * 5000 + " the end", "Before") == ["And now?"]
     prompt = asked[0][0]["content"]
@@ -38,11 +37,9 @@ def test_the_prompt_has_the_end_of_the_chat(monkeypatch):
     assert "change this text" in asked[1][0]["content"]
 
 
-def test_it_is_not_asked_when_you_have_gone_on(monkeypatch):
-    monkeypatch.setattr(suggest_module, "read_ahead", lambda *_: False)
-    monkeypatch.setattr(suggest_module, "ollama_chat", lambda *_a, **_k: pytest.fail("asked"))
-    with pytest.raises(Interrupted):
-        suggestions("m", "q", "a")
+def test_it_is_not_asked_when_you_have_gone_on():
+    with pytest.raises(Interrupted):  # (a call to Ollama would fail the test)
+        suggestions("m", "q", "a", stop=lambda: True)
 
 
 @pytest.fixture
@@ -136,7 +133,6 @@ def test_an_error_is_only_noted(app, monkeypatch):
 
 def test_the_question_of_the_ai_is_not_answered(monkeypatch):
     asked, long = [], "The slides are: " + "one title, " * 20 + "and that's it."
-    monkeypatch.setattr(suggest_module, "read_ahead", lambda *_: True)
     monkeypatch.setattr(suggest_module, "ollama_chat", lambda _m, messages, **_k: asked.append(messages) or {"messages": ["Go on"]})
     assert suggestions("m", "Make slides", f"{long}\n\nWhich skill is it for? Is it for work?") == ["Go on"]
     assert "Which skill" not in asked[0][0]["content"] and "that's it." in asked[0][0]["content"]

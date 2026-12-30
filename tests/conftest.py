@@ -1,6 +1,7 @@
 """Shared setup: lets the tests import assistant.py without a microphone, a voice, a desktop
 session or Ollama, and keeps them away from your real Assistant folder."""
 
+import http.client
 import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -28,6 +29,7 @@ def no_network(monkeypatch):
         pytest.fail(f"a test tried to call {url}: replace the model call with monkeypatch")
 
     monkeypatch.setattr(assistant.requests.api, "request", blocked)
+    monkeypatch.setattr(http.client, "HTTPConnection", lambda host, **_kwargs: blocked("POST", host))  # the chat calls
     # Asked for on every turn: Ollama doesn't say how large the window is, and nothing is read ahead.
     monkeypatch.setattr(assistant, "context_room", lambda model: None)
     monkeypatch.setattr(assistant, "read_ahead", lambda *_: True)

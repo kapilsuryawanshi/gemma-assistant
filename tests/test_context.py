@@ -1,5 +1,4 @@
 """The context window: how much of the conversation goes along, answers that don't fit, and reading ahead."""
-import json
 import threading
 import types
 
@@ -13,18 +12,7 @@ from ollama_client import CutOff, stream_chat
 
 def answers(monkeypatch, *chunks):
     """Ollama streams these."""
-    class Response:
-        status_code, text = 200, ""
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_):
-            pass
-
-        def iter_lines(self):
-            return [json.dumps(c).encode() for c in chunks]
-    monkeypatch.setattr(ollama_client.requests, "post", lambda *_, **__: Response())
+    monkeypatch.setattr(ollama_client, "answers", lambda *_, **__: (c for c in chunks))
 
 
 def say(text):

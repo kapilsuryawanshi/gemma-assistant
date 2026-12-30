@@ -7,7 +7,10 @@ This file imports nothing from the other parts, so they can all import it freely
 import http.client
 import json
 import re
-import select
+import socket
+import threading
+from contextlib import closing
+from types import SimpleNamespace
 
 import requests
 
@@ -22,7 +25,7 @@ _TOO_LONG = re.compile(r"\((\d+) tokens\) exceeds the available context size \((
 
 
 class Interrupted(Exception):
-    """A background model call was stopped because you started talking to the assistant."""
+    """A model call was stopped: by you, or because you started talking to the assistant."""
 
 
 class TooLong(RuntimeError):
@@ -74,14 +77,59 @@ def _check(r):
         raise failure(r.text, r.status_code)
 
 
-def ollama_chat(model, messages, schema=None, temperature=None, cancel=None, most=None):
-    """One chat call. Returns parsed JSON when a schema is given. most: the longest reply, in tokens.
+def answers(body, cancel=None, timeout=180):
+    """What Ollama answers to one chat call, piece by piece: one if it isn't streamed.
 
-    With a cancel event (background memory work only), the reply is streamed and the call
-    stops as soon as the event is set. Closing the connection makes Ollama drop the request,
-    so the GPU is free for you at once instead of finishing a memory update first.
-    """
-    body = {"model": model, "messages": messages, "stream": cancel is not None, "think": False,
+    Raises Interrupted as soon as cancel is set, also while it's still reading the question, when nothing has come
+    back yet. Closing the connection makes Ollama drop the request, so the model is free at once. (Not with
+    requests: that can't be stopped while it waits for an answer.) timeout: seconds without a word from it.
+    cancel: a threading.Event, or anything else with is_set()."""
+    if cancel is not None and cancel.is_set():
+        raise Interrupted()
+    connection = http.client.HTTPConnection(OLLAMA.split("//")[1], timeout=timeout)
+    over = threading.Event()
+
+    def watch(sock):
+        while not over.wait(0.05):
+            if cancel.is_set():
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)  # wakes up whoever is reading from it
+                except OSError:
+                    pass  # it was over just now
+                return
+    try:
+        connection.request("POST", "/api/chat", json.dumps(body), {"Content-Type": "application/json"})
+        if cancel is not None:
+            threading.Thread(target=watch, args=(connection.sock,), daemon=True).start()
+        with connection.getresponse() as r:
+            if r.status >= 400:
+                raise failure(r.read().decode("utf-8", "replace"), r.status)
+            for line in r:
+                if cancel is not None and cancel.is_set():
+                    raise Interrupted()
+                if not line.strip():
+                    continue
+                data = json.loads(line)
+                if "error" in data:
+                    raise failure(str(data["error"]))
+                yield data
+                if data.get("done"):
+                    return
+    except (OSError, http.client.HTTPException, ValueError) as e:
+        if cancel is not None and cancel.is_set():
+            raise Interrupted() from None
+        # the same errors as from the calls that go through requests
+        kind = (requests.Timeout if isinstance(e, TimeoutError) else requests.exceptions.ChunkedEncodingError
+                if isinstance(e, (http.client.IncompleteRead, ValueError)) else requests.ConnectionError)
+        raise kind(str(e)) from e
+    finally:
+        over.set()
+        connection.close()
+
+
+def ollama_chat(model, messages, schema=None, temperature=None, cancel=None, most=None):
+    """One chat call. Returns parsed JSON when a schema is given. most: the longest reply, in tokens. cancel: see answers()."""
+    body = {"model": model, "messages": messages, "stream": True, "think": False,
             "keep_alive": -1, "options": options(model)}
     if schema is not None:
         body["format"] = schema
@@ -90,28 +138,7 @@ def ollama_chat(model, messages, schema=None, temperature=None, cancel=None, mos
         body["options"]["temperature"] = temperature
     if most is not None:
         body["options"]["num_predict"] = most
-    if cancel is None:
-        r = requests.post(f"{OLLAMA}/api/chat", json=body, timeout=180)
-        _check(r)
-        content = r.json()["message"]["content"]
-    else:
-        if cancel.is_set():
-            raise Interrupted()
-        content = ""
-        with requests.post(f"{OLLAMA}/api/chat", json=body, stream=True, timeout=180) as r:
-            _check(r)
-            for line in r.iter_lines():
-                if cancel.is_set():
-                    raise Interrupted()  # leaving the 'with' closes the connection
-                if not line:
-                    continue
-                data = json.loads(line)
-                if "error" in data:
-                    raise failure(str(data["error"]))
-                content += data.get("message", {}).get("content", "")
-                if data.get("done"):
-                    break
-    content = content.strip()
+    content = "".join(data.get("message", {}).get("content", "") for data in answers(body, cancel)).strip()
     return json.loads(content) if schema is not None else content
 
 
@@ -119,9 +146,9 @@ def ollama_json(model, prompt, schema, cancel=None):
     return ollama_chat(model, [{"role": "user", "content": prompt}], schema=schema, cancel=cancel)
 
 
-def ollama_tools(model, messages, tools, think=False):
+def ollama_tools(model, messages, tools, think=False, cancel=None):
     """One chat call in which the model may call functions. Returns [(name, arguments), ...], empty
-    when it called none.
+    when it called none. cancel: see answers().
 
     It's streamed, because a model that calls nothing writes an answer instead. That one isn't used
     (the real answer comes from the conversation), so the call is stopped at its first words."""
@@ -129,26 +156,18 @@ def ollama_tools(model, messages, tools, think=False):
             # a call is short; without a limit, a confused model can go on for minutes
             "keep_alive": -1, "options": options(model, temperature=0, num_predict=1000 if think else 300)}
     calls = []
-    with requests.post(f"{OLLAMA}/api/chat", json=body, stream=True, timeout=180) as r:
-        _check(r)
-        for line in r.iter_lines():
-            if not line:
-                continue
-            data = json.loads(line)
-            if "error" in data:
-                raise failure(str(data["error"]))
+    with closing(answers(body, cancel)) as pieces:
+        for data in pieces:
             message = data.get("message", {})
             calls += [c.get("function", {}) for c in message.get("tool_calls") or []]
-            if data.get("done") or message.get("content", "").strip():
-                break  # leaving the 'with' closes the connection, and Ollama stops writing
+            if message.get("content", "").strip():
+                break
     return [(c.get("name"), c.get("arguments") or {}) for c in calls]
 
 
 def stream_chat(model, messages, cancel=None, think=False):
-    """Yield text fragments of the model's reply as they are generated.
-
-    With a cancel event, generation stops as soon as it's set (closing the connection makes
-    Ollama drop the request).
+    """Yield text fragments from Ollama as they're generated.
+    When cancel is set, there are no more of them (see answers()).
     think: let the model think first (only for one that can; Ollama refuses it for others). The
     thoughts aren't passed on. If they use up all the room and no answer comes, it's asked again
     without thinking.
@@ -157,22 +176,16 @@ def stream_chat(model, messages, cancel=None, think=False):
     body = {"model": model, "messages": messages, "stream": True, "think": think,
             "keep_alive": -1, "options": options(model)}
     answered, end = False, {}
-    with requests.post(f"{OLLAMA}/api/chat", json=body, stream=True, timeout=300) as r:
-        _check(r)
-        for line in r.iter_lines():
-            if cancel is not None and cancel.is_set():
-                return
-            if not line:
-                continue
-            data = json.loads(line)
-            if "error" in data:
-                raise failure(str(data["error"]))
-            content = data.get("message", {}).get("content", "")
-            answered = answered or bool(content.strip())
-            yield content
-            if data.get("done"):
-                end = data
-                break
+    try:
+        with closing(answers(body, cancel, timeout=300)) as pieces:
+            for data in pieces:
+                content = data.get("message", {}).get("content", "")
+                answered = answered or bool(content.strip())
+                yield content
+                if data.get("done"):
+                    end = data
+    except Interrupted:
+        return
     if think and not answered:
         yield from stream_chat(model, messages, cancel)
         return
@@ -188,24 +201,15 @@ def read_ahead(model, messages, stop=None):
     """Lets the model read these messages now. Ollama remembers that, so an answer to messages that start
     the same way comes sooner. True when it has read all of it.
 
-    When stop() says so, the connection is closed and Ollama stops reading. What it has read by
-    then isn't lost: the next call goes on from there. (Not with requests: that can't be stopped while it
-    waits for an answer, and Ollama says nothing until everything is read.)"""
+    When stop() says so, it's stopped. What it has read by then isn't lost: the next call goes on from there."""
     body = {"model": model, "messages": messages, "stream": False, "think": False, "keep_alive": -1,
             "options": options(model, num_predict=1)}
-    connection = http.client.HTTPConnection(OLLAMA.split("//")[1], timeout=180)
     try:
-        connection.request("POST", "/api/chat", json.dumps(body), {"Content-Type": "application/json"})
-        while not select.select([connection.sock], [], [], 0.05)[0]:
-            if stop is not None and stop():
-                return False
-        answer = connection.getresponse()
-        text = answer.read().decode("utf-8", "replace")
-        if answer.status >= 400:
-            raise failure(text, answer.status)
-        return True
-    finally:
-        connection.close()
+        for _ in answers(body, SimpleNamespace(is_set=stop) if stop else None):
+            pass
+    except Interrupted:
+        return False
+    return True
 
 
 def all_on_graphics_card(model):
