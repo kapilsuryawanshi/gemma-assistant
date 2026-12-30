@@ -993,10 +993,12 @@ class Face:
                  settings_path=SETTINGS_FILE, on_bar_mic=None, on_bar_open=None, name="Assistant",
                  ask_key_label="Ctrl+Alt+Space", hide_from_capture=False, on_visible=None,
                  on_bar_reads=None, bar_reads=True, on_bar_room=None, on_bar_talk=None,
-                 on_bar_email=None, on_bar_skills=None, on_bar_close=None, on_bar_overview=None, on_bar_track=None):
+                 on_bar_email=None, on_bar_skills=None, on_bar_close=None, on_bar_overview=None, on_bar_track=None,
+                 on_ask_menu=None):
         self.model = FaceModel()
         self.on_error = on_error
         self.name = name                    # the assistant's name: window titles and menu labels
+        self.on_ask_menu = on_ask_menu      # "Ask <name>" in its menu does the same as the hotkey
         self.ask_key_label = ask_key_label  # shown next to "Ask <name>" in the menu
         # size, frame, keep-on-top and position from last time win over the arguments
         # (settings_path=None: remember nothing)
@@ -1093,6 +1095,10 @@ class Face:
     def open_bar(self, text=None, source=None):
         """Open the bar; with text (a selection), start over with that text to work on."""
         self.cmds.put(("bar", "open", (text, source)))
+
+    def open_to_ask(self, text=None, source=None, small=True):
+        """Open the speech bubble to type in, with the text you had selected. small=False: the bar instead."""
+        self.cmds.put(("bar", "open_to_ask", (text, source, small)))
 
     def toggle_bar(self):
         """Open or close the bar, like clicking the face."""
@@ -1362,7 +1368,7 @@ class Face:
         menu = tk.Menu(root, tearoff=0)
         if bar is not None:
             hotkey = f" ({self.ask_key_label})" if self.ask_key_label else ""
-            menu.add_command(label=f"Ask {self.name}\u2026{hotkey}", command=lambda: bar.open())
+            menu.add_command(label=f"Ask {self.name}\u2026{hotkey}", command=self.on_ask_menu or bar.open)
             menu.add_separator()
         silly = tk.Menu(menu, tearoff=0)
         for text, name in (("Yawn", "yawn"), ("Sneeze", "sneeze"), ("Hiccups", "hiccups"),

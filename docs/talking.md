@@ -18,8 +18,9 @@ What you say, and the answer, appear in a small window at the bottom right: the 
 ![The speech bubble, with a question from the assistant, an answer and suggestions](images/bubble.png)
 
 - **Answer or ask more** right there: hold Right Ctrl again, click the mic, or type and press **Enter**. The **+** attaches files, your screen or the camera, as in the [quick bar](quick-bar.md).
+- **To type instead of talk**, press **Ctrl+Alt+Space** in any app. The bubble opens, ready to type in, with the text that you had selected.
 - **It stays until you close it** with the cross or **Esc**.
-- **For something longer**, click the arrows next to the cross. The exchange goes on in the quick bar and becomes a conversation of its own.
+- **For something longer**, click the arrows next to the cross, or press **Ctrl+Alt+Space** again. The exchange goes on in the quick bar and becomes a conversation of its own.
 - **Each new bubble starts fresh**, so it doesn't know what you said in the one before. The last 20 or so are in **Quick chats**, in the list of conversations in the quick bar.
 
 While the quick bar is open, what you say goes there instead.

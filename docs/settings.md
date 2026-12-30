@@ -6,14 +6,14 @@ Most settings are in the tray menu: right-click the tray icon. Others are option
 
 | Item | What it does |
 |---|---|
-| **Ask Jarvis** | Opens the [quick bar](quick-bar.md) |
+| **Ask Jarvis** | Opens the [speech bubble](talking.md#go-on-in-the-speech-bubble), ready to type in |
 | **Overview** | [Everything it keeps and does for you](quick-bar.md#see-everything-it-keeps-and-does-for-you) |
 | **Listen for "Hey Jarvis"** | [The wake word](talking.md#use-the-wake-word) |
 | **Hands-free: listen for my reply after speaking** | [Answer without a key](talking.md#have-a-conversation-without-keys) |
 | **Send my screen when I talk** | [Lets it see your screen](talking.md#let-it-see-your-screen), until you quit |
 | **Do not disturb** | [Keeps it quiet](talking.md#keep-it-quiet), until you quit |
 | **Show face** | An animated face on your screen |
-| **Show what you both say (speech bubble)** | [The speech bubble](talking.md#go-on-in-the-speech-bubble). Without it, holding Right Ctrl opens the quick bar. |
+| **Show what you both say (speech bubble)** | [The speech bubble](talking.md#go-on-in-the-speech-bubble). Without it, holding Right Ctrl or pressing Ctrl+Alt+Space opens the quick bar. |
 | **Copy replies to the clipboard** | Puts each answer on the clipboard |
 | **Model** | [Another model](#pick-another-model) |
 | **Context window** | [How much it can read at once](#give-the-model-more-room) |

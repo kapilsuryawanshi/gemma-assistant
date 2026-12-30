@@ -25,11 +25,13 @@ The bubble stays until you close it with the cross or **Esc**. To ask more, hold
 
 ## 3. Type something
 
-1. Press **Ctrl+Alt+Space**, or left-click the tray icon.
-2. The quick bar opens, a larger panel for longer work. Type *"Explain in two sentences what an API gateway does"* and press **Enter**.
+1. Press **Ctrl+Alt+Space**. The speech bubble opens, ready to type in.
+2. Type *"Explain in two sentences what an API gateway does"* and press **Enter**.
 3. Under the answer are up to three suggestions for what to ask next. Click one, or type your own.
 
-The answer is on your clipboard already, so you can paste it anywhere. **Esc** stops the voice, and pressing it again closes the quick bar.
+The answer is on your clipboard already, so you can paste it anywhere. **Esc** stops the voice, and pressing it again closes the bubble.
+
+For longer work there is a larger panel, the [quick bar](quick-bar.md). Left-click the tray icon to open it, or press **Ctrl+Alt+Space** again in the bubble.
 
 ## 4. Set a reminder
 
