@@ -40,6 +40,7 @@ The files in `src`:
 | `choosing.py` | Which features a request could be for, by its meaning |
 | `store.py` | Saves what it keeps in files, so that a damaged or locked file is never overwritten |
 | `memory.py` | What it remembers about you: learning, finding, tidying and forgetting notes |
+| `knowledge.py` | One search across everything it has collected about your work: meetings, conversations, tasks, emails, evidence and files |
 | `care.py` | What's going on in your life that it asks about, and keeping closed things closed |
 | `recall.py` | Finds the notes a question needs, and which notes are about the same thing, by meaning, with a small embedding model |
 | `talks.py` | Your conversations, each kept as one page |
@@ -1070,6 +1071,19 @@ The assistant remembers you across sessions:
 - **Safety:** before a file is tidied, the old version is saved as `memories/<topic>.backup.txt`. A tidy that would throw away most of a file is ignored.
 - **Forgotten notes stay on disk for a while:** they're kept in `forgotten.json` so they can be restored, and are cleared by the first weekly tidy after 30 days. To remove them for good right away, delete that file (and the topic's `.backup.txt`, if there is one).
 
+### Joining the dots across your work
+
+What it learns about your work ends up in different places: decisions from [meetings](#after-a-meeting), the [pages of your conversations](#your-conversation-as-a-page), tasks, what others owe you, evidence, emails and files. A question about your work is answered from all of them together: *"Why did we postpone the go-live?"* can put the decision from a meeting next to the problem that came up in a conversation the day before.
+
+- **Nothing to do for it.** It looks by itself with every question. When nothing it collected is about your question, nothing goes along. *"Bring me up to speed on Northwind"*, *"What's holding up the scanner order?"* and *"Why did we choose Keycloak?"* are good ones to try.
+- **Sources:** under the answer it shows which meeting, conversation or email it used, with the day. An email is a link that opens it. They aren't read aloud.
+- **Likely reasons:** when nothing says outright why something was decided, it says *"probably because …"*. Check the sources when it matters.
+- **What it knows of emails and files** is little: who an email is from, its subject and its day, and the names of files. For what's in a file, [ask for the file](#managing-your-folders).
+- **Not from the internet:** a question that it has something about isn't searched for on the web, unless the answer changes all the time, such as a price or the latest version.
+- **It costs no extra call to the language model** when it's clear that you ask about past work. The small model that also finds your memory notes looks up the pieces, in about a quarter of a second. New pieces are read at quiet moments, on the processor. Without that small model, it looks for the same words.
+- **Files:** `knowledge.npz` has the numbers that make this quick, and none of the texts. You can delete it: it's made again.
+- **Forgetting:** what you have it forget doesn't come back from here either, also when it's still on the page of an older conversation. `knowledge-forgotten.json` keeps track of that, without the words. To see it again, say *"restore that memory"*.
+
 ### Your conversation as a page
 
 The model only knows what's sent along with each question. Sending everything that was said would soon fill its context window, so the assistant keeps **one page for each conversation**: not who said what, but what it came to, with a heading for each subject and a bullet for each point. When you change your mind, the line changes with you. The page goes along with each question, together with the last 3 exchanges word for word, so "make that shorter" still works.
@@ -1118,6 +1132,8 @@ Assistant/
   conversations/attachments/  the texts and pictures attached to each
   conversations/deleted/   what you deleted or merged, for 30 days
   conversation.json     which conversation is selected
+  knowledge.npz         numbers for finding what it collected about your work by its meaning (not text; it's made again if you delete it)
+  knowledge-forgotten.json  what mustn't come back from there, because you had it forget that (without the words)
   choices.json          which features your requests were offered to, for 30 days (see "Adding functions")
   reminders.json        pending reminders
   goals.md              your goals, pasted in by you; it adds the IDs once you confirm them
@@ -1146,7 +1162,7 @@ Assistant/
   quickbar.json         the quick bar's size, if you've resized it, whether its list is hidden, and which folders are folded
 ```
 
-All of these are plain text, and you can edit them any time:
+All but `knowledge.npz` are plain text, and you can edit them any time:
 
 - **Rename it:** use `--name`, or edit `settings.json` (see [Choosing a name](#choosing-a-name)).
 - **Change its mission or personality:** edit `soul.md`. A `soul.md` from before there was a mission gets that section added once; your own text stays, and the old version is kept as `soul.before-mission.md`. Write `{name}` wherever the name should appear.

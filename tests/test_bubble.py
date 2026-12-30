@@ -360,7 +360,7 @@ def test_the_key_opens_the_bubble_to_type_in(app, monkeypatch):
     assert app.bubble_is_open() and app.fronts and draft(app) == ""
     assert app.bar.hint.cget("text") == "Ask Jarvis\u2026" and [t["name"] for t in app.bar.texts] == ["Outlook"]
     sent = []
-    monkeypatch.setattr(app, "ask_message", lambda req, _: sent.append(req) or {"role": "user", "content": req["instruction"]})
+    monkeypatch.setattr(app, "ask_message", lambda req, *_: sent.append(req) or {"role": "user", "content": req["instruction"]})
     types(app, "Make this shorter")
     assert "It's Friday." in log(app) and app.convo.talk.kind == "quick" and "Could we move the call?" in str(sent[0])
     assert app.bar.hint.cget("text") == "Reply\u2026"

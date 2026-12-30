@@ -156,6 +156,7 @@ from focus import Focus
 from goals import Goals
 from home import HOME_FOLDER, Home, default_home
 from activity import told
+from knowledge import Found, Knowledge, LookBack, Piece, collected
 from longspeech import LongSpeech
 from longtext import how_many, joined_texts, needs_text, part_size, take_notes
 from meetings import WORK_HOURS, Meetings, related_to
@@ -193,7 +194,7 @@ from web import Web, answer_messages
 from workfolder import within
 from workfacts import Projects, WorkFacts
 from wrapup import WrapUp
-from wording import (GREETING_WORDS, PART_PHRASE, WANTS_QUESTIONS, ReadAloud, ago, clean_for_speech, is_serious, opening_line,
+from wording import (GREETING_WORDS, PART_PHRASE, WANTS_QUESTIONS, ReadAloud, ago, clean_for_speech, is_question, is_serious, opening_line,
                      part_of_day, personalize, strip_address, strip_context_echo, without_offers)
 
 try:
@@ -299,6 +300,11 @@ OPEN_CHAT = re.compile(r"\b(?:open|show|start)\b.{0,20}\b(?:chat|sidebar|quick b
 FROM_NOTES = ("\n\n(They ask what you remember. Look through the notes in the background, the ones in their own words too, "
               "and tell them all that the notes say about exactly this, in plain words. Leave out notes about other things. "
               "Only if no note mentions it, say that you have nothing noted about it.)")
+FROM_WORK = ("\n\n(What was collected about their work is in the background. If they ask about that, answer from it, and put pieces from different places "
+             "together. Asked why, look for the problem or the comparison that came before the decision. When no piece says that it was the reason, give it "
+             "as likely: 'probably because ...'. Say in a few words where and when the main point is from, like 'in the design review of March 3'. Later "
+             "pieces go before earlier ones. Add nothing that isn't there, and when it doesn't have the answer, say so. If they ask something else, ignore it.)")
+NOTHING_COLLECTED = "\n\n(They ask about their work, but nothing about this was collected. Say so in one sentence.)"
 # Short reactions that don't need memory notes ("thank you", "haha, that's funny"): the model call
 # that picks memory topics is skipped for them, so the answer starts sooner.
 SMALL_TALK = re.compile(r"\b(?:thanks?|thank you|ha(?:ha)+|ho(?:ho)+|lol|funny|hilarious|cool|nice|"
@@ -356,6 +362,7 @@ class Assistant:
     sorter = None    # what to do with what others want from you (see triage.py)
     reports = None   # drafts of your timesheet and other reports (see reports.py)
     skills = None    # ways to do a whole job, in plain text (see skills.py)
+    knowledge = look_back = None   # everything collected about your work, searched together (see knowledge.py)
 
     def __init__(self, args):
         self.args = args
@@ -457,8 +464,11 @@ class Assistant:
                                          self.finished, self.emails, doing=self.checkins.doing_on),
                                lambda prompt, schema: ollama_json(args.model, prompt, schema), copy=self._copy_draft, note=self.presence.note, on_start=self._report_started)
         self.earlier = EarlierTalks(self.convo, self.show_page)
+        self.knowledge = Knowledge(self.home.root, collected(self), self.memory.search, self.presence.note, days_asked, lambda: self.convo.talk.id)
+        self.look_back = LookBack()
+        self.debriefs.known_elsewhere = self._known_elsewhere
         self.show_tracked = ShowOverview(self.open_overview)
-        for module in (self.skills, self.earlier, self.show_tracked, self.debriefs, self.wrapup, self.focus, self.reports, self.planner, self.sorter, self.emails, self.checkins, self.reviews, self.results, self.finished, self.evidence, self.goals, self.reminders, self.tasks, self.meetings, self.routines, self.behaviour, self.thinking, self.filing, self.steps, self.web):  # an answer to a check-in comes first
+        for module in (self.skills, self.earlier, self.show_tracked, self.debriefs, self.wrapup, self.focus, self.reports, self.planner, self.sorter, self.emails, self.checkins, self.reviews, self.results, self.finished, self.evidence, self.goals, self.reminders, self.tasks, self.meetings, self.routines, self.behaviour, self.thinking, self.filing, self.steps, self.look_back, self.web):  # an answer to a check-in comes first
             if module:
                 self.toolbox.register(module)
         self.choosing = Choosing(self.home.choices_path, self.memory.search, self.toolbox, self.presence.note, on=not args.no_learn)
@@ -1531,7 +1541,7 @@ class Assistant:
                      "what was just said.")
         return "\n\n".join(parts + self._page())
 
-    def turn_message(self, said, topic_files, screen=None, serious=False):
+    def turn_message(self, said, topic_files, screen=None, serious=False, found=None):
         """The new user message: what was said first, then this turn's background, labelled as
         not to be read out, and the screenshot (base64 JPEG) if there is one.
 
@@ -1556,10 +1566,12 @@ class Assistant:
         if not own:  # the assistant's own check-ins never ask about the past
             if past := self.past_block(said):
                 ctx.append(past)
+        if found and found.pieces:
+            ctx.append(found.block())
         if screen:
             ctx.append("A screenshot of the screen they're looking at is attached; use it only if "
                        "they ask about something on screen")
-        tone = FROM_NOTES.strip() if not own and asks_memory(said) else self.tone(said, own, serious)
+        tone = FROM_NOTES.strip() if not own and asks_memory(said) else "\n".join(filter(None, [self._from_work(found).strip(), self.tone(said, own, serious)]))
         weigh = self.goals.weigh(said) if self.goals and not own else ""
         content = said + weigh + ("\n\n[Background from the app, for you only. Don't read it out, recite it "
                           "or mention it; use it only if it helps answer the message above: "
@@ -1690,7 +1702,7 @@ class Assistant:
             "silently; never mention it. Answer questions about past days from what's given about "
             "those days; if there's nothing, say you don't have notes from then.", *self._page()])
 
-    def ask_message(self, req, topic_files=()):
+    def ask_message(self, req, topic_files=(), found=None):
         """Turn a quick-bar request into one user message (with pictures, if any), with the time,
         the memory notes it touches and the pending reminders in front."""
         instruction = (req.get("instruction") or "").strip()
@@ -1709,6 +1721,8 @@ class Assistant:
             ctx.append(day)
         if past := self.past_block(instruction):
             ctx.append(past)
+        if found and found.pieces:
+            ctx.append(found.block())
         parts = ["[" + " | ".join(ctx) + "]"]
         if instruction:
             parts.append(instruction + (self.goals.weigh(instruction) if self.goals else ""))
@@ -1727,10 +1741,55 @@ class Assistant:
                 parts.append(f"--- Text from {source} ---\n{context}\n--- End of text ---")
         if images:
             parts.append(f"({len(images)} picture{'s' if len(images) > 1 else ''} attached.)")
-        msg = {"role": "user", "content": "\n\n".join(parts)}
+        msg = {"role": "user", "content": "\n\n".join(parts) + self._from_work(found)}
         if images:
             msg["images"] = images
         return msg
+
+    # ---------------------------------------------------------- what was collected about your work (see knowledge.py)
+    def _collected(self, text, before=""):
+        """What goes along about this from everything that was collected, as knowledge.Found, or None."""
+        if not self.knowledge or not text or not needs_memory(text) or asks_memory(text):
+            return None
+        wanted = self.look_back.wanted
+        try:
+            found = self.knowledge.find(text, before)
+        except Exception as e:  # the question is answered without it
+            self.presence.note(f"[knowledge] {type(e).__name__}: {e}")
+            return None
+        if not found:
+            return Found(text, [], 0.0) if wanted else None
+        if not (wanted or found.sure or is_question(text) or WRITING.search(text)):
+            return None
+        found.wanted = wanted
+        self.presence.note(f"[knowledge] using {len(found.pieces)} piece{'s' if len(found.pieces) != 1 else ''} ({', '.join(dict.fromkeys(p.kind for p in found.pieces))})")
+        return found
+
+    @staticmethod
+    def _from_work(found):
+        """What to do with it, at the end of the message, where a small model follows it best."""
+        if not found or not (found.wanted or found.sure):
+            return ""
+        return FROM_WORK if found.pieces else NOTHING_COLLECTED
+
+    def _sources(self, found, topics, reply):
+        """Which of it the answer used, to show under it. topics: the memory notes that went along too."""
+        if not found or not found.pieces:
+            return ""
+        notes = [Piece("note", "", n) for some in topics.values() for n in some]
+        return Found(found.question, found.pieces + notes, found.score).sources(reply, lambda p: self.emails.link(p.key) if self.emails else "")
+
+    def _may_look_up(self, text, found):
+        """May it still search the web when the model turns out not to know? Not for what's about your own work."""
+        return self.commands.may_be_online(text) and not (found and (found.sure or found.wanted) and not self.web.surely(text))
+
+    def _known_elsewhere(self, question):
+        """Has something other than your meetings anything about this?"""
+        found = self.knowledge.find(question)
+        if not found or all(p.kind == "meeting" for p in found.pieces):
+            return False
+        self.look_back.look()  # so it's answered from all of it
+        return True
 
     def handle_ask(self, req):
         """A request from the quick bar: the answer is written into the bar, and read aloud as it's
@@ -1795,6 +1854,7 @@ class Assistant:
         about = " ".join(filter(None, [req.get("instruction"), (req.get("context") or "")[:2000]]))
         words = len((req.get("context") or "").split())
         topics = {} if found else self.memory.select_topics(about, before)
+        work = self._collected((req.get("instruction") or "").strip(), before) if not found and self._is_plain(req) else None
         if topics:
             self.presence.note(f"[memory] using {self.memory.describe(topics)}")
         system = self.text_system_prompt()
@@ -1808,7 +1868,7 @@ class Assistant:
             except Exception as e:
                 self._bar_failed(e)
                 return
-        msg = {"role": "user", "content": (req.get("instruction") or "").strip()} if found else self.ask_message(req, topics)
+        msg = {"role": "user", "content": (req.get("instruction") or "").strip()} if found else self.ask_message(req, topics, work)
         shown = req.get("instruction") or "help with this"
         extra = (f", {words} words of text" if words else "") + \
                 (f", {len(req['images'])} picture(s)" if req.get("images") else "")
@@ -1823,7 +1883,7 @@ class Assistant:
         looked = "" if not found else "Read the page. " if found.one_page else "Searched the web. "
         face.bar_status(looked + (THINKING if think else WORKING) + "\u2026")
         reply, aloud = "", ReadAloud()
-        may_search = not found and self._is_plain(req) and self.commands.may_be_online(req["instruction"].strip())
+        may_search = not found and self._is_plain(req) and self._may_look_up(req["instruction"].strip(), work)
         try:
             frags = strip_context_echo(stream_chat(self.args.model, messages, cancel=self.ask_cancel, think=think))
             frags = self._to_the_point(frags, req.get("instruction") or "")
@@ -1849,15 +1909,16 @@ class Assistant:
             self._bar_failed(e, " This model may not be able to read pictures." if req.get("images") else "")
             return
         stopped = self.ask_cancel.is_set()
-        if found and reply.strip() and not stopped:
-            face.bar_stream("\n\n" + found.source_list())  # only to look at: not read aloud or copied
+        sources = "" if stopped or not reply.strip() else found.source_list() if found else self._sources(work, topics, reply)
+        if sources:
+            face.bar_stream("\n\n" + sources)  # only to look at: not read aloud or copied
         if reply.strip() and not stopped:
             self._suggest(req.get("instruction") or shown, reply, before)
         face.bar_done(stopped)
         if not stopped:
             self._read(aloud.finish())
         if reply.strip():
-            self._keep_bar_answer(req, msg, reply.strip(), shown, found, stopped)
+            self._keep_bar_answer(req, msg, reply.strip(), shown, found, stopped, sources)
             face.bar_check_room()  # now, not only once it's been read out
         self._end_reading()
         self.presence.set("idle")
@@ -1899,11 +1960,11 @@ class Assistant:
         else:
             self._answer_in_bar(req, done)
 
-    def _keep_bar_answer(self, req, msg, reply, shown, found, stopped):
+    def _keep_bar_answer(self, req, msg, reply, shown, found, stopped, sources=""):
         """The answer joins the conversation, and what you said may be learned from."""
         attached = bool(req.get("context") or req.get("images"))
         self._bar_messages(msg, {"role": "assistant", "content": reply}, attached, talk=self.ask_talk, shown=shown,
-                           sources=found.source_list() if found and not stopped else "")
+                           sources=sources)
         if not stopped and self.toolbox.about(reply):
             self.offered = (shown, reply, time.time())  # a "yes" next may mean: do what you offered
         if req.get("voice") and not stopped and not attached and not self.args.no_learn:
@@ -2031,11 +2092,11 @@ class Assistant:
         self.last_interaction = time.time()
         self.next_checkin = time.time() + self._checkin_gap()
 
-    def messages_for(self, said, topic_files, history=None, screen=None, system=None, serious=False):
+    def messages_for(self, said, topic_files, history=None, screen=None, system=None, serious=False, found=None):
         system = system or self.system_prompt()
         history = self._history(system) if history is None else history
         return [{"role": "system", "content": system}] + history + \
-               [self.turn_message(said, topic_files, screen, serious)]
+               [self.turn_message(said, topic_files, screen, serious, found)]
 
     # ---------------------------------------------------------- speaking
     def speak_reply(self, messages, copy=False, opening=None, think=False, look_up=None, asked=None):
@@ -2340,7 +2401,8 @@ class Assistant:
         # A normal conversational turn.
         self.presence.set("thinking", WORKING)
         system = self.system_prompt()
-        history = self._history(system, text)
+        found = self._collected(text, next((m["content"] for m in reversed(self.convo.messages()) if m["role"] == "user"), ""))
+        history = self._history(system, text + (found.block() if found else ""))
         if needs_memory(text):
             before = next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
             # if the chat model has to pick, it's asked right after the same system prompt and
@@ -2353,9 +2415,9 @@ class Assistant:
             self.presence.note(f"[memory] using {self.memory.describe(topics)}")
         shot = self._screen_result(screen)
         reply = self.speak_reply(self.messages_for(text, topics, history=history, screen=shot,
-                                                   system=system), copy=True,
+                                                   system=system, found=found), copy=True,
                                  asked=text, think=needs_memory(text) and self._think(text),  # not for a "thank you"
-                                 look_up=(lambda sentence: self.web.needs_web(text, sentence)) if self.commands.may_be_online(text) else None)
+                                 look_up=(lambda sentence: self.web.needs_web(text, sentence)) if self._may_look_up(text, found) else None)
         if reply is None:  # it can't know this, or said that it would look
             self.presence.note("[web] the model doesn't know this: searching")
             try:
@@ -2367,7 +2429,7 @@ class Assistant:
             return True
         if not reply:
             return False
-        self._add(text, reply)
+        self._add(text, reply, sources=self._sources(found, topics, reply))
         if self.toolbox.about(reply):
             self.offered = (text, reply, time.time())  # a "yes" next may mean: do what you offered
         if not self.args.no_learn:

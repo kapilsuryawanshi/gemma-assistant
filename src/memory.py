@@ -704,6 +704,7 @@ class Memory:
             self.home.write_index(core, topics)
             self._store_forgotten(batches[:-1])
             asking = batches[-1].get("care", [])
+            self.brought_back = batches[-1].get("phrase", "")   # (for knowledge.py)
             self.care.reopen(asking)
         return restored or asking
 

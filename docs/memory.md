@@ -17,6 +17,18 @@ You don't have to repeat yourself. It finds the notes that fit your question, al
 - *"What was I working on last week?"*
 - *"What did we talk about on Monday?"*
 
+## Ask about your work
+
+It also looks through everything it has collected about your work: what was decided in meetings, your conversations, tasks, emails and evidence. One answer can put all of these together.
+
+- *"Why did we postpone the go-live?"*
+- *"Bring me up to speed on Northwind"*
+- *"What's holding up the scanner order?"*
+
+Under the answer you see which meeting, conversation or email it's from. Click an email to open it. When it says *"probably"*, no source says it outright, so check them when it matters.
+
+It can only join what it knows. Tell it what came out of your [meetings](calendar-and-meetings.md), and the answers get better.
+
 ## Make it forget
 
 | Say | What happens |

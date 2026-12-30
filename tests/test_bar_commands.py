@@ -33,7 +33,7 @@ def bar(home, monkeypatch):
     a.convo = Talks(home, "m", a.presence, "Jarvis")
     a.bar_reads, a.copy_on, a.told_room = False, False, None
     a._checkin_gap, a._think = lambda: 60, lambda _: False
-    a.ask_message, a.text_system_prompt = lambda req, _: {"role": "user", "content": req["instruction"]}, lambda: "s"
+    a.ask_message, a.text_system_prompt = lambda req, *_: {"role": "user", "content": req["instruction"]}, lambda: "s"
 
     def model(_messages, tools):
         ask.offered.append({t["function"]["name"] for t in tools})

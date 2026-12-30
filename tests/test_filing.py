@@ -266,7 +266,7 @@ def app(bar, work):  # noqa: F811
 
 def test_in_the_quick_bar_a_file_is_answered_like_an_attached_one(app, monkeypatch):
     sent = []
-    app.app.ask_message = lambda req, _: sent.append(dict(req)) or {"role": "user", "content": req["instruction"]}
+    app.app.ask_message = lambda req, *_: sent.append(dict(req)) or {"role": "user", "content": req["instruction"]}
     app.calls = [("read_file", {"file": "budget"})]
     assert app("What does the northwind budget say about travel?") == "(an ordinary answer)"
     assert sent[0]["source"] == "northwind_budget_2027.md" and "6,000" in sent[0]["context"]
@@ -333,7 +333,7 @@ def test_a_spoken_answer_from_a_file_goes_without_functions(work):
 
 
 def test_the_document_is_the_attached_one(app):
-    app.app.ask_message = lambda req, _: {"role": "user", "content": req["instruction"]}
+    app.app.ask_message = lambda req, *_: {"role": "user", "content": req["instruction"]}
     app.app._look_again = lambda req: None
     app.calls = [("read_file", {"file": "document"})]
     assert app("Summarize the document", files=[("the text", "offer.docx")]) == "(an ordinary answer)"
