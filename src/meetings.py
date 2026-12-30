@@ -773,6 +773,8 @@ class Meetings:
     def drop_question(self):
         self.last = None
 
+    sounds_like = ("what meetings do I have today?", "am I free tomorrow afternoon?", "when do I meet the bank?")
+
     def about(self, text):
         text = text.replace("\u2019", "'")
         if _TELLS.match(text) or _ELSEWHERE.search(text) and not re.search(r"\bcalendar\b", text, re.I):

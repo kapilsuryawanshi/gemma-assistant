@@ -671,6 +671,9 @@ class Debriefs:
     def drop_question(self):
         self.open = None
 
+    sounds_like = ("the meeting is over, I'll tell you what we decided", "what came out of the meeting with them?",
+                   "we agreed that they do the design")
+
     def about(self, text):
         return bool(_ABOUT.search(text.replace("\u2019", "'")))
 

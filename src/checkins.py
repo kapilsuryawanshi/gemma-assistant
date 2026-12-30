@@ -647,6 +647,8 @@ class Checkins:
         """The check-in that's being answered, as conversation history for the model. Empty if none."""
         return [{"role": "assistant", "content": self.answering[1]}] if self.answering else []
 
+    sounds_like = ("what did I do today?", "what's important today?", "I'm working on the design now")
+
     def about(self, text):
         # only what was said just now can be the answer, not the assistant's own reply to it
         return (bool(self.answering and self.heard and text.startswith(self.heard)) or bool(_DAY_TALK.search(text))

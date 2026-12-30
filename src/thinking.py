@@ -76,6 +76,8 @@ class Thinking:
                     "Thinking is off. Say think carefully with a question, and I'll do it for that one.")
         return None
 
+    sounds_like = ("think longer about this question", "answer quickly, without thinking")
+
     def about(self, text):
         return bool(_LASTING.search(text)) and _said_to_it(_THINKING, text.replace("\u2019", "'"))
 

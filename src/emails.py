@@ -983,6 +983,8 @@ class Emails:
     def drop_question(self):
         self.question = self.told_tasks = None
 
+    sounds_like = ("do I have new mail?", "did she answer my email?", "who am I waiting for?", "open the email from the bank")
+
     def about(self, text):
         text = text.replace("\u2019", "'")
         if _WRITES.search(text):

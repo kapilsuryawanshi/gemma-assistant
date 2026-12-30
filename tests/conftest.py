@@ -2,6 +2,7 @@
 session or Ollama, and keeps them away from your real Assistant folder."""
 
 import sys
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -14,6 +15,9 @@ for _name in ("pystray", "winsound"):
     sys.modules[_name] = None
 
 import assistant  # noqa: E402  (must come after the replacements above)
+
+# Which features a request was offered to is only noted by the tests about that (test_choosing.py)
+assistant.Assistant.choosing = SimpleNamespace(due=lambda: False, hear=lambda text: None, forget=lambda about: None)
 
 
 @pytest.fixture(autouse=True)
