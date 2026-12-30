@@ -694,7 +694,8 @@ It remembers what's going on in your life the way a friend would, and checks in 
 ### Reminders
 
 - *"Remind me in 20 minutes to stretch"*, *"in 1 hour and 30 minutes"*, *"in an hour and a half"*: relative times are worked out exactly, without asking the model.
-- *"Remind me at 3 pm to call the vendor"*, *"remind me tomorrow at 9 to…"* or *"on Friday at 3:30"*: a clock time, with or without a day, is worked out without the model too, so it's set at once. *"At 9"* is the next 9 o'clock to come; from 1 to 7 it means the afternoon. For anything else (*"next Friday"*, *"on January 5"*), the model works out the date and time.
+- *"Remind me at 3 pm to call the vendor"*, *"remind me tomorrow at 9 to…"* or *"on Friday at 3:30"*: a clock time, with or without a day, is worked out without the model too, so it's set at once. *"At 9"* is the next 9 o'clock to come; from 1 to 7 it means the afternoon. For anything else (*"next Friday"*, *"on January 5"*), the model works out the date and time. With only a day, it's 9 AM; without either, it asks when.
+- *"Remind me what we decided on Monday"*: the model judges whether you want to know something now or be reminded later. A question is answered by the feature that knows (*"remind me which meetings I have tomorrow"*), or else in conversation.
 - *"What are my reminders?"*: it reads out the next five.
 - *"Cancel my reminder to stretch"*, *"cancel the 3 pm reminder"*, *"cancel that reminder"* or *"cancel all my reminders"*: say what it's about, its time, or both.
 - *"Move the vendor reminder to 4 pm"*, *"postpone my next reminder by half an hour"*, or *"change the reminder to stretch to take a walk"*. What you don't mention stays as it was: *"to 4 pm"* keeps the day, *"to Friday"* keeps the time.
@@ -979,7 +980,7 @@ python src/emails.py
 The first reads a few recent emails, or says what's wrong. The second shows which tasks and follow-ups it would make of your emails of the last two days, **without saving anything**. Newsletters and automatic replies are skipped, but not when a tool writes that someone mentioned you, answered you or needs your approval.
 
 - **An email asks you for something:** that gives one **suggested task**, with the day if the email names one. When it asks for several things, the task is to respond to the action items in that email, for the earliest day.
-- **You decide:** a suggestion isn't on your task list, and nothing else counts it, until you accept it. They're at the top of the **Tasks** tab in the [overview](#written-and-spoken-answers-the-quick-bar), with what the email asks for, a link that opens it, and **Accept** and **Dismiss**. The next check-in names new ones too: answer *"yes"*, *"only the first one"*, *"no"* or *"not now"*. *"Undo that"* takes it back. One that you dismissed doesn't come back.
+- **You decide:** a suggestion isn't on your task list, and nothing else counts it, until you accept it. They're at the top of the **Tasks** tab in the [overview](#written-and-spoken-answers-the-quick-bar), with what the email asks for, a link that opens it, and **Accept** and **Dismiss**. The next check-in names new ones too: answer *"yes"*, *"only the first one"*, *"no"* or *"not now"*. *"Undo that"* takes it back. While some are waiting, their number is on the overview's icon and on the tray icon, and a check-in asks about them once a day. One that you dismissed doesn't come back.
 - **Announcements, tips and news give no tasks,** also when they say *"be careful"* or *"consider"*. It first decides whether there's something definite for you to do.
 - **You promised something** in an email you sent (*"I'll send you the plan tomorrow"*): that gives a suggested task too.
 - **You asked someone for something:** it waits for the answer in that conversation. Without one, it tells you after two working days, or after the day you named, and offers to open your email. *"I already got it"* ends that.
@@ -1207,6 +1208,7 @@ To see how reliably a model picks the right one, with Ollama running:
 ```bash
 python tests/eval_tools.py gemma4:e2b functiongemma     # reminders
 python tests/eval_choosing.py --call gemma4:e2b          # is a request offered to the right feature?
+python tests/eval_remind_me.py --model gemma4:e4b       # is "remind me" a question or a reminder?
 python tests/eval_tasks.py gemma4:e2b functiongemma     # tasks
 python tests/eval_checkins.py gemma4:e2b                # check-ins
 python tests/eval_routines.py gemma4:e2b                # routines: setting them up, and doing them

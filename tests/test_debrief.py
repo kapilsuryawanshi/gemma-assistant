@@ -319,11 +319,19 @@ def test_all_in_one_go(d):
 @pytest.mark.parametrize("said, has", [
     ("What did we decide in the design review?", "today. Decided: go with Postgres."), ("What did we decide about Postgres?", "go with Postgres"),
     ("What came out of my last meeting?", "Still on your list: update the design document. Priya owes you the load test results."),
-    ("What did we decide about the holiday party?", "nothing noted about that"), ("What did we decide yesterday?", "no notes from a meeting yesterday")])
+    ("What did we decide about the holiday party?", "nothing noted about that"), ("What did we decide in the meeting yesterday?", "no notes from a meeting yesterday")])
 def test_looking_back(d, said, has):
     tell(d)
     d.context(said, NOW)
     assert has in next(t for t in d.tools if t.name == "meeting_outcomes").run({})
+
+
+@pytest.mark.parametrize("told", [False, True])
+def test_a_past_day_without_a_meeting_is_for_the_conversation(d, told):
+    if told:
+        tell(d)
+    d.context("Remind me what we decided yesterday", NOW)
+    assert d.meeting_outcomes() is None
 
 
 def test_before_the_next_meeting_of_the_same_name(d):

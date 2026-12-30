@@ -971,6 +971,7 @@ class Assistant:
                 self.presence.note(f"[overview] {type(e).__name__}: {e}")
                 said = "That didn't work. The details are in my window."
             self.presence.face.bar_track_said(*(said if isinstance(said, tuple) else (said or "", None)))
+            self._show_waiting()  # (it may have been about one of these)
         threading.Thread(target=work, daemon=True).start()
 
     def on_bar_email(self, key):
@@ -2995,9 +2996,15 @@ class Assistant:
             except Exception as e:
                 self.presence.note(f"[proactive] {e}")
 
+    def _show_waiting(self):
+        """The number of suggested tasks, on the icons."""
+        if self.emails:
+            self.presence.set_waiting(len(self.emails.suggested()))
+
     def _look_around(self):
         """Every 5 seconds: is there something to say by itself? At most one thing at a time, the most urgent first."""
         self._keep_questions()
+        self._show_waiting()
         idle, now = idle_seconds(), time.time()
         gone = idle > self.args.away * 60
         call = self.on_a_call()

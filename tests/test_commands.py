@@ -101,3 +101,56 @@ def test_what_comes_back_is_said_by_what_it_is():
     for done in (Done("Okay."), Done("Sorry.", keep=False), filing.Found("q", "t", "a.txt"), web.Found("q", "t")):
         a._say_done("q", done)
     assert a.said == ["Okay.", "kept", "Sorry.", "file", "web"]
+
+
+@BOTH
+@pytest.mark.parametrize("text", ["Remind me what we decided on Monday", "Can you remind me who Tomas is?", "Remind me what I do every Monday"])
+def test_remind_me_can_be_a_question(c, typed, text):
+    c.calls = [("answer_now", {})]
+    assert c.handle(text, typed) is None and c.asked and not c.app.reminders.pending()
+
+
+@BOTH
+def test_another_feature_can_answer_a_remind_me(c, typed):
+    c.calls = [("list_tasks", {})]
+    assert "tasks" in c.handle("Remind me what's on my task list", typed).said
+
+
+@BOTH
+def test_a_reminder_that_code_cannot_read_is_set_by_the_model(c, typed):
+    c.calls = [("set_reminder", {"what": "call mum", "when": ""})]
+    assert c.handle("Remind me to call mum", typed).said == "When should I remind you to call mum?"
+
+
+@BOTH
+def test_no_function_for_a_remind_me_is_not_taken_for_a_question(c, typed, monkeypatch):
+    monkeypatch.setattr("reminders.ollama_json", lambda *_: {"when": "", "what": "x"})
+    c.app.toolbox.called = "set_reminder"  # from the request before
+    assert c.handle("Remind me about the parcel", typed) == Done(commands.NO_REMINDER, keep=False)
+    assert c.handle("Remind me to call mum", typed).said == "When should I remind you to call mum?"
+    assert c.handle("tomorrow at 9", typed).said.endswith("9:00 AM to call mum.")
+
+
+@BOTH
+def test_a_clear_reminder_needs_no_model(c, typed):
+    c.handle("Remind me in 20 minutes to stretch", typed)
+    assert not c.asked and c.app.reminders.pending()[0]["what"] == "stretch"
+
+
+@BOTH
+def test_the_question_goes_to_the_feature_that_knows(c, typed):
+    c.app.toolbox.call_model = lambda messages, tools: [("answer_now" if messages[-1]["content"].startswith("Remind") else "list_tasks", {})]
+    assert "tasks" in c.handle("Remind me what's on my task list", typed).said
+
+
+@BOTH
+def test_a_time_that_the_model_overlooked(c, typed, monkeypatch):
+    later = commands.time.strftime("%Y", commands.time.localtime(commands.time.time() + 4e7)) + "-05-04 16:30"
+    monkeypatch.setattr("reminders.ollama_json", lambda *_: {"when": later, "what": "the parcel"})
+    assert "4:30 PM" in c.handle("Remind me about the parcel at half past 4", typed).said
+
+
+@BOTH
+def test_a_question_without_a_function_is_for_the_conversation(c, typed, monkeypatch):
+    monkeypatch.setattr("reminders.ollama_json", lambda *_: {"when": "", "what": "x"})
+    assert c.handle("Remind me again, what's the difference between REST and GraphQL?", typed) is None

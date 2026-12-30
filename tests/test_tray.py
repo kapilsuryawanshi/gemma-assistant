@@ -1,5 +1,6 @@
 """The tray icon's left click."""
 
+import importlib
 from types import SimpleNamespace
 
 import presence
@@ -24,3 +25,19 @@ def test_a_left_click_on_the_tray_icon_opens_the_quick_bar(monkeypatch):
     left_click, = [i for i in items if getattr(i, "default", False)]  # pystray runs this one
     left_click.action()
     assert clicks == [1]
+
+
+def test_the_tray_icon_counts_what_waits_for_you(monkeypatch):
+    for name in ("Image", "ImageDraw", "ImageFont"):  # presence.py has them only together with pystray
+        monkeypatch.setattr(presence, name, importlib.import_module(f"PIL.{name}"), raising=False)
+    p = object.__new__(presence.Presence)
+    counts = []
+    p.app, p.state, p.label, p.waiting = SimpleNamespace(name="Jarvis", dnd=False, in_call=""), "idle", None, 0
+    p.icon, p.face = SimpleNamespace(), SimpleNamespace(set_state=lambda _: None, bar_waiting=counts.append)
+    p._update_icon()
+    plain = p.icon.icon
+    p.set_waiting(2)
+    assert p.icon.title == "Jarvis - idle, 2 suggested tasks" and p.icon.icon != plain
+    p.set_waiting(2)
+    p.set_waiting(0)
+    assert p.icon.title == "Jarvis - idle" and p.icon.icon == plain and counts == [2, 0]

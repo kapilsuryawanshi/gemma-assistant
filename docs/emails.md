@@ -26,7 +26,7 @@ It looks for them by itself and **suggests** them. Nothing is on your task list 
 
 **Accept or dismiss them** in the [overview](quick-bar.md#see-everything-it-keeps-and-does-for-you), at the top of the **Tasks** tab under **Suggested from your emails**. You see what the email asks for, and a link that opens it in Outlook. **Undo** takes your choice back.
 
-Or answer when a check-in names them: *"yes"*, *"only the first one"*, *"dismiss both"*, *"not now"*. *"Undo that"* works here too. What you don't decide stays there. What you dismiss doesn't come back.
+Or answer when a check-in names them: *"yes"*, *"only the first one"*, *"dismiss both"*, *"not now"*. *"Undo that"* works here too. What you don't decide stays there: a small number on the overview's icon and on the tray icon shows how many wait, and a check-in asks about them once a day. What you dismiss doesn't come back.
 
 ![Suggested tasks in the overview, with Accept and Dismiss](images/suggested-tasks.png)
 
