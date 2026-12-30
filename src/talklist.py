@@ -16,7 +16,6 @@ BG, CARD, BORDER = "#141821", "#242A35", "#343B49"
 TEXT, SOFT, MUTED = "#E6EAF0", "#C9D1DC", "#9AA4B2"
 ACCENT, ACCENT_SOFT, ERROR = "#6EE1FF", "#173842", "#FF8A7A"
 WIDTH, HEIGHT = 236, 250     # at the normal screen scaling. It's as high as the quick bar, and at least this
-HIGHEST = 400                # ... or this, when there's more in it
 IN_MENU = 25                 # conversations to choose from in "Merge into"
 
 
@@ -91,14 +90,6 @@ class TalkList(tk.Frame):
             self.found = self._look()
         if self.editing is None:  # (not while you're typing a new name)
             self._draw(see=moved)
-            self._fit()
-
-    def _fit(self):
-        """Room for what's in it, up to a point. Not while you search or fold: the bar would jump."""
-        if self.found is None:
-            self.inside.update_idletasks()
-            need = self.inside.winfo_reqheight() + self.search_box.master.winfo_reqheight() + round(18 * self.k)
-            self.configure(height=max(round(HEIGHT * self.k), min(need, round(HIGHEST * self.k))))
 
     # ---- searching
     def _search_field(self, font):

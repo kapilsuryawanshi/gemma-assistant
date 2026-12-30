@@ -280,13 +280,14 @@ def test_it_scrolls_to_the_one_that_is_going_on(bar):
     assert canvas.canvasy(0) <= y < canvas.canvasy(0) + canvas.winfo_height()
 
 
-def test_a_longer_list_gets_more_room_and_you_see_what_you_type(bar):
-    low = bar.side.winfo_reqheight()
+def test_a_longer_list_scrolls_and_you_see_what_you_type(bar):
+    bar.root.update()
+    size = bar.win.winfo_reqheight()
     many = [(str(i), f"Number {i}", 1000.0 - i, "", False, "") for i in range(60)]
     bar.conversations({"list": many, "current": "0", "name": "x", "page": None, "movable": False}, [])
     bar.root.update()
     side = bar.side
-    assert low < side.winfo_reqheight() < 2 * low
+    assert bar.win.winfo_reqheight() == size
     side._start("editing", "40", for_folder=True)
     bar.root.update()
     row, top = side.rows["40"], side.canvas.canvasy(0)
