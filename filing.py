@@ -1182,7 +1182,7 @@ class Filing:
             Tool("rename_file", "Give a file or folder another name.", self.rename_file, {"file": file, "new_name": ("string", "The new name", True)}, simple="change"),
             Tool("move_files", "Move, put or collect files in a folder that the user names. It's made if it isn't there.", self.move_files,
                  {"files": ({"type": "array", "items": {"type": "string"}}, "The files as the user says them: ['budget'], ['all PDFs'] or ['everything']", True),
-                  "folder": ("string", "The folder to move them to, or 'main folder'", True)}, simple="change"),
+                  "folder": ("string", "The folder to move them to, or 'main folder'", True)}, simple="change several"),
             Tool("list_files", "Say which files or folders there are, how many, or which ones were created or changed at some time: today, yesterday, last week. "
                  "Subfolders are included.", self.list_files,
                  {"folder": ("string", "Only what's in this folder, if the user names one", False),

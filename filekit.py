@@ -264,6 +264,8 @@ Files can't be deleted, overwritten, copied, opened, sent or printed: there's no
             stem, longer = old[:len(old) - len(extension(old))], new[:len(new) - len(extension(new))]
             if len(longer) > len(stem) > 0 and (longer.endswith(stem) and (longer[-len(stem) - 1] + stem[0]).isalnum() or longer.startswith(stem) and (stem[-1] + longer[len(stem)]).isalnum()):
                 return f"what's added is stuck to the name: {new}. Put _ in between."
+            if _DATE.search(old) and len(_DATE.findall(new)) > len(_DATE.findall(old)):
+                return f"{old} has a date in its name already, and would get a second one: {new}. Skip the files that have one, whatever date it is: if not date_in(f.name)."
         return None
 
     # ---------------------------------------------------------------- agreeing, and doing it

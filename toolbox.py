@@ -41,7 +41,7 @@ class Tool:
     description: str
     handler: Callable
     parameters: dict
-    simple: str = ""     # "change" or "tell": it does one simple thing with files or tasks, so more than that is for steps.py
+    simple: str = ""     # "change", "change several" (it takes a list) or "tell": it does one simple thing with files or tasks, so more than that is for steps.py
 
     def schema(self):
         properties = {name: {**(kind if isinstance(kind, dict) else {"type": kind}), "description": text}
@@ -61,14 +61,14 @@ class Tool:
 # How a request sounds that takes more than one simple function: it's about several items, compares or calculates
 SEVERAL = re.compile(r"\b(?:all|every|each|everything|both|these|those|them|except|the (?:first|last|next|other) (?:\d+|two|three|four|five|ones|few))\b", re.I)
 COMPARES = re.compile(r"\b(?:(?:older|newer|earlier|later|larger|bigger|smaller|longer|shorter|more|less|fewer|higher|lower) than|at (?:least|most)|(?:the )?(?:most|least|fewest|biggest|largest|smallest|oldest|longest|shortest)|"
-                      r"average|in total|total|together|altogether|percent\w*|grouped by|per|duplicates?|but not|without|no|not|(?:in|of) (?:its|their|the) names?)\b|\w+n't\b|\bhow (?:much|large|big|long)\b", re.I)
-ORDERS = re.compile(r"^\W*(?:(?:please|ok|okay|hey|and|also|now|can you|could you|would you|will you|i want you to|i'd like you to)\W+)*(?:rename|move|put|add|make|give|set|mark|change|replace|remove|take|delete|close|"
+                      r"average|in total|total|(?:al)?together(?=\W*$)|percent\w*|grouped by|per|duplicates?|but not|without|no|not|(?:in|of) (?:its|their|the) names?)\b|\w+n't\b|\bhow (?:much|large|big|long)\b", re.I)
+ORDERS = re.compile(r"^\W*(?:(?:please|ok|okay|hey|and|also|now|can you|could you|would you|will you|i want you to|i'd like you to)\W+)*(?:rename|move|put|add|make|give(?! me\b)|set|mark|change|replace|remove|take|delete|close|"
                     r"finish|complete|create|sort|organi[sz]e|assign|postpone|push|swap|convert|merge|split|flatten|number|label|tag|clean|tidy|copy|turn|write|append|insert|drop|strip|shorten|collect|gather|archive)\b", re.I)
 
 
 def too_much(simple, text):
     """Does this ask for more than a simple function does, going by how it's put? simple: see Tool."""
-    return bool(COMPARES.search(text) or SEVERAL.search(text) and simple == "change" or ORDERS.match(text) and simple == "tell")
+    return bool(COMPARES.search(text) or SEVERAL.search(text) and simple == "change" or re.search(r"\bexcept\b", text, re.I) and simple.startswith("change") or ORDERS.match(text) and simple == "tell")
 
 
 class Unable(str):
@@ -122,7 +122,7 @@ class Toolbox:
         for name, arguments in calls:
             if name in tools:  # only the first: small models like to add calls nobody asked for
                 module, tool = tools[name]
-                several = tool.simple == "change" and any(n == name and a != arguments for n, a in calls)   # 'invoices to Finance, scans to Scans'
+                several = tool.simple.startswith("change") and any(n == name and a != arguments for n, a in calls)   # 'invoices to Finance, scans to Scans'
                 if tool.simple and self.steps and self.steps in modules and (several or too_much(tool.simple, text)):
                     module, tool, arguments = self.steps, self.steps.tools[0], {"request": text}
                 answer = tool.run(arguments if isinstance(arguments, dict) else {})

@@ -28,7 +28,7 @@ TODAY = date.today()
 # name: (days since it was made, days since it changed, what's in it, or its size)
 FILES = {
     "Projects/Packaging/PackagingEBOMv2.xlsx": (56, 0, 2400), "Projects/Packaging/supplier list.md": (39, 1, "Suppliers: Acme, Borealis.\nContact Priya for prices.\n"),
-    "Projects/Packaging/2026-12-01_kickoff notes.md": (28, 27, "Kickoff with Priya and Tom.\nBudget is 42,000 euros.\n"),
+    "Projects/Packaging/2026-12-01_kickoff notes.md": (20, 19, "Kickoff with Priya and Tom.\nBudget is 42,000 euros.\n"),
     "Projects/Atlas/roadmap (final).docx": (500, 500, 800), "Projects/Atlas/roadmap (final) (1).docx": (500, 500, 800),
     "Inbox/scan0001.pdf": (9, 9, 120_000), "Inbox/scan0002.pdf": (8, 8, 900), "Inbox/Invoice Hosting 1041.pdf": (85, 85, 1200),
     "Finance/2026/Invoice Licences 1042.PDF": (54, 54, 1300), "Photos/IMG_2301.JPG": (137, 137, 50_000), "Photos/IMG_2302.JPG": (136, 136, 51_000),
@@ -269,7 +269,7 @@ def run(model, text, note):
             box.register(module)
         said, answer = [], None
         for one in [text] if isinstance(text, str) else text:
-            answer = box.command(one) or box.use_tools(one) or steps.last_resort(one)
+            answer = box.command(one) or box.use_tools(one) or (None if files.found else steps.last_resort(one))
             if found := files.take():
                 answer = assistant.ollama_chat(model, assistant.filing.answer_messages(found, "Jarvis", "Kapil"))
             said.append(answer or "(conversation)")

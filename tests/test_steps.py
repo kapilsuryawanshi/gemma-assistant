@@ -204,6 +204,14 @@ def test_an_added_word_is_set_apart(box):
         assert ("stuck" in (kit.check(copy, "") or "")) == stuck
 
 
+def test_a_second_date_goes_back_to_the_model(box, root):
+    (root / "2020-05-04_plan.txt").write_text("x")
+    copy = box.steps.kits[0].copy()
+    for f in copy.names["files"]:
+        copy.names["rename"](f, f"2026-01-01_{f._fields['name']}")
+    assert "date_in(f.name)" in box.steps.kits[0].check(copy, "")
+
+
 def test_why_nothing_changed_is_said(box):
     kit = box.steps.kits[0]
 
@@ -282,6 +290,9 @@ def test_when_it_is_too_much_for_a_simple_function():
         assert too_much("change", text)
     for text in ("Show me all my tasks", "What files do I have?"):
         assert not too_much("tell", text)
+    for text in ("Collect all the invoices in a folder named Billing", "Put the invoices and the budget together in Money"):
+        assert not too_much("change several", text)
+    assert too_much("change several", "Move everything except the invoices to Archive") and not too_much("tell", "Give me a list of my files")
     assert too_much("tell", "Give all Atlas tasks high priority") and not too_much("change", "Mark the diagram task as done")
 
 
