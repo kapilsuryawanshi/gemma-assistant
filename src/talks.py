@@ -959,8 +959,11 @@ class EarlierTalks:
 
     sounds_like = ("let's continue our conversation about the trip", "go back to what we talked about yesterday")
 
+    def rules_out(self, text):
+        return not self.talks.earlier() or bool(self.talks.only_here(text))
+
     def about(self, text):
-        return bool(_CONTINUE.search(text)) and bool(self.talks.earlier()) and not self.talks.only_here(text)
+        return bool(_CONTINUE.search(text)) and not self.rules_out(text)
 
     def context(self, text="", now=None):
         self.talks.listed = self.talks.earlier()

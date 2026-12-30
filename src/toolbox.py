@@ -7,8 +7,9 @@ Each part is a module object that is registered once, in Assistant.__init__:
 and has these four things:
 
     tools                 a list of Tool: what the model can call, and the method that does it
-    about(text)           could this sentence be for this module? Broad on purpose: when it says yes,
-                          the model decides; when every module says no, no model call is made
+    about(text)           could this sentence be for this module, by its words? When it says yes, the model
+                          decides. What's put differently is found by its meaning (see choosing.py). When
+                          neither finds a module, no model call is made
     context(text, now)    what the model should know, such as a numbered list of what there is. It's
                           called right before the model is, so the module can keep that list and look
                           up the numbers the model answers with
@@ -20,6 +21,9 @@ and may have:
     for_skills            functions that only a skill can use (see skills.py), as in tools
 
     sounds_like           a few examples of what people say to it, for choosing by meaning (see choosing.py)
+
+    rules_out(text)       this can't be for this module, whatever it means: its goals or folder aren't there yet, say. Then
+                          it isn't chosen by meaning either
 
     instead_of(text)      names of other modules' functions to leave out for this sentence, because this
                           module has a better one ('remind me every day' isn't a reminder for once)
@@ -84,6 +88,7 @@ class Toolbox:
         """call_model(messages, schemas) returns the functions the model called: [(name, arguments)]."""
         self.call_model = call_model
         self.modules = []
+        self.by_meaning = lambda text: []   # the modules that this could be for by what it means (Choosing.near)
         self.steps = None   # steps.Steps, for what no single function can do
         self.called = None  # the function that was called last, or "command" when it was done without the model (for choosing.py)
 
@@ -106,14 +111,19 @@ class Toolbox:
     def about(self, text):
         return any(m.about(text) for m in self.modules)
 
+    def offered(self, text, only=None, history=()):
+        """The modules that this could be for, by their words or by what it means."""
+        said = " ".join([text, *(m["content"] for m in history)])
+        near = [] if history else self.by_meaning(text)  # (an answer such as 'yes, please' means nothing by itself)
+        return [m for m in (self.modules if only is None else only) if m.about(said) or m in near and not (hasattr(m, "rules_out") and m.rules_out(text))]
+
     def use_tools(self, text, now=None, history=(), only=None):
         """Lets the model pick a function for what was said, in any wording, and carries it out.
         Returns what to say, or None if it's just conversation. history: the messages before this.
         only: the modules to choose from, instead of all."""
         now = now or datetime.now()
         # the fewer functions a small model has to choose from, the better it chooses
-        said = " ".join([text, *(m["content"] for m in history)])
-        modules = [m for m in (self.modules if only is None else only) if m.about(said)]
+        modules = self.offered(text, only, history)
         if not modules:
             return None
         system = "\n\n".join([

@@ -131,3 +131,14 @@ def test_the_weekly_tidy(loop):
     loop.worker.turn()
     assert loop.memory.housekeeping.called and loop.worker.tidy_at > time.time()
     assert background.Background(loop).tidy_at > time.time()  # also after the next start
+
+
+def test_the_examples_for_choosing_are_read_when_you_are_not_talking(loop):
+    loop.choosing, talking = MagicMock(), [True]
+    loop.choosing.due.return_value = False
+    loop._in_use = lambda: talking[0]
+    loop.worker.turn()
+    assert not loop.choosing.prepare.called
+    talking[0] = False
+    loop.worker.turn()
+    assert loop.choosing.prepare.called

@@ -18,7 +18,7 @@ for _name in ("pystray", "winsound"):
 import assistant  # noqa: E402  (must come after the replacements above)
 
 # Which features a request was offered to is only noted by the tests about that (test_choosing.py)
-assistant.Assistant.choosing = SimpleNamespace(due=lambda: False, hear=lambda text: None, forget=lambda about: None)
+assistant.Assistant.choosing = SimpleNamespace(due=lambda: False, to_prepare=lambda: False, hear=lambda text: None, forget=lambda about: None)
 
 
 @pytest.fixture(autouse=True)

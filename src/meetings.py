@@ -775,9 +775,13 @@ class Meetings:
 
     sounds_like = ("what meetings do I have today?", "am I free tomorrow afternoon?", "when do I meet the bank?")
 
+    def rules_out(self, text):
+        text = text.replace("\u2019", "'")
+        return bool(_TELLS.match(text) or _ELSEWHERE.search(text) and not re.search(r"\bcalendar\b", text, re.I))
+
     def about(self, text):
         text = text.replace("\u2019", "'")
-        if _TELLS.match(text) or _ELSEWHERE.search(text) and not re.search(r"\bcalendar\b", text, re.I):
+        if self.rules_out(text):
             return False
         return bool(_ABOUT.search(text)) or bool(_ENTRY.search(text)) and bool(self._title_words(text))
 

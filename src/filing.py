@@ -1150,6 +1150,9 @@ class Filing:
 
     sounds_like = ("where is that document?", "what does the contract say about this?", "clean up the folder", "save this in a file")
 
+    def rules_out(self, text):
+        return not self.folder or bool(REPEATS.search(text)) or self.attached and not (_HERE.search(text) or self._names_one(text))
+
     def about(self, text):
         if REPEATS.search(text):
             return False

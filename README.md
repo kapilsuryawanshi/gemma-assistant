@@ -34,7 +34,7 @@ The files in `src`:
 | `dates.py` | Which day is meant by 'tomorrow', 'last Friday' or 'December 28', and how a day is said, for all features |
 | `questions.py` | A question that it asked you, which stays open for a few minutes |
 | `commands.py` | What isn't answered in conversation: which reminder, task, file, search or note you ask for, by voice and typed |
-| `choosing.py` | Which features a request could be for, by its meaning. It only takes notes for now |
+| `choosing.py` | Which features a request could be for, by its meaning |
 | `store.py` | Saves what it keeps in files, so that a damaged or locked file is never overwritten |
 | `memory.py` | What it remembers about you: learning, finding, tidying and forgetting notes |
 | `care.py` | What's going on in your life that it asks about, and keeping closed things closed |
@@ -1146,7 +1146,9 @@ Tests listed as `xfailed` are known bugs: each describes what should happen, and
 
 Things the assistant can do are functions the model picks from. Each feature keeps its own in its own file, as a list of `Tool`s, and is added with one line in `Assistant.__init__`: `self.toolbox.register(feature)`. From then on the model is told about them. The top of `toolbox.py` describes what a feature needs; `Reminders` in `reminders.py`, `Tasks` in `tasks.py`, `Checkins` in `checkins.py` and `Routines` in `routines.py` are examples.
 
-The model only sees the functions of the features a request could be for, because a small model chooses better from few. Each feature says so by its own words (`about`). They miss what's put differently: *"I owe Priya the slides"* is for the tasks. So each feature also has a few examples (`sounds_like`), and `choosing.py` compares those with a request by meaning, with `embeddinggemma`. **For now it only takes notes** in `choices.json` in the assistant's folder, and chooses nothing. The notes have what you asked, stay on your computer, go after 30 days, and leave out what you have it forget. With `--no-learn` there are none. To see what the meaning would have added:
+The model only sees the functions of the features a request could be for, because a small model chooses better from few. Each feature says so by its own words (`about`). They miss what's put differently: *"I owe Priya the slides"* is for the tasks. So each feature also has a few examples (`sounds_like`), and `choosing.py` compares those with a request by meaning, with `embeddinggemma`. At most three features are added that way, and none when the request is closer to small talk. A feature can rule itself out (`rules_out`), for example while no folder is picked. Without `embeddinggemma`, and in the first moments after the start, only the words count.
+
+What was chosen for a request, and which function was called, is noted in `choices.json` in the assistant's folder. The notes have what you asked, stay on your computer, go after 30 days, and leave out what you have it forget. With `--no-learn` there are none. To see where the meaning made a difference:
 ```bash
 python src/choosing.py
 ```
