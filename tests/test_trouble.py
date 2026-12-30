@@ -26,7 +26,7 @@ def app(monkeypatch):
     a = object.__new__(assistant.Assistant)
     a.args, a.name, a.home = types.SimpleNamespace(model="m", timings=False, stt="whisper"), "Jarvis", MagicMock()
     a.home.user_name.return_value = "Kapil"
-    a.said, a.jobs, a.talking, a.answers = [], queue.Queue(), threading.Event(), []
+    a.said, a.jobs, a.talking = [], queue.Queue(), threading.Event()
     a.presence = MagicMock(face=None)
     a.speaker = types.SimpleNamespace(cancelled=threading.Event(), reset=lambda: None, wait=lambda: None, say=a.said.append)
     a.bubble_on = False

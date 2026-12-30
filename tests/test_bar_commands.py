@@ -9,9 +9,9 @@ import pytest
 
 import assistant
 from behaviour import Behaviour
-from conversation import Conversation
 from memory import Memory
 from reminders import Reminders
+from talks import Talks
 from tasks import Tasks
 from toolbox import Toolbox
 
@@ -28,8 +28,8 @@ def bar(home, monkeypatch):
     a.memory = Memory(home, "m", a.presence, "Jarvis")
     a.memory.select_topics = lambda *_: {}
     a.reminders, a.tasks, a.behaviour = Reminders(home, "m"), Tasks(home.tasks_path), Behaviour(home)
-    a.background, a.ask_history, a.ask_cancel = MagicMock(), [], threading.Event()
-    a.convo = Conversation(home, "m", a.presence, "Jarvis")
+    a.background, a.shown_talk, a.ask_cancel = MagicMock(), None, threading.Event()
+    a.convo = Talks(home, "m", a.presence, "Jarvis")
     a.bar_reads, a.copy_on, a.told_room = False, False, None
     a._checkin_gap, a._think = lambda: 60, lambda _: False
     a.ask_message, a.text_system_prompt = lambda req, _: {"role": "user", "content": req["instruction"]}, lambda: "s"
@@ -62,7 +62,7 @@ def test_a_task_is_really_added(bar):
     bar.calls = [("add_task", {"titles": ["buy milk"]})]
     assert "Added buy milk" in bar("Add buy milk to my to-do list")
     assert [t["title"] for t in bar.app.tasks.store.load()] == ["buy milk"]
-    assert bar.app.ask_history[-1]["content"].startswith("Added buy milk")
+    assert bar.app.convo.messages()[-1]["content"].startswith("Added buy milk")
 
 
 def test_a_note_is_really_kept(bar, home):
@@ -93,19 +93,10 @@ def test_what_was_not_done_is_not_confirmed(bar, text):
 
 
 # ---------------------------------------------------------------- the history that goes along
-def test_old_messages_drop_out_several_at_once(bar, monkeypatch):
-    a, starts = bar.app, []
-    for n in range(20):
-        a.ask_history += [{"role": "user", "content": f"q{n}", "spoken": True}, {"role": "assistant", "content": f"a{n}"}]
-        sent = a._bar_history("s")
-        starts.append(sent[0]["content"])
-        assert len(sent) >= min(len(a.ask_history), assistant.ASK_KEEP) and "spoken" not in sent[0]
-    assert len(set(starts)) < 6 and starts[:12] == ["q0"] * 12
-
-
 def test_a_small_window_leaves_out_more(bar, monkeypatch):
     monkeypatch.setattr(assistant, "context_room", lambda _: 2048)
-    bar.app.ask_history = [{"role": "user", "content": "x" * 760}] * 20
+    for _ in range(10):
+        bar.app.convo.add("x" * 760, "x" * 760)
     assert len(bar.app._bar_history("s")) == 2
 
 
@@ -114,7 +105,7 @@ def test_the_open_bar_is_read_ahead(bar, monkeypatch):
     a.hearing = None
     a.args.stt, a.busy, a.reading_ahead, a.bg_cancel = "whisper", threading.Event(), threading.Lock(), threading.Event()
     a.presence.face.bar_open.is_set.return_value = True
-    a.ask_history = [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}]
+    a.convo.add("q", "a")
     monkeypatch.setattr(assistant, "read_ahead", lambda _m, messages, _stop: (read.extend(messages), done.set()))
     a.on_bar_open()
     assert done.wait(3) and [m["content"] for m in read] == ["s", "q", "a", "Hi"]
@@ -195,7 +186,7 @@ def test_a_picked_skill_does_the_request_with_what_is_attached(skilled):
     said = skilled("a proposal for the migration", skill="plan", shown="a proposal for the migration (skill: plan)", context="All old text", source="Old.docx")
     assert said.count("**Plan**") == 1 and said.index("**Plan**") < said.index("## Offer") < said.index("## Costs")
     assert any("All old text" in p for p in skilled.app.asked) and "All old text" not in skilled.app.asked[0]
-    assert "(skill: plan)" in str(skilled.app.ask_history)
+    assert "(skill: plan)" in str(skilled.app.convo.exchanges())
 
 
 def test_the_plus_menu_gets_the_skills_from_the_folders(skilled, tmp_path):

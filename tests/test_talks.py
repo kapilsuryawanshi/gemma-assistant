@@ -116,7 +116,7 @@ def convo(home, monkeypatch):
         return answer
     monkeypatch.setattr(talks, "ollama_json", model)
     monkeypatch.setattr(talks, "context_room", lambda _model: None)
-    monkeypatch.setattr("conversation.ollama_json", model)
+    monkeypatch.setattr("talks.ollama_json", model)
 
     def make():
         c = Talks(home, "m", types.SimpleNamespace(note=lambda *_: None), "Jarvis")
@@ -238,9 +238,9 @@ def test_the_files_from_before_become_conversations(convo):
     convo.home.conversation_path.write_text(json.dumps(old), encoding="utf-8")
     convo.home.page_path.write_text(PAGE, encoding="utf-8")
     for c in (convo.make(), convo.make()):  # once, also when it's started again
-        assert [t.name for t in c.all] == ["Appraisal Plan", "Trip to Portugal"] or [t.name for t in c.all] == ["Trip to Portugal", "Appraisal Plan"]
-        assert c.talk.name == "Trip to Portugal" and c.messages()[0]["content"] == "q" and c.summary == "All of it."
-        assert not c.home.page_path.exists() and len(files(c)) == 2
+        assert sorted(t.name for t in c.all) == ["Appraisal Plan", "Earlier conversations", "Trip to Portugal"]
+        assert c.talk.name == "Trip to Portugal" and c.messages()[0]["content"] == "q"
+        assert not c.home.page_path.exists() and len(files(c)) == 3
         plan = next(t for t in c.all if t.name == "Appraisal Plan")
         assert f"{assistant.datetime.fromtimestamp(plan.last):%H:%M}" == "10:05"
 
@@ -248,9 +248,10 @@ def test_the_files_from_before_become_conversations(convo):
 def test_a_conversation_from_before_there_were_pages(convo):
     old = [{"role": "user", "content": "old", "time": "Mon 10:00", "date": "2026-12-21"}, {"role": "assistant", "content": "x"}]
     convo.home.conversation_path.write_text(json.dumps({"summary": "All of it.", "turns": old}), encoding="utf-8")
-    c = convo.make()
-    assert c.messages()[0]["content"] == "old" and c.talk.name == "old"
-    assert json.loads(convo.home.conversation_path.read_text(encoding="utf-8"))["summary"] == "All of it."
+    for c in (convo.make(), convo.make()):  # the summary there was is a page of its own, once
+        assert c.messages()[0]["content"] == "old" and c.talk.name == "old"
+        earlier, = [t for t in c.all if t.name == "Earlier conversations"]
+        assert "- All of it." in earlier.doc.markdown() and c.listing()[-1] is earlier
 
 
 def test_a_broken_file_does_not_stop_the_rest(convo):
@@ -525,7 +526,7 @@ def test_asking_for_the_page(two, text, yes):
 @pytest.fixture
 def app(convo):
     a = object.__new__(assistant.Assistant)
-    a.home, a.name, a.convo, a.ask_history, a.goals, a.web = convo.home, "Jarvis", convo, [], None, None
+    a.home, a.name, a.convo, a.goals, a.web = convo.home, "Jarvis", convo, None, None
     a.args = types.SimpleNamespace(model="m")
     a.memory = types.SimpleNamespace(core_block=lambda: "core", care=types.SimpleNamespace(
         not_closed=lambda texts: [t for t in texts if "flu" not in t]))
@@ -551,7 +552,7 @@ def test_voice_and_the_quick_bar_share_one_conversation(app):
     app.args.no_learn = True
     for i, word in enumerate("abcdef"):
         bar_says(app, word, attached=i == 0)
-    assert len(app._bar_history("")) == 12 == len(app.convo.messages()) and not app.ask_history
+    assert len(app._bar_history("")) == 12 == len(app.convo.messages())
     work(app.convo)
     assert "User: a\n" in app.convo.prompts[0] and "[note]" not in app.convo.prompts[0]
     # what was attached, and the last three exchanges

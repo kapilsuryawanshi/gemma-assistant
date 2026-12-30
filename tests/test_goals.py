@@ -1,13 +1,14 @@
 """Goals: how goals.md is read, that IDs stay what they are, and what's done with them."""
 
-import json
 import re
 import types
+from unittest.mock import MagicMock
 from datetime import date
 
 import pytest
 
 import assistant
+from fakes import FakeTalks
 import goals
 import tasks
 from checkins import Checkins
@@ -403,7 +404,7 @@ def test_a_check_in_asks_about_new_goals_once(g, tmp_path):
 
 def bar(g, calls=()):
     a, written = assistant.Assistant.__new__(assistant.Assistant), []
-    a.goals, a.ask_history, a._checkin_gap = g, [], lambda: 0
+    a.goals, a.convo, a._show_talks, a._checkin_gap = g, MagicMock(handled=False), lambda **_: None, lambda: 0
     a.presence = types.SimpleNamespace(note=lambda *_: None, set=lambda *_: None, face=types.SimpleNamespace(
         bar_stream=written.append, bar_done=lambda *_: None))
     a.toolbox = Toolbox(lambda messages, schemas: list(calls))
@@ -425,7 +426,7 @@ def test_the_prompt_has_the_index(home, saved):
     a, _ = bar(saved)
     a.home, a.name = home, "Jarvis"
     a.memory = types.SimpleNamespace(core_block=lambda: "core")
-    a.convo = types.SimpleNamespace(summary="")
+    a.convo = FakeTalks()
     assert "# Kapil's goals\n- G1: Delivery" in a.system_prompt() and "- G1: Delivery" in a.text_system_prompt()
     assert a.system_prompt() == a.system_prompt()
 

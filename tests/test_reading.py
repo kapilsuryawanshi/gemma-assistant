@@ -2,6 +2,7 @@
 
 import threading
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -43,12 +44,13 @@ def app(monkeypatch):
                            bar_check_room=lambda: a.room_checks.append("waited" in log),
                            bar_status=lambda s: a.statuses.append(s), bubble_thinking=lambda: a.statuses.append("bubble"))
     a.presence = SimpleNamespace(face=face, set=lambda *_: None, note=lambda *_: None, react=lambda *_: None)
+    a.convo, a._show_talks = MagicMock(messages=lambda **_: [], handled=False), lambda **_: None
     a.args, a.name = SimpleNamespace(model="m", ask_tokens=9999, checkin=30), "Jarvis"
     a.memory = SimpleNamespace(select_topics=lambda *_: [])
     a.toolbox = Toolbox(lambda messages, tools: [])
     a.ask_message, a.text_system_prompt = lambda *_: {"role": "user", "content": "q"}, lambda: "s"
     a._checkin_gap, a._save_setting = lambda: 60, lambda *kv: log.append(kv)
-    a.ask_history, a.ask_cancel, a.abort_followup = [], threading.Event(), threading.Event()
+    a.ask_cancel, a.abort_followup = threading.Event(), threading.Event()
     a.bar_reads, a.copy_on = True, True
     a.copied, a.statuses, a.room_checks = [], [], []
     a.copy_reply = a.copied.append
@@ -66,7 +68,7 @@ def test_an_answer_is_read_while_it_is_written(app):
 
 def test_what_is_left_of_the_context_window_is_updated_before_it_is_read_out(app):
     app.handle_ask({"instruction": "q"})
-    assert app.room_checks == [False] and len(app.ask_history) == 2
+    assert app.room_checks == [False] and len(app.convo.add.mock_calls) == 1
 
 
 def test_the_answer_is_copied_ready_to_paste(app):

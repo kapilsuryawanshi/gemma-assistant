@@ -9,8 +9,8 @@ import pytest
 import assistant
 import filetext
 import longtext
-from conversation import Conversation
 from ollama_client import TooLong
+from talks import Talks
 
 W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:mc="http://mc" xmlns:wps="http://wps"'
 A = ('xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
@@ -193,7 +193,7 @@ def bar(home, monkeypatch):
     a.home, a.name, a.web, a.goals, a.args = home, "Jarvis", None, None, types.SimpleNamespace(model="m", ask_tokens=9999, no_learn=True, stt="whisper")
     a.presence, a.speaker, a.memory, a.reminders, a.toolbox = MagicMock(), MagicMock(), MagicMock(), MagicMock(), MagicMock()
     a.memory.notes_block.return_value, a.memory.select_topics.return_value, a.reminders.pending.return_value = "", {}, []
-    a.convo, a.ask_history, a.ask_cancel = Conversation(home, "m", a.presence, "Jarvis"), [], threading.Event()
+    a.convo, a.shown_talk, a.ask_cancel = Talks(home, "m", a.presence, "Jarvis"), None, threading.Event()
     a.called, a.bar_reads, a.told_room = None, False, None
     a._checkin_gap, a._think, a._command_in_bar, a.copy_reply = lambda: 60, lambda _: False, lambda _: False, lambda _: None
     a.text_system_prompt, a._screen_result = lambda: "s", lambda *_: None
@@ -247,7 +247,7 @@ def test_stopping_while_it_reads(bar, monkeypatch):
     monkeypatch.setattr(assistant, "ollama_chat", stopped)
     bar.handle_ask({"instruction": "What does it cost?", "context": "Some words. " * 2000, "source": "Offer.docx"})
     bar.presence.face.bar_done.assert_called_once_with(True)
-    assert not bar.sent and not bar.ask_history
+    assert not bar.sent and not bar.convo.turns
 
 
 def test_only_the_file_that_is_missing_goes_along_again(bar):

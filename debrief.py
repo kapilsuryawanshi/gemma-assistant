@@ -24,7 +24,7 @@ from pathlib import Path
 
 from emails import due_day, similar, title_of
 from meetings import _VAGUE, _on, period
-from tasks import _content, _count, _given, _join, _same_word, _words, parse_due, spoken_day
+from tasks import _content, _given, _same_word, _words, parse_due, spoken_day
 from toolbox import Tool
 
 ASK_WITHIN = timedelta(hours=2)       # how long after a meeting it still asks
@@ -363,8 +363,8 @@ class Debriefs:
                 around = " ".join(part[max(0, n - 2):n + 1])  # 'I also have to book a room. Actually no, Alex does that.'
                 if str(raw.get("due") or "").lower() not in part[n - 1].lower():
                     raw["due"] = ""  # that's from another sentence
-                item = checked(raw, around, self.name(), today, part[n - 1])
-                for item in split(item) if item else []:
+                found = checked(raw, around, self.name(), today, part[n - 1])
+                for item in split(found) if found else []:
                     if not any(o["kind"] == item["kind"] and similar(o["what"], item["what"]) and o.get("who") == item.get("who") for o in out):
                         out.append(item)
         return out

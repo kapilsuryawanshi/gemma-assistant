@@ -18,7 +18,7 @@ for _name in ("sounddevice", "piper", "pynput"):
     sys.modules[_name] = MagicMock(name=_name)
 
 import assistant  # noqa: E402
-from care import SAME, TOUCHES  # noqa: E402
+from care import SAME  # noqa: E402
 from ollama_client import ollama_tools  # noqa: E402
 
 MODEL = "gemma4:e2b"
@@ -89,7 +89,7 @@ def fresh(folder):
     a.speaker.cancelled.is_set.return_value = False
     a.memory = assistant.Memory(a.home, MODEL, a.presence, "Jarvis")
     a.memory.prepare()
-    a.convo = assistant.Conversation(a.home, MODEL, a.presence, "Jarvis")
+    a.convo = assistant.Talks(a.home, MODEL, a.presence, "Jarvis")
     a.reminders, a.tasks = assistant.Reminders(a.home, MODEL), assistant.Tasks(a.home.tasks_path)
     a.checkins = assistant.Checkins(a.home.checkins_path, a.tasks, a.reminders, a.memory.care,
                                     recent=lambda: a.convo.messages()[-4:])

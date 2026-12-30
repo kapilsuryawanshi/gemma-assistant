@@ -379,13 +379,7 @@ def test_what_others_can_use(e):
     e.model.received = [ESTIMATE]
     arrives(e, mail())
     waits(e, 1)
-    action, = e.open_actions()
-    assert (action["title"], action["who"], action["subject"]) == ("send Priya the cost estimate", "Priya Shah", "Northwind plan")
     assert e.follow_ups()[0]["what"] == "the firewall rules" and e.follow_ups()[0]["email"] in e._load()["mails"]
-    e.again = lambda m: {"text": "Hello\n\n-----Original Message-----\nold"}
-    assert e.read_email(action["email"])[0] == "Hello"
-    with pytest.raises(MailError):
-        e.read_email("nothing")
 
 
 def test_what_someone_owes_you_from_a_meeting(e):

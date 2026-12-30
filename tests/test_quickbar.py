@@ -27,7 +27,7 @@ def bar(root, monkeypatch):
     monkeypatch.setattr(quickbar, "bring_to_front", lambda _win: None)  # don't take the focus
     now = [100.0]
     monkeypatch.setattr(quickbar, "time", SimpleNamespace(time=lambda: now[0]))
-    b = quickbar.QuickBar(root, root, on_submit=lambda r: b.sent.append(r["instruction"]),
+    b = quickbar.QuickBar(root, root, on_talk=lambda *_: None, on_submit=lambda r: b.sent.append(r["instruction"]),
                           on_mic=lambda on, drop=False: b.mic.append("drop" if drop else on))
     b.sent, b.mic, b.now = [], [], now
     b.open()
@@ -86,14 +86,14 @@ def test_the_box_grows_with_the_text_up_to_a_limit(bar):
 
 
 def test_without_a_mic_there_is_no_mic_icon(root):
-    b = quickbar.QuickBar(root, root, on_submit=None)
+    b = quickbar.QuickBar(root, root, on_talk=lambda *_: None, on_submit=None)
     assert b.mic_button is None and showing(b.type_box)
 
 
 def test_the_plus_menu(root):
     told = []
     camera = SimpleNamespace(used_by=lambda _who: False)
-    b = quickbar.QuickBar(root, root, on_submit=None, camera=camera, on_reads=told.append)
+    b = quickbar.QuickBar(root, root, on_talk=lambda *_: None, on_submit=None, camera=camera, on_reads=told.append)
     menu = b._plus_menu()
     labels = [menu.entrycget(i, "label") for i in range(menu.index("end") + 1) if menu.type(i) != "separator"]
     assert labels == ["Attach a file or picture\u2026", "Capture part of the screen", "Turn camera on",
@@ -214,7 +214,7 @@ def test_nothing_heard_leaves_nothing_behind(bar):
 def test_it_opens_above_the_taskbar_when_the_face_is_hidden(root, monkeypatch):
     monkeypatch.setattr(quickbar, "bring_to_front", lambda _win: None)
     monkeypatch.setattr(quickbar, "work_area", lambda _root: (0, 0, 1000, 700))
-    b = quickbar.QuickBar(root, root, on_submit=None, on_mic=lambda _on: None)
+    b = quickbar.QuickBar(root, root, on_talk=lambda *_: None, on_submit=None, on_mic=lambda _on: None)
     b.open()
     pump(root, lambda: b.win.winfo_rooty() > 0, 1)
     assert b.win.winfo_rootx() + b.win.winfo_width() == 1000 - 12
@@ -229,8 +229,8 @@ def test_the_first_request_does_not_open_a_tall_empty_log(bar):
 
 def test_opening_on_a_short_spoken_answer_has_no_scroll_bar(bar):
     bar.close()
-    bar.voice("Move the review to Thursday and tell Sam.", "Done. I'll remind you to tell Sam.")
     bar.open()
+    bar._load([("Move the review to Thursday and tell Sam.", "Done. I'll remind you to tell Sam.")], other=True)
     bar.win.update()
     assert int(bar.out.cget("height")) <= 4 and not showing(bar.log_bar)
 
@@ -391,55 +391,15 @@ def test_what_it_was_doing_goes_when_it_stops_or_fails(bar):
     bar.error("Ollama isn't running.")
     bar.speaking(False)
     assert log(bar).endswith("Ollama isn't running.\n") and doing(bar) == ""
-    bar.new()
+    bar._load([], other=True)  # a new conversation
     bar.speaking(True)
     assert not log(bar).strip()  # nothing to show it under
-
-
-def test_opening_the_bar_shows_the_last_spoken_exchange(bar):
-    requests = []
-    bar.on_submit = requests.append
-    bar.close()
-    bar.voice("Who is Ada?", "An early one.")
-    bar.voice("What's a monad?", "A long story.")
-    bar.open()
-    assert "What's a monad?" in log(bar) and "A long story." in log(bar) and "Ada" not in log(bar)
-    bar.close()
-    bar.open()
-    assert log(bar).count("A long story.") == 1
-    bar.spoken("Shorter.")
-    assert requests[0]["spoken"] == [("What's a monad?", "A long story.")]
-    bar.stream("Short.")
-    bar.done()
-    bar.spoken("Shorter still.")
-    assert requests[1]["spoken"] == []
-
-
-def test_it_is_still_there_after_a_long_break_but_not_after_new(bar):
-    bar.close()
-    bar.voice("What's a monad?", "A long story.")
-    bar.open()
-    bar.close()
-    bar.now[0] += quickbar.CONTINUE_SECONDS + 1
-    bar.open()
-    assert log(bar).count("A long story.") == 1
-    bar.new()
-    bar.close()
-    bar.open()
-    assert "A long story." not in log(bar)
-
-
-def test_selected_text_opens_without_it(bar):
-    bar.close()
-    bar.voice("What's a monad?", "A long story.")
-    bar.open("Could we move the review?", "Outlook")
-    assert "A long story." not in log(bar)
 
 
 # ---------------------------------------------------------------- reading answers aloud
 def test_reading_can_be_turned_off_and_on(root):
     told = []
-    b = quickbar.QuickBar(root, root, on_submit=None, on_mic=lambda _on: None, on_reads=told.append)
+    b = quickbar.QuickBar(root, root, on_talk=lambda *_: None, on_submit=None, on_mic=lambda _on: None, on_reads=told.append)
     b._toggle_reads()
     b._toggle_reads()
     assert told == [False, True]
@@ -491,10 +451,10 @@ def test_part_of_an_answer_can_be_selected_and_copied(bar):
 def test_it_shows_what_is_left_of_the_context_window(root, monkeypatch):
     monkeypatch.setattr(quickbar, "bring_to_front", lambda _win: None)
     asked = []
-    b = quickbar.QuickBar(root, root, on_submit=lambda _r: None, on_mic=lambda _on: None, on_room=asked.append)
+    b = quickbar.QuickBar(root, root, on_talk=lambda *_: None, on_submit=lambda _r: None, on_mic=lambda _on: None, on_room=asked.append)
     assert not asked  # it's closed
     b.open()
-    assert asked[-1] == {"new": True, "spoken": [], "text": "", "pictures": 0}
+    assert asked[-1] == {"text": "", "pictures": 0}
     b.show_room(5222, 8192)
     assert showing(b.room) and b.room.cget("text") == "37% used" and "2,970 of 8,192" in b.room_tip.text and b.room.cget("fg") == quickbar.MUTED
     b.show_room(-20, 4096, True)
@@ -503,16 +463,14 @@ def test_it_shows_what_is_left_of_the_context_window(root, monkeypatch):
     assert not showing(b.room)
     b._add_text("a long text", "Outlook")
     assert asked[-1]["text"] == "a long text"
-    b.question = "Shorten it"
-    b._begin()
+    b.spoken("Shorten it")
     asks = len(asked)
     b.check_room()
     assert len(asked) == asks  # not while it's answering
     b.stream("Done.")
     b.done()
     b.check_room()
-    b.new()
-    assert asked[-1]["new"] and asked[-1]["text"] == ""
+    assert asked[-1]["text"] == ""  # the conversation has it now
 
 
 def offered(bar):
@@ -533,24 +491,13 @@ def test_a_click_on_a_suggestion_sends_it(bar):
 
 
 def test_a_suggestion_leaves_your_draft_alone(bar):
-    bar.voice("How high is it?", "8,849 metres.")
+    bar.spoken("How high is it?")
+    bar.stream("8,849 metres.")
+    bar.done()
     bar._set_input("half a thought")
     bar.suggest(["Why?"])
     bar.next_box.winfo_children()[0].invoke()
-    assert bar.sent == ["Why?"] and bar.input.get("1.0", "end").strip() == "half a thought"
-
-
-def test_suggestions_go_with_new_and_come_with_a_spoken_answer(bar):
-    asked = []
-    bar.on_voice = lambda *said: asked.append(said)
-    bar.voice("How high is it?", "8,849 metres.")
-    assert asked == [("How high is it?", "8,849 metres.")]
-    bar.suggest(["Why?"])
-    assert offered(bar)
-    bar.new()
-    assert not offered(bar)
-    bar.suggest(["Why?"])  # too late
-    assert not offered(bar)
+    assert bar.sent == ["How high is it?", "Why?"] and bar.input.get("1.0", "end").strip() == "half a thought"
 
 
 def test_long_speech_shows_its_newest_words(bar):
@@ -656,7 +603,7 @@ SKILLS = [("plan", "Makes a plan for a bigger request and carries it out."), ("p
 @pytest.fixture
 def skilled(root, monkeypatch):
     monkeypatch.setattr(quickbar, "bring_to_front", lambda _win: None)
-    b = quickbar.QuickBar(root, root, on_submit=lambda r: b.sent.append(r), skills=lambda: b.found)
+    b = quickbar.QuickBar(root, root, on_talk=lambda *_: None, on_submit=lambda r: b.sent.append(r), skills=lambda: b.found)
     b.sent, b.found = [], list(SKILLS)
     b.open()
     return b

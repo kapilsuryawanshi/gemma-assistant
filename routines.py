@@ -169,7 +169,7 @@ def parse_schedule(text, now=None, repeats=None):
     # ---- which days
     t = re.sub(r"\b(?:week ?days?|(?:work|business) ?days?|working days?)\b", " weekdays ", t)
     days, off = None, set()
-    if m := re.search(rf"\b(?:except|but not|excluding|apart from)\b(.*)", t):
+    if m := re.search(r"\b(?:except|but not|excluding|apart from)\b(.*)", t):
         off = {i for i, d in enumerate(_WEEKDAYS) if d in m[1]} | ({5, 6} if "weekend" in m[1] else set())
         t = re.sub(r"\b(?:except|but not|excluding|apart from)\b(?:\s*(?:on|the|for|and|,|weekends?|" + _DAY_NAME + r"s?))+", " ", t)
         if not off:

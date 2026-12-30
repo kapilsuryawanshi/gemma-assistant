@@ -34,7 +34,7 @@ LONGEST_MEETING = timedelta(hours=4)  # one that's longer doesn't keep the assis
 FOLLOW_UP = timedelta(minutes=3)     # 'and tomorrow?' is still about the calendar
 
 # ---- what Outlook's numbers mean
-FREE, TENTATIVE, BUSY, AWAY, ELSEWHERE = range(5)  # how you're shown
+FREE, TENTATIVE, BUSY, AWAY = range(4)             # how you're shown (4: working somewhere else)
 CANCELLED = (5, 7)
 UNSURE, DECLINED, NOT_ANSWERED = 2, 4, 5           # your answer to the invitation
 
@@ -463,7 +463,8 @@ class Meetings:
             best = 0  # a design review isn't a budget review
         hits = [e for e in events if fits(e) == best and (e.end > self.now or p.last < self.now.date() or p.named)] if best else []
         if not hits:
-            return f"I can't find {' '.join(w for w in re.findall(r"[^\s?.!,]+", self.heard) if any(_same_word(w.lower(), v) for v in words))} on your calendar {p.name}."
+            said = ' '.join(w for w in re.findall(r"[^\s?.!,]+", self.heard) if any(_same_word(w.lower(), v) for v in words))
+            return f"I can't find {said} on your calendar {p.name}."
         e, today = hits[0], self.now.date()
         when = "all day" if e.all_day else span(e.start, e.end)
         be = "was" if e.end <= self.now else "is"

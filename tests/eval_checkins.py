@@ -10,7 +10,7 @@ check-in is recorded the right way. It uses made-up notes and tasks in a tempora
 import sys
 import tempfile
 import time
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock
 

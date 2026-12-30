@@ -1,8 +1,8 @@
-"""Compares the two ways to keep a long conversation, with real calls to Ollama. Not part of the test run.
+"""Is what matters in a long conversation still on its page? With real calls to Ollama. Not part of the test run.
 
-    python tests/eval_document.py                      both ways, both conversations
-    python tests/eval_document.py document trip        one way, one conversation
-    python tests/eval_document.py document trip --show    and print the document as it grows
+    python tests/eval_document.py                all conversations
+    python tests/eval_document.py trip           one of them
+    python tests/eval_document.py trip --show    and print the page as it grows
 
 Each made-up conversation is kept the way the assistant would, and then questions are asked about it,
 with only what was kept. Things were corrected and dropped along the way, so a good answer has the newest version.
@@ -22,7 +22,6 @@ for name in ("sounddevice", "piper", "pynput"):
 
 import assistant  # noqa: E402
 import ollama_client  # noqa: E402
-from conversation import Conversation  # noqa: E402
 from home import Home  # noqa: E402
 import talks  # noqa: E402
 from talks import Talks  # noqa: E402
@@ -126,13 +125,13 @@ CONVERSATIONS = {
 QUIET_EVERY = 3  # exchanges between two quiet moments, when the assistant works on what it keeps
 
 
-def assistant_with(kind, folder):
+def assistant_with(folder):
     a = object.__new__(assistant.Assistant)
-    a.home, a.name, a.goals, a.web, a.ask_history, a.screen_on = Home(folder / "Assistant", folder), "Jarvis", None, None, [], False
+    a.home, a.name, a.goals, a.web, a.screen_on = Home(folder / "Assistant", folder), "Jarvis", None, None, False
     a.presence, a.memory, a.args = MagicMock(), MagicMock(), MagicMock(model=MODEL)
     a.memory.core_block.return_value = "What you know about them: Name is Kapil."
     a.memory.care.not_closed = list
-    a.convo = (Talks if kind == "document" else Conversation)(a.home, MODEL, a.presence, a.name)
+    a.convo = Talks(a.home, MODEL, a.presence, a.name)
     return a
 
 
@@ -144,9 +143,9 @@ def showing(call):
     return shown
 
 
-def run(kind, which, show):
+def run(which, show):
     said, questions = CONVERSATIONS[which]
-    a, busy, calls = assistant_with(kind, Path(tempfile.mkdtemp())), 0, 0
+    a, busy, calls = assistant_with(Path(tempfile.mkdtemp())), 0, 0
     empty = len(a.system_prompt())
     for i, (you, it) in enumerate(said, 1):
         a.convo.add(you, it)
@@ -167,15 +166,14 @@ def run(kind, which, show):
         ok = bool(re.search(right, answer, re.I)) and not (wrong and re.search(wrong, answer, re.I))
         good += ok
         print(f"{'ok   ' if ok else 'WRONG'} {question}  ->  {answer[:200]}", flush=True)
-    print(f"== {kind} / {which}: {good} of {len(questions)} right. Sent along: {len(kept)} characters of notes and {len(history)} "
+    print(f"== {which}: {good} of {len(questions)} right. Sent along: {len(kept)} characters of notes and {len(history)} "
           f"messages of {sum(len(m['content']) for m in history)}. {calls} steps of background work, {busy:.0f}s\n", flush=True)
 
 
 def main():
     picked = set(sys.argv[1:])
     for which in [w for w in CONVERSATIONS if w in picked] or CONVERSATIONS:
-        for kind in [k for k in ("summary", "document") if k in picked] or ("summary", "document"):
-            run(kind, which, "--show" in picked)
+        run(which, "--show" in picked)
 
 
 if __name__ == "__main__":

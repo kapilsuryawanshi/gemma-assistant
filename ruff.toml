@@ -1,0 +1,12 @@
+# What "ruff check" looks for: names that don't exist, things that aren't used, and a few well-known traps.
+# Only mistakes, not style: the layout of the code is up to whoever writes it.
+target-version = "py310"
+
+[lint]
+select = [
+    "F",       # unused imports and variables, names that don't exist
+    "E4", "E7", "E9",
+    "PLE",     # certain errors
+    "B006",    # a list or dict as a default, which all calls would share
+    "B020",    # a loop that overwrites what it loops over
+]

@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 import assistant
+from fakes import FakeTalks
 from audio import capture_speech
 from longspeech import LongSpeech
 
@@ -34,6 +35,8 @@ def app(monkeypatch):
     a.running, a.bubble_on, a.screen_on, a.hearing = True, True, False, None
     a.args, a.name, a.wake = SimpleNamespace(model="m", stt="ollama"), "Jarvis", None
     a.presence = SimpleNamespace(face=FakeFace(), set=lambda *_: None, note=lambda *_: None, react=lambda *_: None)
+    a.convo = FakeTalks()
+    a.presence.face.bar_ready = threading.Event()  # (it isn't there, so your words are in the bubble)
     a.speaker = SimpleNamespace(interrupt=lambda: None, reset=lambda: None)
     a.stt_lock, a.talking = threading.Lock(), threading.Event()
     a.abort_followup, a.bg_cancel = threading.Event(), threading.Event()
@@ -118,29 +121,6 @@ def test_a_recording_can_be_read_while_it_grows():
     frames = []
     audio = capture_speech(lambda _n: (next(blocks), False), 5, threading.Event(), frames=frames)
     assert len(audio) == sum(len(f) for f in frames)
-
-
-def answer(app, said, *replies):
-    app.address_names = lambda: ["jarvis"]
-    app.transcribe = lambda *_: said
-    app.handle_text = lambda *_: app.answers.extend(replies)
-    app.handle_speech(SECOND.flatten())
-
-
-def test_the_quick_bar_gets_your_last_question_and_its_answer(app):
-    answer(app, "What's due today?", "Two tasks.", "The slides are first.")
-    answer(app, "Thanks, that's great.", "Any time.")
-    answer(app, "Open the chat.")  # no answer of its own
-    assert app.presence.face.said("bar_voice") == [("What's due today?", "Two tasks. The slides are first.")]
-
-
-def test_the_model_is_given_the_spoken_exchange_shown_in_the_bar(app, monkeypatch):
-    app.ask_history = [{"role": "user", "content": "old"}]
-    app._end_ask_conversation = lambda: app.ask_history.clear()
-    seen = []
-    app._command_in_bar = lambda _req: seen.extend(app.ask_history) or True
-    app.handle_ask({"new": True, "instruction": "shorter", "spoken": [("Why?", "Because.")]})
-    assert [(m["role"], m["content"]) for m in seen] == [("user", "Why?"), ("assistant", "Because.")]
 
 
 def test_live_words_use_the_quicker_transcription(app):

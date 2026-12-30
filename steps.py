@@ -455,7 +455,7 @@ def work_out(request, write, offers, sight, start, now=None, note=lambda text: N
     Returns (Plan, what start() gave). Raises Cannot, with the reason, or Wrong when the model didn't get it to work."""
     messages = [{"role": "system", "content": _RULES.format(offers=offers, sight=sight, now=now or datetime.now())},
                 *(m for asked, program in examples for m in ({"role": "user", "content": asked}, {"role": "assistant", "content": f"```python\n{program}\n```"})), *before, {"role": "user", "content": request}]
-    wrong, fitted_none = "", False
+    first_asked, wrong, fitted_none = list(messages), "", False
     for n in range(TRIES):
         answer = write(messages, n > 0)
         if stopped():
@@ -483,9 +483,8 @@ def work_out(request, write, offers, sight, start, now=None, note=lambda text: N
             wrong = str(e)
             note(f"[steps] that doesn't work: {wrong}")
             if n:  # twice wrong: seeing it again only makes the model repeat it, so it starts afresh
-                messages = [*asked[:-1], {"role": "user", "content": f"{request}\n\n(Avoid this mistake: {wrong})"}]
+                messages = [*first_asked[:-1], {"role": "user", "content": f"{request}\n\n(Avoid this mistake: {wrong})"}]
                 continue
-            asked = list(messages)
             messages += [{"role": "assistant", "content": f"```python\n{plan.program}\n```"},
                          {"role": "user", "content": f"The program is wrong: {wrong}\n\nThe request is still: {request}"}]
     raise Wrong(wrong)

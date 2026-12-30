@@ -6,10 +6,8 @@ from datetime import date, datetime, timedelta
 import pytest
 
 import assistant
-import conversation
 import talks
 from activity import Activity, told
-from conversation import Conversation
 from document import Document, news
 from talks import Talks
 
@@ -178,27 +176,6 @@ def test_what_the_journal_missed_is_there_after_the_update(convo):
     again = convo.make()
     assert [e["lines"] for e in again.day(date.today())] == [['Kapil said: "What about Lisbon?"']]
     assert [e["lines"] for e in convo.make().day(date.today())] == [['Kapil said: "What about Lisbon?"']]
-
-
-def test_the_old_way_logs_what_you_asked(home, monkeypatch):
-    home.user_name = lambda: "Kapil"
-    monkeypatch.setattr(conversation, "ollama_json", lambda *_: {"summary": "New summary."})
-    c = Conversation(home, "m", NOTE, "Jarvis")
-    for word in "abcdefg":
-        c.add(word, f"re {word}")
-    c.compact()
-    assert c.summary == "New summary." and c.day(date.today())[0]["lines"] == [f'Kapil said: "{w}"' for w in "abc"]
-
-
-def test_a_quick_bar_conversation_leaves_out_what_was_said_out_loud(home):
-    a = object.__new__(assistant.Assistant)
-    home.user_name = lambda: "Kapil"
-    a.home, a.presence, a.ask_last = home, NOTE, DAY.timestamp()
-    a.convo = Conversation(home, "m", NOTE, "Jarvis")
-    a.ask_history = [{"role": "user", "content": "Why?", "spoken": True}, {"role": "assistant", "content": "Because.", "spoken": True},
-                     {"role": "user", "content": "[note]\n\nDraft it"}, {"role": "assistant", "content": "Done."}]
-    a._end_ask_conversation()
-    assert [e["lines"] for e in a.convo.day(DAY.date())] == [['Kapil said: "Draft it"']] and not a.ask_history
 
 
 # ---- and the assistant reads it

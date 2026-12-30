@@ -26,9 +26,9 @@ Hover over an icon to see what it does.
 
 The bar holds a small conversation, laid out like a chat panel: the log at the top, then the
 text box, with a card in it for each attachment. Each request and its answer are added at the bottom of the
-log, which gets a scroll bar once it's long. The last 10 exchanges (KEEP_EXCHANGES) go to the
-model with every request, so follow-ups like "make it friendlier" just work. What's on the page about
-the conversation doesn't go along a second time (talks.py); Document, at the top, shows that page (page.py).
+log, which gets a scroll bar once it's long. The last few exchanges go to the model with every request
+(talks.py), so follow-ups like "make it friendlier" just work, and so does the page about what came before
+those. Document, at the top, shows that page (page.py).
 On the left is the list of conversations (talklist.py), which the icon next to the grip hides and shows.
 Ctrl+F searches them.
 What you say goes to the one that's selected, with its name at the top, until you pick another one or press
@@ -58,7 +58,6 @@ import io
 import json
 import math
 import os
-import re
 import threading
 import time
 import tkinter as tk
@@ -92,9 +91,6 @@ TEXT, SOFT, MUTED = "#E6EAF0", "#C9D1DC", "#9AA4B2"
 ACCENT, ACCENT_SOFT, ON_ACCENT = "#6EE1FF", "#173842", "#0E1116"
 WARN, ERROR = "#FFC864", "#FF8A7A"
 
-CONTINUE_SECONDS = 1800    # reopen the bar within this long and the conversation is still there
-KEEP_EXCHANGES = 10         # exchanges the model is given (at least; must match ASK_KEEP in assistant.py)
-LOG_TITLE = "CONVERSATION"
 WRITING, SPEAKING = "Writing\u2026", "Speaking\u2026 Esc or tap Right Ctrl to stop"  # shown under its name
 LOG_MAX_LINES = 18          # the conversation log grows up to this many lines, then scrolls (normal size)
 DEFAULT_COLS = 52           # the box's and the log's width in characters (normal size)
@@ -568,10 +564,6 @@ class Camera:
         self.generation = 0
         self.users = set()
 
-    @property
-    def available(self):
-        return cv2 is not None and Image is not None
-
     def used_by(self, who):
         return who in self.users
 
@@ -635,9 +627,9 @@ def _spoken(name):
 class QuickBar(Formatted):
     """The window. Create it and call its methods only from the tkinter thread."""
 
-    def __init__(self, root, anchor, on_submit, on_cancel=None, on_quiet=None, open_flag=None,
+    def __init__(self, root, anchor, on_submit, on_talk, on_cancel=None, on_quiet=None, open_flag=None,
                  on_mic=None, camera=None, name="Assistant", settings_path=None, on_reads=None, reads=True, on_open=None,
-                 on_room=None, on_new=None, page_path=None, on_voice=None, mic_level=None, on_talk=None, on_email=None, skills=None):
+                 on_room=None, mic_level=None, on_email=None, skills=None):
         self.root, self.anchor = root, anchor          # anchor: the face window it sits next to
         self.name = name                               # the assistant's name, for the labels
         self.camera = camera                           # a shared Camera, or None for no camera
@@ -651,11 +643,8 @@ class QuickBar(Formatted):
         self.settings_path = settings_path             # where the bar's size is remembered (None: not)
         self.on_open = on_open                         # called each time it opens
         self.on_email = on_email                       # called with the key of an email whose link was clicked
-        self.on_voice = on_voice                       # called when it shows your last spoken question and its answer
-        self.on_new = on_new                           # called when you press New
-        self.page_path, self.page = page_path, None    # the page about the conversation, and its window (page.py)
-        # with conversations to choose from: on_talk(action, id, value) is called when you pick, rename, ... one
-        self.on_talk, self.side = on_talk, None
+        self.page_path, self.page = None, None    # the page about the conversation, and its window (page.py)
+        self.on_talk = on_talk                         # on_talk(action, id, value): you picked, renamed, ... a conversation
         self.talk_id, self.talk_name, self.movable = None, "", False   # the one that's selected (see conversations)
         self.others = []                               # the ones a question can be moved to
         self.by_voice = False                          # it opened because you started talking
@@ -672,21 +661,14 @@ class QuickBar(Formatted):
         self._just_sent = ([], [])     # the texts and pictures that the request now being answered sent for the first time
         self.dictating, self.dictation_base = False, ""   # Right Ctrl held: live words in the box
         self.reveal = WordByWord(root, self._draw_partial)  # they appear one by one
-        self.last_voice = None         # your last spoken question and its answer (see voice)
-        self.voice_shown = False       # ... is in the log already
-        self.unsent_voice = []         # spoken exchanges in the log the model hasn't been given yet
         self.speaking_now = False      # the answer is being read out
         self.end_status = ""           # shown once it's written and read
         self.menu = None         # the plus icon's menu, once it has been opened
-        self.action = None
-        self.fresh = True        # the next request starts a new little conversation
         self.busy = False
         self.shown = False
         self.result = ""
         self.question = ""       # what you sent, shown above the answer
         self.out_lines = 0
-        self.last_used = 0.0
-        self.exchanges = 0       # answered requests in this conversation
         family = "Segoe UI" if os.name == "nt" else "DejaVu Sans"
         self.font = lambda size, weight="normal": (family, size, weight)
         try:
@@ -725,10 +707,9 @@ class QuickBar(Formatted):
         w.bind("<Escape>", self._escape)
         body = self.body = tk.Frame(w, bg=BG, padx=14, pady=12)
         body.pack(side="right", padx=1, pady=1, fill="both", expand=True)
-        if self.on_talk is not None:
-            self.side = TalkList(w, self.font, self.k, self._talk_action, lambda row, name: Tooltip(row, name, self.font(9)),
-                                 self.closed, self._save_size)
-            w.bind("<Control-f>", self._search)
+        self.side = TalkList(w, self.font, self.k, self._talk_action, lambda row, name: Tooltip(row, name, self.font(9)),
+                             self.closed, self._save_size)
+        w.bind("<Control-f>", self._search)
 
         head = tk.Frame(body, bg=BG)
         head.pack(fill="x")
@@ -742,27 +723,21 @@ class QuickBar(Formatted):
         grip.bind("<ButtonRelease-1>", self._resize_end, add="+")
         grip.bind("<Double-Button-1>", self._resize_reset)
         grip.pack(side="left", padx=(0, 6))
-        if self.side is not None:
-            self.list_button = IconButton(head, icon_list, "", self.toggle_list, self.font(9), scale=self.k, size=26)
-            self.list_button.pack(side="left", padx=(0, 6))
+        self.list_button = IconButton(head, icon_list, "", self.toggle_list, self.font(9), scale=self.k, size=26)
+        self.list_button.pack(side="left", padx=(0, 6))
         self.head = head
         self.title = tk.Label(head, text=f"Ask {self.name}", bg=BG, fg=TEXT, font=self.font(11, "bold"))
         self.title.pack(side="left")
         self._button(head, "\u00d7", self.close, small=True).pack(side="right")
         self._button(head, "New", self._new_pressed, small=True).pack(side="right", padx=(0, 6))
-        if self.page_path is not None or self.side is not None:
-            link = tk.Label(head, text="Document", bg=BG, fg=ACCENT, font=self.font(9, "underline"), cursor="hand2")
-            link.bind("<ButtonRelease-1>", lambda _e: self.show_page())
-            link.pack(side="right", padx=(0, 10))
-            Tooltip(link, "What this conversation came to so far", self.font(9))
-            self.page_link = link
-        if self.side is None:  # (the name of the conversation needs the room)
-            tk.Label(head, text="Esc to close", bg=BG, fg=MUTED, font=self.font(8)).pack(side="right", padx=(0, 10))
+        link = tk.Label(head, text="Document", bg=BG, fg=ACCENT, font=self.font(9, "underline"), cursor="hand2")
+        link.bind("<ButtonRelease-1>", lambda _e: self.show_page())
+        link.pack(side="right", padx=(0, 10))
+        Tooltip(link, "What this conversation came to so far", self.font(9))
         self.room = tk.Label(head, bg=BG, fg=MUTED, font=self.font(8))  # how much of the context window is used
         self.room_tip = Tooltip(self.room, "", self.font(9))
 
-        if self.side is not None:  # what's left when the list is higher than the conversation
-            tk.Frame(body, bg=BG).pack(fill="both", expand=True)
+        tk.Frame(body, bg=BG).pack(fill="both", expand=True)  # what's left when the list is higher than the conversation
 
         # the camera preview (shown only while the camera is on)
         self.cam_box = tk.Frame(body, bg=BG)
@@ -831,9 +806,6 @@ class QuickBar(Formatted):
         # Like a chat panel, it sits at the top, above the attachments, the box and the buttons
         # (see _begin), so the newest answer is right above where you type.
         self.res = tk.Frame(body, bg=BG)
-        self.log_title = tk.Label(self.res, text=LOG_TITLE, bg=BG, fg=MUTED, font=self.font(8, "bold"), anchor="w")
-        if self.side is None:  # (else its name is at the top)
-            self.log_title.pack(fill="x", pady=(10, 0))
         log_box = tk.Frame(self.res, bg=BG)
         log_box.pack(fill="x", pady=(6, 0))
         self.out = tk.Text(log_box, height=3, width=self.cols, wrap="word", bg=BG, fg=TEXT, relief="flat", bd=0,
@@ -859,8 +831,7 @@ class QuickBar(Formatted):
         self.move_link.bind("<ButtonRelease-1>", self._move_pressed)
         Tooltip(self.move_link, "Put your last question and its answer in another conversation", self.font(9))
         self._fit_width()
-        if self.side is not None:
-            self._show_list()
+        self._show_list()
         self.drops = self._accept_drops()
 
     # ------------------------------------------------------------ the text box
@@ -930,8 +901,7 @@ class QuickBar(Formatted):
         if self.on_room is None or not self.shown or self.busy:
             return
         text = joined_texts(self._texts(sent=False))[0]
-        self.on_room({"new": self.fresh, "spoken": list(self.unsent_voice), "text": text,
-                      "pictures": sum(not im[2] for im in self.images)})
+        self.on_room({"text": text, "pictures": sum(not im[2] for im in self.images)})
 
     def show_room(self, left, room, tight=False):
         """left: free tokens of the room there is (None: not known, so nothing is shown). tight: there's
@@ -976,7 +946,7 @@ class QuickBar(Formatted):
         """What's attached stays with its conversation, also when it's closed. sent: only what was sent."""
         id = id or self.talk_id
         now = ([dict(t) for t in self.texts if t["sent"] or not sent], [list(im[:3]) for im in self.images if im[2] or not sent])
-        if self.side is not None and id and self.kept != (id, now) and (any(now) or self.kept[0] == id and any(self.kept[1])):
+        if id and self.kept != (id, now) and (any(now) or self.kept[0] == id and any(self.kept[1])):
             self.kept = (id, now)
             self.on_talk("attached", id, now)
 
@@ -995,7 +965,6 @@ class QuickBar(Formatted):
         elif not self.told and self.result and exchanges and self.result.strip().startswith(exchanges[-1][1].strip()):
             return  # it's all there already, with what you could ask next
         self.busy, self.result, self.question, self.end_status = False, "", "", ""
-        self.exchanges = len(exchanges)
         self._drop_suggestions()
         self.res_buttons.pack_forget()
         self.log_bar.pack_forget()
@@ -1059,7 +1028,7 @@ class QuickBar(Formatted):
 
     def _fit_name(self):
         """The name of the conversation, as much of it as fits next to the rest of the top row."""
-        if self.side is None or not self.talk_name:
+        if not self.talk_name:
             return
         self.head.update_idletasks()
         taken = sum(c.winfo_reqwidth() + 10 for c in self.head.pack_slaves() if c is not self.title)
@@ -1091,43 +1060,10 @@ class QuickBar(Formatted):
 
     # ------------------------------------------------------------ showing
     def open(self, text=None, source=None):
-        """Show the bar. With text (a selection), start over with that text to work on."""
-        if self.side is not None:  # the conversation that's selected goes on, however long ago it was
-            if text:
-                self._add_text(text, source)
-            self._show()
-            return
+        """Show the bar, with the conversation that's selected, however long ago that was. text: a selection to attach."""
         if text:
-            # newly selected text joins the conversation; after a long break it starts a new one
-            if not self.busy and (not self.exchanges or time.time() - self.last_used > CONTINUE_SECONDS):
-                self.new()
             self._add_text(text, source)
-        elif not self.busy and time.time() - self.last_used > CONTINUE_SECONDS:
-            self.new(keep_attachments=True)  # it's been a while: a fresh conversation, same attachments
-            self.voice_shown = False
         self._show()
-        if not text:
-            self._show_voice()  # after _show: the log needs its real width to size itself
-
-    def voice(self, question, answer):
-        """Your last spoken question and the answer to it, to look at (and go on from) in the bar."""
-        self.last_voice, self.voice_shown = (question, answer), False
-        if self.shown:
-            self._show_voice()
-
-    def _show_voice(self):
-        if self.last_voice is None or self.voice_shown or self.busy:
-            return
-        self.voice_shown = True
-        self.unsent_voice.append(self.last_voice)
-        self.check_room()
-        self.question, answer = self.last_voice
-        self._begin()
-        self.stream(answer)
-        self.done()
-        self.log_title.configure(text="YOUR LAST SPOKEN QUESTION")
-        if self.on_voice:
-            self.on_voice(self.question, answer)
 
     def toggle(self):
         if self.shown:
@@ -1194,8 +1130,7 @@ class QuickBar(Formatted):
         self._mic_stop(drop=True)
         self._drop_dictation()
         self._camera_off()  # the camera light never stays on behind a closed bar
-        if self.side is not None:
-            self.side.clear_search()
+        self.side.clear_search()
         self.shown = False
         if self.open_flag is not None:
             self.open_flag.clear()
@@ -1542,9 +1477,9 @@ class QuickBar(Formatted):
         if skill:
             shown = f"{shown} (skill: {_spoken(skill[0]).lower()})".strip()
             self.skill = None
-        self._send({"action": None, "skill": skill and skill[0], "shown": shown if skill else None, "instruction": instruction, "context": context or None, "source": source or None,
+        self._send({"skill": skill and skill[0], "shown": shown if skill else None, "instruction": instruction, "context": context or None, "source": source or None,
                     "files": self._texts(),
-                    "images": images, "new": self.fresh, "voice": self.dictated and not text}, shown, sent=(new_texts, new_images))
+                    "images": images, "voice": self.dictated and not text}, shown, sent=(new_texts, new_images))
         if problem:
             self.warn(problem)
 
@@ -1554,17 +1489,14 @@ class QuickBar(Formatted):
 
     def _send(self, request, shown="", sent=([], [])):
         """sent: (the texts, the pictures) that go along for the first time, so they're marked as in the conversation (and unmarked if it fails)."""
-        request["spoken"], self.unsent_voice = self.unsent_voice, []
-        self.last_voice = None  # the conversation goes on here now
         self.question = shown
-        self.fresh = self.dictated = False
+        self.dictated = False
         texts, imgs = sent
         self._just_sent = (list(texts), list(imgs))
         for t in texts:
             t["sent"] = True
         for im in imgs:
             im[2] = True
-        self.action = None
         self.input.delete("1.0", "end")
         self._refresh_attachments()
         self._begin()
@@ -1785,51 +1717,15 @@ class QuickBar(Formatted):
         self._fit_name()
 
     def _new_pressed(self):
-        if self.side is not None:
-            self._talk_action("new")
-            self._focus()
-            return
-        self.new()
-        if self.on_new:
-            self.on_new()
+        self._talk_action("new")
+        self._focus()
 
     def show_page(self):
         """The page about the conversation, in a window that follows along while you talk."""
-        if self.page_path is None and self.side is None:
-            return
         if self.page is None:
             from page import PageWindow
             self.page = PageWindow(self.root, self.page_path, f"{self.name} conversation", self.font)
         self.page.open(beside=self.win if self.shown else None)
-
-    def new(self, keep_attachments=False):
-        """Start over: forget the last answer and the little conversation, and (unless
-        keep_attachments) what's attached."""
-        if self.busy:
-            self.stop()
-        self.fresh = True
-        if not keep_attachments:
-            self.texts, self.images, self.skill = [], [], None
-        for t in self.texts:
-            t["sent"] = False
-        for im in self.images:
-            im[2] = False  # a new conversation: they're sent again with the next request
-        self._just_sent = ([], [])
-        self.action, self.result, self.question, self.end_status = None, "", "", ""
-        self.exchanges = 0
-        self.unsent_voice = []
-        self.input.delete("1.0", "end")
-        self.out.configure(state="normal")
-        self.out.delete("1.0", "end")
-        self.out.configure(state="disabled")
-        self.log_bar.pack_forget()
-        self._fit()
-        self._refresh_attachments()
-        self.clear_note()
-        self._drop_suggestions()
-        self.res.pack_forget()
-        if self.shown:
-            self.place()
 
     # ------------------------------------------------------------ the answer (calls from the assistant)
     def _begin(self):
@@ -1841,7 +1737,6 @@ class QuickBar(Formatted):
         self.move_link.pack_forget()
         self._show_log()
         self._write_question(self.question or "(help with this)")
-        self.log_title.configure(text=LOG_TITLE)
         self._show_status(WORKING + "\u2026")
         self.out.see("end")
         self.res_buttons.pack(fill="x", pady=(8, 0), after=self.log_box)
@@ -1925,17 +1820,13 @@ class QuickBar(Formatted):
         if not self.busy:
             return
         self.busy = False
-        self.last_used = time.time()
         self._show_status("")
         if self.result.strip():
-            self.exchanges += 1
             self._format_answer()
         else:
             self._append("(stopped)" if stopped else "(no answer)", "note")
             self._unsend()
         self.end_status = "Stopped" if stopped and self.result.strip() else ""  # (else it says so already)
-        if self.exchanges > KEEP_EXCHANGES and not stopped and self.page_path is None and self.side is None:  # (older ones are on the page)
-            self.end_status = f"{self.exchanges} exchanges \u00b7 the last {KEEP_EXCHANGES} are remembered"
         if self.speaking_now:  # still being read out: how to stop that is more useful
             self._show_status(SPEAKING)
         else:
@@ -1972,8 +1863,6 @@ class QuickBar(Formatted):
             t["sent"] = False
         for im in imgs:
             im[2] = False
-        if not self.exchanges:
-            self.fresh = True  # nothing was kept yet: the next request still starts the conversation
         self._refresh_attachments()
 
     def _toggle_reads(self):
