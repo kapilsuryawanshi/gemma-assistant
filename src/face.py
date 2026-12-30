@@ -1159,6 +1159,10 @@ class Face:
         """What's in a tab of the overview (see Tracked.page)."""
         self.cmds.put(("bar", "tracked", (tab, sections)))
 
+    def bar_waiting(self, count):
+        """How many suggested tasks wait for you, for the icon of the overview."""
+        self.cmds.put(("bar", "set_waiting", (count,)))
+
     def bar_track_said(self, text, back=None):
         """What came of something you did in the overview, and a function that takes it back."""
         self.cmds.put(("bar", "track_said", (text, back)))

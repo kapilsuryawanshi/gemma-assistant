@@ -547,7 +547,7 @@ class Emails:
             if plain_words(task["title"]) in there:  # another email with the same subject
                 task["title"] += f", sent {mail['at'][5:]}"
             data["made"].append({"title": task["title"], "points": task["points"], "conversation": mail["conversation"], "at": mail["at"]})
-            data["suggested"].append({**task, "key": key, "conversation": mail["conversation"], "told": False, "replied": ""})
+            data["suggested"].append({**task, "key": key, "conversation": mail["conversation"], "told": "", "replied": ""})
             return task
         if task := self._change(change):
             self.note(f"[email] suggested task: {task['title']}" + (f", due {task['due']}" if task["due"] else ""))
@@ -714,6 +714,9 @@ class Emails:
         data, today, out = self._load(), now.date(), []
         if said := self.new_tasks_line(data):
             out.append(Topic("mail", f"mail:{len(data['made'])}:{data['suggested'][-1]['key']}", 88, said))
+        elif left := self._undecided(data, today):
+            out.append(Topic("mail", "mail:undecided", 80, f"{counted(len(left), 'suggested task')} from your emails still {'waits' if len(left) == 1 else 'wait'} for your decision: "
+                             f"{self._listed(left, data)}. Shall I add {'it' if len(left) == 1 else 'them'} to your tasks?"))
         for w in data["waiting"]:
             last = w.get("raised")
             if self._late(w, today) and (not last or working_days(date.fromisoformat(last), WAIT_DAYS) <= today):
@@ -742,6 +745,11 @@ class Emails:
             f" Shall I add {'it' if len(new) == 1 else 'them'} to your tasks?" if ask else
             f" {'It waits' if len(new) == 1 else 'They wait'} under Suggested until you accept or dismiss {'it' if len(new) == 1 else 'them'}.")
 
+    @staticmethod
+    def _undecided(data, today):
+        """The suggestions that you've heard about, but not today."""
+        return [s for s in data["suggested"] if s["told"] and s["told"] != today.isoformat()]
+
     def _listed(self, tasks, data):
         """Tasks or suggestions, to say aloud."""
         return "; ".join(self._task_line(t, data) for t in tasks[:MOST_SAID]) + (f"; and {len(tasks) - MOST_SAID} more" if len(tasks) > MOST_SAID else "")
@@ -754,8 +762,12 @@ class Emails:
     def raised(self, topic, now=None):
         """It said this aloud."""
         now = now or datetime.now()
-        if topic.kind == "brief" or topic.kind == "mail" and "waiting:" not in topic.key:
-            keys = self._now_told()
+        if topic.key == "mail:undecided":
+            left = [s["key"] for s in self._undecided(self._load(), now.date())]
+            self._told_on(left, now.date())
+            self.told_tasks = left
+        elif topic.kind == "brief" or topic.kind == "mail" and "waiting:" not in topic.key:
+            keys = self._now_told(now.date())
             self.told_tasks = keys if topic.kind == "mail" else None
         elif topic.kind == "mail":
             id = int(topic.key.rsplit(":", 1)[1])
@@ -772,14 +784,16 @@ class Emails:
         elif topic.kind == "task" and topic.task:
             self._change(lambda data: (data.get("replied") or {}).pop(topic.task["title"], None))
 
-    def _now_told(self):
+    def _now_told(self, day=None):
         """You've heard which suggestions are new. Returns their keys, or None."""
-        def change(data):
-            new = [s for s in data["suggested"] if not s["told"]]
-            for s in new:
-                s["told"] = True
-            return [s["key"] for s in new]
-        return self._change(change) or None
+        new = [s["key"] for s in self.suggested() if not s["told"]]
+        self._told_on(new, day or self.tasks.today())
+        return new or None
+
+    def _told_on(self, keys, day):
+        """You've heard about these on this day. Undecided, they come up again on another one."""
+        if keys:
+            self._change(lambda data: [s.update(told=day.isoformat()) for s in data["suggested"] if s["key"] in keys])
 
     # ================================================================ links to the emails, for the quick bar
     def links(self, said):
@@ -864,8 +878,8 @@ class Emails:
             self.tasks.latest = (tasks[0]["title"], tasks[0]["project"]) if len(tasks) == 1 else self.tasks.latest
             said.append(f"You have {counted(len(tasks), 'open task')} from your emails: {self._listed(tasks, data)}.")
         if new := data["suggested"]:
-            self._now_told()
             self.told_tasks = [s["key"] for s in new]
+            self._told_on(self.told_tasks, self.tasks.today())
             said.append(f"I {'also ' if tasks else ''}suggest {counted(len(new))}: {self._listed(new, data)}. Shall I add {'it' if len(new) == 1 else 'them'} to your tasks?")
         return (" ".join(said) or self._looked_at(data)) + self._state()
 
