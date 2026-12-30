@@ -1,6 +1,6 @@
 # The quick bar
 
-The quick bar is the panel where you type, attach things and read answers.
+The quick bar is the panel for longer work: you type, attach things, read answers and go back to earlier conversations. For a quick question, the [speech bubble](talking.md#go-on-in-the-speech-bubble) is enough.
 
 ![The quick bar with the list of conversations on the left](images/quick-bar.png)
 
@@ -10,7 +10,7 @@ The quick bar is the panel where you type, attach things and read answers.
 |---|---|
 | **Ctrl+Alt+Space** in any app | Opens it. Text that you had selected comes along. |
 | Left-click the tray icon | Opens or closes it |
-| Hold **Right Ctrl** | Opens it while you talk |
+| Click the arrows in the [speech bubble](talking.md#go-on-in-the-speech-bubble) | Goes on in the quick bar with what you were talking about |
 | **Esc** | Stops the voice if it's reading aloud. Press it again to close the bar. |
 
 ## Work on a text from another app
