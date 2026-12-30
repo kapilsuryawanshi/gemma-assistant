@@ -186,6 +186,7 @@ from taskkit import TaskKit
 from tasks import Tasks
 from thinking import Thinking
 from toolbox import Toolbox
+from tracked import ShowOverview, Tracked
 from triage import Sorter
 from wakeword import WakeWord
 from web import Web, answer_messages
@@ -456,11 +457,13 @@ class Assistant:
                                          self.finished, self.emails, doing=self.checkins.doing_on),
                                lambda prompt, schema: ollama_json(args.model, prompt, schema), copy=self._copy_draft, note=self.presence.note, on_start=self._report_started)
         self.earlier = EarlierTalks(self.convo, self.show_page)
-        for module in (self.skills, self.earlier, self.debriefs, self.wrapup, self.focus, self.reports, self.planner, self.sorter, self.emails, self.checkins, self.reviews, self.results, self.finished, self.evidence, self.goals, self.reminders, self.tasks, self.meetings, self.routines, self.behaviour, self.thinking, self.filing, self.steps, self.web):  # an answer to a check-in comes first
+        self.show_tracked = ShowOverview(self.open_overview)
+        for module in (self.skills, self.earlier, self.show_tracked, self.debriefs, self.wrapup, self.focus, self.reports, self.planner, self.sorter, self.emails, self.checkins, self.reviews, self.results, self.finished, self.evidence, self.goals, self.reminders, self.tasks, self.meetings, self.routines, self.behaviour, self.thinking, self.filing, self.steps, self.web):  # an answer to a check-in comes first
             if module:
                 self.toolbox.register(module)
         self.choosing = Choosing(self.home.choices_path, self.memory.search, self.toolbox, self.presence.note, on=not args.no_learn)
         self.toolbox.by_meaning = self.choosing.near
+        self.tracked, self.tracking = Tracked(self), threading.Lock()   # for the overview in the quick bar
         self.call_watch = Calls(self._not_calls)    # is another app using the microphone?
         self.reminders_queued = set()          # due reminders on their way (when, what)
         self.reminders_called = set()          # the ones it already called your name for
@@ -943,6 +946,32 @@ class Assistant:
     def on_bar_skills(self):
         """The skills for the quick bar's plus menu: [(name, what it does)]. Read from the folders each time, so a new one is there at once."""
         return [(s.name, s.short) for s in self.skills.book.all()] if self.skills else []
+
+    def open_overview(self, tab=None):
+        """Opens the quick bar with the overview of what it keeps track of. False if there's no window to do that in."""
+        if self.presence.face:
+            self.presence.face.open_overview(tab)
+        return bool(self.presence.face)
+
+    def on_bar_overview(self, tab):
+        """The quick bar shows this tab of its overview (from the face window's thread)."""
+        def work():
+            with self.tracking:  # one after the other, so that the newest comes last
+                self.presence.face.bar_tracked(tab, self.tracked.page(tab))
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_bar_track(self, run):
+        """You did something in the overview."""
+        self.last_activity = time.time()
+
+        def work():
+            try:
+                said = run()
+            except Exception as e:
+                self.presence.note(f"[overview] {type(e).__name__}: {e}")
+                said = "That didn't work. The details are in my window."
+            self.presence.face.bar_track_said(*(said if isinstance(said, tuple) else (said or "", None)))
+        threading.Thread(target=work, daemon=True).start()
 
     def on_bar_email(self, key):
         """A link to an email was clicked in the quick bar (from the face window's thread)."""

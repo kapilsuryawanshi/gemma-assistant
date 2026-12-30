@@ -7,6 +7,7 @@ Most settings are in the tray menu: right-click the tray icon. Others are option
 | Item | What it does |
 |---|---|
 | **Ask Jarvis** | Opens the [quick bar](quick-bar.md) |
+| **Overview** | [Everything it keeps and does for you](quick-bar.md#see-everything-it-keeps-and-does-for-you) |
 | **Listen for "Hey Jarvis"** | [The wake word](talking.md#use-the-wake-word) |
 | **Hands-free: listen for my reply after speaking** | [Answer without a key](talking.md#have-a-conversation-without-keys) |
 | **Send my screen when I talk** | [Lets it see your screen](talking.md#let-it-see-your-screen), until you quit |

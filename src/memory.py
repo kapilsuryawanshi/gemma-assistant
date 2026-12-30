@@ -648,17 +648,37 @@ class Memory:
                 {"when": stamp_now(), "phrase": phrase.strip(), "notes": gone, "care": close}])
             closed = [a for about in close for a in self.care.close(about, "asked", create=True)]
             self.stopped_asking = list(dict.fromkeys(closed)) if asking else []
-            for t in {g["topic"] for g in gone}:
-                keep = [f for f in files[t] if f not in meant]
-                if t is None:
-                    core = keep
-                elif keep:
-                    self.home.write_topic(t, keep)
-                else:
-                    (self.home.memories / t).unlink(missing_ok=True)
-                    topics.pop(t)
-            self.home.write_index(core, topics)
+            self._take_out(gone, files, topics)
         return [g["note"] for g in gone]
+
+    def _take_out(self, gone, files, topics):
+        """Writes the notes without these. gone: as they're kept in forgotten.json. files: {topic file, or None for the
+        core facts: its notes}."""
+        core = files[None]
+        for t in {g["topic"] for g in gone}:
+            meant = {g["note"] for g in gone if g["topic"] == t}
+            keep = [f for f in files[t] if f not in meant]
+            if t is None:
+                core = keep
+            elif keep:
+                self.home.write_topic(t, keep)
+            else:
+                (self.home.memories / t).unlink(missing_ok=True)
+                topics.pop(t)
+        self.home.write_index(core, topics)
+
+    def drop_note(self, topic, note):
+        """Forgets this one note, which you pointed at (tracked.py), and nothing that's like it. topic: its file, or None
+        for a core fact. unforget() brings it back. False when it isn't there any more."""
+        with self.lock:
+            core, topics = self.home.read_index()
+            facts = core if topic is None else self.home.topic_facts(topic)
+            if note not in facts:
+                return False
+            gone = [{"topic": topic, "description": topics.get(topic, ""), "position": facts.index(note), "note": note}]
+            self._store_forgotten(self._load_forgotten() + [{"when": stamp_now(), "phrase": fact_text(note), "notes": gone, "care": []}])
+            self._take_out(gone, {None: core, topic: facts}, topics)
+        return True
 
     def unforget(self):
         """Put back the notes removed by the latest forget(), where they were. Asking again goes one

@@ -495,26 +495,43 @@ class Tasks:
         return joined(said)
 
     def complete_task(self, task=None):
-        def act(items, found):
-            self._touch(found)
-            if found["status"] == "done":
-                return f"{found['title']} was already done."
-            found.update(status="done", done_on=self.today().isoformat())
-            self._save(items, f"completing {found['title']}")
-            left = sum(t["status"] != "done" for t in items)
-            return f"Nice, {found['title']} is done. " + (
-                f"{counted(left)} left." if left else "That was the last one.") + self._as_evidence(found)
+        return self._choose(argument(task), "mark as done", [_OPEN, {"done"}], self._finish)
 
-        return self._choose(argument(task), "mark as done", [_OPEN, {"done"}], act)
+    def _finish(self, items, found):
+        self._touch(found)
+        if found["status"] == "done":
+            return f"{found['title']} was already done."
+        found.update(status="done", done_on=self.today().isoformat())
+        self._save(items, f"completing {found['title']}")
+        left = sum(t["status"] != "done" for t in items)
+        return f"Nice, {found['title']} is done. " + (
+            f"{counted(left)} left." if left else "That was the last one.") + self._as_evidence(found)
 
     def remove_task(self, task=None):
-        def act(items, found):
-            items.remove(found)
-            self._save(items, f"removing {found['title']}")
-            self.latest = None
-            return f"Okay, I removed {found['title']}. Say undo that to bring it back."
+        return self._choose(argument(task), "remove", [_OPEN, {"done"}], self._drop)
 
-        return self._choose(argument(task), "remove", [_OPEN, {"done"}], act)
+    def _drop(self, items, found):
+        items.remove(found)
+        self._save(items, f"removing {found['title']}")
+        self.latest = None
+        return f"Okay, I removed {found['title']}. Say undo that to bring it back."
+
+    # ---- for one that you point at, in the overview (tracked.py)
+    def finish(self, task):
+        return self._do(task, self._finish)
+
+    def drop(self, task):
+        return self._do(task, self._drop)
+
+    def reopen(self, task):
+        """It isn't done after all. What it was logged as today goes too."""
+        def act(items, found):
+            found.update(status="todo", done_on=None)
+            self._save(items, f"reopening {found['title']}")
+            if self.evidence:
+                self.evidence.tasks_changed(items)
+            return f"{found['title']} is on your list again."
+        return self._do(task, act)
 
     def list_tasks(self, project=None, priority=None, status=None, due=None, group_by=None, goal=None):
         today = self.today()

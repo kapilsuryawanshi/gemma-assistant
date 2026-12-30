@@ -66,6 +66,26 @@ Every conversation stays, and you choose which one you're in. The list on the le
 
 What you delete stays in `conversations/deleted` in the assistant's folder for 30 days.
 
+## See everything it keeps and does for you
+
+Click the **list icon** at the top of the bar, pick **Overview** in the tray menu, or say *"open the overview"* or *"open the jobs tab"*.
+
+![The overview, with its tabs](images/overview.png)
+
+| Tab | What's in it |
+|---|---|
+| **Overview** | What's coming up in the next two days, and how much there is of the rest. Click a line to open its tab. |
+| **Tasks** | Your open tasks, and what you finished in the last 7 days |
+| **Reminders** | What it will remind you of, and when |
+| **Jobs** | Your routines, and what it always does in the background |
+| **Goals** | Your goals and how far they are |
+| **Memory** | What it remembers about you |
+| **Soul** | How it behaves, and the rules you gave it |
+
+Point at a line and click the three dots to change it, for example to finish, drop, pause or forget it. **Undo** at the bottom takes that back. **Change…** puts the start of a sentence in the text box, and you finish it.
+
+To go back to the conversation, press **Esc**, click the icon again, or send something.
+
 ## Read what the conversation came to
 
 Click **Document** at the top, or say *"show me the conversation document"*. It's one page with the points, facts and decisions so far, without who said what. The assistant updates it at quiet moments, so it's always a little behind. **Open the file** opens it in your own editor, and you can change it there.

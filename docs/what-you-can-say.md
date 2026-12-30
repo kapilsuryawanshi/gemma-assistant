@@ -115,6 +115,8 @@ Select or attach something first.
 ## The assistant itself
 
 - *"New conversation"*
+- *"Open the overview"*
+- *"Open the jobs tab"*
 - *"Think carefully: should I take on this project?"*
 - *"From now on, keep your answers short"*
 - *"What have I asked you to change?"*

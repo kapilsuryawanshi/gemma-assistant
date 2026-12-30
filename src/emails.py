@@ -600,6 +600,17 @@ class Emails:
         """You have it, or don't need it any more. Returns what to say."""
         return self._settle(id)
 
+    def take_follow_up(self, id):
+        """The same, for one that you pointed at (tracked.py). Returns it for wait_again(), or None when it was gone already."""
+        def change(data):
+            found = next((w for w in data["waiting"] if w["id"] == id), None)
+            data["waiting"] = [w for w in data["waiting"] if w is not found]
+            return found
+        return self._change(change)
+
+    def wait_again(self, follow_up):
+        self._change(lambda data: data["waiting"].append(follow_up))
+
     def mail(self, key):
         """What's known about an email: {"who", "subject", "box", ...}, or None."""
         return self._load()["mails"].get(key)

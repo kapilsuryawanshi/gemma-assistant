@@ -993,7 +993,7 @@ class Face:
                  settings_path=SETTINGS_FILE, on_bar_mic=None, on_bar_open=None, name="Assistant",
                  ask_key_label="Ctrl+Alt+Space", hide_from_capture=False, on_visible=None,
                  on_bar_reads=None, bar_reads=True, on_bar_room=None, on_bar_talk=None,
-                 on_bar_email=None, on_bar_skills=None, on_bar_close=None):
+                 on_bar_email=None, on_bar_skills=None, on_bar_close=None, on_bar_overview=None, on_bar_track=None):
         self.model = FaceModel()
         self.on_error = on_error
         self.name = name                    # the assistant's name: window titles and menu labels
@@ -1021,6 +1021,7 @@ class Face:
         self.on_bar_talk = on_bar_talk      # its list of conversations: (action, id, value)
         self.on_bar_email = on_bar_email    # a link to an email was clicked
         self.on_bar_skills = on_bar_skills  # gives the skills for its plus menu: [(name, what it does)]
+        self.on_bar_overview, self.on_bar_track = on_bar_overview, on_bar_track  # its overview: what's in a tab, and doing something there
         self.on_bar_room = on_bar_room      # the bar asks how much of the context window is left
         self.on_bar_open = on_bar_open      # called each time the bar opens (small, grown): see QuickBar
         self.on_bar_close = on_bar_close    # you closed the speech bubble
@@ -1143,6 +1144,18 @@ class Face:
     def show_page(self):
         """Open the page about the conversation (page.py)."""
         self.cmds.put(("bar", "show_page", ()))
+
+    def open_overview(self, tab=None):
+        """Open the bar with the overview of what it keeps track of (overview.py)."""
+        self.cmds.put(("bar", "open_overview", (tab,)))
+
+    def bar_tracked(self, tab, sections):
+        """What's in a tab of the overview (see Tracked.page)."""
+        self.cmds.put(("bar", "tracked", (tab, sections)))
+
+    def bar_track_said(self, text, back=None):
+        """What came of something you did in the overview, and a function that takes it back."""
+        self.cmds.put(("bar", "track_said", (text, back)))
 
     def bar_speaking(self, on):
         """Reading aloud started or stopped (the bar says how to stop it)."""
@@ -1329,6 +1342,7 @@ class Face:
                                on_mic=self.on_bar_mic, on_open=self.on_bar_open, on_close=self.on_bar_close, camera=camera, name=self.name,
                                on_talk=self.on_bar_talk,
                                on_room=self.on_bar_room, on_email=self.on_bar_email, skills=self.on_bar_skills,
+                               on_overview=self.on_bar_overview, on_track=self.on_bar_track,
                                settings_path=size_file, mic_level=lambda: self.mic_rms)
             except Exception as e:
                 self.on_error(f"[face] quick bar unavailable: {e}")

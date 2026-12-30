@@ -88,7 +88,7 @@ class Bubble:
         self.res_buttons.pack_forget()
         self.move_link.pack_forget()
         self._clear_log()
-        self.res.pack_forget()
+        self._hide_log()
         self._set_input(draft)
         self._refresh_attachments()
 
