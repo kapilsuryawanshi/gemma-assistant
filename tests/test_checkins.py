@@ -264,7 +264,9 @@ def test_what_you_are_doing_is_followed_up(heard):
     assert heard.check_in().endswith("?")
     assert heard.hear("The budget slides", ("log_activity", {"activity": "the budget slides"})) == (
         "Got it, working on the budget slides. I'll ask you later how it went.")
-    topic = heard.checkins.pick(datetime.now() + timedelta(minutes=41))
+    noon = datetime.now().replace(hour=12, minute=0)  # just before midnight, 41 minutes later is another day
+    heard.checkins._change(lambda data: data["log"][-1].update(at=f"{noon:%Y-%m-%d %H:%M}"))
+    topic = heard.checkins.pick(noon + timedelta(minutes=41))
     assert topic.kind == "follow" and "the budget slides" in topic.text
     assert "the budget slides" in heard.checkins.what_i_did("today")
 
