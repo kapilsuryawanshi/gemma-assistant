@@ -126,6 +126,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from functools import cached_property
 from pathlib import Path
 
 import requests
@@ -138,6 +139,7 @@ from behaviour import Behaviour
 from calls import Calls
 from checkins import Checkins, Topic, note_day
 from choosing import Choosing
+from commands import ANSWER_SECONDS, NOT_SEARCHED, WRITING, Commands, Done, asks_memory
 from dates import days_asked, spoken_day
 from debrief import Debriefs
 from desktop import ask_for_folder, grab_screen_under_mouse, idle_seconds
@@ -154,7 +156,7 @@ from activity import told
 from longspeech import LongSpeech
 from longtext import how_many, joined_texts, needs_text, part_size, take_notes
 from meetings import WORK_HOURS, Meetings, related_to
-from memory import Memory, fact_text, for_prompt, forget_words, split_fact, stamp_now
+from memory import Memory, fact_text, for_prompt, split_fact, stamp_now
 from models import (DEFAULT_MODEL, Models, context_label, context_size, load, load_context_sizes, room_for, same_model,
                     set_context_size, spoken_name, starting_model, unload)
 from ollama_client import (OLLAMA, CutOff, Interrupted, TooLong, all_on_graphics_card, chars_per_token, context_room, context_sizes,
@@ -162,15 +164,14 @@ from ollama_client import (OLLAMA, CutOff, Interrupted, TooLong, all_on_graphics
                            what_went_wrong)
 from onscreen import THINKING, WORKING
 from paths import PROGRAM
-from phrases import after_no, said_no, said_yes
 from planning import Planner
 from presence import Presence
-from reminders import (CHANGE_REMINDER, REMIND, Reminders, answers_call, heard_reminder, reminder_request, reminder_time,
+from reminders import (Reminders, answers_call, reminder_time,
                        spoken_when)
 from reports import Reports
 from results import Results
 from reviews import Reviews
-from routines import REPEATS, REPORT_SCHEMA, Routines, is_reminder, report_messages, task_facts, tidy_report, watched
+from routines import REPORT_SCHEMA, Routines, is_reminder, report_messages, task_facts, tidy_report, watched
 from single import SingleInstance
 from skillbook import BOOK
 from skills import Skills
@@ -187,7 +188,7 @@ from web import Web, answer_messages
 from workfolder import within
 from workfacts import Projects, WorkFacts
 from wrapup import WrapUp
-from wording import (GREETING_WORDS, PART_PHRASE, WANTS_QUESTIONS, ReadAloud, ago, clean_for_speech, is_question, is_serious, opening_line,
+from wording import (GREETING_WORDS, PART_PHRASE, WANTS_QUESTIONS, ReadAloud, ago, clean_for_speech, is_serious, opening_line,
                      part_of_day, personalize, strip_address, strip_context_echo, without_offers)
 
 try:
@@ -219,7 +220,6 @@ IDLE_BEFORE_BACKGROUND = 20   # seconds of quiet before memory learning/summarie
 PAST_CHARS_PER_TURN = 2500    # cap on what's loaded when you ask about a past day
 SUGGEST_AGAIN = 1.0           # seconds after a tap of Right Ctrl before it goes on with what you could ask next
 BAR_IN_USE = 300              # seconds after you last used the quick bar in which it doesn't speak up by itself
-ANSWER_SECONDS = 180          # what you say this soon after it asked you something goes with the check-ins
 SCREEN_WAIT = 3.0             # longest a voice reply waits for its screenshot (it's usually ready long before)
 
 VOICE_RULES = (
@@ -281,30 +281,6 @@ TEXT_RULES = (
 )
 
 LEFT_OUT_AT_ONCE = 6          # messages, when the context window is too small for all of them
-# Asked for in the quick bar, this is about a text, also when it mentions a task or a reminder
-WRITING = re.compile(r"(?:^\W*|[.,;:!?]\s*|\b(?:can|could|would|will) you (?:please )?|\bplease |\bhelp me (?:to )?)"
-                     r"(?:write|draft|compose|rewrite|reword|rephrase|translate|proofread|summari[sz]e|shorten|correct|fix|reply|make it)\b",
-                     re.I)
-# 'I finished the slides, how should I open the talk?' wants an answer more than a tick on the to-do list
-THEN_ASKS = re.compile(r"[.,;!]\s*(?:so |and |but |now )?(?:how|what|why|which|where|who|when|should|could|can|would|do|does|is|are)\b"
-                       r"[^.!]*\?\s*$", re.I)
-# Asks for a change that only a function can make. If none was called, the model would say that it did it all the
-# same, and telling it not to in its instructions doesn't help (gemma4:e2b; it only makes its drafts worse).
-WANTS_CHANGE = re.compile(r"^\W*(?:(?:please|ok|okay|hey|and|also|now|can you|could you|would you|will you)\W+)*"
-                          r"(?:add|put|mark|tick|check|move|remove|delete|take|cancel|change|set|create|make|schedule)\b.*"
-                          r"\b(?:my (?:\w+ )?list|to-?do|tasks?|reminders?|routines?|as done)\b", re.I)
-NOT_DONE = ("Sorry, I couldn't do that, so nothing has changed. Try one short sentence, like, add buy milk to my list, or, "
-            "remind me at 4 PM to call the bank.")
-
-
-def claims_a_change(text):
-    """Would the model's own answer to this say that something changed, although no function was called?"""
-    return bool(WANTS_CHANGE.search(text)) and not (WRITING.search(text) or THEN_ASKS.search(text))
-
-
-# A rule for how it behaves, rather than a wish about the text in the quick bar ('be less formal')
-LASTING = re.compile(r"\b(?:from now on|in (?:the )?future|always|never|rules?|every time)\b", re.I)
-
 
 SCREENSHOT = ("\n\n(The last picture is my screen while I asked this. Use it when this is about something on the screen, "
               "such as 'what does this error mean?'. Otherwise ignore it, and don't describe or mention it.)")
@@ -317,37 +293,9 @@ OPEN_CHAT = re.compile(r"\b(?:open|show|start)\b.{0,20}\bchat\b", re.I)
 
 # ================================================================ the assistant
 
-REMEMBER = re.compile(r"^\s*(?:please\s+)?remember(?:\s+that)?\s+(.+)", re.I)
-_ASKING = r"^\W*(?:(?:please|ok|okay|hey|now|and|so|can you|could you|would you|will you|i want you to|i'd like you to)\W+)*"
-FORGET = re.compile(_ASKING + r"(?:forget(?:\s+that|\s+about)?|don'?t remember(?:\s+that)?(?=.*\banymore\b|.*\bany more\b))\s+(.+)", re.I)
-# "Delete the note about the dentist", "remove my uncle's sleeping time from your memory"
-FORGET_NOTE = re.compile(_ASKING + r"(?:delete|remove|erase|clear|drop)\s+(?:(?:the|that|this|your|my|any|all|all the)\s+)?(?:"
-                         r"(?:notes?|memory|memories|facts?)\s+(?:that\s+)?(?:about|of|on)\s+(?P<a>.+)|"
-                         r"(?P<b>.+?)\s+from\s+(?:your|the)\s+(?:memory|memories|notes?))[\s.!?]*$", re.I)
-# In the quick bar, "forget the last paragraph" may be about a text. These are about its memory.
-SURELY_MEMORY = re.compile(_ASKING + r"(?:(?:delete|remove|erase|clear|drop)\b|\w+\s+(?:about|that|my|our|what (?:i|you))\b)", re.I)
-# "What do you remember about my uncle?" is answered from the notes, whatever else is in the sentence ('schedule')
-ASKS_MEMORY = re.compile(r"\b(?:do|did|can|could) you (?:still )?(?:remember|recall|have noted|have (?:any |some )?(?:notes?|memor(?:y|ies)))\b|"
-                         r"\b(?:what|which|any|your|the|show|tell)\b.*\b(?:memor(?:y|ies)|notes?) (?:do you have |you have |are there )?"
-                         r"(?:about|of|on)\b|\bwhat do you know about (?:my|our)\b|\bwhat (?:have|did) you (?:noted?|remember(?:ed)?)\b", re.I)
-ABOUT_WHAT = re.compile(r"^[^.?!]*?\b(?:about|of|on)\s+([^.?!]+)[\s.?!]*$", re.I)
-OTHER_LISTS = re.compile(r"\b(?:tasks?|to-?dos?|reminders?|goals?|routines?|evidence|plan|rules?)\b", re.I)
 FROM_NOTES = ("\n\n(They ask what you remember. Look through the notes in the background, the ones in their own words too, "
               "and tell them all that the notes say about exactly this, in plain words. Leave out notes about other things. "
               "Only if no note mentions it, say that you have nothing noted about it.)")
-# "Restore that memory", "bring back what you forgot": always about forgotten notes.
-UNFORGET = re.compile(r"^\s*(?:please\s+)?(?:un-?forget\b|undo\s+(?:the\s+|that\s+)?forget\w*|"
-                      r"(?:restore|bring\s+back)\s+(?:the|that|those|my)\s+(?:last\s+|forgotten\s+)?"
-                      r"(?:memory|memories|notes?)\b|(?:restore|bring\s+back)\s+what\s+you\s+forgot\b)", re.I)
-# These could be about anything, so they only count right after something was forgotten.
-UNDO = re.compile(r"^\s*(?:please\s+)?(?:undo(?:\s+(?:that|it))?|(?:bring|put)\s+(?:that|it|them|those)\s+back)"
-                  r"(?:,?\s+please)?\s*[.!]*\s*$", re.I)
-NOT_FOUND = "I couldn't find that in my memory. You can also edit my memory folder directly."
-NO_ROUTINE = ("Sorry, I couldn't set that up. Try something like, every weekday at nine, remind me to take my vitamins.")
-RECALL = re.compile(r"what do you (?:remember|know) about me\b", re.I)
-# Only the plain question; other ways of asking go to function calling.
-LIST_REMINDERS = re.compile(r"^\W*(?:(?:hey|ok|okay|so|please|can you|could you)\W+)*(?:what|which|list|read|show|tell me|"
-                            r"do i have|are there|any|my)\b[^,.]*\breminders\b[^,.]*[.?!]*\s*$", re.I)
 # Short reactions that don't need memory notes ("thank you", "haha, that's funny"): the model call
 # that picks memory topics is skipped for them, so the answer starts sooner.
 SMALL_TALK = re.compile(r"\b(?:thanks?|thank you|ha(?:ha)+|ho(?:ho)+|lol|funny|hilarious|cool|nice|"
@@ -394,17 +342,6 @@ TURN_ROOM = 1000     # what you say, with the notes and other background that go
 PICTURE_ROOM = 300
 TEXT_REPLY_ROOM = 1000   # for the answer about an attached text
 NOTES_ROOM = 2500        # for the notes about a text that was read in parts, at most
-
-
-def asks_memory(text):
-    """Is this a question about what it remembers (and not about the to-do list and such)?"""
-    return bool(ASKS_MEMORY.search(text)) and not OTHER_LISTS.search(text)
-
-
-def spoken_note(note):
-    """A note as it's read out: without the date, and without the app's words around yours."""
-    text = re.sub(r'^Asked to remember: "(.*)"$', r"\1", fact_text(note)).strip()
-    return text[:1].upper() + text[1:] + ("" if text.endswith((".", "!", "?")) else ".")
 
 
 class Assistant:
@@ -948,7 +885,7 @@ class Assistant:
             again = needs_text(lambda prompt, schema: ollama_json(self.args.model, prompt, schema, self.ask_cancel),
                                source or "a text", question, last)
         except Interrupted:
-            return  # (you pressed Stop, see handle_ask)
+            raise
         except Exception as e:
             self.presence.note(f"[text] {e}")
             again = True
@@ -1733,19 +1670,25 @@ class Assistant:
             face.bar_done(False)
             self.proactive(called[1], called[2])
             return
-        found = self._ordered_in_bar(req) if not req.get("skill") else None
-        if not found and self._command_in_bar(req):
+        try:
+            found = self._command_in_bar(req)
+            if found is None:
+                self._look_again(req)
+                found = self.commands.search(req["instruction"].strip(), typed=True) if self._is_plain(req) else None
+        except Interrupted:
+            self.streamed = ""
+            face.bar_done(True)
+            self.presence.set("idle")
             return
-        if not found:
-            self._look_again(req)
-            if self.ask_cancel.is_set():
-                face.bar_done(True)
-                self.presence.set("idle")
-                return
-        found = found or self._web_in_bar(req)
-        if found is True:
+        if isinstance(found, Done):
+            self._done_in_bar(req, found)
             return
         self._answer_in_bar(req, found)
+
+    @staticmethod
+    def _is_plain(req):
+        """Only words? With a text or a picture, a request is about that."""
+        return bool((req.get("instruction") or "").strip() and not req.get("context") and not req.get("images"))
 
     def _answer_in_bar(self, req, found=None):
         """Writes the answer into the quick bar. found: what the web says about it, if it was searched for."""
@@ -1798,7 +1741,7 @@ class Assistant:
         looked = "" if not found else "Read the page. " if found.one_page else "Searched the web. "
         face.bar_status(looked + (THINKING if think else WORKING) + "\u2026")
         reply, aloud = "", ReadAloud()
-        may_search = not found and self._for_the_web(req)
+        may_search = not found and self._is_plain(req) and self.commands.may_be_online(req["instruction"].strip())
         try:
             frags = strip_context_echo(stream_chat(self.args.model, messages, cancel=self.ask_cancel, think=think))
             frags = self._to_the_point(frags, req.get("instruction") or "")
@@ -1806,7 +1749,12 @@ class Assistant:
                 start, frags = first_sentence(frags)
                 if self.web.needs_web(req["instruction"], start) and not self.ask_cancel.is_set():
                     frags.close()  # it can't know this: search instead
-                    self._web_in_bar_again(req)
+                    self.presence.note("[web] the model doesn't know this: searching")
+                    done = self.commands.search_now(req["instruction"].strip(), typed=True) or Done(NOT_SEARCHED)
+                    if isinstance(done, Done):
+                        self._done_in_bar(req, done)
+                    else:
+                        self._answer_in_bar(req, done)
                     return
             for frag in frags:
                 if not reply and not frag.strip():
@@ -1816,6 +1764,10 @@ class Assistant:
                 self._read(aloud.feed(frag))
         except CutOff:
             face.bar_warn(self.cut_off_help())
+        except Interrupted:  # while it searched
+            face.bar_done(True)
+            self.presence.set("idle")
+            return
         except Exception as e:
             self._bar_failed(e, " This model may not be able to read pictures." if req.get("images") else "")
             return
@@ -1858,13 +1810,13 @@ class Assistant:
         self.presence.react("confused")
 
     def _command_in_bar(self, req):
-        """Reminders, tasks, goals, routines and memory work here as they do when you speak. True if the request
-        was one of those. A request with a text or a picture never is, and the web comes after this."""
+        """What you ask here that isn't answered by writing (see commands.py): a Done, what the web says, or None. When a
+        file was read, the request is answered from that, like from an attached one."""
         text = (req.get("instruction") or "").strip()
         if text and req.get("context") and not req.get("images") and self.reports and self.reports.gives_layout(text):
             text = f"{text}\n{req['context']}"  # the attached text is what a report has to look like
-        elif not req.get("skill") and (not text or req.get("context") or req.get("images")):
-            return False
+        elif not req.get("skill") and not self._is_plain(req):
+            return None
         self.presence.set("thinking", "Working out what to do")
         typed = [m for m in (self.goals, self.planner, self.filing, self.finished, self.reviews, self.wrapup, self.tasks, self.steps, self.skills) if m]  # their answers may have a layout here
         for m in typed:
@@ -1873,29 +1825,24 @@ class Assistant:
             self.filing.attached = bool(req.get("files"))
         try:
             if req.get("skill"):
-                answer = self._skill_in_bar(req, text)
-            else:
-                with self._noting_choice(text):
-                    answer = self._bar_command(text)
+                return Done(self._skill_in_bar(req, text))
+            with self._noting_choice(text):
+                done = self.commands.handle(text, typed=True)
         except Interrupted:
-            self.streamed = ""
-            self.presence.face.bar_done(True)
-            return True
+            raise
         except Exception as e:
             self.presence.note(f"[quick bar] {e}")
-            answer = "Sorry, that skill didn't work just now. " + what_went_wrong(e, self.args.model) if req.get("skill") else None  # then it's answered like any other request
+            return Done("Sorry, that skill didn't work just now. " + what_went_wrong(e, self.args.model)) if req.get("skill") else None  # then it's answered like any other request
         finally:
             for m in typed:
                 m.typed = False
             if self.filing:
                 self.filing.attached = False
             self.presence.set("idle")
-        if not answer:
-            if self.filing and (found := self.filing.take()):  # a file was read: it's answered from that, like an attached one
-                req.update(instruction=found.question, context=found.text, source=found.source)
-            return False
-        self._fixed_in_bar(req.get("shown") or text, answer)
-        return True
+        if isinstance(done, filing.Found):
+            req.update(instruction=done.question, context=done.text, source=done.source)
+            return None
+        return done
 
     @contextmanager
     def _noting_choice(self, text):
@@ -1912,7 +1859,7 @@ class Assistant:
     # ---------------------------------------------------------- skills (see skills.py)
     def _skill_in_bar(self, req, text):
         """The skill that was picked in the plus menu, for what's in the text box and the text that's attached."""
-        self.keep_quiet, self.offered = False, None
+        self.offered = None
         skill = self.skills.book.get(req["skill"])
         if not skill:
             return "That skill isn't there any more."
@@ -1947,120 +1894,12 @@ class Assistant:
         """How many characters may go into one question of a skill, next to its instructions and the answer."""
         return max(3000, int(((context_room(self.args.model) or 4096) - 1700) * 3.5))
 
-    def _bar_command(self, text):
-        """Carries out a command from the quick bar. Returns what to say, or None if it isn't one."""
-        self.keep_quiet, (offered, self.offered) = False, (self.offered, None)
-        if answer := self._forget_answer(text):
-            self.keep_quiet = True
-            return answer
-        if answer := self.toolbox.command(text):
-            return answer
-        if self.filing and self.filing.found:
-            return None
-        if done := self._memory_command(text, sure=False):
-            self.keep_quiet = bool(FORGET.match(text) or FORGET_NOTE.match(text))
-            return done[0]
-        others = [m for m in self.toolbox.modules if m is not self.web]
-        if offered and time.time() - offered[2] < ANSWER_SECONDS and said_yes(text):
-            before = [{"role": "user", "content": offered[0]}, {"role": "assistant", "content": offered[1]}]
-            if answer := self.toolbox.use_tools(text, history=before, only=others):
-                return answer
-        if asks_memory(text):
-            return None  # answered from the notes
-        # The answer to a check-in: with the question in front, 'yes' or 'remind me about it at 4' is clear.
-        if (question := self.checkins and self.checkins.question()) and (answer := self.toolbox.use_tools(text, history=question, only=others)):
-            return answer
-        heard = heard_reminder(text)
-        if LIST_REMINDERS.search(heard) and not REMIND.search(heard):
-            return self.reminders.read_out()
-        repeats = REPEATS.search(heard)
-        if reminder_request(heard) and not repeats:
-            return self._new_reminder(heard)
-        files = bool(self.filing and self.filing.meant(text))
-        if self.reports and self.reports.gives_layout(text):
-            return self.toolbox.use_tools(text, only=[self.reports])
-        if len(text) >= 300 and not files:
-            return None
-        writing = WRITING.search(text) or THEN_ASKS.search(text)
-        about_goals = (self.skills, self.reports, self.planner, self.reviews, self.results, self.finished, self.goals, self.thinking, self.sorter)
-        modules = [m for m in self.toolbox.modules if m is not self.web and (
-            files if m is self.filing and (writing or len(text) >= 300) else len(text) < 300 and (
-            m in about_goals or not writing) and (m is not self.behaviour or LASTING.search(text)))]
-        answer = self.toolbox.use_tools(heard, only=modules)
-        if answer or self.filing and self.filing.found:
-            return answer
-        if repeats and reminder_request(heard):
-            return NO_ROUTINE
-        if self.steps and not writing and (answer := self.steps.last_resort(text)):
-            return answer
-        if files and self.filing.wants_change(text):
-            return filing.NOT_DONE
-        return NOT_DONE if claims_a_change(text) else None
-
-    def _for_the_web(self, req):
-        """Could this request in the quick bar be for the internet? One with a text or a picture never is."""
-        text = (req.get("instruction") or "").strip()
-        if self.web and asks_memory(text) and not self.web.ordered(text):
-            return False  # that's in the notes
-        if self.filing and self.filing.meant(text):
-            return False  # and that's in your files
-        return bool(self.web and text and len(text) <= 500 and not (req.get("context") or req.get("images")))
-
-    def _bar_before(self):
-        """The last messages of the conversation."""
-        return self.convo.messages()[-4:]
-
-    def _ordered_in_bar(self, req):
-        """The same as _web_in_bar, when it was told to search or this goes on about the last search."""
-        if not self._for_the_web(req):
-            return None
-        text, before = req["instruction"].strip(), self._bar_before()
-        if not self.web.must(text, before):
-            return None
-        return self._web_in_bar(req, pick=lambda: self.web.search_for(text, before))
-
-    def _web_in_bar_again(self, req):
-        """The model's own answer was that it doesn't know."""
-        text, before = req["instruction"].strip(), self._bar_before()
-        self.presence.note("[web] the model doesn't know this: searching")
-        found = self._web_in_bar(req, pick=lambda: self.web.search_for(text, before))
-        if found is None:
-            self._fixed_in_bar(text, "Sorry, I don't know that, and searching the web didn't work just now.")
-        elif found is not True:
-            self._answer_in_bar(req, found)
-
-    def _web_in_bar(self, req, pick=None):
-        """The internet, for a request in the quick bar: what was found, True if it's done already (a page
-        was opened, or it didn't work), or None if this isn't for the internet.
-        pick: what to do instead of letting the model choose."""
-        if not self._for_the_web(req):
-            return None
-        text = req["instruction"].strip()
-        if not pick and (not (self.web.about(text) or self.web.maybe(text)) or self._from_this_talk(text)):
-            return None
-        self.web.stopped = self.ask_cancel.is_set
-        self.presence.set("thinking", "Working out what to do")
-        try:
-            answer = pick() if pick else self._pick_tool(text, self._bar_before(), only=[self.web])
-        except Interrupted:
-            self.presence.face.bar_done(True)
-            self.presence.set("idle")
-            return True
-        except Exception as e:
-            self.presence.note(f"[web] {e}")
-            return None  # then it's answered like any other request
-        if not answer:
-            return self.web.take()
-        self._fixed_in_bar(text, answer)
-        return True
-
-    def _fixed_in_bar(self, text, answer):
+    def _done_in_bar(self, req, done):
         """An answer in the quick bar that the model didn't write."""
-        face = self.presence.face
+        face, text, answer = self.presence.face, req.get("shown") or (req.get("instruction") or "").strip(), done.said
         self.presence.note(f"You (quick bar): {text[:120]}")
-        about_talks, read = self._was_about_talks(), answer
+        about_talks, read, links = self._was_about_talks(), answer, ""
         if about_talks:  # "new conversation": it shows that one now, and this isn't part of it
-            self.keep_quiet = True
             face.bar_said(answer)
             self._show_talks(reload=True)
         else:
@@ -2068,16 +1907,15 @@ class Assistant:
             there, self.streamed = self.streamed if answer.startswith(self.streamed) else "", ""  # the plan, which it showed before
             face.bar_stream(answer[len(there):] + (f"\n\n{links}" if links else ""))  # only to click on: not read aloud
             read = answer[len(there):]
-            if not self.keep_quiet:
+            if not done.private:
                 self._suggest(text, answer)
             face.bar_done(False)
         aloud = ReadAloud()
         self._read(aloud.feed(read) + aloud.finish())
         self._end_reading()
         self.presence.set("idle")
-        if not self.keep_quiet:
+        if not done.private and not about_talks:
             self._bar_messages({"role": "user", "content": text}, {"role": "assistant", "content": answer}, talk=self.ask_talk, aside=read == answer, sources=links)
-        self.keep_quiet = False
         self.last_interaction = time.time()
         self.next_checkin = time.time() + self._checkin_gap()
 
@@ -2223,6 +2061,10 @@ class Assistant:
             self.copy_reply(text)
 
     # ---------------------------------------------------------- handling a turn
+    @cached_property
+    def commands(self):
+        return Commands(self)
+
     def address_names(self):
         """Words that count as calling the assistant: its name, and the wake word's last word."""
         names = [self.name]
@@ -2232,68 +2074,6 @@ class Assistant:
                 names.append(last)
         return names
 
-    @staticmethod
-    def _count_notes(notes):
-        return f"{len(notes)} thing{'s' if len(notes) != 1 else ''}"
-
-    @staticmethod
-    def _drops_subject(phrase):
-        """'it, what's the weather?': nothing to forget, followed by something else."""
-        first, _, rest = re.sub(r"[.,;!?]+", "|", phrase, count=1).partition("|")
-        return not forget_words(first) and bool(forget_words(rest))
-
-    def _forget_answer(self, text):
-        """Your answer to "Should I forget it?". Returns what to say, or None if this is something else."""
-        asked, self.unsure = self.unsure, None
-        if not asked or time.time() - asked[0] > CALL_ANSWER_SECONDS:
-            return None
-        if said_yes(text, also=("forget", "delete", "remove", "them", "both", "all")):
-            return self._forget(asked[1], notes=asked[2])
-        if said_no(text, verbs=("forget", "delete", "remove")) or after_no(text) is not None and len(text.split()) <= 6:
-            return "Okay, I kept it."
-        return None
-
-    def _forget_talk(self, phrase, notes):
-        """What was forgotten also goes out of the conversations, or it would come back from there: in an answer,
-        about a past day, or as something newly learned."""
-        about = self.memory.mentions(phrase, notes)
-        self.convo.forget(about)
-        self.choosing.forget(about)
-        self.background.put(("forget", about))
-
-    def _forget(self, phrase, ask=True, notes=None):
-        """Forget what the phrase names. Returns what to say about it. ask: it may ask which note you mean.
-        notes: exactly these."""
-        if not forget_words(phrase):
-            return ("Okay, never mind. I haven't removed any memories. To remove one, tell me what it's "
-                    "about, like, forget about the dentist.")
-        try:
-            removed = self.memory.forget(phrase, notes)
-        except OSError as e:
-            self.presence.note(f"[memory] forgetting failed: {e}")
-            return "Sorry, I couldn't change my memory files just now."
-        stopped = self.memory.stopped_asking
-        if stopped:
-            self.presence.note("[care] won't ask again: " + " | ".join(stopped))
-        if maybe := self.memory.maybe:
-            if not ask:
-                return NOT_FOUND
-            self.unsure = (time.time(), phrase, maybe)
-            self.toolbox.drop_questions()  # the next yes is for this
-            listed = " And: ".join(spoken_note(n) for n in maybe)
-            return (f"I'm not sure that I found it. The closest I have is: {listed} Should I forget that?" if len(maybe) == 1 else
-                    f"I'm not sure that I found it. The closest I have are: {listed} Should I forget them?")
-        if removed or stopped:
-            self._forget_talk(phrase, removed)
-        if not removed and stopped:
-            return "Okay, I've forgotten about that, and I won't bring it up again."
-        if not removed:
-            return NOT_FOUND
-        self.presence.note("[memory] - " + " | ".join(fact_text(n) for n in removed))
-        what = f": {spoken_note(removed[0]).rstrip('.')}" if len(removed) == 1 else ""
-        ask = " I won't bring it up again." if stopped else ""
-        return f"Okay, I've forgotten {self._count_notes(removed)}{what}.{ask} Say undo that to bring it back."
-
     answers = collections.deque(maxlen=20)  # what was said in reply to you (a new list each time)
     shown_talk = None   # the conversation that the quick bar shows
     ask_talk = None     # the conversation that the quick bar's request belongs to
@@ -2301,7 +2081,6 @@ class Assistant:
     voice_shot = None   # the screenshot for what you're saying to the quick bar (a future)
     awaiting = 0.0      # when it asked you something by itself
     picked = 0.0        # when you last picked a conversation yourself
-    keep_quiet = False  # this answer in the quick bar isn't kept in its conversation
     screen_on = False  # questions by voice come with a screenshot
     told_no_mic = False  # it said that the microphone didn't open for a reply
     reading = False  # the quick bar's answer is being read aloud
@@ -2318,7 +2097,6 @@ class Assistant:
     wrapup = None  # the end of your workday (wrapup.py)
     results = None  # the results file about them (results.py)
     finished = None  # documents you finished, as evidence (finished.py)
-    unsure = None  # (when, phrase, notes): it asked whether to forget these
     behaviour = None  # how you asked it to behave (behaviour.py)
     checkins = None  # what it asks you about on its own (checkins.py)
     routines = None  # the scheduled jobs, if there are any
@@ -2331,79 +2109,6 @@ class Assistant:
     streamed = ""     # what's in the quick bar already of the answer that it's working on (see _skill_plan)
     offered = None  # what you said, the reply that offered to do something, and when
 
-    def _new_reminder(self, heard):
-        """Sets the reminder that was asked for. Returns what to say."""
-        self.toolbox.called = "set_reminder"
-        if not (parsed := self.reminders.parse(heard)):
-            return "Sorry, I didn't catch when. Try something like, remind me at three PM to call the vendor."
-        self.reminders.add(*parsed)
-        return f"Okay, I'll remind you {spoken_when(parsed[0])} to {parsed[1]}."
-
-    def _memory_command(self, text, sure=True):
-        """Remember, forget, bring back, and what it knows about you. Returns (what to say, is it an answer to
-        copy, does it belong in the conversation), or None if it's none of those.
-        sure=False: 'forget the last part' may also be about the text you're working on."""
-        if m := REMEMBER.match(text):
-            note = self.memory.remember(m.group(1))
-            if note:
-                self.presence.note(f"[memory] + {note}")
-                self.background.put(("sort", note))  # under its topic, when it's quiet
-            return ("Got it, I'll remember that." if note else "I already knew that one."), False, True
-        if UNFORGET.match(text) or (UNDO.match(text) and self.memory.forgot_just_now()):
-            restored = self.memory.unforget()
-            return (f"Okay, I remember {self._count_notes(restored)} again." if restored
-                    else "There's nothing I forgot recently that I could bring back."), False, False
-        # "Forget it. What's the weather?" drops the subject and goes on: the rest is answered as usual.
-        if m := FORGET_NOTE.match(text):
-            return self._forget(m["a"] or m["b"]), False, False
-        if (m := FORGET.match(text)) and not self._drops_subject(m.group(1)):
-            surely = sure or SURELY_MEMORY.match(text)
-            said = self._forget(m.group(1), ask=surely)
-            return None if not surely and said == NOT_FOUND else (said, False, False)
-        if RECALL.search(text):
-            core, topics = self.home.read_index()
-            msg = ("Here's the basics. " + " ".join(fact_text(c) for c in core) if core
-                   else "I don't know much about you yet.")
-            if topics:
-                msg += " I also keep notes about " + ", ".join(t[:-3].replace("-", " ") for t in topics) + "."
-            return msg, True, False
-        if asks_memory(text) and (m := ABOUT_WHAT.match(text)) and len(m[1].split()) <= 8:
-            found, user = self.memory.notes_about(m[1]), self.home.user_name()
-            if found:
-                self.presence.note(f"[memory] reading out {self._count_notes(found)}")
-                said = [re.sub(r"\bmy\b", "your", spoken_note(n), flags=re.I) for n in found]
-                said = [personalize(s, user) for s in said]
-                return "I have this noted: " + " ".join(s[:1].upper() + s[1:] for s in said), True, True
-            if found is not None:
-                return "I have nothing noted about " + re.sub(r"\b(?:my|our)\b", "your", m[1].strip(), flags=re.I) + ".", False, True
-        return None
-
-    def _from_this_talk(self, text):
-        """Is this a question about what you've been talking about ("when is Tomas away?")? Then the page has the
-        answer, not the internet. If it doesn't after all, the model says so, and it's searched for (needs_web)."""
-        if not is_question(text) or self.web.ordered(text) or self.web.goes_on(text):
-            return False
-        known = self.convo.came_up(text)
-        if self.web.surely(text):  # something that changes: only what was, such as what the flights did cost
-            return known == 1 and bool(re.search(r"\b(?:did|was|were)\b", text, re.I))
-        return known >= 0.5
-
-    def _pick_tool(self, text, recent=(), **options):
-        """recent: the messages before this, to know what 'it' is in a question for the internet."""
-        if self.web and (self._from_this_talk(text) or self.filing and self.filing.meant(text)):
-            options["only"] = [m for m in options.get("only") or self.toolbox.modules if m is not self.web]
-            return self.toolbox.use_tools(text, **options)
-        if self.web and recent and self.web.unclear(text) and not any(m.about(text) for m in self.toolbox.modules if m is not self.web):
-            return self.web.search_for(text, recent)
-        answer = self.toolbox.use_tools(text, **options)
-        if self.filing and self.filing.found:
-            return None
-        if not answer and self.web and not self.web.found:
-            answer = self.web.follow_up(text)
-            if not answer and not self.web.found and self.web.surely(text):
-                answer = self.web.search_for(text, recent)
-        return answer
-
     def _weather_place(self):
         """Where you live, from the notes about you, or what you said when it asked for the weather."""
         for fact in reversed(self.home.read_index()[0]):
@@ -2411,40 +2116,6 @@ class Assistant:
                 return m[1]
         return str(self.home.load_settings().get("weather_place") or "")
 
-    def _search_now(self, text, history):
-        """Searches the web without asking the model whether to. True if that took care of what was said."""
-        return self._use_tools(text, pick=lambda: self.web.search_for(text, history))
-
-    def _use_tools(self, text, history=(), pick=None, only=None, recent=()):
-        """Function calling (see toolbox.py). True if that took care of what was said.
-        pick: what to do instead of letting the model choose. only: the modules to choose from.
-        recent: see _pick_tool."""
-        self.presence.set("thinking", "Working out what to do")
-        started = time.time()
-        if self.web:
-            self.web.stopped = lambda: self.speaker.cancelled.is_set() or self.talking.is_set()
-        try:
-            answer = pick() if pick else self._pick_tool(text, recent, history=history, only=only)
-        except Interrupted:
-            self.presence.note("[web] stopped")
-            self.presence.set("idle")
-            return True
-        except Exception as e:
-            self.presence.note(f"[tools] function calling failed: {e}")
-            return False
-        self.presence.note(f"[tools] function calling took {time.time() - started:.1f}s")
-        if not answer and self.filing and (found := self.filing.take()):
-            self._answer_from_files(found)
-            return True
-        if not answer and self.web and (found := self.web.take()):
-            self._answer_from_web(text, found)
-            return True
-        if answer:
-            self.say_fixed(answer)
-            self._add(text, answer, aside=True)
-        return bool(answer)
-
-    # ---------------------------------------------------------- your files (see filing.py)
     def _filing_started(self, what):
         doing = {"read": "Reading the file", "write": "Writing the file", "sort": "Looking at the names", "search": "Looking through your files", "plan": "Working out the steps"}[what]
         self.presence.set("thinking", doing)
@@ -2515,6 +2186,17 @@ class Assistant:
         if self.convo.needs_compaction():
             self.background.put(("compact",))
 
+    def _say_done(self, text, done):
+        """Says what came of a command (see commands.py): that it's done, or the answer from a file or the web."""
+        if isinstance(done, filing.Found):
+            self._answer_from_files(done)
+        elif not isinstance(done, Done):
+            self._answer_from_web(text, done)
+        else:
+            self.say_fixed(done.said, copy=done.copy)
+            if done.keep:
+                self._add(text, done.said, aside=True)
+
     def handle_text(self, text, screen=None):
         """Respond to something the user said. Returns True if the assistant spoke.
         screen: the screenshot being taken as they spoke (a future from _start_screen_grab), or None."""
@@ -2526,69 +2208,18 @@ class Assistant:
         self.last_interaction = time.time()
         self.next_checkin = time.time() + self._checkin_gap()
 
-        heard, (offered, self.offered) = heard_reminder(text), (self.offered, None)
-        if answer := self._forget_answer(text):
-            self.say_fixed(answer)
-            return True
-        if CHANGE_REMINDER.match(heard):
-            self.presence.set("thinking", "Updating your reminders")  # may need the model for the new time
-        if answer := self.toolbox.command(text):
-            self.say_fixed(answer)
-            self._add(text, answer, aside=True)
-            return True
-        if self.filing and (found := self.filing.take()):  # you said which file it asked about
-            self._answer_from_files(found)
-            return True
-        if offered and time.time() - offered[2] < 180 and said_yes(text):
-            before = [{"role": "user", "content": offered[0]}, {"role": "assistant", "content": offered[1]}]
-            if self._use_tools(text, before):
-                return True
-        if done := self._memory_command(text):
-            answer, copy, keep = done
-            self.say_fixed(answer, copy=copy)
-            if keep:
-                self._add(text, answer, aside=True)
-            return True
         if self.presence.face and OPEN_CHAT.search(text) and len(text.split()) <= 8:
             self.open_quickbar()
             self.say_fixed("Okay, it's open.")
             return True
-        from_memory = asks_memory(text) and not (self.web and self.web.ordered(text))  # then it isn't on the internet
-        recent = self.convo.just_now() if self.web else []
-        outside = self.web and not from_memory and not (self.filing and self.filing.meant(text))  # it may be on the internet
-        if outside and self.web.must(text, recent) and self._search_now(text, recent):
+        try:
+            done = self.commands.handle(text)
+        except Interrupted:
+            self.presence.note("[tools] stopped")
+            self.presence.set("idle")
             return True
-        # The answer to a check-in: with the question in front, 'yes' or 'remind me about it at 4' is clear.
-        if (question := not from_memory and self.checkins and self.checkins.question()) and self._use_tools(text, question):
-            return True
-        if LIST_REMINDERS.search(heard) and not REMIND.search(heard):
-            self.say_fixed(self.reminders.read_out(), copy=True)
-            return True
-        if REMIND.search(heard) and REPEATS.search(heard):  # 'remind me every day at 9 to ...' is a routine
-            if not self._use_tools(heard):
-                self.say_fixed(NO_ROUTINE)
-            return True
-        if REMIND.search(heard):
-            self.presence.set("thinking", "Setting a reminder")
-            answer = self._new_reminder(heard)
-            self.say_fixed(answer)
-            self._add(text, answer, aside=True)
-            return True
-
-        if not question and not from_memory and self.toolbox.about(text) and self._use_tools(text, recent=recent):
-            return True
-        if not question and outside and self.web.maybe(text) and not self.web.about(text) and self._use_tools(text, only=[self.web], recent=recent):
-            return True
-
-        if self.steps and not question and not from_memory and (answer := self.steps.last_resort(text)):
-            self.say_fixed(answer)
-            self._add(text, answer, aside=True)
-            return True
-        if self.filing and self.filing.wants_change(text):  # no function was called, and the model would say that it did it
-            self.say_fixed(filing.NOT_DONE)
-            return True
-        if len(text) < 300 and claims_a_change(text):
-            self.say_fixed(NOT_DONE)
+        if done:
+            self._say_done(text, done)
             return True
 
         # A normal conversational turn.
@@ -2609,11 +2240,15 @@ class Assistant:
         reply = self.speak_reply(self.messages_for(text, topics, history=history, screen=shot,
                                                    system=system), copy=True,
                                  asked=text, think=needs_memory(text) and self._think(text),  # not for a "thank you"
-                                 look_up=(lambda sentence: self.web.needs_web(text, sentence)) if outside else None)
+                                 look_up=(lambda sentence: self.web.needs_web(text, sentence)) if self.commands.may_be_online(text) else None)
         if reply is None:  # it can't know this, or said that it would look
             self.presence.note("[web] the model doesn't know this: searching")
-            if not self._search_now(text, recent):
-                self.say_fixed("Sorry, I don't know that, and searching the web didn't work just now.")
+            try:
+                done = self.commands.search_now(text)
+            except Interrupted:
+                self.presence.set("idle")
+                return True
+            self._say_done(text, done or Done(NOT_SEARCHED, keep=False))
             return True
         if not reply:
             return False

@@ -195,7 +195,7 @@ def bar(home, monkeypatch):
     a.memory.notes_block.return_value, a.memory.select_topics.return_value, a.reminders.pending.return_value = "", {}, []
     a.convo, a.shown_talk, a.ask_cancel = Talks(home, "m", a.presence, "Jarvis"), None, threading.Event()
     a.called, a.bar_reads, a.told_room = None, False, None
-    a._checkin_gap, a._think, a._command_in_bar, a.copy_reply = lambda: 60, lambda _: False, lambda _: False, lambda _: None
+    a._checkin_gap, a._think, a._command_in_bar, a.copy_reply = lambda: 60, lambda _: False, lambda _: None, lambda _: None
     a.text_system_prompt, a._screen_result = lambda: "s", lambda *_: None
     a.asked, a.sent, a.again = [], [], True
 

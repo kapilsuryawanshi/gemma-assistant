@@ -22,6 +22,7 @@ import assistant  # noqa: E402
 from choosing import name  # noqa: E402
 from meetings import Meetings  # noqa: E402
 from ollama_client import ollama_tools  # noqa: E402
+from reminders import REMIND, heard_reminder  # noqa: E402
 from workfolder import WorkFolders  # noqa: E402
 
 # Put as a person would, not taken from the tests or the examples. FIRST and CHAT were used to choose the score that
@@ -234,7 +235,7 @@ def by_words(a, text):
     found = {name(m) for m in a.toolbox.modules if m.about(text)}
     if a.web.maybe(text):
         found.add("Web")
-    if assistant.REMIND.search(assistant.heard_reminder(text)):
+    if REMIND.search(heard_reminder(text)):
         found.add("Reminders")
     return found
 

@@ -8,6 +8,7 @@ import pytest
 
 import assistant
 import talks
+from commands import Done
 from document import Document, about_it, grouped, shorten, update
 from ollama_client import Interrupted
 from talks import EarlierTalks, Talks, together
@@ -591,7 +592,8 @@ def online(app):
     app.web, app.searched, app.picked_from = Web(note=lambda *_: None), [], []
     app.web.search_for = lambda text, history=(): app.searched.append((text, [m["content"] for m in history])) or "found"
     app.toolbox = types.SimpleNamespace(modules=[app.web], use_tools=lambda text, only=None, **_: app.picked_from.append(only))
-    app._for_the_web, app.ask_cancel = (lambda req: True), threading.Event()
+    app.presence.set = lambda *_: None
+    app.ask_cancel, app.speaker = threading.Event(), types.SimpleNamespace(cancelled=threading.Event())
     app.convo.answers.append({"title": "Trip", "new": [{"section": "Trip", "text": t} for t in (
         "**Meera:** can't have peanuts", "**Flights:** cost 640 euros, to Lisbon", "**Tomas:** away until June 3")]})
     say(app.convo, "a", "b", "c")
@@ -605,23 +607,23 @@ def online(app):
     ("How much do flights to Lisbon cost now?", False), ("What's the weather in Lisbon today?", False),
     ("Who is the president of France?", False), ("Search the web for flights to Lisbon", False)])
 def test_what_is_on_the_page_is_not_searched_for(online, text, here):
-    assert online._from_this_talk(text) == here
-    online._pick_tool(text)
-    assert online.picked_from == [[] if here else None]
+    assert online.commands.from_this_talk(text) == here
+    online.commands.use_tools(text)
+    assert online.picked_from == [[] if here else [online.web]]
     if here:
-        assert not online.searched and online._web_in_bar({"instruction": text}) is None and len(online.picked_from) == 1
+        assert not online.searched and online.commands.search(text, typed=True) is None and len(online.picked_from) == 1
 
 
 def test_go_search_the_web_is_about_what_you_were_just_talking_about(online):
     recent = online.convo.just_now()
     assert online.web.must("Go search the web", recent) and "the trams in Porto" in [m["content"] for m in recent]
     online.convo.new()
-    assert online.convo.just_now() == [] and not online._from_this_talk("When is Tomas away?")
+    assert online.convo.just_now() == [] and not online.commands.from_this_talk("When is Tomas away?")
 
 
 def test_a_question_about_a_search_result_goes_to_the_web(online):
     online.web.used = assistant.datetime.now()
-    assert not online._from_this_talk("What does the second one say about flights to Lisbon?")
+    assert not online.commands.from_this_talk("What does the second one say about flights to Lisbon?")
 
 
 # ---- what the quick bar shows
@@ -701,10 +703,10 @@ def test_a_command_about_conversations_is_not_kept(shown):
     shown._read = shown._checkin_gap = lambda *_: 0
     shown.presence.set = lambda *_: None
     shown.ask_talk = trip
-    shown._fixed_in_bar("New conversation", EarlierTalks(shown.convo, None).command("New conversation"))
+    shown._done_in_bar({"instruction": "New conversation"}, Done(EarlierTalks(shown.convo, None).command("New conversation")))
     assert said == ["Okay, this is a new conversation."] and not streamed and shown.shown[-1][1] == []
     assert len(trip.turns) == n and not shown.convo.turns
-    shown._fixed_in_bar("Remind me at 5", "Okay, at 5.")
+    shown._done_in_bar({"instruction": "Remind me at 5"}, Done("Okay, at 5."))
     assert streamed == ["Okay, at 5."] and trip.turns[-1].get("aside")
 
 

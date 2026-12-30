@@ -7,6 +7,7 @@ from datetime import date
 import pytest
 
 import assistant
+import commands
 from fakes import FakeTalks
 import tasks
 from phrases import same_word
@@ -503,5 +504,5 @@ def test_yes_goes_to_whoever_asked_last(heard):
 
 
 def test_by_voice_it_does_not_claim_a_change_that_no_function_made(heard):
-    assert heard("Add buy milk to my to-do list") == assistant.NOT_DONE
+    assert heard("Add buy milk to my to-do list") == commands.NOT_DONE
     assert heard("Add buy milk to my to-do list", ("add_task", {"titles": ["buy milk"]})).startswith("Added buy milk")

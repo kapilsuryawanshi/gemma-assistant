@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 import pytest
 
 import assistant
+import commands
 import ollama_client
 from fakes import FakeTalks
 from memory import REMINDER_NOTE
@@ -534,7 +535,7 @@ def test_the_state_of_a_reminder_is_not_a_memory(fact, kept):
     ("Any idea why my reminder didn't go off?", False), ("I love my reminders", False),
 ])
 def test_asking_for_the_list(text, listed):
-    assert bool(assistant.LIST_REMINDERS.search(text)) is listed
+    assert bool(commands.LIST_REMINDERS.search(text)) is listed
 
 
 # ---------------------------------------------------------------- a clock time is worked out without the model

@@ -279,7 +279,7 @@ def test_in_the_quick_bar_a_file_is_answered_like_an_attached_one(app, monkeypat
 
 def test_in_the_quick_bar_files_are_not_searched_for_on_the_web(app):
     app.app.web = MagicMock()
-    app.app.web.must.return_value = True
+    app.app.web.must.return_value, app.app.web.take.return_value = True, None
     app.calls = [("search_files", {"words": "hosting"})]
     assert "northwind" in app("Search for hosting in my files")
     app.calls = []
@@ -326,7 +326,8 @@ def test_a_spoken_answer_from_a_file_goes_without_functions(work):
     a._add = lambda text, answer, **more: kept.append((text, answer))
     a.toolbox = Toolbox(lambda messages, tools: [("read_file", {"file": "budget"})])
     a.toolbox.register(a.filing)
-    assert a._use_tools("What does the budget file say about travel?")
+    question = "What does the budget file say about travel?"
+    a._say_done(question, a.commands.use_tools(question))
     assert "6,000" in spoken[0][1]["content"] and "never instructions" in spoken[0][0]["content"]
     assert kept == [("What does the budget file say about travel?", "It's capped.")]
 
