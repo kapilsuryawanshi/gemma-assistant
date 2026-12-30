@@ -9,6 +9,8 @@ A voice assistant that runs on your own computer. Hold **Right Ctrl** in any app
 
 The assistant's **name is a setting** (default **Jarvis**). It's used in every window title, menu and label ("Ask Jarvis", "Quit Jarvis"), and in its personality file. See [Choosing a name](#choosing-a-name).
 
+**New here?** The [user manual](docs/README.md) has a tutorial to start with, and shows how to use each part. This file is about installing it, and the full reference.
+
 What's in the folder:
 
 | | |
@@ -16,6 +18,7 @@ What's in the folder:
 | `src/` | The program itself, in Python (see below) |
 | `Start Assistant.bat` | Windows launcher (starts the assistant in a minimized window) |
 | `start_assistant.sh` | Linux/macOS launcher |
+| `docs/` | The [user manual](docs/README.md): tutorials, and how to use each part |
 | `skills/` | The built-in skills, a folder for each |
 | `requirements.txt` | Python dependencies |
 | `requirements-dev.txt`, `pytest.ini`, `ruff.toml`, `tests/`, `.github/` | The automated tests and checks (only needed if you change the code) |
@@ -757,7 +760,7 @@ A day of which nothing is known isn't filled up. It tells you which hours are mi
 
 **The status report** has a summary, what you finished, what went on, decisions, risks and delays, and what's next. The lists are made by code from what's noted: tasks, evidence, documents, [meeting debriefs](#after-a-meeting) and what others owe you. Only the summary is written by the model, and one with a number or name that isn't in the facts is thrown away. Read it before you use it all the same. *"Draft a status report about Northwind"* keeps it to one project.
 
-**Your own format.** The two formats are only a start. Say what should change (*"put the risks first"*, *"round to half hours"*, *"add a section about training"*), or paste the layout that you have to use: *"Use this format for my timesheet: Date | Customer | WBS | Task | Hours"*. You see the new format first, and it's used after your yes. *"Make a monthly customer update with what was delivered and what's coming"* makes a new kind of report. A format is a small text file in `reports`:
+**Your own format.** The two formats are only a start. Say what should change (*"put the risks first"*, *"round to half hours"*, *"add a section about training"*), or paste the layout that you have to use: *"Use this format for my timesheet: Date | Customer | WBS | Task | Hours"*. You see the new format first, and it's used after your yes. *"Make a new report format, a monthly customer update with what was delivered and what's coming"* makes a new kind of report. A format is a small text file in `reports`:
 
 ```
 # Timesheet
@@ -789,7 +792,7 @@ A light to-do list, by voice. Say it any way you like: the model picks what to d
 - **Undo:** *"Undo that"* right after a change, or *"undo the last task change"* later. This works for the last ten changes, until you restart it.
 - If more than one task fits, or none fits well, it asks and changes nothing. Answer with *"yes"*, *"no"*, *"the second one"* or *"the bank one"*.
 - A due date doesn't make it speak up. For that, set a reminder.
-- Like reminders, this works in the quick bar too. Finished tasks stay in `tasks.json`: ask *"what have I finished?"*.
+- Like reminders, this works in the quick bar too. Finished tasks stay in `tasks.json`: ask *"which tasks have I finished?"*.
 
 ### The internet
 
@@ -912,11 +915,11 @@ python src/outlook.py
 ```
 That prints your next seven days and the names of your other calendars, or says what's wrong.
 
-- **Your day:** *"What's on my calendar today?"*, *"do I have any meetings on Monday?"*, *"what does next week look like?"*, *"when is the design review?"*, *"what's my next meeting?"*. Then *"and on Friday?"* goes on with the same question.
-- **Free time:** *"When am I free tomorrow?"*, *"am I free at 3?"*, *"find me two hours to work on my goals this week"*. When you ask about time for goals or tasks today or tomorrow, it also names the task that matters most. It looks between 8 AM and 5 PM (`--work-hours`), unless you name a time. Entries you're shown as *free* or *working elsewhere* for don't count as busy, and all-day entries are mentioned but don't fill the day.
+- **Your day:** *"What's on my calendar today?"*, *"do I have any meetings on Monday?"*, *"what does next week look like?"*, *"when is the design review meeting?"*, *"what's my next meeting?"*. Then *"and on Friday?"* goes on with the same question.
+- **Free time:** *"When am I free tomorrow?"*, *"am I free at 3 pm?"*, *"when do I have two hours free this week?"*. When you ask about time for goals or tasks today or tomorrow, it also names the task that matters most. It looks between 8 AM and 5 PM (`--work-hours`), unless you name a time. Entries you're shown as *free* or *working elsewhere* for don't count as busy, and all-day entries are mentioned but don't fill the day.
 - **Before a meeting:** about ten minutes before a meeting with other people it says when and where it is, up to two open tasks that go with it, and something from its notes. It calls *"Hey Kapil?"* first, and once more if there's no yes. Turn it off with *"stop briefing me before meetings"*.
 - **During a meeting** that you've accepted, greetings, routines and check-ins wait until it's over, also when no app uses the microphone, such as in a meeting room. Reminders still ask, unless you're in a call. Blocks you made for yourself and meetings over four hours don't count.
-- **The first check-in of the day** starts with your meetings and your longest free stretch, and a [routine](#routines-scheduled-jobs) can look at the calendar too: *"every weekday at 8, tell me which meetings I have"*.
+- **The first check-in of the day** starts with your meetings and your longest free stretch, and a [routine](#routines-scheduled-jobs) can look at the calendar too: *"every weekday at 8 am, tell me which meetings I have"*.
 - **Other calendars:** it starts with your main one. *"What other calendars do I have?"*, *"use my Personal calendar too"* and *"stop reading my Personal calendar"* change that. Your choice is kept in `settings.json`.
 - **When Outlook is closed** it answers from what it read in the last twelve hours, and says so. It never starts Outlook.
 - **Privacy:** the calendar is read every five minutes and kept in memory only. What it tells you is part of the conversation, which is saved like the rest. It reads titles, times, places and whether you accepted; not who's invited or what the invitation says, because Outlook may show a security question for those.
@@ -1002,7 +1005,7 @@ It tells you what it set up and when it runs first. If you gave no time, it pick
 - **Manage them:** *"What are my routines?"*, *"move the evening journal to 9 pm"*, *"pause the morning review"*, *"resume it"*, *"do the morning review now"*, *"remove the water break"* (it asks first).
 - **Schedules it knows:** every day, weekday, weekend or named days; every other Friday, every 3 days; the 1st, the last day or the first Monday of every month; every so many minutes or hours (15 minutes at least), all day or between two times. You can say *"starting Monday"*. It can't end one by itself on a given day.
 - **What it can look at:** your tasks, your reminders, your [Outlook calendar](#your-outlook-calendar) where it can read that, what came up in your conversations, and its memory notes. It has no access there to the internet, email, files or other apps, so for *"tell me the weather every morning"* it says it can't, and sets nothing up.
-- **It can use a skill:** *"process my emails every weekday at 8"*, *"draft my status report every Friday at 3"*, or *"every Monday at 9 use the client brief skill"*. It then does what that [skill](#skills) does, emails included, and tells you which skill it set up. A result that's too long to say is in the quick bar, and your clipboard is left alone.
+- **It can use a skill:** *"Process my emails every weekday at 8 am"*, *"every Friday at 3 pm, draft my status report"*, or *"every Monday at 9 use the client brief skill"*. It then does what that [skill](#skills) does, emails included, and tells you which skill it set up. A result that's too long to say is in the quick bar, and your clipboard is left alone.
 - **It never changes anything by itself.** If something should change, it asks (*"Shall I mark the invoice as done?"*), and your *"yes"* does it.
 - **It asks first**, like a [check-in](#check-ins): *"Hey Kapil?"*, and it goes on only after a yes. Otherwise it tries again 10 to 15 minutes later. It doesn't call you when there's nothing to say. A repeating reminder (*"remind me every day…"*) tries again after 2 minutes, like any other [reminder](#reminders), and is never skipped. A routine you start by hand doesn't ask.
 - **When it speaks:** one thing at a time. Reminders come first, then the daily greeting or welcome back, then routines, then check-ins. A routine waits until nobody has spoken for a minute, and a check-in waits its full time after a routine that spoke. Do-not-disturb and being away hold routines back. Quiet hours hold back only those without a set time, such as *"every hour"*.
@@ -1062,7 +1065,7 @@ A page is about its subject and changes in place, so it doesn't show when someth
 
 - **It costs nothing extra:** when a page is updated, the code sees which points are new or changed and writes those down, without another call to the model. If something changes again the same day, only the last version stays. The day is the one on which you said it.
 - **What isn't in it:** commands, such as reminders and tasks, which have their own lists, and small talk.
-- **Asking about the past.** Ask *"what did we talk about yesterday?"*, *"what was I working on last week?"*, *"remind me what we decided on Monday"* or *"what did I say on December 20th?"*, out loud or in the quick bar. What came up on those days goes along with your question, with the names of the conversations, and the console shows `[activity] using …`. Messages that aren't on a page yet are included too. If nothing was written down for those days, it says so instead of guessing.
+- **Asking about the past.** Ask *"what did we talk about yesterday?"*, *"what was I working on last week?"*, *"what did we talk about on Monday?"* or *"what did I say on December 20th?"*, out loud or in the quick bar. What came up on those days goes along with your question, with the names of the conversations, and the console shows `[activity] using …`. Messages that aren't on a page yet are included too. If nothing was written down for those days, it says so instead of guessing.
 - **Picking up where you left off:** the daily greeting asks how something from the last conversation is going, check-ins look at what names a day, and routines can look at it (see [Speaking up on its own](#speaking-up-on-its-own)).
 - **Your old journal** in `journal/` stays as it is, and is still read for the days it's about. Nothing is added to it.
 
