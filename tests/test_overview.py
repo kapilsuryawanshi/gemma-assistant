@@ -55,6 +55,19 @@ def test_the_icon_opens_it_in_the_place_of_the_conversation_and_closes_it(bar):
     assert not bar._in_overview() and bar.title.cget("text") == "Appraisal" and "Hello." in bar.out.get("1.0", "end") and bar.overview.job is None
 
 
+def test_the_icon_counts_what_waits_for_you(bar):
+    button = bar.overview_button
+    shown = lambda: [button.itemcget(i, "text") for i in button.find_withtag("count") if button.type(i) == "text"]  # noqa: E731
+    bar.set_waiting(2)
+    assert shown() == ["2"]
+    bar.toggle_overview()  # it stays while the overview is open
+    assert shown() == ["2"]
+    bar.set_waiting(12)
+    assert shown() == ["9+"]
+    bar.set_waiting(0)
+    assert shown() == []
+
+
 def test_a_count_opens_its_tab(bar):
     bar.open_overview()
     titles(bar)
@@ -89,6 +102,18 @@ def test_doing_something_says_what_came_of_it_and_offers_undo(bar):
     assert bar.overview.told.cget("text") == "Removed: Send it" and bar.overview.undo.winfo_manager()
     click(bar, bar.overview.undo)
     assert bar.overview.told.cget("text") == "It's back." and not bar.overview.undo.winfo_manager()
+
+
+def test_the_email_and_the_choices_of_a_suggestion(bar):
+    say = lambda text: lambda: text  # noqa: E731
+    bar.pages["tasks"] = [Section("Suggested", [Item("Reply", "one\ntwo", link=Action("Email from Priya: " + "Kick-off " * 40, say("Opened.")), buttons=(Action("Accept", say("Added.")), Action("Dismiss", say("Gone."))))])]
+    bar.open_overview("tasks")
+    titles(bar)
+    row = bar.overview.rows[0]
+    assert row.link.cget("text").startswith("Email from Priya") and row.link.winfo_reqwidth() <= bar.overview.width
+    for widget, said in ((row.link, "Opened."), (row.buttons[0], "Added."), (row.buttons[1], "Gone.")):
+        click(bar, widget)
+        assert bar.overview.told.cget("text") == said
 
 
 def test_the_menu_of_an_entry(bar):
