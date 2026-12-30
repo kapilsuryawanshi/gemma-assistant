@@ -136,7 +136,7 @@ def test_what_was_logged_and_decided(w):
 
 
 def test_without_finished_tasks_it_says_what_you_were_doing(w):
-    w.c._log("working on the budget", w.now)
+    w.c.note_doing("working on the budget", w.now)
     assert "You told me you were working on the budget." in wrap(w)
 
 

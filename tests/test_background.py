@@ -20,7 +20,7 @@ def loop(home, monkeypatch):
     a.home, a.presence, a.args = home, MagicMock(), types.SimpleNamespace(model="m", quiet="", no_proactive=False)
     a.background, a.running, a.bg_idle, a.bg_cancel = queue.Queue(), True, threading.Event(), threading.Event()
     a._read_ahead_due = lambda: False
-    a.emails = a.sorter = a.checkins = a.finished = a.goals = None
+    a.emails = a.sorter = a.checkins = a.finished = a.goals = a.focus = None
     a._quiet_for_background, a._catch_up = lambda: True, lambda: None
     a.memory, a.convo = MagicMock(), MagicMock()
     a.convo.needs_compaction.return_value = False
@@ -131,3 +131,11 @@ def test_the_weekly_tidy(loop):
     loop.worker.turn()
     assert loop.memory.housekeeping.called and loop.worker.tidy_at > time.time()
     assert background.Background(loop).tidy_at > time.time()  # also after the next start
+
+
+def test_what_today_went_to_is_judged_at_a_quiet_moment(loop):
+    loop.focus = MagicMock()
+    loop.focus.due.side_effect = lambda _now: not loop.focus.work.called
+    loop.focus.work.return_value = [types.SimpleNamespace(text="fixing the printer", goal=None, verdict="other")]
+    loop.start()
+    loop.until(lambda: "[focus] fixing the printer: other" in str(loop.presence.note.call_args_list))

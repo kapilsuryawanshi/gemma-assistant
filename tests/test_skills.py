@@ -84,7 +84,7 @@ def test_the_head_of_a_skill_for_claude_is_understood():
 
 def test_all_built_in_skills_are_complete_and_only_use_functions_that_exist():
     book = Skillbook()
-    assert {s.name for s in book.all()} == {"plan", "process-emails", "reply-drafts", "status-report"}
+    assert {s.name for s in book.all()} == {"focus-check", "plan", "process-emails", "reply-drafts", "status-report"}
     for s in book.all():
         assert s.description.endswith(".") and set(s.first + s.tools) <= ONLY_TELLS
 

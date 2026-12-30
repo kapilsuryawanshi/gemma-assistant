@@ -105,6 +105,7 @@ class Home:
         self.plans_path = self.root / "plans.json"
         self.reviews_path = self.root / "reviews.json"
         self.wrapup_path = self.root / "wrapup.json"
+        self.focus_path = self.root / "focus.json"
         self.results_path = self.root / "goal-results.md"
         self.reports_path = self.root / "reports.json"
         self.reports_folder = self.root / "reports"
