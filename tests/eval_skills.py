@@ -16,6 +16,7 @@ import argparse
 import runpy
 import sys
 import tempfile
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -98,11 +99,11 @@ def compare_plans(model):
     for request in PLAN:
         times = []
 
-        def write(prompt):
-            return assistant.ollama_chat(model, [{"role": "user", "content": prompt}], most=800)
+        def write(prompt, most=800):  # with an event it's streamed, so that a slow computer doesn't run into the time limit
+            return assistant.ollama_chat(model, [{"role": "user", "content": prompt}], cancel=threading.Event(), most=most)
         skills = Skills(BOOK, assistant.Toolbox(lambda *_: []), lambda p, s: assistant.ollama_json(model, p, s), write, lambda: "Kapil", on_status=lambda t: print("  ", t, flush=True))
         skills.typed = True
-        for title, do in (("a direct answer", lambda: write(request)), ("the plan skill", lambda: skills.use(BOOK.get("plan"), request, datetime.now()))):
+        for title, do in (("a direct answer", lambda: write(request, None)), ("the plan skill", lambda: skills.use(BOOK.get("plan"), request, datetime.now()))):
             start = time.time()
             text = do()
             times.append(time.time() - start)
