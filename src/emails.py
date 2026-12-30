@@ -1,12 +1,15 @@
-"""Your Outlook emails: what they ask of you goes on your task list, and what you asked others for is followed up.
+"""Your Outlook emails: what they ask of you is suggested as a task, and what you asked others for is followed up.
 
 outlook_mail.py reads the emails; this file knows what to do with them. At quiet moments the model looks at each new
 one, once, by itself:
 
-    an email to you       What does it ask you to do? Each thing becomes a task that knows its email. When you were
-                          waiting for something from this person: is this the answer?
+    an email to you       What does it ask you to do? That gives one suggested task, however much it asks. When you
+                          were waiting for something from this person: is this the answer?
     an email you sent     What did you ask others for, and what did you promise? The first is followed up when no
-                          answer comes, the second becomes a task.
+                          answer comes, the second gives a suggested task.
+
+A suggestion is kept here (emails.json), not on your task list, so nothing else counts it. When you accept it, it
+becomes a task that knows its email. When you dismiss it, it's gone and doesn't come back.
 
 Emails are other people's text, so they're never part of a call in which the model can do something. It only fills
 in a form, and the code here checks that: every action has to quote the email, and only a short title and a day are
@@ -28,7 +31,7 @@ from dates import on_day, parse_due, spoken_day
 import outlook_mail
 from checkins import Topic
 from outlook_mail import MailError
-from phrases import argument, capital, content_words, counted, joined, plain_words, said_no, said_yes, same_word
+from phrases import ORDINALS, argument, asks_something, capital, content_words, counted, joined, plain_words, said_no, said_yes, same_word, says_undo
 from questions import OpenQuestion
 from skillbook import BOOK
 from store import JsonStore
@@ -44,7 +47,6 @@ NEWEST, OLDER = 3500, 1200            # characters of an email that the model ge
 WAIT_DAYS = 2                         # working days before a question without an answer is raised, and raised again
 ANSWER_WITHIN = timedelta(minutes=3)  # how long 'yes' is about an email it mentioned
 LATEST_FOR = timedelta(minutes=10)    # how long 'that email' is the one talked about last
-MOST_TASKS = 3                        # from one email; with more, it becomes one task to go through the email
 MOST_SAID = 5                         # most things read out in one answer
 MOST_LINKS = 6                        # most links under one answer
 TRIES = 2                             # how often the model may fail on an email before it's left out
@@ -66,7 +68,10 @@ _SETTLED = re.compile(r"\b(?:(?:already|they|he|she|have|has|i've|i) (?:\w+ )?(?
                       r"(?:stop|quit) (?:waiting|asking|following)|forget (?:about )?(?:it|that))\b", re.I)
 _NOT_YET = re.compile(r"\b(?:not|n't|never|nothing|no one|nobody|still)\b", re.I)
 _NOT_A_TASK = re.compile(r"^\W*(?:no,? )?(?:(?:that|this|it)(?:'s| is| isn't| is not) (?:not |no )?(?:a |an |my |for me|mine)\s*(?:real )?(?:tasks?|actions?|job)?|"
-                         r"(?:remove|delete|drop) (?:it|that|this|them|those|both|all of them)|not (?:a task|my task|for me|mine))(?: please)?[\s.!]*$", re.I)
+                         r"(?:remove|delete|drop|dismiss) (?:it|that|this|them|those|both|all of them)|not (?:a task|my task|for me|mine))(?: please)?[\s.!]*$", re.I)
+_LATER = re.compile(r"\b(?:later|not (?:now|yet)|leave (?:it|them|that|those))\b", re.I)
+_ALL = re.compile(r"\b(?:all|both|every(?:thing| one)?|each|them|those|these)\b", re.I)
+_DECIDES = re.compile(r"\b(?:suggest(?:ed|ions?)|accept|dismiss)\b", re.I)   # when there are suggested tasks
 _OFF = re.compile(r"\b(?:stop|don'?t|do not|no more|never|quit|turn off|disable)\b", re.I)
 _SWITCH = re.compile(r"\b(?:stop|don'?t|do not|no more|never|quit|turn (?:on|off)|start|again|enable|disable|resume)\b", re.I)
 # A sentence like this asks for nothing, whatever the model says
@@ -225,7 +230,7 @@ def ask_answered(mail, name, own, older, what):
 
 
 def find_actions(mail, name, ask_model):
-    """What an email to you asks of you: [{"title", "due"}]"""
+    """What an email to you asks of you, each thing by itself: [{"title", "due"}]. See one_task()."""
     own, older = newest(mail["text"])
     if re.match(r"\s*(?:fwd?|wg)\s*:", mail["subject"], re.I) and len(own) < 300:
         own, older = f"{own}\n\n{older}".strip(), ""  # what was forwarded is what it's about
@@ -244,10 +249,20 @@ def find_actions(mail, name, ask_model):
         if any(similar(title, o["title"]) for o in out):
             continue
         out.append({"title": title, "due": day and day.isoformat()})
-    if len(out) > MOST_TASKS:
-        days = [a["due"] for a in out if a["due"]]
-        return [{"title": title_of(f"go through the {len(out)} points in the email from {mail['who']} about {subject_of(mail['subject'])}"), "due": min(days, default=None)}]
     return out
+
+
+def one_task(points, mail):
+    """The one task for everything that an email asks of you, or that you promised in it: {"title", "due", "points"}. With
+    more than one thing it's about the email, which says the rest. points: what's in it then, for you to see."""
+    if len(points) == 1:
+        return {**points[0], "points": []}
+    about = subject_of(mail["subject"])
+    if mail["box"] == "in":
+        title = f"respond to the {len(points)} action items in the email from {mail['who']} about {about}"
+    else:
+        title = f"do the {len(points)} things that you promised in your email about {about}"
+    return {"title": title_of(title), "due": min((p["due"] for p in points if p["due"]), default=None), "points": [p["title"] for p in points]}
 
 
 def find_sent(mail, name, ask_model):
@@ -293,7 +308,8 @@ def _items(answer):
 # ================================================================ the feature
 
 class Emails:
-    told_tasks = OpenQuestion(ANSWER_WITHIN)   # the titles of the tasks that it just told you about
+    told_tasks = OpenQuestion(ANSWER_WITHIN)   # the suggested tasks that it just told you about (their emails' keys)
+    decided = OpenQuestion(ANSWER_WITHIN)    # how to take back what you just accepted or dismissed
     question = OpenQuestion(ANSWER_WITHIN)   # (key of the email, id of the follow-up or None)
 
     def __init__(self, path, tasks, name=lambda: "the user", read=outlook_mail.read, show=outlook_mail.show, settings=None, save=None,
@@ -320,13 +336,15 @@ class Emails:
         self.asked_for = None                # you asked it to check, at this time
         self.heard, self.now = "", None
         self._latest = None                  # (key of the email talked about last, when)
+        self.named = []                      # the suggestions that it named right before what you said now
+        self.numbered = []                   # the suggestions in the order that the model saw them
         self.reminder = lambda id: ""        # triage.py sets this: drafts a reminder about a follow-up, and says so
 
     # ================================================================ emails.json
     def _load(self):
         with self.lock:
             data = self.file.load()
-            for key, kind in (("mails", dict), ("waiting", list), ("made", list), ("untold", list), ("answered", list)):
+            for key, kind in (("mails", dict), ("waiting", list), ("made", list), ("suggested", list), ("answered", list)):
                 if not isinstance(data.get(key), kind):
                     data[key] = kind()
             return data
@@ -338,6 +356,10 @@ class Emails:
             out = change(data)
             self.file.save(data)
             return out
+
+    def _needed(self, data):
+        """The emails that a task, a suggestion or a follow-up still links to."""
+        return {t.get("email") for t in self.tasks.store.load()} | {x["key"] for x in data["waiting"] + data["suggested"]}
 
     @staticmethod
     def _key(mail):
@@ -396,7 +418,7 @@ class Emails:
             return
 
         def change(data):
-            needed = {t.get("email") for t in self.tasks.store.load()} | {w["key"] for w in data["waiting"]}
+            needed = self._needed(data)
             data.update(look=LOOK, since="", mails={k: m for k, m in data["mails"].items() if look > 1 or k in needed})
         self._change(change)
 
@@ -479,7 +501,7 @@ class Emails:
         def change(data):
             data["mails"][key] = kept
             data["since"] = max(data.get("since", ""), mail["at"])
-            needed = {t.get("email") for t in self.tasks.store.load()} | {w["key"] for w in data["waiting"]}
+            needed = self._needed(data)
             first = f"{datetime.now() - KEEP:%Y-%m-%d}"
             data["mails"] = {k: m for k, m in data["mails"].items() if m["at"] >= first or k in needed}
             data["made"] = [m for m in data["made"] if m["at"] >= first]
@@ -487,7 +509,7 @@ class Emails:
         return key
 
     def look_at(self, mail, ask_model):
-        """One email: makes the tasks and the follow-ups that come from it."""
+        """One email: suggests the task and keeps the follow-ups that come from it."""
         if skipped(mail):
             self._record(mail)
             return
@@ -502,28 +524,71 @@ class Emails:
             key = self._key(mail)
             for w, says in news:
                 self._heard_back(w, says, mail, key)
-            self._make_tasks(actions, mail, key)
+            self._suggest(actions, mail, key)
         else:
             asked, promised = find_sent(mail, name, ask_model)
             key = self._key(mail)
             self._you_wrote(mail, key)
-            self._make_tasks(promised, mail, key)
+            self._suggest(promised, mail, key)
             self._follow(asked, mail, key)
         self._record(mail)  # last: if something goes wrong before this, the email is looked at again
 
-    def _make_tasks(self, actions, mail, key):
-        made = [m["title"] for m in self._load()["made"] if m["conversation"] == mail["conversation"]]
-        done = [t["title"] for t in self.tasks.store.load() if t["status"] == "done"]
-        there = [t["title"] for t in self._open_tasks()]
-        for a in actions:
+    def _suggest(self, points, mail, key):
+        """Suggests one task for what's new in this email."""
+        def change(data):
+            done = [t["title"] for t in self.tasks.store.load() if t["status"] == "done"]
+            there = [plain_words(x["title"]) for x in self._open_tasks() + data["suggested"]]
             # Said again in the same conversation: it's there already, or you took it off. Done once, it can be asked again.
-            if any(similar(a["title"], m) and m not in done for m in made) or any(plain_words(a["title"]) == plain_words(t) for t in there):
-                continue
-            self.tasks.add_from_email(a["title"], a["due"], key)
-            made.append(a["title"])
-            self._change(lambda data: (data["made"].append({"title": a["title"], "conversation": mail["conversation"], "at": mail["at"]}),
-                                       data["untold"].append(a["title"])))
-            self.note(f"[email] new task: {a['title']}" + (f", due {a['due']}" if a["due"] else ""))
+            before = [p for m in data["made"] if m["conversation"] == mail["conversation"] and m["title"] not in done for p in m.get("points") or [m["title"]]]
+            new = [p for p in points if not any(similar(p["title"], b) for b in before) and plain_words(p["title"]) not in there]
+            if not new:
+                return None
+            task = one_task(new, mail)
+            if plain_words(task["title"]) in there:  # another email with the same subject
+                task["title"] += f", sent {mail['at'][5:]}"
+            data["made"].append({"title": task["title"], "points": task["points"], "conversation": mail["conversation"], "at": mail["at"]})
+            data["suggested"].append({**task, "key": key, "conversation": mail["conversation"], "told": False, "replied": ""})
+            return task
+        if task := self._change(change):
+            self.note(f"[email] suggested task: {task['title']}" + (f", due {task['due']}" if task["due"] else ""))
+
+    # ---- suggested tasks, until you decide
+    def suggested(self):
+        """The tasks that wait for your yes, oldest first: [{"title", "due", "points", "key" (of the email), "replied" (when you wrote back, or "")}]"""
+        return self._load()["suggested"]
+
+    def accept(self, keys):
+        """Puts these suggestions on the task list. Returns (what to say, how to take it back)."""
+        with self.lock:  # first on the list, then away here: a full disk loses nothing
+            for s in (taken := [s for s in self.suggested() if s["key"] in keys]):
+                self.tasks.add_from_email(s["title"], s["due"], s["key"])
+            self._take(keys)
+        if len(taken) == 1:
+            self.tasks.latest = (taken[0]["title"], None)
+
+        def back():
+            self.tasks.store.remove_quietly(lambda t: t["status"] != "done" and any((t.get("email"), t["title"]) == (s["key"], s["title"]) for s in taken))
+            return self._suggest_again(taken)
+        return (f"Added to your tasks: {joined(s['title'] for s in taken)}.", back) if taken else ("That's not among the suggested tasks any more.", None)
+
+    def dismiss(self, keys):
+        """These aren't tasks. Returns (what to say, how to take it back)."""
+        taken = self._take(keys)
+        return (f"Dismissed: {joined(s['title'] for s in taken)}.", lambda: self._suggest_again(taken)) if taken else ("That's not among the suggested tasks any more.", None)
+
+    def _take(self, keys):
+        def change(data):
+            taken = [s for s in data["suggested"] if s["key"] in keys]
+            data["suggested"] = [s for s in data["suggested"] if s["key"] not in keys]
+            return taken
+        return self._change(change)
+
+    def _suggest_again(self, taken):
+        def change(data):
+            there = {s["key"] for s in data["suggested"]}
+            data["suggested"] += [s for s in taken if s["key"] not in there]
+        self._change(change)
+        return f"{'It is' if len(taken) == 1 else 'They are'} among the suggested tasks again."
 
     # ---- follow-ups
     def _waiting_on(self, mail):
@@ -551,8 +616,10 @@ class Emails:
     def _you_wrote(self, mail, key):
         """You answered in a conversation that a task came from: maybe it's done now."""
         mails = self._load()["mails"]
-        titles = [t["title"] for t in self._open_tasks() if (m := mails.get(t.get("email"))) and m["box"] == "in"
-                  and m["conversation"] == mail["conversation"] and m["at"] <= mail["at"]]
+        keys = {k for k, m in mails.items() if m["box"] == "in" and m["conversation"] == mail["conversation"] and m["at"] <= mail["at"]}
+        titles = [t["title"] for t in self._open_tasks() if t.get("email") in keys]
+        if any(s["key"] in keys for s in self.suggested()):
+            self._change(lambda data: [s.update(replied=mail["at"]) for s in data["suggested"] if s["key"] in keys])
         if titles:
             self._change(lambda data: data.update(replied={**(data.get("replied") or {}), **{t: key for t in titles}}))
 
@@ -615,6 +682,10 @@ class Emails:
         """What's known about an email: {"who", "subject", "box", ...}, or None."""
         return self._load()["mails"].get(key)
 
+    def mails(self):
+        """The same for all emails that it knows, by their keys."""
+        return self._load()["mails"]
+
     def link(self, key):
         """A link to an email, for the quick bar, or ''."""
         m = self.mail(key)
@@ -642,7 +713,7 @@ class Emails:
     def topics(self, now):
         data, today, out = self._load(), now.date(), []
         if said := self.new_tasks_line(data):
-            out.append(Topic("mail", f"mail:{len(data['made'])}:{data['untold'][-1]}", 88, said))
+            out.append(Topic("mail", f"mail:{len(data['made'])}:{data['suggested'][-1]['key']}", 88, said))
         for w in data["waiting"]:
             last = w.get("raised")
             if self._late(w, today) and (not last or working_days(date.fromisoformat(last), WAIT_DAYS) <= today):
@@ -661,18 +732,22 @@ class Emails:
             return f"{w['who']} owes you {w['what']}" + (f", from {w['source']}" if w.get("source") else "") + f", expected {on_day(date.fromisoformat(w['by']), today)}."
         return f"{capital(on_day(date.fromisoformat(w['at'][:10]), today))} you asked {w['who']} for {w['what']}, and I haven't seen an answer."
 
-    def new_tasks_line(self, data=None):
-        """The tasks it made and hasn't told you about, or ''."""
+    def new_tasks_line(self, data=None, ask=True):
+        """The tasks it suggests and hasn't told you about, or ''. ask: whether it asks what to do with them."""
         data = data or self._load()
-        new = [t for t in self._open_tasks() if t["title"] in data["untold"] and t.get("email")]
+        new = [s for s in data["suggested"] if not s["told"]]
         if not new:
             return ""
-        said = [self._task_line(t, data) for t in new[:MOST_SAID]]
-        more = f"; and {len(new) - MOST_SAID} more" if len(new) > MOST_SAID else ""
-        return f"I added {counted(len(new))} from your emails: {'; '.join(said)}{more}."
+        return f"I found {counted(len(new), 'possible task')} in your emails: {self._listed(new, data)}." + (
+            f" Shall I add {'it' if len(new) == 1 else 'them'} to your tasks?" if ask else
+            f" {'It waits' if len(new) == 1 else 'They wait'} under Suggested until you accept or dismiss {'it' if len(new) == 1 else 'them'}.")
+
+    def _listed(self, tasks, data):
+        """Tasks or suggestions, to say aloud."""
+        return "; ".join(self._task_line(t, data) for t in tasks[:MOST_SAID]) + (f"; and {len(tasks) - MOST_SAID} more" if len(tasks) > MOST_SAID else "")
 
     def _task_line(self, t, data):
-        m = data["mails"].get(t["email"])
+        m = data["mails"].get(t.get("email") or t.get("key"))
         due = f", due {spoken_day(date.fromisoformat(t['due']), self.tasks.today())}" if t["due"] else ""
         return t["title"] + due + (f", from {m['who']}" if m and m["box"] == "in" and not set(content_words(m["who"])) & set(content_words(t["title"])) else "")
 
@@ -680,8 +755,8 @@ class Emails:
         """It said this aloud."""
         now = now or datetime.now()
         if topic.kind == "brief" or topic.kind == "mail" and "waiting:" not in topic.key:
-            titles = self._now_told()
-            self.told_tasks = titles if topic.kind == "mail" else None
+            keys = self._now_told()
+            self.told_tasks = keys if topic.kind == "mail" else None
         elif topic.kind == "mail":
             id = int(topic.key.rsplit(":", 1)[1])
 
@@ -698,16 +773,13 @@ class Emails:
             self._change(lambda data: (data.get("replied") or {}).pop(topic.task["title"], None))
 
     def _now_told(self):
-        """You've heard which tasks are new. Returns their titles; 'all of these' is about them now."""
-        titles = self._change(self._all_told)
-        if titles:
-            self.tasks.show([t for t in self._open_tasks() if t["title"] in titles])
-        return titles
-
-    def _all_told(self, data):
-        titles = [t["title"] for t in self._open_tasks() if t["title"] in data["untold"]]
-        data["untold"] = []
-        return titles
+        """You've heard which suggestions are new. Returns their keys, or None."""
+        def change(data):
+            new = [s for s in data["suggested"] if not s["told"]]
+            for s in new:
+                s["told"] = True
+            return [s["key"] for s in new]
+        return self._change(change) or None
 
     # ================================================================ links to the emails, for the quick bar
     def links(self, said):
@@ -716,6 +788,7 @@ class Emails:
         if not data["mails"]:
             return ""
         keys = [t.get("email") for t in self.tasks.store.load()[::-1] if t.get("email") and f" {_plain(t['title'])} " in text]
+        keys += [s["key"] for s in data["suggested"] if f" {_plain(s['title'])} " in text]
         keys += [w["key"] for w in data["waiting"] + data["answered"] if f" {_plain(w['what'])} " in text and _plain(w["who"]) in text]
         keys += [k for k, m in data["mails"].items() if len(m["subject"]) > 8 and f" {_plain(m['subject'])} " in text and _plain(m["who"]) in text]
         keys = [k for k in dict.fromkeys(keys) if k in data["mails"]][:MOST_LINKS]
@@ -764,6 +837,8 @@ class Emails:
         by_task = {}
         for t in self.tasks.store.load():
             by_task.setdefault(t.get("email"), []).append(t["title"])
+        for s in data["suggested"]:
+            by_task.setdefault(s["key"], []).append(s["title"])
         for w in data["waiting"]:
             by_task.setdefault(w["key"] or None, []).append(w["what"])
         keys = sorted(data["mails"], key=lambda k: data["mails"][k]["at"], reverse=True)
@@ -781,16 +856,52 @@ class Emails:
         return self.open(next((k for k in hits if k in by_task), hits[0]))
 
     def email_tasks(self):
-        """The open tasks that came from emails."""
-        data = self._load()
+        """The open tasks that came from emails, and those that it suggests."""
+        data, said = self._load(), []
         tasks = sorted((t for t in self._open_tasks() if t.get("email")), key=lambda t: (t["due"] or "9999"))
-        self._change(self._all_told)
-        if not tasks:
-            return self._looked_at(data) + self._state()
-        self.tasks.show(tasks)
-        self.tasks.latest = (tasks[0]["title"], tasks[0]["project"]) if len(tasks) == 1 else self.tasks.latest
-        more = f"; and {len(tasks) - MOST_SAID} more" if len(tasks) > MOST_SAID else ""
-        return f"You have {counted(len(tasks), 'open task')} from your emails: {'; '.join(self._task_line(t, data) for t in tasks[:MOST_SAID])}{more}." + self._state()
+        if tasks:
+            self.tasks.show(tasks)
+            self.tasks.latest = (tasks[0]["title"], tasks[0]["project"]) if len(tasks) == 1 else self.tasks.latest
+            said.append(f"You have {counted(len(tasks), 'open task')} from your emails: {self._listed(tasks, data)}.")
+        if new := data["suggested"]:
+            self._now_told()
+            self.told_tasks = [s["key"] for s in new]
+            said.append(f"I {'also ' if tasks else ''}suggest {counted(len(new))}: {self._listed(new, data)}. Shall I add {'it' if len(new) == 1 else 'them'} to your tasks?")
+        return (" ".join(said) or self._looked_at(data)) + self._state()
+
+    def _picked(self, which):
+        """The suggestions that you mean, going by their numbers in context(). ([keys], what to ask when that isn't clear)"""
+        there = {s["key"]: s for s in self.suggested()}
+        shown = [k for k in self.numbered if k in there]
+        if not shown:
+            return [], "There are no suggested tasks at the moment."
+        numbers = which if isinstance(which, list) else [which]
+        keys = [self.numbered[int(n) - 1] for n in numbers if str(n).strip().isdigit() and 0 < int(n) <= len(self.numbered)]
+        keys = [k for k in dict.fromkeys(keys) if k in there]
+        # The model picks one also when several fit, or another one than you named: then it asks
+        mails, wanted = self._load()["mails"], self._wanted(self.heard)
+        fit = self._best(shown, lambda k: " ".join([there[k]["title"], *there[k]["points"], mails.get(k, {}).get("who", ""), mails.get(k, {}).get("subject", "")]), wanted) if wanted else []
+        if not keys and len(shown) == 1 and not wanted:
+            keys = shown
+        if not keys or fit and not set(keys) <= set(fit) and not _ALL.search(self.heard) or len(keys) < len(fit) < len(shown):
+            self.told_tasks = fit or shown
+            return [], f"Which one do you mean: {'; '.join(there[k]['title'] for k in (fit or shown)[:MOST_SAID])}?"
+        return keys, ""
+
+    def accept_suggested(self, which=None):
+        return self._decide(self.accept, which)
+
+    def dismiss_suggested(self, which=None):
+        return self._decide(self.dismiss, which)
+
+    def _decide(self, do, which):
+        keys, ask = self._picked(which)
+        return ask or self._done_with(do, keys)
+
+    def _done_with(self, do, keys):
+        """Accepts or dismisses these, and keeps how to take it back for 'undo that'. The others stay to be answered."""
+        said, self.decided = do(keys)
+        return said
 
     def waiting_for(self, who=None):
         """What others still owe you an answer to."""
@@ -891,7 +1002,7 @@ class Emails:
             self.asked_for = datetime.now()
             return f"There {'is' if len(self.queue) == 1 else 'are'} {counted(len(self.queue), 'new email')}. I'll tell you what they need from you once I've read them."
         if new := self.new_tasks_line():
-            self._now_told()
+            self.told()
             return new
         return "Nothing has come in since I last looked. " + self.email_tasks()
 
@@ -919,7 +1030,7 @@ class Emails:
     @property
     def for_skills(self):
         """Functions that only a skill has."""
-        return [Tool("process_emails", "Read all new emails now and make tasks of what they ask.", self.process_emails, {})]
+        return [Tool("process_emails", "Read all new emails now and suggest tasks for what they ask.", self.process_emails, {})]
 
     def _looked_at(self, data):
         """What to say when no email asks for anything: on what that's based."""
@@ -938,9 +1049,8 @@ class Emails:
         return self.new_tasks_line() or "I've read your new emails. None of them needs anything from you."
 
     def told(self):
-        """The new tasks were said aloud, after you asked."""
-        titles = self._now_told()
-        self.told_tasks = titles or None
+        """The new suggestions were said aloud, after you asked."""
+        self.told_tasks = self._now_told()
 
     def emails_to_tasks(self, on=None):
         off = str(on).lower() in ("false", "no", "off", "0") or bool(_OFF.search(self.heard))
@@ -949,9 +1059,9 @@ class Emails:
         self._keep_settings()
         if off:
             self.queue = []
-            return "Okay, I no longer read your emails. The tasks that I made from them stay."
+            return "Okay, I no longer read your emails. The tasks from them stay."
         self.next_read = datetime.min
-        return "Okay, I'll read your emails and make tasks of what they ask of you."
+        return "Okay, I'll read your emails and suggest a task when one asks something of you."
 
     def _state(self):
         """What to add when it isn't reading, so that 'nothing' isn't taken for good news."""
@@ -967,6 +1077,11 @@ class Emails:
         text = self.heard
         question, self.question = self.question, None
         told, self.told_tasks = self.told_tasks, None
+        undo, self.decided = self.decided, None
+        there = {s["key"]: s["title"] for s in self.suggested()} if told else {}
+        told = self.named = [k for k in told or [] if k in there]
+        if undo and says_undo(text):
+            return undo()
         if question:
             key, id = question
             if _SETTLED.search(text) and not _NOT_YET.search(re.sub(r"\bno longer\b|don'?t need", "", text, flags=re.I)):
@@ -975,60 +1090,82 @@ class Emails:
                 return self.open(key) + self.reminder(id) if key else self._settle(id)
             if said_no(text, ("later",)):
                 return "Okay, I'll bring it up again in a few days if there's still no answer."
-        if told and _NOT_A_TASK.match(text):
-            if len(told) == 1 or re.search(r"\b(?:them|those|both|all)\b", text, re.I):
-                return self._drop(told)
+        if told and len(text.split()) <= 6 and _LATER.search(text):
+            return "Okay, it stays among the suggested tasks." if len(told) == 1 else "Okay, they stay among the suggested tasks."
+        if told and said_yes(text, ("add", "add it", "add them", "add all", "add both", "accept", "all", "all of them", "both"), ("to", "my", "tasks", "list", "all", "them", "both")):
+            return self._done_with(self.accept, told)
+        no = told and said_no(text, ("dismiss", "none", "none of them"), ("all", "both"), ("add", "add it", "add them"))
+        if told and (no or _NOT_A_TASK.match(text)):
+            if no or len(told) == 1 or _ALL.search(text):
+                return self._done_with(self.dismiss, told)
             self.told_tasks = told
-            return f"Which one should I remove: {'; '.join(told[:MOST_SAID])}?"
+            return f"Which one should I dismiss: {'; '.join(there[k] for k in told[:MOST_SAID])}?"
         if _OPEN_THAT.match(text) and (key := self._latest_key()):
             return self.open(key)
         return None
-
-    def _drop(self, titles):
-        gone = self.tasks.drop_titles(titles)
-        return f"Okay, I removed {joined(gone)}." if gone else "That's not on your list any more."
 
     def _hear(self, text, now=None):
         self.heard, self.now = text.replace("\u2019", "'"), now or datetime.now()
 
     def drop_question(self):
-        self.question = self.told_tasks = None
+        self.question = self.told_tasks = self.decided = None
+        self.named = []
 
-    sounds_like = ("do I have new mail?", "did she answer my email?", "who am I waiting for?", "open the email from the bank")
+    sounds_like = ("do I have new mail?", "did she answer my email?", "who am I waiting for?", "open the email from the bank",
+                   "accept the suggested task", "dismiss that suggestion from my emails")
 
     def rules_out(self, text):
-        return bool(_WRITES.search(text.replace("\u2019", "'")))
+        return bool(_WRITES.search(text.replace("\u2019", "'"))) and not self._names_one(text)
+
+    def _names_one(self, text):
+        """Is there a word in this from the suggestions that it named just now? 'Put the diagram on my list' accepts one."""
+        there = {s["key"]: s for s in self.suggested()} if self.named else {}
+        words = [w for w in content_words(text) if w not in _VAGUE and len(w) > 2]
+        return any(same_word(w, v) for k in self.named if k in there for v in content_words(" ".join([there[k]["title"], *there[k]["points"]])) for w in words)
 
     def about(self, text):
         if self.rules_out(text):
             return False
         text = text.replace("\u2019", "'")
-        if _ABOUT.search(text):
+        if _ABOUT.search(text) or self.named and not asks_something(text):  # 'only the first one', right after it named them
+            return True
+        data = self._load()
+        if data["suggested"] and _DECIDES.search(text):
             return True
         words = content_words(text)  # 'Priya sent the test results'
         return any(any(same_word(w, v) for w in words for v in content_words(x["who"])) and any(
-            same_word(w, v) for w in words for v in content_words(x["what"]) if len(v) > 3) for x in self._load()["waiting"])
+            same_word(w, v) for w in words for v in content_words(x["what"]) if len(v) > 3) for x in data["waiting"])
 
     def instead_of(self, text):
         """With emails, there are better functions than these."""
+        if self._names_one(text) or self.named and any(w in ORDINALS for w in plain_words(text)):  # it's about what it just suggested
+            return {"add_task", "remove_task", "complete_task", "update_task"}
         return {"list_tasks"} if re.search(r"\b(?:from|in|out of) (?:my |the |today's |this week's )*(?:e-?mails?|inbox)\b", text, re.I) else set()
 
     def context(self, text="", now=None):
         self._hear(text, now)
-        waiting = self._load()["waiting"][-10:]
-        return (("You read the user's Outlook emails, and make tasks of what they ask of the user. You can open an email in Outlook, but not write, "
+        data = self._load()
+        waiting = data["waiting"][-10:]
+        there = {s["key"]: s for s in data["suggested"]}
+        self.numbered = [k for k in dict.fromkeys([*self.named, *there]) if k in there][:15]
+        suggested = "Suggested tasks from emails, which aren't on the user's task list until they accept them:\n" + "\n".join(
+            f"{n}. {self._task_line(there[k], data)}" for n, k in enumerate(self.numbered, 1)) + "\n" if self.numbered else ""
+        return (("You read the user's Outlook emails, and suggest tasks for what they ask of the user. You can open an email in Outlook, but not write, "
                 "send, move or delete one. Call these only when the user asks about their own emails, not when they ask for advice about emails.\n"
-                 if self.reads else "") + "What the user is waiting for from others:\n" + ("\n".join(f"- {w['what']}, from {w['who']}" for w in waiting) or "(none)"))
+                 if self.reads else "") + suggested + "What the user is waiting for from others:\n" + ("\n".join(f"- {w['what']}, from {w['who']}" for w in waiting) or "(none)"))
 
     @property
     def tools(self):
         return [t for t in self._all_tools() if self.reads or t.name in ("waiting_for", "stop_waiting")]
 
     def _all_tools(self):
+        which = {"which": ({"type": "array", "items": {"type": "integer"}}, "The numbers of the suggested tasks that the user means. All numbers if they mean all", True)}
         return [
             *([Tool("open_email", "Open one email in Outlook, so that the user can read or answer it.", self.open_email, {
                 "which": ("string", "Which one: who it's from or what it's about, in the user's words", False)})] if _OPEN.search(self.heard) else []),
-            Tool("email_tasks", "Tell the user what their emails ask of them: the tasks and actions that came from emails.", self.email_tasks, {}),
+            Tool("email_tasks", "Tell the user what their emails ask of them: the tasks and actions that came from emails, and the suggested ones.", self.email_tasks, {}),
+            *([Tool("accept_suggested", "Put suggested tasks on the user's task list, because the user accepts or wants them.", self.accept_suggested, which),
+               Tool("dismiss_suggested", "Take suggested tasks away, because the user doesn't want them or they aren't for the user.", self.dismiss_suggested, which)] if self.numbered else []),
             Tool("waiting_for", "Tell the user who hasn't answered yet and what they're waiting for from others, or whether a certain person has "
                  "answered.", self.waiting_for, {"who": ("string", "Only if they ask about one person or one thing", False)}),
             Tool("stop_waiting", "The user got the answer they were waiting for, or doesn't need it any more: take it off the list of answers they're "
@@ -1036,7 +1173,7 @@ class Emails:
             Tool("find_emails", "Tell the user which emails they got today, or whether there's an email from someone or about something.",
                  self.find_emails, {"who_or_what": ("string", "Only if they ask about a certain person or subject", False)}),
             Tool("check_email", "Look for new emails right now, when the user tells you to check or read their email or inbox.", self.check_email, {}),
-            *([Tool("emails_to_tasks", "Turn reading the emails and making tasks of them on or off.", self.emails_to_tasks, {
+            *([Tool("emails_to_tasks", "Turn reading the emails and suggesting tasks from them on or off.", self.emails_to_tasks, {
                 "on": ("boolean", "False to turn it off", True)})] if _SWITCH.search(self.heard) else [])]
 
 
@@ -1084,8 +1221,11 @@ def main():
             continue
         if mail["box"] == "in" and not tasks and in_action_folder(mail):
             tasks = [{"title": "handle this email (you put it in a folder for actions)", "due": None}]
-        for t in tasks:
-            print(f"   TASK: {t['title']}" + (f"  (due {t['due']})" if t["due"] else ""))
+        if tasks:
+            t = one_task(tasks, mail)
+            print(f"   SUGGESTED TASK: {t['title']}" + (f"  (due {t['due']})" if t["due"] else ""))
+            for p in t["points"]:
+                print(f"      - {p}")
         for a in asked:
             print(f"   WAITING FOR {a['who']}: {a['what']}" + (f"  (by {a['due']})" if a["due"] else ""))
         if not tasks and not asked:

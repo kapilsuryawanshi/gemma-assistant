@@ -91,6 +91,18 @@ def test_doing_something_says_what_came_of_it_and_offers_undo(bar):
     assert bar.overview.told.cget("text") == "It's back." and not bar.overview.undo.winfo_manager()
 
 
+def test_the_email_and_the_choices_of_a_suggestion(bar):
+    say = lambda text: lambda: text  # noqa: E731
+    bar.pages["tasks"] = [Section("Suggested", [Item("Reply", "one\ntwo", link=Action("Email from Priya: " + "Kick-off " * 40, say("Opened.")), buttons=(Action("Accept", say("Added.")), Action("Dismiss", say("Gone."))))])]
+    bar.open_overview("tasks")
+    titles(bar)
+    row = bar.overview.rows[0]
+    assert row.link.cget("text").startswith("Email from Priya") and row.link.winfo_reqwidth() <= bar.overview.width
+    for widget, said in ((row.link, "Opened."), (row.buttons[0], "Added."), (row.buttons[1], "Gone.")):
+        click(bar, widget)
+        assert bar.overview.told.cget("text") == said
+
+
 def test_the_menu_of_an_entry(bar):
     bar.open_overview("tasks")
     menu = bar.overview.options(TASK)

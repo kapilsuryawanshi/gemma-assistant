@@ -209,6 +209,23 @@ class Overview(tk.Frame):
             detail = tk.Label(row, text=item.detail, bg=BG, fg=MUTED, font=self.small, anchor="w", justify="left", wraplength=max(80, room), bd=0, padx=0, pady=0)
             detail.grid(row=1, column=1, columnspan=2, sticky="ew", pady=(round(2 * self.k), 0))
             parts.append(detail)
+        if item.link:
+            link = row.link = tk.Label(row, text=cut(item.link.label, self.small, max(80, room)), bg=BG, fg=ACCENT, font=self.small, anchor="w", cursor="hand2", bd=0, padx=0, pady=0)
+            link.grid(row=2, column=1, columnspan=2, sticky="w", pady=(round(2 * self.k), 0))
+            link.bind("<ButtonRelease-1>", lambda _e: self._do(item.link))
+            parts.append(link)
+        inside = parts
+        if item.buttons:
+            choice = tk.Frame(row, bg=BG)
+            choice.grid(row=3, column=1, columnspan=2, sticky="w", pady=(round(5 * self.k), round(2 * self.k)))
+            parts.append(choice)
+            row.buttons = [tk.Label(choice, text=b.label, bg=ACCENT_SOFT if n == 0 else BORDER, fg=ACCENT if n == 0 else TEXT, font=self.small, cursor="hand2", bd=0,
+                                    padx=round(10 * self.k), pady=round(3 * self.k)) for n, b in enumerate(item.buttons)]
+            for label, b in zip(row.buttons, item.buttons):
+                label.pack(side="left", padx=(0, round(6 * self.k)))
+                label.bind("<ButtonRelease-1>", lambda _e, b=b: self._do(b))
+                self._wheel(label)
+            inside = parts + row.buttons  # (they keep their own color)
 
         def paint(color):
             for w in parts:
@@ -221,7 +238,7 @@ class Overview(tk.Frame):
                 dots.pack(side="right")
 
         def leave(e):
-            if row.winfo_containing(e.x_root, e.y_root) not in parts:
+            if row.winfo_containing(e.x_root, e.y_root) not in inside:
                 paint(BG)
                 dots.pack_forget()
                 right.pack(side="right")

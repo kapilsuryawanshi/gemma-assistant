@@ -390,7 +390,6 @@ NOON = datetime(2027, 1, 6, 12)
 def test_a_check_in_offers_to_go_through_them(s):
     asks(s, "count the rooms")
     s.checkins._change(lambda data: data.update(briefed="2027-01-06"))
-    s.emails._change(lambda data: data.update(untold=[]))
     topic = s.checkins.pick(NOON)
     assert topic.kind == "sort" and topic.text == "1 action from others is waiting for your decision. Shall we go through them now?"
     s.checkins.raised(topic, topic.text, NOON)

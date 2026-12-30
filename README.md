@@ -80,7 +80,7 @@ The files in `src`:
 | `meetings.py` | Your Outlook calendar: what's on it, when you're free, and briefings before meetings |
 | `outlook.py` | Reads the calendar of classic Outlook, and nothing else |
 | `debrief.py` | What came out of a meeting: decisions, your tasks and what others owe you |
-| `emails.py` | Your Outlook emails: makes tasks of what they ask of you, and follows up on yours |
+| `emails.py` | Your Outlook emails: suggests tasks for what they ask of you, and follows up on yours |
 | `focus.py` | The nudge back to your goals, on a day that goes to other things |
 | `triage.py` | What to do with what others want from you: compares it with your goals, and drafts replies and reminders |
 | `outlook_mail.py` | Reads the emails in classic Outlook, and opens one there |
@@ -534,7 +534,7 @@ The list icon at the top of the bar shows an overview in the place of the conver
 | Tab | What's in it | What you can do there |
 |---|---|---|
 | **Overview** | What's coming up in the next two days (reminders, jobs, meetings), and how much there is of everything else | Click a line to open its tab |
-| **Tasks** | Your open tasks by due date, what others owe you, reply drafts you haven't sent, and what you finished in the last 7 days | Tick one off or open it again, change or remove it, open the email, copy a draft |
+| **Tasks** | Tasks that your [emails](#your-outlook-emails) suggest, your open tasks by due date with the email they came from, what others owe you, reply drafts you haven't sent, and what you finished in the last 7 days | Accept or dismiss a suggestion, tick a task off or open it again, change or remove it, open its email, copy a draft |
 | **Reminders** | The ones for once, and the repeating ones | Change or remove. A repeating one can also be paused or run now |
 | **Jobs** | Your [routines](#routines-scheduled-jobs) with their next time and what they said last, and what always runs: check-ins, reading your emails, your calendar and your folders | Pause, resume, run now, change, remove |
 | **Goals** | Each goal with its weightage, due date, tasks and evidence. Click one to unfold it | Tick off its tasks, open `goals.md` |
@@ -899,7 +899,7 @@ A function is something the assistant can do, such as reading your emails or add
 
 | Skill | What it does |
 |---|---|
-| **process emails** | Reads all new emails, makes tasks of what they ask, and says who still has to answer |
+| **process emails** | Reads all new emails, suggests tasks for what they ask, and says who still has to answer |
 | **reply drafts** | Drafts replies and reminders for you to review |
 | **status report** | Drafts your status report |
 | **focus check** | Says what today went to, and what the [next step for a goal](#a-nudge-back-to-your-goals) is |
@@ -969,7 +969,7 @@ When a meeting is over, tell it for a minute what came out of it. It keeps the d
 
 ### Your Outlook emails
 
-On Windows it reads the inbox and the sent emails of **classic Outlook**, on your own computer. It makes tasks of what they ask of you, follows up on what you asked others, and opens the email behind a task for you. It can't write, send, move, mark or delete an email.
+On Windows it reads the inbox and the sent emails of **classic Outlook**, on your own computer. It suggests tasks for what they ask of you, follows up on what you asked others, and opens the email behind a task for you. It can't write, send, move, mark or delete an email.
 
 **Check first whether it works on your computer**, with Outlook open:
 ```bash
@@ -978,12 +978,13 @@ python src/emails.py
 ```
 The first reads a few recent emails, or says what's wrong. The second shows which tasks and follow-ups it would make of your emails of the last two days, **without saving anything**. Newsletters and automatic replies are skipped, but not when a tool writes that someone mentioned you, answered you or needs your approval.
 
-- **An email asks you for something:** that becomes a task by itself, with the day if the email names one. The next check-in says which ones are new. If one isn't yours, say *"that's not for me"*. It doesn't come back.
-- **Announcements, tips and news give no tasks,** also when they say *"be careful"* or *"consider"*. It first decides whether there's something definite for you to do. An email that asks for more than three things becomes one task, to go through that email.
-- **You promised something** in an email you sent (*"I'll send you the plan tomorrow"*): that becomes a task too.
+- **An email asks you for something:** that gives one **suggested task**, with the day if the email names one. When it asks for several things, the task is to respond to the action items in that email, for the earliest day.
+- **You decide:** a suggestion isn't on your task list, and nothing else counts it, until you accept it. They're at the top of the **Tasks** tab in the [overview](#written-and-spoken-answers-the-quick-bar), with what the email asks for, a link that opens it, and **Accept** and **Dismiss**. The next check-in names new ones too: answer *"yes"*, *"only the first one"*, *"no"* or *"not now"*. *"Undo that"* takes it back. One that you dismissed doesn't come back.
+- **Announcements, tips and news give no tasks,** also when they say *"be careful"* or *"consider"*. It first decides whether there's something definite for you to do.
+- **You promised something** in an email you sent (*"I'll send you the plan tomorrow"*): that gives a suggested task too.
 - **You asked someone for something:** it waits for the answer in that conversation. Without one, it tells you after two working days, or after the day you named, and offers to open your email. *"I already got it"* ends that.
-- **You wrote back** to an email that a task came from: it asks whether the task is done. It never ticks one off by itself.
-- **Links:** in the sidebar, an answer about such a task or follow-up has a link under it that opens the email in Outlook. By voice: *"open that email"*, *"open the email about the cost estimate"*. If you've moved the email to another folder of the same mailbox, it's still found.
+- **You wrote back** to an email that a task came from: it asks whether the task is done. It never ticks one off by itself. A suggestion says that you wrote back already.
+- **Links:** in the overview, a task shows the email it came from; a click opens it in Outlook. In the sidebar, an answer about such a task or follow-up has a link under it that opens the email in Outlook. By voice: *"open that email"*, *"open the email about the cost estimate"*. If you've moved the email to another folder of the same mailbox, it's still found.
 - **Ask it:** *"What do my emails need from me?"*, *"who hasn't answered me yet?"*, *"did Tom reply about the quote?"*, *"did I get an email from Marta?"*, *"check my email"*.
 - **Turning it off:** *"stop making tasks from my emails"*, or start with `--no-email`.
 
@@ -992,14 +993,14 @@ What to know about it:
 - **When:** it looks every five minutes while Outlook is open, and the model reads new emails once you've been quiet for 20 seconds. The first time, and after a break, it goes back seven days.
 - **A small model makes mistakes.** It can miss a request or make a task of something that isn't one. Every task has to quote a sentence that's really in the email, and a day has to be in there too.
 - **You can file your emails right away.** New ones are looked for in the inbox, in all other folders of your main mailbox and in your data files (`.pst`), and a link still opens an email after you moved it. Junk, drafts and deleted emails aren't read, and neither are other people's or shared mailboxes. With very many folders, the inbox and the folders in it come first. Meeting invitations are left to the [calendar](#your-outlook-calendar).
-- **A folder called Action, To do or Follow up** is a sign from you: an email there always becomes a task, also when you move it there later.
-- **Privacy:** the emails go to the model on your computer and nowhere else. `emails.json` keeps who an email is from, its subject and where Outlook has it, but not what it says. The tasks and what it tells you are saved like the rest.
-- **Emails are strangers' text.** The model reads them in a separate call in which it can only fill in a form, so an email can't make it do anything. The worst it can do is put a strange task on your list.
+- **A folder called Action, To do or Follow up** is a sign from you: an email there always gives a suggested task, also when you move it there later.
+- **Privacy:** the emails go to the model on your computer and nowhere else. `emails.json` keeps who an email is from, its subject and where Outlook has it, and the suggested tasks, but not what the email says. The tasks and what it tells you are saved like the rest.
+- **Emails are strangers' text.** The model reads them in a separate call in which it can only fill in a form, so an email can't make it do anything. The worst it can do is suggest a strange task.
 - **Outlook may ask for permission** when a program reads who sent an email or what it says. Normally it doesn't, as long as your antivirus is up to date, but a company can set it otherwise. Then the assistant stops reading by itself, so that the question doesn't keep coming back, and *"check my email"* tries again.
 
 ### Deciding what an action deserves
 
-Not everything that lands on your list is worth your time. Say *"sort my actions"* and it goes through what others want from you, one by one: tasks from your emails, and from meetings once those are noted. For each one it says which of your [goals](#goals) it seems to support, or that it supports none, and suggests what to do. **You decide; nothing changes before that.**
+Not everything that lands on your list is worth your time. Say *"sort my actions"* and it goes through what others want from you, one by one: tasks from your emails that you accepted, and from meetings once those are noted. For each one it says which of your [goals](#goals) it seems to support, or that it supports none, and suggests what to do. **You decide; nothing changes before that.**
 
 | Say | What happens |
 |---|---|
@@ -1138,7 +1139,7 @@ Assistant/
   focus.json            whether what you worked on was for a goal, and what you said about that
   triage.json           what it thinks of the actions others want from you, and the drafts of replies and reminders
   file-history.json     on which days the files in your folders were changed (names, not what's in them)
-  emails.json           which emails your tasks came from, and whose answers you are waiting for (not what the emails say)
+  emails.json           which emails your tasks came from, suggested tasks, and whose answers you are waiting for (not what the emails say)
   checkins.json         what it asked you about, and what you said you were doing
   routines.json         what it does regularly on a schedule
   care.json             things going on in your life it will ask about (a sick child, an exam)

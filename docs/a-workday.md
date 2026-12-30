@@ -14,7 +14,7 @@ Too early for that? Ask when you want it: *"What matters today?"*
 
 ## 9:00, emails
 
-Say *"process my emails"*. It reads the new ones, makes tasks of what they ask of you, and says who still owes you an answer.
+Say *"process my emails"*. It reads the new ones, suggests a task for each one that asks something of you, and says who still owes you an answer. Say *"yes"* to add the tasks, or pick them in the overview.
 
 Then say *"sort my actions"*. It goes through what others want from you, one by one, and suggests what each deserves. You decide:
 

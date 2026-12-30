@@ -94,7 +94,7 @@ RECEIVED += [
     ("Hi Kapil,\n\nsome general advice first: keep the slides short, avoid jargon, and speak slowly. Also, please send me your final slides by Friday so that I can upload them.\n\nMarta",
      [("slides", "2027-01-08")], {"sender": "Marta Diaz", "subject": "Conference talk"}),
     ("Hi Kapil,\n\nfor the kick-off please:\n1. send me the price list\n2. update the network diagram\n3. book a workshop room\n4. invite the vendor\n5. prepare the agenda\n\nTom",
-     [("5 points", None)], {"sender": "Tom Berg", "subject": "Kick-off"}),
+     [("price", None), ("diagram", None), ("room", None), ("vendor", None), ("agenda", None)], {"sender": "Tom Berg", "subject": "Kick-off"}),
     # added after the wording was settled
     ("Hi all,\n\nthe release went live last night, thanks to everyone. The next one is planned for March. Kapil, can you send me the list of open defects before our call on Monday?\n\nTom",
      [("defects", "2027-01-11")], {"sender": "Tom Berg", "subject": "Release"}),
@@ -183,6 +183,15 @@ VOICE = [
     ("Is there anything people want from me in my mail?", "email_tasks"), ("Whose answers am I missing?", "waiting_for"),
     ("Bring up what Marta wrote about the purchase order", "open_email"), ("Got the quote from Tom already", "stop_waiting"),
     ("I'm waiting for the bus", None)]
+# About the two suggested tasks: 1 is Tom's test environment, 2 is Marta's security training. told: it has just named them
+SUGGESTED = [
+    ("Accept the suggested task about the test environment", False, ("accept_suggested", [1])), ("Dismiss the suggestion about the security training", False, ("dismiss_suggested", [2])),
+    ("Accept all suggested tasks", False, ("accept_suggested", [1, 2])), ("I don't want any of the tasks you suggested from my emails", False, ("dismiss_suggested", [1, 2])),
+    ("What tasks do you suggest from my emails?", False, ("email_tasks", None)), ("Open the email from Marta about the training", False, ("open_email", None)),
+    ("Only the first one", True, ("accept_suggested", [1])), ("Take the one from Marta, please", True, ("accept_suggested", [2])),
+    ("The second one isn't for me", True, ("dismiss_suggested", [2])), ("I'd like to have both on my list", True, ("accept_suggested", [1, 2])),
+    ("The training one is done already, drop it", True, ("dismiss_suggested", [2])), ("Put the test environment on my to-do list", True, ("accept_suggested", [1])),
+    ("I'm going to lunch now", True, None), ("Remind me at 4 pm to call Tom", True, ("set_reminder", None)), ("Add buy milk to my tasks", False, ("add_task", None))]
 
 
 def voice(model, part, of):
@@ -193,8 +202,8 @@ def voice(model, part, of):
     from test_meetings import FakeOutlook
     from toolbox import Toolbox
     good, now = 0, datetime.strptime(AT, "%Y-%m-%d %H:%M")
-    cases = VOICE[part::of]
-    for said, wanted in cases:
+    cases = [*((said, None, wanted) for said, wanted in VOICE), *SUGGESTED][part::of]
+    for said, told, wanted in cases:
         folder = Path(tempfile.mkdtemp())
         home = assistant.Home(folder / "Assistant", folder)
         tasks = Tasks(home.tasks_path)
@@ -202,6 +211,11 @@ def voice(model, part, of):
         for mail, title in ((received("x", "Cost estimate"), "send Priya the cost estimate"), (received("y", "Design review"), "update the integration diagram"),
                             (received("z", "Purchase order", "Marta Diaz"), "approve the purchase order")):
             tasks.add_from_email(title, None, e._record({**mail, "conversation": title}))
+        for title, subject, who in (("prepare the test environment", "Test phase", "Tom Berg"), ("complete the security training", "Training", "Marta Diaz")) if told is not None else ():
+            mail = {**received(title, subject, who), "conversation": title}
+            e._suggest([{"title": title, "due": None}], mail, e._record(mail))
+        if told:
+            e.told()
         for what, who in (("the firewall rules", "Priya Shah"), ("the vendor quote", "Tom Berg")):
             mail = {**sent(what, what, who), "conversation": what}
             e._follow([{"what": what, "who": who, "due": None}], mail, e._record(mail))
@@ -209,11 +223,15 @@ def voice(model, part, of):
         box = Toolbox(lambda messages, tools: picked.extend(ollama_tools(model, messages, tools)) or [])
         for module in (e, Checkins(home.checkins_path, tasks), Reminders(home, model), tasks, Meetings(read=FakeOutlook(), note=lambda t: None)):
             box.register(module)
-        box.command(said, now)
-        box.use_tools(said, now)
+        if not box.command(said, now):
+            box.use_tools(said, now)
         got = picked[0][0] if picked else None
         if got == "find_emails" and emails._OPENS.search(said) or got == "check_email" and emails._WHICH.search(said):
             got = "open_email" if got == "find_emails" else "find_emails"  # the code sees to that
+        if told is not None and wanted:
+            wanted, numbers = wanted
+            if numbers and got == wanted:
+                got = wanted if sorted(int(n) for n in picked[0][1].get("which") or []) == numbers else f"{got} of others"
         ok = got in wanted if isinstance(wanted, tuple) else got == wanted
         good += ok
         print("ok  " if ok else "MISS", said, "->", picked[:1], flush=True)

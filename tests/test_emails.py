@@ -75,6 +75,14 @@ def titles(e):
     return [t["title"] for t in e.tasks.store.load()]
 
 
+def suggestions(e):
+    return [s["title"] for s in e.suggested()]
+
+
+def accept_all(e):
+    return e.accept([s["key"] for s in e.suggested()])
+
+
 def ask(e, text, tool, **arguments):
     e.context(text)
     return next(t for t in e.tools if t.name == tool).run(arguments)
@@ -124,9 +132,11 @@ def test_the_same_thing_in_other_words():
 
 # ---------------------------------------------------------------- tasks
 
-def test_an_email_becomes_a_task(e):
+def test_an_email_suggests_a_task_and_you_accept_it(e):
     e.model.received = [ESTIMATE, {**ESTIMATE, "who": "someone else", "task": "book the room"}, {**ESTIMATE, "quote": "Wire the money right now please", "task": "wire the money"}]
     arrives(e, mail())
+    assert not titles(e)  # not before you accept it
+    accept_all(e)
     task, = e.tasks.store.load()
     assert (task["title"], task["due"]) == ("send Priya the cost estimate", (TODAY + timedelta(days=1)).isoformat())
     assert e._load()["mails"][task["email"]]["who"] == "Priya Shah"
@@ -139,7 +149,7 @@ def test_a_courtesy_is_not_a_request(e):
     text = "Let me know if you have any questions."
     e.model.received = [{**ESTIMATE, "quote": text, "task": "let Priya know questions"}]
     arrives(e, mail(text))
-    assert not titles(e)
+    assert not suggestions(e)
 
 
 def test_newsletters_and_automatic_replies_never_reach_the_model(e):
@@ -150,19 +160,19 @@ def test_newsletters_and_automatic_replies_never_reach_the_model(e):
 def test_in_copy_only_what_names_you(e):
     e.model.received = [ESTIMATE]
     arrives(e, mail(me="copy"))
-    assert not titles(e)
+    assert not suggestions(e)
     arrives(e, mail("Kapil, " + ESTIMATE["quote"], me="copy", conversation="c2"))
-    assert titles(e) == ["send Priya the cost estimate"]
+    assert suggestions(e) == ["send Priya the cost estimate"]
 
 
 def test_a_reminder_in_the_same_conversation_is_no_second_task(e):
     e.model.received = [ESTIMATE]
     arrives(e, mail())
-    e.tasks.drop_titles(titles(e))  # and one that you took off doesn't come back
+    e.dismiss([e.suggested()[0]["key"]])  # and one that you dismissed doesn't come back
     arrives(e, mail("Hi. " + ESTIMATE["quote"]))
-    assert not titles(e)
+    assert not suggestions(e)
     arrives(e, mail("Hello. " + ESTIMATE["quote"], conversation="another"))
-    assert len(titles(e)) == 1
+    assert len(suggestions(e)) == 1
 
 
 def test_undo_is_about_your_own_change(e):
@@ -170,7 +180,7 @@ def test_undo_is_about_your_own_change(e):
     e.model.received = [ESTIMATE]
     arrives(e, mail())
     assert "water the plants" in e.tasks.undo_task_change()
-    assert titles(e) == ["send Priya the cost estimate"]
+    assert not titles(e) and suggestions(e) == ["send Priya the cost estimate"]
 
 
 def test_an_interruption_leaves_nothing_half_done(e):
@@ -184,7 +194,7 @@ def test_an_interruption_leaves_nothing_half_done(e):
     assert len(e.queue) == 1 and not e._load()["mails"]
     e.model.received = [ESTIMATE]
     e.work(e.model)
-    assert not e.queue and len(titles(e)) == 1
+    assert not e.queue and len(suggestions(e)) == 1
 
 
 def test_an_email_the_model_makes_nonsense_of_is_left_out(e):
@@ -200,43 +210,82 @@ def test_an_email_the_model_makes_nonsense_of_is_left_out(e):
     first = e.queue[0]
     first["text"] = "x is a text that's long enough\n\nx\nx"
     e.work(sometimes)
-    assert not e.queue and len(titles(e)) == 1
+    assert not e.queue and len(suggestions(e)) == 1
 
 
 def test_a_promise_becomes_a_task(e):
     e.model.sent = [{"quote": "I'll send you the plan tomorrow", "kind": "promise", "what": "send Priya the plan", "who": "Priya", "due": "tomorrow"},
                     {"quote": "I have updated chapter 3", "kind": "promise", "what": "update chapter 3", "who": "Priya", "due": ""}]
     arrives(e, mail("I'll send you the plan tomorrow. I have updated chapter 3.", box="sent"))
-    assert titles(e) == ["send Priya the plan"]
+    assert suggestions(e) == ["send Priya the plan"]
 
 
 @pytest.mark.parametrize("kind", ["advice", "advertising", "news"])
 def test_an_announcement_is_no_task_whatever_it_advises(e, kind):
     e.model.kind, e.model.received = kind, [ESTIMATE]
     arrives(e, mail())
-    assert not titles(e) and len(e.model.prompts) == 1  # it isn't even searched for requests
+    assert not suggestions(e) and len(e.model.prompts) == 1  # it isn't even searched for requests
 
 
-def test_an_email_that_asks_for_a_lot_is_one_task(e):
+def test_an_email_is_one_task_however_much_it_asks(e):
     asks = ["send the price list", "review the network diagram by Friday", "book the workshop room", "update the risk register"]
-    e.model.received = [{"quote": a, "who": "Kapil", "task": a, "due": "by tomorrow" if "price" in a else ""} for a in asks[:3]]
-    arrives(e, mail(". ".join(asks) + " by tomorrow"))
-    assert titles(e) == ["send the price list", "review the network diagram by Friday", "book the workshop room"]
     e.model.received = [{"quote": a, "who": "Kapil", "task": a, "due": "by tomorrow" if "risk" in a else ""} for a in asks]
-    arrives(e, mail(". ".join(asks) + " by tomorrow!", conversation="c2", subject="Kick-off"))
-    task = e.tasks.store.load()[-1]
-    assert task["title"] == "go through the 4 points in the email from Priya Shah about Kick-off" and len(titles(e)) == 4
-    assert task["due"] == (TODAY + timedelta(days=1)).isoformat()
+    arrives(e, mail(". ".join(asks) + " by tomorrow", subject="Kick-off"))
+    found, = e.suggested()
+    assert found["title"] == "respond to the 4 action items in the email from Priya Shah about Kick-off"
+    assert found["points"] == asks and found["due"] == (TODAY + timedelta(days=1)).isoformat()
+    # asked again with something new: only that, and never the same title twice
+    e.model.received.append({"quote": "invite the vendor", "who": "Kapil", "task": "invite the vendor", "due": ""})
+    arrives(e, mail(". ".join(asks) + ". invite the vendor", subject="Kick-off"))
+    assert suggestions(e)[1:] == ["invite the vendor"]
+    e.model.received = [{"quote": a, "who": "Kapil", "task": a, "due": ""} for a in ("draft the contract", "call the hotel", "print the badges", "order lunch boxes")]
+    arrives(e, mail("draft the contract. call the hotel. print the badges. order lunch boxes", subject="Kick-off"))
+    assert len(set(suggestions(e))) == 3 and ", sent " in suggestions(e)[2]
+
+
+def test_promises_in_one_email_are_one_task_too(e):
+    e.model.sent = [{"quote": f"I'll {x}", "kind": "promise", "what": x, "who": "Priya", "due": ""} for x in ("send you the plan", "call the hotel")]
+    arrives(e, mail("I'll send you the plan. I'll call the hotel.", box="sent"))
+    assert suggestions(e) == ["do the 2 things that you promised in your email about Northwind plan"]
+
+
+def test_accepting_and_dismissing_can_be_taken_back(e):
+    e.model.received = [ESTIMATE]
+    arrives(e, mail())
+    before = e.suggested()
+    for do in (e.accept, e.dismiss):
+        said, back = do([before[0]["key"]])
+        assert "send Priya the cost estimate" in said and not e.suggested()
+        assert back() == "It is among the suggested tasks again." and e.suggested() == before and not titles(e)
+    e.dismiss([before[0]["key"]])
+    assert e.accept([before[0]["key"]]) == ("That's not among the suggested tasks any more.", None) and not titles(e)
+
+
+def test_a_suggestion_you_wrote_back_to_says_so(e):
+    e.model.received = [ESTIMATE]
+    arrives(e, mail(at=datetime.now() - timedelta(minutes=5)))
+    arrives(e, mail("Here is the estimate.", box="sent"))
+    assert e.suggested()[0]["replied"] and not [t for t in e.topics(datetime.now()) if t.kind == "task"]
+
+
+def test_the_email_of_a_suggestion_is_kept(e):
+    e.model.received = [ESTIMATE]
+    arrives(e, mail())
+    e._change(lambda data: [m.update(at="2020-01-01 10:00") for m in data["mails"].values()])
+    e.model.received = []
+    arrives(e, mail("Lunch is served.", conversation="c2"))
+    assert e.mail(e.suggested()[0]["key"])
 
 
 def test_an_email_in_your_action_folder_is_always_a_task(e):
     text = "Swati answered the question."
     arrives(e, mail(text, folder="Read", bulk=True), mail("x", bulk=True, conversation="c2"))
-    assert not titles(e) and e.model.prompts  # not taken for a newsletter, but it asks for nothing
+    assert not suggestions(e) and e.model.prompts  # not taken for a newsletter, but it asks for nothing
     e.box[0] = {**e.box[0], "folder": "Action", "id": "it got another one"}
     e.fetch()
     e.work(e.model)
-    assert titles(e) == ["handle the email from Priya Shah about Northwind plan"]
+    assert suggestions(e) == ["handle the email from Priya Shah about Northwind plan"]
+    accept_all(e)
     assert e.open(e.tasks.store.load()[0]["email"]) and e.shown == ["it got another one"]
     e.tasks.drop_titles(titles(e))
     e.fetch()
@@ -251,11 +300,11 @@ def test_which_folders_are_for_actions(folder, yes):
 def test_an_older_email_moved_to_the_action_folder(e):
     old = mail("Hello, all is fine here.", at=datetime.now() - timedelta(days=3))
     arrives(e, old, mail("Lunch is served.", conversation="c2"))
-    assert not titles(e)
+    assert not suggestions(e)
     e.box[0] = {**old, "folder": "Action", "id": "moved"}
     e.fetch()
     e.work(e.model)
-    assert len(titles(e)) == 1
+    assert len(suggestions(e)) == 1
     assert e.fetch() == 0
 
 
@@ -263,10 +312,7 @@ def test_these_are_the_tasks_it_just_named(e):
     e.tasks.add_task("read a book")
     e.model.received = [ESTIMATE]
     arrives(e, mail())
-    e.tasks.list_tasks()
-    assert len(e.tasks.shown[1]) == 2
-    e.told()
-    assert e.tasks.shown[1] == [("send Priya the cost estimate", None)]
+    accept_all(e)
     e.tasks.list_tasks()
     ask(e, "Which emails need my attention?", "email_tasks")
     assert e.tasks.shown[1] == [("send Priya the cost estimate", None)]
@@ -367,6 +413,7 @@ def test_stop_waiting(e):
 def test_when_you_wrote_back_it_asks_whether_the_task_is_done(e):
     e.model.received = [ESTIMATE]
     arrives(e, mail(at=datetime.now() - timedelta(minutes=5)))
+    accept_all(e)
     arrives(e, mail("Here is the estimate.", box="sent"))
     topic = next(t for t in e.topics(datetime.now()) if t.kind == "task")
     assert topic.text == "You wrote back to Priya Shah. Is this done now: send Priya the cost estimate?" and topic.task["title"] == "send Priya the cost estimate"
@@ -406,7 +453,7 @@ def test_the_first_check_in_of_the_day_names_them_once(e, tmp_path):
     arrives(e, mail())
     c = Checkins(tmp_path / "checkins.json", e.tasks, emails=e)
     topic = c.pick(datetime.now().replace(hour=10))
-    assert topic.text.startswith("I added 1 task from your emails: send Priya the cost estimate, due tomorrow.")
+    assert topic.text.startswith("I found 1 possible task in your emails: send Priya the cost estimate, due tomorrow. It waits under Suggested until you accept or dismiss it.")
     c.raised(topic, topic.text)
     assert not e.new_tasks_line()
 
@@ -420,17 +467,58 @@ def test_later_check_ins_too_and_it_can_go(e, tmp_path):
     assert topic.kind == "mail"
     c.raised(topic, topic.text)
     assert not c.asked  # what you say next is for emails.py
-    assert e.command("That's not for me") == "Okay, I removed send Priya the cost estimate." and not titles(e)
+    assert e.command("That's not for me") == "Dismissed: send Priya the cost estimate." and not e.suggested()
+    assert "again" in e.command("Undo that") and e.suggested()
 
 
-def test_with_more_than_one_it_asks_which(e):
-    e.model.received = [ESTIMATE, {**ESTIMATE, "task": "update the integration diagram"}]
+def two(e):
+    e.model.received = [ESTIMATE]
     arrives(e, mail())
+    e.model.received = [{**ESTIMATE, "task": "update the integration diagram", "quote": "Please update the integration diagram"}]
+    arrives(e, mail("Please update the integration diagram", conversation="c2", subject="Gateway", sender={"name": "Tom Berg", "address": "tom@example.org", "copy": False}))
     e.told()
-    assert e.command("Remove it").startswith("Which one should I remove")
-    e.told_tasks = titles(e)
-    e.command("Remove both")
-    assert not titles(e)
+
+
+@pytest.mark.parametrize("said, accepted, left", [("Yes please", 2, 0), ("Add them", 2, 0), ("Accept all", 2, 0), ("No", 0, 0), ("Dismiss both", 0, 0), ("Not now", 0, 2), ("Remove it", 0, 2), ("What's the weather?", 0, 2)])
+def test_what_you_say_to_the_suggestions(e, said, accepted, left):
+    two(e)
+    e.command(said)
+    assert (len(titles(e)), len(e.suggested())) == (accepted, left)
+
+
+def test_some_of_them_by_number_as_the_model_saw_them(e):
+    two(e)
+    said = "Only the first one"
+    assert e.command(said) is None and e.about(said) and "add_task" in e.instead_of(said)
+    assert "1. send Priya the cost estimate" in e.context(said)
+    assert ask(e, said, "accept_suggested", which=[1]) == "Added to your tasks: send Priya the cost estimate."
+    assert suggestions(e) == ["update the integration diagram"]
+    assert "again" in e.command("undo that") and len(e.suggested()) == 2 and not titles(e)
+    assert not e.about("Only the first one")  # that's over
+
+
+def test_a_new_task_right_after_them_is_still_a_new_task(e):
+    two(e)
+    e.command("Add buy milk to my tasks")
+    assert e.rules_out("Add buy milk to my tasks") and not e.instead_of("I also have to buy milk")
+    assert not e.rules_out("Put the diagram on my list") and "add_task" in e.instead_of("Put the diagram on my list")
+
+
+def test_it_asks_when_the_number_is_not_what_you_said(e):
+    two(e)
+    assert ask(e, "Accept the one about the diagram", "accept_suggested", which=[1]) == "Which one do you mean: update the integration diagram?"
+    assert e.command("yes") == "Added to your tasks: update the integration diagram."
+    assert ask(e, "Dismiss the suggestion from Priya", "dismiss_suggested", which=["1"]).startswith("Dismissed: send Priya")
+    e.context("x")
+    assert "accept_suggested" not in [t.name for t in e.tools]
+
+
+def test_emails_and_suggestions_in_one_answer(e):
+    two(e)
+    e.accept([e.suggested()[0]["key"]])
+    said = ask(e, "What do my emails need from me?", "email_tasks")
+    assert said == "You have 1 open task from your emails: send Priya the cost estimate, due tomorrow. I also suggest 1 task: update the integration diagram, from Tom Berg. Shall I add it to your tasks?"
+    assert e.command("yes").startswith("Added")
 
 
 # ---------------------------------------------------------------- opening and links
@@ -438,6 +526,8 @@ def test_with_more_than_one_it_asks_which(e):
 def test_links_under_what_is_said(e):
     e.model.received = [ESTIMATE]
     arrives(e, mail())
+    assert e.links("I suggest 1 task: send Priya the cost estimate.")
+    accept_all(e)
     key = e.tasks.store.load()[0]["email"]
     assert e.links("You have 1 open task: send Priya the cost estimate, due tomorrow.") == f"[Open email: Northwind plan (Priya Shah)](email:{key})"
     assert e.links("Nothing is due today.") == ""
@@ -464,7 +554,7 @@ def test_an_email_that_is_gone(e):
     def gone(m):
         raise MailError("gone")
     e.show = gone
-    assert "can't find that email" in e.open(e.tasks.store.load()[0]["email"])
+    assert "can't find that email" in e.open(e.suggested()[0]["key"])
 
 
 def test_a_link_in_the_quick_bar():
@@ -488,7 +578,7 @@ def test_checking_on_request(e):
     e.model.received = [ESTIMATE]
     assert ask(e, "Check my email", "check_email").startswith("There is 1 new email.")
     e.work(e.model)
-    assert e.checked == ["I added 1 task from your emails: send Priya the cost estimate, due tomorrow."]
+    assert e.checked == ["I found 1 possible task in your emails: send Priya the cost estimate, due tomorrow. Shall I add it to your tasks?"]
 
 
 @pytest.mark.parametrize("text", ["What do my emails need from me?", "Did Tom reply?", "Who hasn't answered me yet?", "Any follow-ups?", "What am I waiting for?"])
@@ -581,14 +671,14 @@ def test_it_looks_at_them_when_it_is_quiet(a, e, monkeypatch):
     worker = background.Background(a)
     a.last_activity = time.time()
     worker.look_at_emails()
-    assert not titles(e)
+    assert not suggestions(e)
     e.asked_for = datetime.now()  # you're waiting for it: no long quiet first
     a.busy.set()
     worker.look_at_emails()
-    assert not titles(e)
+    assert not suggestions(e)
     a.busy.clear()
     worker.look_at_emails()
-    assert titles(e) and e.checked
+    assert suggestions(e) and e.checked
 
 
 def test_it_reports_what_you_asked_for(a, e):
@@ -782,13 +872,16 @@ def test_it_changes_nothing_in_outlook():
     assert not [w for w in (".Save(", ".Send(", ".Delete(", ".Move(", ".Reply(", ".Forward(", "CreateItem", ".UnRead", ".SaveAs") if w in code]
 
 
-def test_an_email_is_looked_at_again_when_its_task_could_not_be_saved(e, monkeypatch):
+def test_nothing_is_lost_when_the_disk_is_full(e, monkeypatch):
     e.model.received = [ESTIMATE]
-    add = e.tasks.add_from_email
+    with monkeypatch.context() as full:
+        full.setattr(e, "_suggest", lambda *_: (_ for _ in ()).throw(OSError("disk is full")))
+        with pytest.raises(OSError):
+            arrives(e, mail())
+    assert e.queue and not e._load()["mails"]
+    e.work(e.model)
+    assert len(e.suggested()) == 1 and not e.queue
     monkeypatch.setattr(e.tasks, "add_from_email", lambda *_: (_ for _ in ()).throw(OSError("disk is full")))
     with pytest.raises(OSError):
-        arrives(e, mail())
-    assert e.queue and not e._load()["mails"]
-    monkeypatch.setattr(e.tasks, "add_from_email", add)
-    e.work(e.model)
-    assert [t["title"] for t in e.tasks.store.load()] == ["send Priya the cost estimate"] and not e.queue
+        accept_all(e)
+    assert len(e.suggested()) == 1

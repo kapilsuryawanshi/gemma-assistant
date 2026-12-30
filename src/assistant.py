@@ -64,7 +64,7 @@ It speaks up on its own
     "cancel my reminder to stretch", "move the vendor reminder to 4 pm".
   - Routines: "every weekday at 9, go through my tasks and tell me what matters most".
   - Tells you what's on your Outlook calendar, finds free time, and briefs you before a meeting (meetings.py).
-  - Makes tasks of what your Outlook emails ask of you, and tells you who hasn't answered yours (emails.py).
+  - Suggests tasks for what your Outlook emails ask of you, and tells you who hasn't answered yours (emails.py).
   - After a meeting it asks what came out of it, and keeps the decisions, your tasks and what others owe you (debrief.py).
   - "Sort my actions": goes through what others want from you, compares it with your goals and drafts replies (triage.py).
   - At the end of the workday it goes over what got done, what's open and what comes first tomorrow (wrapup.py).
@@ -99,7 +99,7 @@ Everything it knows lives in one folder (default: "Assistant" next to the src fo
     reports/             the formats of your timesheet and other reports, your projects and codes, and the drafts
     reports.json         hours that you told, and how the parts of those formats are read
     tasks.json           your task list
-    emails.json          which emails your tasks came from, and whose answers you're waiting for (not the emails themselves)
+    emails.json          which emails your tasks came from, suggested tasks, and whose answers you're waiting for (not the emails themselves)
     debriefs.json        what you told after meetings: decisions, and which tasks and follow-ups came from them
     wrapup.json          the last day you wrapped up, and the three things you start the next one with
     focus.json           whether what you worked on was for a goal, and what you said about that
