@@ -52,7 +52,8 @@ MOST_CHARS = 2400    # of all pieces together: they share the context window wit
 LONGEST_PIECE = 300  # characters
 MOST_FILES = 3000    # the files that changed last; the others are found by asking for a file
 MOST_SOURCES = 4     # named under an answer
-TRY_AGAIN = 600      # seconds, when the embedding model didn't answer
+TRY_AGAIN = 600      # seconds, when the embedding model didn't answer while it was reading
+ASK_AGAIN = 60       # and when it didn't in time for a question, which can be because the computer was busy
 
 
 _DAYS = words(" ".join([*WEEKDAYS, *MONTHS]))
@@ -399,12 +400,12 @@ class Knowledge:
                         asked = self.search._embed([QUESTION + q for q in questions], timeout=5)
                     meaning[there] = (matrix @ asked.T).max(axis=1)
                 except Exception as e:
-                    self.again, matrix = time.time() + TRY_AGAIN, None
+                    self.again, matrix = time.time() + ASK_AGAIN, None
                     self.note(f"[knowledge] only by words for now: {type(e).__name__}: {e}")
         covered = self._covered(pieces, words(questions[-1] if len(questions) > 1 else said))
         # what has no vector is judged by its words alone: a file by its name, or anything until it has been read
         by_words = np.ones(len(pieces), dtype=bool) if matrix is None else ~there
-        scores = np.where(by_words, covered * 0.75, meaning + WORD_BONUS * covered)
+        scores = np.where(by_words, covered * (1 if matrix is None else 0.75), meaning + WORD_BONUS * covered)
         if days := self.days(said):
             first, last = (d.isoformat() for d in days)
             scores = scores + IN_TIME * np.array([first <= p.day <= last for p in pieces]) * (scores > 0.2)
