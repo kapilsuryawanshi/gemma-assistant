@@ -247,8 +247,7 @@ class Background:
         app = self.app
         if not app.running:
             return False
-        return app._quiet_for_background() or bool(app.emails.asked_for) and not (
-            app.busy.is_set() or app.talking.is_set() or app.wake_listening.is_set()) and app.jobs.empty()
+        return app._quiet_for_background() or bool(app.emails.asked_for) and not app._in_use()
 
     def judge_actions(self):
         """Compares new actions with your goals, so that this is ready when you go through them (see triage.py)."""

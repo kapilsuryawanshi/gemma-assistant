@@ -809,22 +809,14 @@ class Filing:
         self.listed = (time.time(), place, kind)
         inside = [e for e in self.folder.entries() if (not place or e.place.startswith(place + "/")) and not self.folder.is_root(e.place)]
         name = place or (joined(r.name for r in self.folder.roots.values()))
-        # the model may name a kind that you didn't: 'documents' aren't only Word documents
-        said = _kinds(" ".join(w for w in _name_words(self.asked) if w not in _name_words(place)))
-        ext = _kinds(kind) & said if argument(kind) else _kinds(" ".join(w for w in _name_words(self.asked) if w not in {"text", "word", "recording", *_name_words(place)}))
+        ext = self._kinds_asked(kind, place)
         files = [e for e in inside if not e.is_folder and (not ext or e.kind in ext)]
         only_folders = bool(re.search(r"\bfolders\b", self.asked, re.I) and not re.search(r"\bfiles?\b", self.asked, re.I))
         what = joined(sorted(k if k in ("PDFs", "Word documents") else k.lower() for k in KINDS if set(KINDS[k]) & ext)) if ext else "files"
         if when := filedates.asked(self.asked):
             return self._list_changed(files, name, what, *when)
         if filedates.NEWEST.search(self.asked):
-            files.sort(key=lambda e: max(e.changed, e.made), reverse=True)
-            m = re.search(r"\b(\d+)\b", self.asked)
-            files = files[:min(int(m[1]) if m else NEWEST_SHOWN, SHOWN)]
-            if not files:
-                return f"In {name} there are no {what}.{self._partly()}"
-            self.at_hand = (time.time(), files)
-            return f"The latest {what} in {name}:{self._listed(files, dated=True)}{self._partly()}"
+            return self._list_newest(files, name, what)
         if ext:
             if not files:
                 return f"There are no {what} in {name}, and none in its subfolders.{self._partly()}"
@@ -840,7 +832,26 @@ class Filing:
         said = f"In {name} there {'is' if len(inside) == 1 else 'are'} {parts}, subfolders included" if folders else f"In {name} there {'is' if len(files) == 1 else 'are'} {parts}"
         if len(files) <= (SHOWN if self.typed else SPOKEN):
             return f"{said}:{self._listed(files or folders)}{self._partly()}"
-        # too many to name: where they are, and the latest ones
+        return self._list_many(files, said, place)
+
+    def _kinds_asked(self, kind, place):
+        """The kinds of files you asked for. The model may name one that you didn't: 'documents' aren't only Word documents."""
+        mine = [w for w in _name_words(self.asked) if w not in _name_words(place)]
+        if argument(kind):
+            return _kinds(kind) & _kinds(" ".join(mine))
+        return _kinds(" ".join(w for w in mine if w not in {"text", "word", "recording"}))
+
+    def _list_newest(self, files, name, what):
+        files.sort(key=lambda e: max(e.changed, e.made), reverse=True)
+        m = re.search(r"\b(\d+)\b", self.asked)
+        files = files[:min(int(m[1]) if m else NEWEST_SHOWN, SHOWN)]
+        if not files:
+            return f"In {name} there are no {what}.{self._partly()}"
+        self.at_hand = (time.time(), files)
+        return f"The latest {what} in {name}:{self._listed(files, dated=True)}{self._partly()}"
+
+    def _list_many(self, files, said, place):
+        """Too many to name: where they are, and the latest ones."""
         depth = place.count("/") + 1 if place else 0
         count = Counter(e.place.split("/")[depth] if e.place.count("/") > depth else "" for e in files)
         newest = sorted(files, key=lambda e: e.changed, reverse=True)[:NEWEST_SHOWN if self.typed else 2]

@@ -1714,22 +1714,8 @@ class Assistant:
         self.last_interaction = time.time()
         self.next_checkin = time.time() + self._checkin_gap()
 
-        sent = msg
-        if not found and (shot := self._screen_result(self.voice_shot if req.get("voice") else None)):  # only with this question
-            sent = {**msg, "content": msg["content"] + SCREENSHOT, "images": [*msg.get("images", ()), shot]}
-        if asks_memory(req.get("instruction") or "") and not req.get("context") and not req.get("images"):
-            sent = {**sent, "content": sent["content"] + FROM_NOTES}
-        messages = [{"role": "system", "content": system}] + self._bar_history(system, sent) + [sent]
-        if found:
-            messages = self._web_messages(found, written=True)
-        pictures = sum(len(m.get("images") or []) for m in messages)
-        approx = sum(len(m["content"]) for m in messages) // 4 + 300 * pictures
-        size = context_size(self.args.model)
-        if not context_room(self.args.model) and approx > (size * 85 // 100 if size else self.args.ask_tokens):
-            face.bar_warn(f"That's a lot of text (about {approx:,} tokens). If the answer ignores part of "
-                          "it, pick a larger context window in the tray menu.")
-        if req.get("images") and self.model_sees_pictures() is False:
-            face.bar_warn(self.picture_warning())
+        messages = self._bar_request(req, msg, system, found)
+        self._warn_in_bar(req, messages)
         think = self._think(req.get("instruction") or "")
         self.presence.set("thinking", THINKING if think else "Writing in the quick bar")
         looked = "" if not found else "Read the page. " if found.one_page else "Searched the web. "
@@ -1742,13 +1728,8 @@ class Assistant:
             if may_search:
                 start, frags = first_sentence(frags)
                 if self.web.needs_web(req["instruction"], start) and not self.ask_cancel.is_set():
-                    frags.close()  # it can't know this: search instead
-                    self.presence.note("[web] the model doesn't know this: searching")
-                    done = self.commands.search_now(req["instruction"].strip(), typed=True) or Done(NOT_SEARCHED)
-                    if isinstance(done, Done):
-                        self._done_in_bar(req, done)
-                    else:
-                        self._answer_in_bar(req, done)
+                    frags.close()  # it can't know this
+                    self._search_in_bar(req)
                     return
             for frag in frags:
                 if not reply and not frag.strip():
@@ -1774,14 +1755,7 @@ class Assistant:
         if not stopped:
             self._read(aloud.finish())
         if reply.strip():
-            attached = bool(req.get("context") or req.get("images"))
-            self._bar_messages(msg, {"role": "assistant", "content": reply.strip()}, attached, talk=self.ask_talk, shown=shown,
-                               sources=found.source_list() if found and not stopped else "")
-            if not stopped and self.toolbox.about(reply):
-                self.offered = (shown, reply, time.time())  # a "yes" next may mean: do what you offered
-            if req.get("voice") and not stopped and not attached and not self.args.no_learn:
-                # (what you type is only remembered when you ask for that; what a page says isn't about you)
-                self.background.put(("learn", shown, "(answered from the internet)" if found else reply))
+            self._keep_bar_answer(req, msg, reply.strip(), shown, found, stopped)
             face.bar_check_room()  # now, not only once it's been read out
         self._end_reading()
         self.presence.set("idle")
@@ -1791,6 +1765,48 @@ class Assistant:
             if not stopped:
                 self.presence.react("happy")
                 self.copy_reply(reply)
+
+    def _bar_request(self, req, msg, system, found):
+        """All that goes to the model: the instructions, the conversation, and your request with what belongs to it."""
+        if found:
+            return self._web_messages(found, written=True)
+        sent = msg
+        if shot := self._screen_result(self.voice_shot if req.get("voice") else None):  # only with this question
+            sent = {**msg, "content": msg["content"] + SCREENSHOT, "images": [*msg.get("images", ()), shot]}
+        if asks_memory(req.get("instruction") or "") and not req.get("context") and not req.get("images"):
+            sent = {**sent, "content": sent["content"] + FROM_NOTES}
+        return [{"role": "system", "content": system}] + self._bar_history(system, sent) + [sent]
+
+    def _warn_in_bar(self, req, messages):
+        """Says it when the text may be too long, or when the model can't see your pictures."""
+        pictures = sum(len(m.get("images") or []) for m in messages)
+        approx = sum(len(m["content"]) for m in messages) // 4 + 300 * pictures
+        size = context_size(self.args.model)
+        if not context_room(self.args.model) and approx > (size * 85 // 100 if size else self.args.ask_tokens):
+            self.presence.face.bar_warn(f"That's a lot of text (about {approx:,} tokens). If the answer ignores part of "
+                                        "it, pick a larger context window in the tray menu.")
+        if req.get("images") and self.model_sees_pictures() is False:
+            self.presence.face.bar_warn(self.picture_warning())
+
+    def _search_in_bar(self, req):
+        """The model turned out not to know it: searches the web and answers with that."""
+        self.presence.note("[web] the model doesn't know this: searching")
+        done = self.commands.search_now(req["instruction"].strip(), typed=True) or Done(NOT_SEARCHED)
+        if isinstance(done, Done):
+            self._done_in_bar(req, done)
+        else:
+            self._answer_in_bar(req, done)
+
+    def _keep_bar_answer(self, req, msg, reply, shown, found, stopped):
+        """The answer joins the conversation, and what you said may be learned from."""
+        attached = bool(req.get("context") or req.get("images"))
+        self._bar_messages(msg, {"role": "assistant", "content": reply}, attached, talk=self.ask_talk, shown=shown,
+                           sources=found.source_list() if found and not stopped else "")
+        if not stopped and self.toolbox.about(reply):
+            self.offered = (shown, reply, time.time())  # a "yes" next may mean: do what you offered
+        if req.get("voice") and not stopped and not attached and not self.args.no_learn:
+            # (what you type is only remembered when you ask for that; what a page says isn't about you)
+            self.background.put(("learn", shown, "(answered from the internet)" if found else reply))
 
     def _bar_failed(self, e, hint=""):
         """There's no answer in the quick bar: says why."""
@@ -2844,9 +2860,7 @@ class Assistant:
         self.bg_idle.wait(timeout)
 
     def _quiet_for_background(self):
-        return (not self.busy.is_set() and not self.talking.is_set() and self.jobs.empty()
-                and not self.wake_listening.is_set()
-                and time.time() - self.last_activity > IDLE_BEFORE_BACKGROUND)
+        return not self._in_use() and time.time() - self.last_activity > IDLE_BEFORE_BACKGROUND
 
     def _catch_up(self):
         """If you talk on without a pause, the page of the conversation is worked on while an answer is being read
@@ -2878,51 +2892,63 @@ class Assistant:
         while self.running:
             time.sleep(5)
             try:
-                idle = idle_seconds()
-                call = self.on_a_call()
-                if not call:
-                    self._queue_reminders(away=idle > self.args.away * 60)
-                now = time.time()
-                if self.meetings:
-                    self.meetings.keep_fresh()
-                if self.emails:
-                    self.emails.keep_fresh()
-                if idle > self.args.away * 60:
-                    self.away = True
-                    self.away_minutes = int(idle / 60)
-                    continue
-                returned = self.away and idle < 5
-                if returned:
-                    self.away = False
-                if self.meetings:
-                    if not (self.busy.is_set() or self.talking.is_set() or self.wake_listening.is_set()) and self.jobs.empty() and self._queue_briefing():
-                        continue
-                    if self.meetings.in_meeting():
-                        continue  # greetings, routines and check-ins wait until it's over
-                if (self.busy.is_set() or self.talking.is_set() or not self.jobs.empty()
-                        or self.wake_listening.is_set() or self.bar_is_open() and now - self.last_activity < BAR_IN_USE):
-                    continue  # (no check-ins while you're talking or using the quick bar)
-                if call:
-                    continue  # it all stays due, except a welcome back
-                if self.debriefs and idle < 60 and now - self.last_activity > 30 and self._queue_debrief():
-                    continue
-                if self._queue_routine(returned):
-                    continue
-                if self.dnd or self._quiet_now() or self.args.no_proactive:
-                    continue
-                today = datetime.now().date()
-                if self.greeted_on != today and idle < 5 and datetime.now().hour >= 5:
-                    self.greeted_on = today
-                    self.jobs.put(("proactive", "morning", ""))
-                elif returned and now - self.last_proactive > 120:
-                    self.jobs.put(("proactive", "welcome", self.away_minutes))
-                elif (self.checkin_waiting and now < self.yes_until and now - self.last_activity > 30
-                      or idle < 60 and now - self.last_proactive > 600 and not self.routines.due_soon()
-                      and (now > self.next_checkin and not (self.wrapup and self.wrapup.over())  # then it waits until tomorrow
-                           or self.wrapup and self.wrapup.due() and now > self.hold_until and now - self.last_activity > 60)):
-                    self.jobs.put(("proactive", "checkin", int((now - self.last_interaction) / 60)))
+                self._look_around()
             except Exception as e:
                 self.presence.note(f"[proactive] {e}")
+
+    def _look_around(self):
+        """Every 5 seconds: is there something to say by itself? At most one thing at a time, the most urgent first."""
+        idle, now = idle_seconds(), time.time()
+        gone = idle > self.args.away * 60
+        call = self.on_a_call()
+        if not call:
+            self._queue_reminders(away=gone)
+        if self.meetings:
+            self.meetings.keep_fresh()
+        if self.emails:
+            self.emails.keep_fresh()
+        if gone:
+            self.away = True
+            self.away_minutes = int(idle / 60)
+            return
+        returned = self.away and idle < 5
+        if returned:
+            self.away = False
+        if self.meetings:
+            if not self._in_use() and self._queue_briefing():
+                return
+            if self.meetings.in_meeting():
+                return  # greetings, routines and check-ins wait until it's over
+        if self._in_use() or self.bar_is_open() and now - self.last_activity < BAR_IN_USE:
+            return  # (no check-ins while you're talking or using the quick bar)
+        if call:
+            return  # it all stays due, except a welcome back
+        if self.debriefs and idle < 60 and now - self.last_activity > 30 and self._queue_debrief():
+            return
+        if self._queue_routine(returned) or self.dnd or self._quiet_now() or self.args.no_proactive:
+            return
+        today = datetime.now().date()
+        if self.greeted_on != today and idle < 5 and datetime.now().hour >= 5:
+            self.greeted_on = today
+            self.jobs.put(("proactive", "morning", ""))
+        elif returned and now - self.last_proactive > 120:
+            self.jobs.put(("proactive", "welcome", self.away_minutes))
+        elif self._checkin_due(idle, now):
+            self.jobs.put(("proactive", "checkin", int((now - self.last_interaction) / 60)))
+
+    def _in_use(self):
+        """Are you talking to it, or is it busy with something for you?"""
+        return self.busy.is_set() or self.talking.is_set() or self.wake_listening.is_set() or not self.jobs.empty()
+
+    def _checkin_due(self, idle, now):
+        quiet = now - self.last_activity
+        if self.checkin_waiting and now < self.yes_until and quiet > 30:
+            return True
+        if idle >= 60 or now - self.last_proactive <= 600 or self.routines.due_soon():
+            return False
+        if now > self.next_checkin and not (self.wrapup and self.wrapup.over()):  # then it waits until tomorrow
+            return True
+        return bool(self.wrapup and self.wrapup.due() and now > self.hold_until and quiet > 60)
 
 
 # ================================================================ entry point
