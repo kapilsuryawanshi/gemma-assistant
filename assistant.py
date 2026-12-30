@@ -3613,7 +3613,7 @@ def quiet_hours(text):
             hour = hour % 12 + (12 if half.lower() == "pm" else 0)
         if hour > 24 or minute > 59 or hour == 24 and minute:
             return None
-        out.append(hour % 24 * 60 + minute)
+        out.append(hour * 60 + minute)
     return tuple(out)
 
 

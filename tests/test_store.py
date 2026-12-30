@@ -169,7 +169,7 @@ def test_what_could_not_be_learned_is_tried_again(loop):
 # ---------------------------------------------------------------- quiet hours, and what it says it did
 
 @pytest.mark.parametrize("text, hours", [
-    ("22-7", (1320, 420)), ("22:30-7:00", (1350, 420)), ("10pm-7am", (1320, 420)), ("12am - 6am", (0, 360)), ("0-24", (0, 0)),
+    ("22-7", (1320, 420)), ("22:30-7:00", (1350, 420)), ("10pm-7am", (1320, 420)), ("12am - 6am", (0, 360)), ("0-24", (0, 1440)),
     ("", None), (None, None), ("22", None), ("25-7", None), ("13pm-7am", None), ("late", None)])
 def test_quiet_hours(text, hours):
     assert assistant.quiet_hours(text) == hours
