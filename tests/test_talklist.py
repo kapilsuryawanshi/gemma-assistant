@@ -6,6 +6,7 @@ import pytest
 
 tk = pytest.importorskip("tkinter")
 import quickbar  # noqa: E402
+from fakes import conversation  # noqa: E402
 from talklist import cut, when  # noqa: E402
 
 LIST = [("a", "Appraisal", 1000.0, ""), ("b", "Trip to Portugal", 900.0, ""), ("c", "Check-ins", 800.0, "checkins")]
@@ -38,7 +39,7 @@ def show(bar, id, log=None, movable=True):
 
 
 def text(bar):
-    return bar.out.get("1.0", "end-1c")
+    return conversation(bar.out)
 
 
 def labels(menu):
@@ -67,7 +68,7 @@ def file(bar, current="a"):
 
 
 def test_it_shows_what_was_said_in_the_conversation_you_pick(bar):
-    assert text(bar) == "YOU  How do I start?\nJARVIS\nWith the goals.\n\nJARVIS\nHow is it going?"
+    assert text(bar) == "> How do I start?\nWith the goals.\n\nHow is it going?"
     assert bar.title.cget("text") == "Appraisal" and set(bar.side.rows) == {"a", "b", "c"}
     bar.side.pick("b")
     bar.side.pick("a")  # it's here already

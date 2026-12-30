@@ -47,3 +47,14 @@ class FakeTalks:
 
     def forget(self, _about):
         pass
+
+
+def conversation(log):
+    """The text in the quick bar's log. What you said is in bubbles there: here it's a line that starts with "> "."""
+    out = []
+    for kind, value, _at in log.dump("1.0", "end-1c", text=True, window=True):
+        if kind == "window":
+            bubble = log.nametowidget(value)
+            value = "> " + bubble.itemcget(bubble.words, "text")
+        out.append(value)
+    return "".join(out)

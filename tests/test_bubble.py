@@ -13,6 +13,7 @@ import assistant  # noqa: E402
 import bubble  # noqa: E402
 import face as face_window  # noqa: E402
 import quickbar  # noqa: E402
+from fakes import conversation  # noqa: E402
 from longspeech import LongSpeech  # noqa: E402
 from questions import OpenQuestion, hold  # noqa: E402
 from talks import QUICK, Talks  # noqa: E402
@@ -105,7 +106,7 @@ def talks_to(app, text):
 
 
 def log(app):
-    return app.bar.out.get("1.0", "end-1c")
+    return conversation(app.bar.out)
 
 
 def draft(app):
@@ -115,11 +116,11 @@ def draft(app):
 def test_a_check_in_stays_until_you_close_it_and_you_answer_right_there(app):
     says(app, "How is the report going?")
     bar = app.bar
-    assert app.bubble_is_open() and not app.sidebar_is_open() and log(app) == "JARVIS\nHow is the report going?"
+    assert app.bubble_is_open() and not app.sidebar_is_open() and log(app) == "How is the report going?"
     assert bar.type_box.winfo_manager() and bar.plus_button.winfo_manager() and bar.mic_button.winfo_manager()
     assert not bar.head.winfo_manager() and not bar.side.winfo_manager() and not app.fronts  # the keyboard stays where it is
     types(app, "Half done.")
-    assert log(app) == "JARVIS\nHow is the report going?\n\nYOU  Half done.\nJARVIS\nIt's Friday."
+    assert log(app) == "How is the report going?\n\n> Half done.\nIt's Friday."
     assert app.asked == [["(Jarvis spoke up on its own: checkin)", "How is the report going?", "Half done."]]
     assert app.convo.checkins().turns[-1]["content"] == "It's Friday." and not app.awaiting
     types(app, "And tomorrow?")
@@ -131,7 +132,7 @@ def test_a_check_in_stays_until_you_close_it_and_you_answer_right_there(app):
 
 def test_what_you_ask_by_voice_starts_with_a_clean_slate_each_time(app):
     talks_to(app, "What day is it?")
-    assert app.bubble_is_open() and app.asked == [["What day is it?"]] and "YOU  What day is it?" in log(app)
+    assert app.bubble_is_open() and app.asked == [["What day is it?"]] and "> What day is it?" in log(app)
     talks_to(app, "Sure?")
     assert app.asked[-1] == ["What day is it?", "It's Friday.", "Sure?"]
     app.bar.close()
@@ -150,7 +151,7 @@ def test_in_the_sidebar_it_becomes_a_conversation_of_its_own(app):
     app.bar.open()
     show(app)
     assert app.sidebar_is_open() and app.bar.head.winfo_manager() and app.bar.side.winfo_manager()
-    assert log(app) == "YOU  Who wrote Emma?\nJARVIS\nIt's Friday." and app.bar.title.cget("text") == "Who wrote Emma?"
+    assert log(app) == "> Who wrote Emma?\nIt's Friday." and app.bar.title.cget("text") == "Who wrote Emma?"
     types(app, "And Persuasion?")
     assert not app.convo.talk.kind and len(app.convo.talk.turns) == 4
     assert [t.name for t in app.convo.all if t.kind] == [QUICK] and app.convo.earlier() == [app.main]
@@ -173,7 +174,7 @@ def test_an_answer_goes_on_when_you_open_it_in_the_sidebar(app):
         yield "Second."
     app.stream = stream()
     work(app)
-    assert app.sidebar_is_open() and log(app) == "YOU  Explain.\nJARVIS\nFirst. Second."
+    assert app.sidebar_is_open() and log(app) == "> Explain.\nFirst. Second."
     assert not app.convo.talk.kind and [t["content"] for t in app.convo.talk.turns] == ["Explain.", "First. Second."]
 
 
@@ -189,7 +190,7 @@ def test_closing_it_ends_the_answer_and_nothing_of_it_shows_up_later(app):
     assert app.last_asked.is_set() and "Late" not in log(app) and app.bubble_is_open()
     app.stream = ["Room 4."]
     types(app, "Where?")
-    assert log(app).endswith("YOU  Where?\nJARVIS\nRoom 4.")
+    assert log(app).endswith("> Where?\nRoom 4.")
 
 
 def test_a_check_in_you_closed_waits_in_the_sidebar(app):
@@ -245,7 +246,7 @@ def test_calling_your_name(app):
     for _ in range(2):
         assert not app.may_start("checkin", 5)
         show(app)
-    assert log(app) == "JARVIS\nDrink water.\n\nJARVIS\nHey Kapil?"
+    assert log(app) == "Drink water.\n\nHey Kapil?"
     app.called = (time.time() - 3600, *app.called[1:])
     app.bar.next_box.winfo_children()[0].invoke()
     work(app)
@@ -273,7 +274,7 @@ def test_you_see_all_of_it_when_you_stop_the_voice(app):
     assert "due" not in log(app)  # in step with the voice
     app._bubble_end("Three tasks are due. The first is the report.")
     show(app)
-    assert log(app) == "JARVIS\nThree tasks are due. The first is the report."
+    assert log(app) == "Three tasks are due. The first is the report."
 
 
 def test_it_is_as_high_as_what_is_in_it(app):

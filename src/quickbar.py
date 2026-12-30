@@ -27,8 +27,9 @@ quickbar.py - the quick bar: a small panel next to the assistant's face, for wri
                       it to go back to the normal size. The size is remembered (quickbar.json).
 Hover over an icon to see what it does.
 
-The bar holds a small conversation, laid out like a chat panel: the log at the top, then the
-text box, with a card in it for each attachment. Each request and its answer are added at the bottom of the
+The bar holds a small conversation, laid out like a chat panel: the log at the top, with what you said in
+grey bubbles on the right and the answers as plain text on the left, then the text box, with a card in it
+for each attachment. Each request and its answer are added at the bottom of the
 log, which gets a scroll bar once it's long. The last few exchanges go to the model with every request
 (talks.py), so follow-ups like "make it friendlier" just work, and so does the page about what came before
 those. Document, at the top, shows that page (page.py).
@@ -47,7 +48,7 @@ Answers can use simple formatting (**bold**, `code`, lists, headings, ``` code b
 shown once the answer is complete. Copy copies the text as the model wrote it.
 
 Under the newest answer, up to three things you could ask next (suggest.py): a click sends one. They go
-away with your next request, and are no part of the conversation.
+away with your next request, and are no part of the conversation. The tray menu turns them off.
 
 The assistant's name (shown in the bar's labels) comes from the assistant: see --name.
 Pictures need a model that can see images; if it can't, the bar shows Ollama's error.
@@ -96,7 +97,8 @@ TEXT, SOFT, MUTED = "#E6EAF0", "#C9D1DC", "#9AA4B2"
 ACCENT, ACCENT_SOFT, ON_ACCENT = "#6EE1FF", "#173842", "#0E1116"
 WARN, ERROR = "#FFC864", "#FF8A7A"
 
-WRITING, SPEAKING = "Writing\u2026", "Speaking\u2026 Esc or tap Right Ctrl to stop"  # shown under its name
+WRITING, SPEAKING = "Writing\u2026", "Speaking\u2026 Esc or tap Right Ctrl to stop"  # shown under your question, then under the answer
+QUESTION_CHARS = 2000        # of a question, shown in the conversation
 LOG_LINES = 18              # the conversation log's height in lines (normal size) ...
 UNDER_LINES = 6             # ... and what the bar has room for besides: what you could ask next, for example
 DEFAULT_COLS = 52           # the box's and the log's width in characters (normal size)
@@ -573,6 +575,51 @@ class RoundedBox(tk.Frame):
         c.create_polygon(*[v for p in pts for v in p], fill=PANEL, outline=self.color)
 
 
+class Said(tk.Canvas):
+    """What you said, in a grey bubble in the conversation log. It's as wide as its text, up to most of the log's width,
+    and the log puts it on the right. Its text can be selected with the mouse and copied with Ctrl+C."""
+    SHARE = 0.82   # of the log's width
+
+    def __init__(self, log, text, font, width, scale=1.0):
+        super().__init__(log, bg=BG, highlightthickness=0, bd=0, cursor="arrow", selectbackground="#2E5560", selectforeground=TEXT)
+        self.zoom, self.room = scale, 0
+        self.words = self.create_text(0, 0, anchor="nw", text=text, font=font, fill=TEXT)
+        self.fit(width)
+        self.bind("<Button-1>", self._press)
+        self.bind("<B1-Motion>", lambda e: self.select_to(self.words, f"@{e.x},{e.y}"))
+        self.bind("<<Copy>>", self._copy)
+        for wheel in ("<MouseWheel>", "<Button-4>", "<Button-5>"):  # over a bubble, the log scrolls too
+            self.bind(wheel, lambda e, wheel=wheel: log.event_generate(wheel, **({"delta": e.delta} if wheel == "<MouseWheel>" else {})))
+
+    def fit(self, width):
+        """The log is this wide now."""
+        if width == self.room:
+            return
+        self.room, k = width, self.zoom
+        side, above = round(13 * k), round(8 * k)
+        self.itemconfigure(self.words, width=max(80, int(width * self.SHARE) - 2 * side))
+        x0, y0, x1, y1 = self.bbox(self.words)
+        w, h = x1 - x0 + 2 * side, y1 - y0 + 2 * above
+        self.move(self.words, side - x0, above - y0)
+        self.delete("back")
+        pts = _rounded_rect(0, 0, w - 1, h - 1, min(12 * k, h / 2))
+        self.create_polygon(*[v for p in pts for v in p], fill=CARD, outline=CARD, tags="back")
+        self.tag_lower("back")
+        self.configure(width=w, height=h)
+
+    def _press(self, event):
+        self.focus_set()  # so Ctrl+C copies from here
+        self.select_clear()
+        self.select_from(self.words, f"@{event.x},{event.y}")
+
+    def _copy(self, _event=None):
+        if self.select_item():
+            first, last = self.index(self.words, "sel.first"), self.index(self.words, "sel.last")
+            self.clipboard_clear()
+            self.clipboard_append(self.itemcget(self.words, "text")[first:last + 1])
+        return "break"
+
+
 # ================================================================ the camera
 
 class Camera:
@@ -847,20 +894,22 @@ class QuickBar(Bubble, Formatted):
         log_box.pack(fill="both", expand=True, pady=(6, 0))  # (what comes under it is packed before it, from the bottom up)
         self.out = tk.Text(log_box, height=1, width=1, wrap="word", bg=BG, fg=TEXT, relief="flat", bd=0,
                            font=self.font(10), padx=0, pady=4, highlightthickness=0, cursor="arrow",
+                           spacing2=round(2 * self.k), spacing3=round(2 * self.k),
                            selectbackground="#2E5560", state="disabled", yscrollcommand=self._log_scrolled)
         self.log_bar = tk.Scrollbar(log_box, orient="vertical", command=self._drag_bar)
         self.out.pack(side="left", fill="both", expand=True)
         self.at_end = True  # the end of the log stays in sight, until you scroll up to read something
         for event in ("<Configure>", "<<WidgetViewSync>>"):  # (tkinter works out how high long texts are a moment later)
             self.out.bind(event, self._settle)
+        self.out.bind("<Configure>", self._fit_said, add="+")
         for event in ("<MouseWheel>", "<Button-4>", "<Button-5>", "<Key>", "<B1-Motion>"):
             self.out.bind(event, lambda _e: self.out.after_idle(self._you_scrolled), add="+")
         self.out.bind("<Button-1>", lambda _e: self.out.focus_set(), add="+")  # so Ctrl+C copies a selection
-        self.out.tag_configure("who", foreground=ACCENT, font=self.font(8, "bold"))
-        self.out.tag_configure("q", foreground=SOFT, font=self.font(10, "italic"))
+        self.out.tag_configure("said", justify="right", spacing3=round(10 * self.k))  # the line with a bubble in it (see Said)
+        self.out.tag_configure("next", spacing3=round(8 * self.k))   # the empty line between two exchanges
         self.out.tag_configure("note", foreground=MUTED, font=self.font(9, "italic"))
         self.out.tag_configure("err", foreground=ERROR)
-        self.out.tag_configure("status", foreground=ACCENT, font=self.font(9), spacing1=3)
+        self.out.tag_configure("status", foreground=MUTED, font=self.font(9), spacing1=3)
         self.out.mark_set("status", "1.0")  # what it's doing now is written from here on (see _show_status)
         self._format_tags()
         self.res_buttons = tk.Frame(self.res, bg=BG)
@@ -1885,27 +1934,37 @@ class QuickBar(Bubble, Formatted):
             self.res.pack(fill="both", expand=True)
 
     def _write_question(self, q):
-        """Your question, and where the answer to it starts. "": it spoke up by itself."""
-        q, o = q if len(q) <= 400 else q[:399].rstrip() + "\u2026", self.out
+        """Your question, in a bubble on the right, and where the answer to it starts. "": it spoke up by itself."""
+        q, o = q if len(q) <= QUESTION_CHARS else q[:QUESTION_CHARS - 1].rstrip() + "\u2026", self.out
         self._show_status("")
         o.configure(state="normal")
         if o.get("1.0", "end-1c"):
-            o.insert("end", "\n\n")
+            o.insert("end", "\n")
+            o.insert("end", "\n", "next")
         if q:
-            o.insert("end", "YOU  ", "who")
-            o.insert("end", q + "\n", "q")
-        o.insert("end", f"{self.name.upper()}\n", "who")
+            o.window_create("end", window=Said(o, q, self.font(10), self._log_width(), self.k))
+            o.insert("end", "\n")
+            o.tag_add("said", "end-2l", "end-1c")
         o.mark_set("answer", "end-1c")   # where the answer starts (redrawn with formatting when done)
         o.mark_gravity("answer", "left")
         o.configure(state="disabled")
+
+    def _log_width(self):
+        wide = self.out.winfo_width()
+        return wide if wide > 50 else self.width  # (else it isn't laid out yet)
+
+    def _fit_said(self, _event=None):
+        """The log got wider or narrower, and so do the bubbles in it."""
+        for name in self.out.window_names():
+            self.out.nametowidget(name).fit(self._log_width())
 
     def status(self, text):
         if self.busy and not self._is_dropped():  # (else it's too late: the answer is there, or you pressed Stop)
             self._show_status(text)
 
-    def _show_status(self, text, color=ACCENT):
-        """What it's doing now, as the last line of the log: right under its name, or under what it has written so
-        far. It's no part of the answer, which is written in above it (see _append). "": nothing."""
+    def _show_status(self, text):
+        """What it's doing now, as the last line of the log: right under your question, or under what it has written
+        so far. It's no part of the answer, which is written in above it (see _append). "": nothing."""
         o = self.out
         o.configure(state="normal")
         o.delete("status", "end-1c")
@@ -1913,7 +1972,6 @@ class QuickBar(Bubble, Formatted):
             o.mark_gravity("status", "left")
             o.insert("end", ("" if o.compare("status", "==", "answer") else "\n") + text, "status")
             o.mark_gravity("status", "right")  # what's written there comes before it
-            o.tag_configure("status", foreground=color)
         o.configure(state="disabled")
         if self.at_end:
             o.see("end")
@@ -1978,7 +2036,7 @@ class QuickBar(Bubble, Formatted):
         if self.speaking_now:  # still being read out: how to stop that is more useful
             self._show_status(SPEAKING)
         else:
-            self._show_status(self.end_status, MUTED)
+            self._show_status(self.end_status)
         self._written()
 
     def error(self, message):
@@ -2029,7 +2087,7 @@ class QuickBar(Bubble, Formatted):
         if on:
             self._show_status(SPEAKING)
         elif not self.busy:
-            self._show_status(self.end_status, MUTED)
+            self._show_status(self.end_status)
         elif self.result:
             self._show_status(WRITING)
 

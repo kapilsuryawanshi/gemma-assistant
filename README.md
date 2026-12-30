@@ -513,7 +513,7 @@ You talk to it like you do to the face, and it answers in writing as well as out
 
 **The conversation**
 
-- Like a chat panel, the log sits at the top of the bar, with the text box and its attachments below it. Each request and its answer are added at the bottom of the log, so you can keep going: "make it friendlier", "now in Spanish", "add a line about the budget".
+- Like a chat panel, the log sits at the top of the bar, with the text box and its attachments below it. What you said is in a grey bubble on the right, and the answer is plain text on the left. Each request and its answer are added at the bottom of the log, so you can keep going: "make it friendlier", "now in Spanish", "add a line about the budget".
 - **The bar keeps its size,** also when you pick another conversation, short or long. A **scroll bar** appears once there's more than the log can show. If you scroll up to reread something, it stays put while a new answer is written.
 - **What goes to the model** with every request: [the page](#your-conversation-as-a-page) about this conversation, at least the last 3 exchanges, and all that isn't on the page yet (10 exchanges at most, and fewer if the context window is too small for them).
 - **Document** (at the top) opens that page, so you can read along while it's being written.
@@ -555,7 +555,7 @@ The list icon at the top of the bar shows an overview in the place of the conver
 - **No question tacked on:** once an answer is complete, it stops. A question to you at the end of it, such as *"Which skill would you like to focus on?"*, is left out, also when it speaks. It still asks when it can't go on without you, when you talk about something serious, and when questions are what you want (*"quiz me"*). In a text it writes for you, questions stay.
 - **Formatting:** answers can use **bold**, `code`, lists, short headings and code blocks, shown once the answer is complete. Drafts meant to be pasted and sent (an email, a message) stay plain text.
 - **Copying it:** the finished answer is on the clipboard, ready to paste, unless you untick **Copy replies to the clipboard** in the tray menu. To copy part of it, select it with the mouse and press **Ctrl+C**.
-- **What you could ask next:** once an answer is written, up to three suggestions appear under it, such as *"How do they handle message ordering?"*, or *"Make it more casual"* under a text it wrote. Click one to send it. They're things you could ask or have it do, never answers to a question of its own; while it's waiting for something only you know, there are none. They go away with your next request, and the ones you don't click are never part of the conversation, the page or the activity log. The model writes them while the answer is read aloud, and stops when you start talking or send something, so they don't hold up your next question. After a "thanks" or a plain "Okay, I'll remind you" there are none.
+- **What you could ask next:** once an answer is written, up to three suggestions appear under it, such as *"How do they handle message ordering?"*, or *"Make it more casual"* under a text it wrote. Click one to send it. They're things you could ask or have it do, never answers to a question of its own; while it's waiting for something only you know, there are none. They go away with your next request, and the ones you don't click are never part of the conversation, the page or the activity log. The model writes them while the answer is read aloud, and stops when you start talking or send something, so they don't hold up your next question. After a "thanks" or a plain "Okay, I'll remind you" there are none. To turn them off, untick **Suggest what to ask next** in the tray menu.
 - **Stop** (only there while it's writing) stops the answer.
 - The face shows that it's thinking, then smiles when the answer is done.
 
@@ -594,7 +594,7 @@ Attach one and ask, for example *"what are the risks and gaps in this proposal?"
   Left-click the icon to open or close the quick bar. Right-click it for the menu, in groups:
   - **Ask Jarvis** (the speech bubble, ready to type in) and **Overview**
   - What it listens to and sees: **Listen for "Hey Jarvis"**, **Hands-free: listen for my reply after speaking**, **Send my screen when I talk**, **Do not disturb**
-  - What you see of it: **Show face**, **Show what you both say (speech bubble)**, **Copy replies to the clipboard**
+  - What you see of it: **Show face**, **Show what you both say (speech bubble)**, **Suggest what to ask next**, **Copy replies to the clipboard**
   - **Model** (see [Switching models](#switching-models)), **Context window** (see [The context window](#the-context-window)) and **Open Jarvis's folder**
   - **Quit Jarvis**
 - **Beeps** (Windows): when recording starts (Right Ctrl or the wake word) and stops, and when do-not-disturb or the wake word is toggled.
@@ -1106,7 +1106,7 @@ A page is about its subject and changes in place, so it doesn't show when someth
 ```
 Assistant/
   settings.json         the assistant's name ({"name": "Jarvis"}), the speech bubble and clipboard
-                        choices ("wake_word", "hands_free", "speech_bubble", "copy_reply", "read_quick_bar"), the model you picked ("model"), its context window ("context"), "thinking", the calendars it reads ("calendar"), whether it reads your emails ("email"), whether it asks after meetings ("debrief"), the folders it may manage ("folders")
+                        choices ("wake_word", "hands_free", "speech_bubble", "suggest_prompts", "copy_reply", "read_quick_bar"), the model you picked ("model"), its context window ("context"), "thinking", the calendars it reads ("calendar"), whether it reads your emails ("email"), whether it asks after meetings ("debrief"), the folders it may manage ("folders")
                         and when memory was last tidied
                         ("not_a_call": apps that use the microphone without it being a call)
   soul.md               its mission, who it is and how it talks ({name} = its name; edit to change its personality)
