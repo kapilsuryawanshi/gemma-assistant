@@ -19,6 +19,7 @@ from pathlib import Path
 from dates import spoken_day
 from meetings import clock, span
 from phrases import capital, content_words, counted, joined, said_no, said_yes, same_word
+from questions import OpenQuestion
 from store import JsonStore
 from toolbox import Tool
 
@@ -63,6 +64,8 @@ def _named(items):
 class WrapUp:
     typed = False   # the answer is shown in the quick bar, so it may have a layout
 
+    open = OpenQuestion(ANSWER_WITHIN)   # about the three: {"day", "top": [titles], "ends_day"}
+
     def __init__(self, path, tasks, goals=None, evidence=None, reviews=None, meetings=None, emails=None, sorter=None, debriefs=None,
                  finished=None, doing=None, talked_about=None, ends=17):
         """doing(day) gives what you said you were doing, talked_about(day) the names of the conversations. ends: the hour at
@@ -72,7 +75,6 @@ class WrapUp:
         self.meetings, self.emails, self.sorter, self.debriefs, self.finished = meetings, emails, sorter, debriefs, finished
         self.doing, self.talked_about, self.ends = doing or (lambda day: []), talked_about or (lambda day: []), ends
         self.heard, self.now = "", None
-        self.open = None    # the question about the three: {"day", "top": [titles], "until", "ends_day"}
 
     # ================================================================ wrapup.json
     def _load(self):
@@ -250,14 +252,11 @@ class WrapUp:
 
     # ================================================================ agreeing on the three
     def _ask(self, day, top, ends_day=False):
-        self.open = {"day": day, "top": top, "until": datetime.now() + ANSWER_WITHIN, "ends_day": ends_day}
-
-    def _is_open(self):
-        return bool(self.open) and datetime.now() < self.open["until"]
+        self.open = {"day": day, "top": top, "ends_day": ends_day}
 
     def _settle(self, day, top):
         """Keeps the three, and goes on to the last question of the day."""
-        ends_day, self.open = bool(self.open and self.open["ends_day"]), None
+        ends_day, self.open = bool((self.open or {}).get("ends_day")), None
         self._keep(**{"for": day.isoformat(), "top": top})
         return f"Noted for {spoken_day(day, self._today())}: {joined(top)}." + self._evidence(ends_day)
 
@@ -272,8 +271,8 @@ class WrapUp:
 
     def _current(self):
         """(day, titles) that a change is about: those in the question, those you agreed on, or what it would suggest."""
-        if self._is_open():
-            return self.open["day"], self.open["top"]
+        if question := self.open:
+            return question["day"], question["top"]
         data, today = self._load(), self._today()
         days = {today: "today", next_workday(today): "next"}
         for day in days:
@@ -317,9 +316,8 @@ class WrapUp:
         if top and not removed and not _ONLY.search(self.heard):  # the model also leaves out what wasn't talked about
             top += [t for t in before if t not in top and not self._touched(t)][:max(0, TOP - len(top))]
         top = top[:TOP]
-        if not top or top == before and (not self._is_open() or _DISAGREES.search(self.heard)):  # 'sounds good' gives the same three
-            if self._is_open():
-                self.open["until"] = datetime.now() + ANSWER_WITHIN
+        if not top or top == before and (not bool(self.open) or _DISAGREES.search(self.heard)):  # 'sounds good' gives the same three
+            self.open = self.open  # its time starts again
             return "I'm not sure what to change. Name the tasks in the order you want them."
         for title in new:
             if title in top:
@@ -346,17 +344,16 @@ class WrapUp:
     # ================================================================ for the toolbox (toolbox.py says what each of these is for)
     def command(self, text, now=None):
         self.heard, self.now = text.replace("\u2019", "'"), now or datetime.now()
-        if not self._is_open():
-            self.open = None
+        if not (question := self.open):
             return None
-        text, question = self.heard, self.open
+        text = self.heard
         if _LATER.match(text):
             self.open = None
             return ("Okay." + self._evidence(question["ends_day"])).strip()
         if question["top"] and said_yes(text, ("keep", "keep them", "keep those")):
             return self._settle(question["day"], question["top"])
         if said_no(text):
-            question["until"] = datetime.now() + ANSWER_WITHIN
+            self.open = question  # its time starts again
             return f"What should come first {spoken_day(question['day'], self._today())}?"
         return None
 
@@ -364,7 +361,7 @@ class WrapUp:
         self.open = None
 
     def _answers(self, text):
-        return self._is_open() and bool(self.heard) and text.replace("\u2019", "'").startswith(self.heard)
+        return bool(self.open) and bool(self.heard) and text.replace("\u2019", "'").startswith(self.heard)
 
     def about(self, text):
         if self._answers(text):
@@ -372,7 +369,7 @@ class WrapUp:
         return bool(_WRAP.search(text) and not _WEEK.search(text) or _THREE.search(text))
 
     def instead_of(self, text):
-        if self._is_open():
+        if bool(self.open):
             # 'drop the login page' takes it out of the three, not off the to-do list
             return ({"add_task", "list_tasks", "log_activity", "todays_focus"} | (set() if _DELETES.search(text) else {"remove_task"})
                     | (set() if _EDITS.search(text) else {"update_task"}))
@@ -387,7 +384,7 @@ class WrapUp:
         others = [t["title"] for t in self.tasks.store.load() if t["status"] != "done" and t["title"] not in top]
         if others:
             out += "\nOther open tasks:\n" + "\n".join(f"- {t}" for t in others[:30])
-        if self._is_open():
+        if bool(self.open):
             out += ("\nYou just asked the user whether they agree with this top three. If they want other tasks or another order, call set_top_three "
                     "with the complete new list. If they talk about something else, don't.")
         return out
@@ -399,7 +396,7 @@ class WrapUp:
                       "The complete new top three in order: the titles, copied from the lists, or in the user's words for something new", True)})
         switch = [Tool("daily_wrap_up", "Turn the offer to wrap up the day, which comes by itself at the end of each workday, on or off.", self.daily_wrap_up, {
             "on": ("boolean", "False to turn it off", True)})] if not self.heard or _SWITCH.search(self.heard) else []
-        if self._is_open():
+        if bool(self.open):
             return [change, *switch]
         return [Tool("wrap_up_day", "Go over the user's workday when they want to end it or ask how it went: what got done, what's still open, and what comes "
                                     "first tomorrow.", self.wrap_up, {}),

@@ -427,7 +427,7 @@ def test_with_more_than_one_it_asks_which(e):
     arrives(e, mail())
     e.told()
     assert e.command("Remove it").startswith("Which one should I remove")
-    e.told_tasks = (titles(e), datetime.now() + timedelta(minutes=1))
+    e.told_tasks = titles(e)
     e.command("Remove both")
     assert not titles(e)
 

@@ -65,7 +65,7 @@ def test_a_damaged_file_is_kept_and_does_not_stop_it(log):
     log.add(DAY, DAY, "a", "Trip", ["x"])
     (log.folder / "2026-12.json").write_text("{half", encoding="utf-8")
     log.add(DAY, DAY, "a", "Trip", ["y"])
-    assert log.day(DAY.date())[0]["lines"] == ["y"] and (log.folder / "2026-12.damaged").read_text(encoding="utf-8") == "{half"
+    assert log.day(DAY.date())[0]["lines"] == ["y"] and [p.read_text(encoding="utf-8") for p in log.folder.glob("*unreadable*")] == ["{half"]
 
 
 def test_forgetting_and_merging(log):
@@ -81,7 +81,7 @@ def test_forgetting_and_merging(log):
 def test_a_file_that_cannot_be_written_stops_nothing(convo, monkeypatch):
     def locked(*_):
         raise PermissionError("in use")
-    monkeypatch.setattr("activity.write_safely", locked)
+    monkeypatch.setattr("store.write_safely", locked)
     convo.add("a", "b")
     quiet(convo)
     convo.forget(lambda text: False)

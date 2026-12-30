@@ -14,11 +14,7 @@ It's saved at once and read back. If something is wrong, say so: 'no, Tom does t
 that'. Nothing in here needs the microphone, the voice or assistant.py.
 """
 
-import json
-import os
 import re
-import shutil
-import threading
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -26,6 +22,8 @@ from dates import on_day, parse_due, spoken_day
 from emails import due_day, similar, title_of
 from meetings import VAGUE, period
 from phrases import argument, content_words, plain_words, said_yes, same_word
+from questions import OpenQuestion
+from store import JsonStore
 from toolbox import Tool
 
 ASK_WITHIN = timedelta(hours=2)       # how long after a meeting it still asks
@@ -244,6 +242,8 @@ def asked_by(what, told, name):
 # ================================================================ the feature
 
 class Debriefs:
+    open = OpenQuestion(lambda o: TELL_WITHIN if o["stage"] == "tell" else CORRECT_WITHIN)   # {"stage": tell, failed or saved, "event": {title, start}, "told": what you said, "id", "items"}
+
     def __init__(self, path, tasks, emails, name=lambda: "the user", ask_model=None, meetings=None, evidence=None, settings=None, save=None,
                  note=print, on_start=None):
         """tasks: tasks.Tasks. emails: emails.Emails, which keeps what others owe you. name() is yours. ask_model(prompt, schema) returns
@@ -255,25 +255,15 @@ class Debriefs:
         self.on_start = on_start or (lambda: None)
         self.asks = bool(settings.get("ask", True))
         self.never = [t for t in settings.get("never") or [] if isinstance(t, str)]
-        self.lock = threading.RLock()
+        self.file = JsonStore(self.path, note)
+        self.lock = self.file.lock
         self.heard, self.now = "", None
         self.not_before = datetime.min   # you said 'later'
-        self.open = None                 # {"stage": tell, failed or saved, "event": {title, start}, "told": what you said, "id", "until"}
 
     # ================================================================ debriefs.json
     def _load(self):
         with self.lock:
-            try:
-                data = json.loads(self.path.read_text(encoding="utf-8"))
-                if not isinstance(data, dict):
-                    raise ValueError("not a record of debriefs")
-            except FileNotFoundError:
-                data = {}
-            except ValueError as e:
-                kept = self.path.with_name(f"debriefs.unreadable-{datetime.now():%Y%m%d-%H%M%S}.json")
-                shutil.move(self.path, kept)
-                self.note(f"Couldn't read debriefs.json ({e}). It's kept as {kept.name}.")
-                data = {}
+            data = self.file.load()
             for key, kind in (("debriefs", list), ("asked", dict)):
                 if not isinstance(data.get(key), kind):
                     data[key] = kind()
@@ -286,9 +276,7 @@ class Debriefs:
         with self.lock:
             data = self._load()
             out = change(data)
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
-            os.replace(tmp, self.path)
+            self.file.save(data)
             return out
 
     # ================================================================ asking after a meeting
@@ -299,7 +287,7 @@ class Debriefs:
     def to_ask(self, now=None):
         """The meeting that's over and that you haven't told about, the last one first. None when there's none, or it's not the time."""
         now = now or datetime.now()
-        if not self.asks or not self.meetings or now < self.not_before or self.open and now < self.open["until"]:
+        if not self.asks or not self.meetings or now < self.not_before or self.open:
             return None
         if self.meetings.soon(now, NEXT_SOON):
             return None
@@ -329,7 +317,7 @@ class Debriefs:
         return self._ask(event, now, f"{_sentence(event['title'])} is over. " if event["title"] else "")
 
     def _ask(self, event, now=None, before=""):
-        self.open = {"stage": "tell", "event": event, "told": "", "until": (now or datetime.now()) + TELL_WITHIN}
+        self.open = {"stage": "tell", "event": event, "told": ""}
         return before + "What was decided, what will you do, and what do others owe you?"
 
     def _which(self, text, now):
@@ -377,15 +365,17 @@ class Debriefs:
         """What you told goes to the model, and what it finds is saved. If that doesn't work, it's kept to try again."""
         o = self.open
         o["told"] = f"{o['told']}\n{text}".strip()
+        self.open = o  # its time starts again: the model needs a while
         self.on_start()
         try:
             items = self._sorted(o["told"])
         except Exception as e:
             self.note(f"[debrief] couldn't sort it: {type(e).__name__}: {e}")
-            o.update(stage="failed", until=datetime.now() + CORRECT_WITHIN)
+            o.update(stage="failed")
+            self.open = o
             return "I couldn't sort that just now. I still have what you said: say, try again."
         if not items:
-            o.update(until=datetime.now() + TELL_WITHIN)
+            self.open = o
             return "I heard no decisions and nothing to do in that, so I haven't noted anything. If there was something, say it once more."
         return self._keep(items, "Noted" + (f" for {o['event']['title']}" if o["event"]["title"] else "") + ". ")
 
@@ -417,7 +407,8 @@ class Debriefs:
             data["explained"] = data.get("explained", 0) + 1
             return data["explained"]
         explained = self._change(change)
-        o.update(stage="saved", id=id, items=items, until=datetime.now() + CORRECT_WITHIN)
+        o.update(stage="saved", id=id, items=items)
+        self.open = o
         said = before + self._read_back(items, already)
         for item in [i for i in items if i["kind"] == "done"][:2] if self.evidence and not again else []:
             if asks := self.evidence.offer(item["what"]):
@@ -497,7 +488,8 @@ class Debriefs:
 
     def _correct(self, text):
         """'No, Tom does the slides', 'and I also have to call the vendor'. None when it changes nothing."""
-        o, items = self.open, list(self.open["items"])
+        self.open = o = self.open  # its time starts again: the model needs a while
+        items = list(o["items"])
         self.on_start()
         told = f"{o['told']}\n{text}"
         try:
@@ -636,15 +628,13 @@ class Debriefs:
         event = self._which(text, self.now)
         rest = _LEAD.sub("", text)
         if len(rest.split()) >= 12 or len(re.findall(r"[.:;]\s+\w", rest)) and len(rest.split()) >= 7:
-            self.open = {"stage": "tell", "event": event, "told": "", "until": datetime.now() + TELL_WITHIN}
+            self.open = {"stage": "tell", "event": event, "told": ""}
             return self._tell(text)
         return self._ask(event, None, f"{_sentence(event['title'])}. " if event["title"] else "")
 
     def command(self, text, now=None):
         self._hear(text, now)
         text, o = self.heard, self.open
-        if o and datetime.now() > o["until"]:
-            o = self.open = None
         words = len(text.split())
         if _START.match(text) and not (_LEAVE.search(text) or "?" in text):
             return self._begin(text)

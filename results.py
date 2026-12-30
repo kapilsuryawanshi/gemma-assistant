@@ -16,6 +16,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from phrases import content_words, counted, joined
+from store import write_safely
 from toolbox import Tool
 
 DRAFT_EVIDENCE = 25   # most pieces of evidence about one goal that the model reads
@@ -105,9 +106,7 @@ class Results:
         if self.path.exists() and self._fingerprint() != self.written:
             kept = self.path.with_name(f"{self.path.stem}-until-{datetime.now():%Y%m%d-%H%M%S}.md")
             os.replace(self.path, kept)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(self.text(), encoding="utf-8")
-        os.replace(tmp, self.path)
+        write_safely(self.path, self.text())
         self.written = self._fingerprint()
 
     # ================================================================ the drafts

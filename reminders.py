@@ -6,18 +6,16 @@ functions in Reminders.tools (see toolbox.py). Nothing in here needs the microph
 assistant.py, which decides when a reminder is spoken.
 """
 
-import json
-import os
 import re
-import threading
 from datetime import datetime, time, timedelta
 
 import requests
 
 from dates import next_weekday
-from home import write_safely
 from ollama_client import ollama_json
 from phrases import ORDINALS, after_no, said_no, said_yes, same_word, stem
+from questions import OpenQuestion
+from store import JsonStore
 from toolbox import Tool
 
 _ONES = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
@@ -265,30 +263,17 @@ def spoken_when(when, now=None):
 
 
 class Reminders:
+    waiting = OpenQuestion(ANSWER_WITHIN, clock=lambda self: self.now)   # about a reminder (see _ask)
+
     def __init__(self, home, model):
         self.path, self.model = home.reminders_path, model
-        self.lock = threading.Lock()
+        self.file = JsonStore(self.path, kind=list)
+        self.lock = self.file.lock
+        self.now = datetime.min  # when you said what it's dealing with
         self.latest = None  # the one set or changed last, for 'cancel that reminder'
-        self.waiting = None  # the question about a reminder that was just asked (see _ask)
-
-    def _load(self):
-        try:
-            return json.loads(self.path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return []
-        except ValueError:  # damaged: put it aside, or the next reminder would overwrite it
-            os.replace(self.path, self.path.with_name("reminders.damaged.json"))
-            return []
-
-    def _store(self, items):
-        write_safely(self.path, json.dumps(items, indent=1, ensure_ascii=False))
 
     def pending(self):
-        with self.lock:
-            try:
-                return self._load()
-            except OSError:  # another program has it open: it's read again in a moment
-                return []
+        return self.file.load()
 
     def parse(self, text, now=None):
         """Returns (when: datetime, what: str) or None."""
@@ -330,28 +315,28 @@ class Reminders:
 
     def add(self, when, what):
         with self.lock:
-            items = self._load()
+            items = self.file.load()
             self.latest = {"when": when.strftime("%Y-%m-%d %H:%M"), "what": what}
             items.append(self.latest)
             items.sort(key=lambda r: r["when"])
-            self._store(items)
+            self.file.save(items)
 
     def remove(self, gone):
         """Drops these reminders. Returns the ones that were still pending."""
         with self.lock:
-            items, removed = self._load(), []
+            items, removed = self.file.load(), []
             for r in gone:
                 if r in items:
                     items.remove(r)
                     removed.append(r)
             if removed:
-                self._store(items)
+                self.file.save(items)
             return removed
 
     def update(self, old, when=None, what=None):
         """Changes a reminder's time or text. Returns the new one, or None if it's no longer pending."""
         with self.lock:
-            items = self._load()
+            items = self.file.load()
             if old not in items:
                 return None
             new = dict(old, what=what or old["what"])
@@ -359,7 +344,7 @@ class Reminders:
                 new["when"] = when.strftime("%Y-%m-%d %H:%M")
             items[items.index(old)] = self.latest = new
             items.sort(key=lambda r: r["when"])
-            self._store(items)
+            self.file.save(items)
             return new
 
     # ------------------------------------------------------ cancelling and changing by voice
@@ -407,21 +392,23 @@ class Reminders:
     def command(self, text, now=None):
         """Carries out a request to cancel or change a reminder, or the answer to a question about
         one. Returns what to say, or None if the sentence is about something else."""
-        now, text = now or datetime.now(), heard_reminder(text)
+        self.now, text = now or datetime.now(), heard_reminder(text)
+        now = self.now
         return self._answer(text, now) or self.cancel(text, now) or self.change(text, now)
 
     def _ask(self, question, now, hits=(), verb="", act=None, time_for=None, new=None):
         """Asks something and remembers it, so the next sentence can be the answer: which of the
         hits to do act(reminder) on, the new time for the reminder time_for, or the time for a new reminder that says `new`."""
+        self.now = now
         self.waiting = {"question": question, "hits": list(hits), "verb": verb, "act": act,
-                        "time_for": time_for, "new": new, "until": now + ANSWER_WITHIN}
+                        "time_for": time_for, "new": new}
         if len(hits) == 1:
             self.latest = hits[0]  # 'cancel that reminder' means the one just asked about
         return question
 
     def _answer(self, text, now):
         w, self.waiting = self.waiting, None
-        if not w or now > w["until"]:
+        if not w:
             return None
         cancelling = w["verb"] == "cancel"
         verbs = {"cancel", "delete", "remove"} if cancelling else {"change", "move", "update", "modify", w["verb"]}

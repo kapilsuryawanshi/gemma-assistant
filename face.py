@@ -61,7 +61,6 @@ Run this file on its own for a demo that cycles through every mood:
     python face.py
 """
 
-import json
 import math
 import os
 import queue
@@ -75,6 +74,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from onscreen import LIVE_SECONDS, THINKING, WORKING, WordByWord, work_area
+from store import JsonStore
 from streams import close_stream, open_stream
 
 W, H = 320, 200          # logical size of the face; the window is this times `scale`
@@ -1356,7 +1356,8 @@ class Face:
         # size, frame, keep-on-top and position from last time win over the arguments
         # (settings_path=None: remember nothing)
         self.settings_path = str(settings_path) if settings_path else None
-        self.saved = self._load_settings()
+        self.file = JsonStore(self.settings_path, note=lambda text: self.on_error(f"[face] {text}")) if self.settings_path else None
+        self.saved = self.file.load() if self.file else {}
         self.scale = self._number(self.saved.get("scale"), scale, 0.3, 3.0)
         self.round_frame = bool(self.saved.get("round_frame", round_frame))
         self.on_top = bool(self.saved.get("on_top", True))
@@ -1391,28 +1392,11 @@ class Face:
         threading.Thread(target=self._run, daemon=True).start()
 
     # remembered settings
-    def _load_settings(self):
-        if not self.settings_path:
-            return {}
-        try:
-            with open(self.settings_path, encoding="utf-8") as fh:
-                data = json.load(fh)
-            return data if isinstance(data, dict) else {}
-        except FileNotFoundError:
-            return {}
-        except (OSError, ValueError) as e:
-            self.on_error(f"[face] ignoring the saved face settings ({e})")
-            return {}
-
     def _save_settings(self, data):
-        if not self.settings_path:
+        if not self.file:
             return
         try:
-            os.makedirs(os.path.dirname(self.settings_path) or ".", exist_ok=True)
-            tmp = self.settings_path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as fh:
-                json.dump(data, fh, indent=1)
-            os.replace(tmp, self.settings_path)  # all at once: a crash can't leave half a file
+            self.file.save(data)
         except OSError as e:
             self.on_error(f"[face] couldn't save the face settings: {e}")
 

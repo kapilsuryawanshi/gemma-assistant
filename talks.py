@@ -28,10 +28,10 @@ from datetime import datetime, timedelta
 import document
 from activity import Activity, short
 from document import Document
-from home import write_safely
 from memory import surely_same_word
 from ollama_client import Interrupted, context_room, ollama_json
 from phrases import plain_words
+from store import patiently, write_safely
 from toolbox import Tool
 from wording import is_recital
 
@@ -183,11 +183,11 @@ class Talks:
     def _load(self):
         for path in sorted(self.folder.glob("*.json")):
             try:
-                self.all.append(Talk.loaded(json.loads(path.read_text(encoding="utf-8"))))
+                self.all.append(Talk.loaded(json.loads(patiently(lambda path=path: path.read_text(encoding="utf-8")))))
             except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
                 self.presence.note(f"[conversation] couldn't read {path.name}: {e}")
         try:
-            data = json.loads(self.home.conversation_path.read_text(encoding="utf-8"))
+            data = json.loads(patiently(lambda: self.home.conversation_path.read_text(encoding="utf-8")))
         except (OSError, ValueError):
             data = {}
         came = self._from_before(data)

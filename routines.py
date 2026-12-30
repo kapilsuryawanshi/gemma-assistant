@@ -14,16 +14,14 @@ Nothing in here needs the microphone, the voice, the model or assistant.py, whic
 good moment to speak (Assistant._queue_routine) and runs the routine (Assistant._run_routine).
 """
 
-import json
-import os
 import re
-import shutil
-import threading
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from dates import WEEKDAYS, parse_due, spoken_day
 from phrases import ORDINALS, joined, said_no, said_yes, same_word
+from questions import OpenQuestion
+from store import JsonStore
 from tasks import PRIORITIES
 from toolbox import Tool
 
@@ -391,23 +389,11 @@ class RoutineStore:
 
     def __init__(self, path):
         self.path = Path(path)
-        self.lock = threading.RLock()
+        self.file = JsonStore(self.path, kind=list)
+        self.lock = self.file.lock
 
     def load(self):
-        with self.lock:
-            try:
-                items = json.loads(self.path.read_text(encoding="utf-8"))
-                if not isinstance(items, list):
-                    raise ValueError("not a list")
-            except FileNotFoundError:
-                return []
-            except ValueError as e:
-                # Keep what's there: the next change would otherwise overwrite it with a new list.
-                kept = self.path.with_name(f"{self.path.stem}.unreadable-{datetime.now():%Y%m%d-%H%M%S}.json")
-                shutil.move(self.path, kept)
-                print(f"Couldn't read {self.path.name} ({e}). It's kept as {kept.name}.")
-                return []
-            return [r for r in items if self._usable(r)]
+        return [r for r in self.file.load() if self._usable(r)]
 
     @staticmethod
     def _usable(r):
@@ -422,10 +408,7 @@ class RoutineStore:
             return False
 
     def save(self, items):
-        with self.lock:
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(items, indent=1, ensure_ascii=False), encoding="utf-8")
-            os.replace(tmp, self.path)
+        self.file.save(items)
 
     def get(self, id):
         return next((r for r in self.load() if r["id"] == id), None)
@@ -581,6 +564,8 @@ def _listed(value):
 class Routines:
     """The routine commands, and what's due. run(id) starts one right away."""
 
+    waiting = OpenQuestion(ANSWER_WITHIN, clock=lambda self: self.asked[1])   # (kind, details)
+
     def __init__(self, path, run=None, calendar=False, skills=None):
         """calendar: can it read your calendar? skills: skills.Skills, so that a routine can use one."""
         self.skills = skills
@@ -589,7 +574,6 @@ class Routines:
         self.outside = {k: v for k, v in _OUTSIDE.items() if not (calendar and k == "calendar")}
         self.run = run
         self.asked = ("", datetime.now(), [])  # what was said, when, and the routines the model's numbers refer to
-        self.waiting = None                    # a question that's still open: (kind, details, until when)
         self.failures = {}                     # id: (tries, not before)
         self._today = []                       # (when, name, what was said)
 
@@ -672,7 +656,7 @@ class Routines:
         return f"Which routine should I {verb}: {joined(x['name'] for x in listed)}?"
 
     def _ask(self, kind, details):
-        self.waiting = (kind, details, self.asked[1] + ANSWER_WITHIN)
+        self.waiting = (kind, details)
 
     def _still(self, r):
         return self.store.get(r["id"])
@@ -881,15 +865,15 @@ class Routines:
     # ---- for the toolbox (toolbox.py says what each of these is for)
     def command(self, text, now=None):
         now = now or datetime.now()
-        waiting, self.waiting = self.waiting, None
         self.asked = (text, now, self.store.load())
-        if waiting and now <= waiting[2]:
+        waiting, self.waiting = self.waiting, None
+        if waiting:
             if answer := self._answer(waiting, text.strip(), now):
                 return answer
         return self.list_routines() if _LIST.match(text) else None
 
     def _answer(self, waiting, text, now):
-        kind, details, _ = waiting
+        kind, details = waiting
         if said_no(text, verbs=_VERBS, about=("routine",)):
             return "Okay, I haven't set it up." if kind == "when" else "Okay, I left it as it is."
         if kind == "remove":

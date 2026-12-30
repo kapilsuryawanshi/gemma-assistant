@@ -4,7 +4,6 @@ topic files and old journal. The text a new soul.md starts with, its mission inc
 Nothing in here needs the microphone, the voice, the model or assistant.py.
 """
 
-import os
 import re
 import shutil
 from datetime import datetime
@@ -218,9 +217,7 @@ class Home:
             before, after = text[:section.start()].rstrip(), text[section.end():].lstrip("\n")
         else:
             before, after = text.rstrip(), ""
-        tmp = self.soul_path.with_suffix(".tmp")
-        tmp.write_text("\n\n".join(filter(None, [before, new.rstrip(), after.rstrip()])) + "\n", encoding="utf-8")
-        os.replace(tmp, self.soul_path)
+        write_safely(self.soul_path, "\n\n".join(filter(None, [before, new.rstrip(), after.rstrip()])) + "\n")
 
     def soul(self, name):
         return self.soul_path.read_text(encoding="utf-8").strip().replace("{name}", name)

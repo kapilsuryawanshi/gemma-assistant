@@ -19,12 +19,14 @@ The other files are questions for the model, or fixed texts, that a feature uses
 in by the code. A file of yours without one that it needs isn't used, because then the model wouldn't see the email, for
 instance. What the model may answer, the checks on that, and what needs your yes are all in the code: no skill can change those.
 
-This file imports nothing from the other parts, so they can all import it freely.
+This file only needs store.py of the other parts, so they can all import it freely.
 """
 
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from store import write_safely
 
 BUILT_IN = Path(__file__).resolve().parent / "skills"
 WISHES = "wishes.md"
@@ -169,9 +171,7 @@ class Skillbook:
     def save_wishes(self, name, wishes):
         folder = self.yours / name
         folder.mkdir(parents=True, exist_ok=True)
-        tmp = folder / (WISHES + ".tmp")
-        tmp.write_text(f"# What you want the skill {name} to do differently\n\n" + "".join(f"- {w}\n" for w in wishes), encoding="utf-8")
-        tmp.replace(folder / WISHES)
+        write_safely(folder / WISHES, f"# What you want the skill {name} to do differently\n\n" + "".join(f"- {w}\n" for w in wishes))
 
 
 BOOK = Skillbook()     # the assistant tells it where your folder is

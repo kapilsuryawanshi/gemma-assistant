@@ -5,9 +5,10 @@ words: a joke or a misheard sentence must not change its character. Nothing here
 """
 
 import re
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from phrases import argument, content_words, counted, joined, said_no, said_yes, same_word, says_undo
+from questions import OpenQuestion
 from toolbox import Tool
 
 MOST_RULES = 12       # a small model can't follow more, and each one goes along with every message
@@ -55,16 +56,17 @@ def tidy_rule(text):
 
 
 class Behaviour:
+    waiting = OpenQuestion(lambda _: ANSWER_WITHIN)   # (the rules before, as they'd become, what to say when it's done)
+
     def __init__(self, home):
         self.home = home
         self.asked = ""       # what was said
-        self.waiting = None   # (the rules as they'd become, what to say when it's done, until when)
         self.undone = []      # the rules before each change since the start
         self.fresh = False    # did the last turn change a rule? Then a bare 'undo that' is about it
 
     # ================================================================ changing the rules
     def _ask(self, rules, question, done):
-        self.waiting = (self.home.rules(), rules, done, datetime.now() + ANSWER_WITHIN)
+        self.waiting = (self.home.rules(), rules, done)
         return question
 
     def _write(self, rules, done):
@@ -80,7 +82,7 @@ class Behaviour:
     def _answer(self, text):
         """The answer to 'shall I?', or None if this isn't one."""
         waiting, self.waiting = self.waiting, None
-        if not waiting or datetime.now() > waiting[3]:
+        if not waiting:
             return None
         if said_yes(text, ("save", "change", "remove", "delete")):
             if waiting[0] != self.home.rules():

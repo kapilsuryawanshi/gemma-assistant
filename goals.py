@@ -20,11 +20,8 @@ import calendar
 import codecs
 import difflib
 import hashlib
-import json
-import os
 import re
 import shutil
-import threading
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -32,6 +29,8 @@ from pathlib import Path
 from dates import month_number
 from phrases import (ADVICE, NUMBER_WORDS, after_no, argument, content_words, counted, joined, said_no, said_yes,
                      same_word)
+from questions import OpenQuestion
+from store import JsonStore, write_safely
 from toolbox import Tool
 
 LINES_AT_ONCE = 25     # most lines the model sorts in one call
@@ -134,12 +133,6 @@ def read_text(path):
         return raw.decode("utf-8-sig"), "utf-8-sig" if raw.startswith(codecs.BOM_UTF8) else "utf-8"
     except UnicodeDecodeError:
         return raw.decode("cp1252", errors="replace"), "utf-8"
-
-
-def write_file(path, text, encoding="utf-8"):
-    tmp = Path(path).with_suffix(".tmp")
-    tmp.write_bytes(text.encode(encoding))
-    os.replace(tmp, path)
 
 
 @dataclass
@@ -346,6 +339,8 @@ class Reading:
 
 
 class Goals:
+    waiting = OpenQuestion(ANSWER_WITHIN)   # the fingerprint of goals.md, after 'is that right?'
+
     def __init__(self, path, ask_model=None, today=None):
         """path: goals.md. ask_model(prompt, schema) returns parsed JSON."""
         self.path = Path(path)
@@ -353,8 +348,8 @@ class Goals:
         self.outline_path = self.path.with_name("goals-outline.md")
         self.ask_model = ask_model
         self.today = today or date.today
-        self.lock = threading.RLock()
-        self.waiting = None    # (fingerprint of goals.md, until when) after 'is that right?'
+        self.file = JsonStore(self.store_path)
+        self.lock = self.file.lock
         self.progress = lambda id: ""  # tasks.py fills this in: what the tasks say about a goal
         self.typed = False     # was this asked in the quick bar? Then answers can be longer
         self.asked = ""        # what was said
@@ -372,17 +367,11 @@ class Goals:
                 stamp = self.store_path.stat().st_mtime_ns
                 if stamp == self._cache[0]:
                     return self._cache[1]
-                data = json.loads(self.store_path.read_text(encoding="utf-8"))
-                if not isinstance(data, dict):
-                    raise ValueError("not an object")
-            except FileNotFoundError:
-                stamp, data = None, {}
-            except ValueError as e:
-                # Keep what's there. The IDs themselves are safe: they're in goals.md too.
-                kept = self.store_path.with_name(f"goals.unreadable-{datetime.now():%Y%m%d-%H%M%S}.json")
-                shutil.move(self.store_path, kept)
-                print(f"Couldn't read goals.json ({e}). It's kept as {kept.name}.")
-                stamp, data = None, {}
+            except OSError:
+                stamp = None
+            data = self.file.load()  # (the IDs are safe when it's damaged: they're in goals.md too)
+            if self.file.unread:
+                stamp = None
             data = {"goals": [], "roles": [], "kinds": {}, "fixed": [], "confirmed": None, **data}
             self._cache = (stamp, data)
             return data
@@ -390,7 +379,7 @@ class Goals:
     def _save(self, **changes):
         with self.lock:
             data = {**self._load(), **changes}
-            write_file(self.store_path, json.dumps(data, indent=1, ensure_ascii=False))
+            self.file.save(data)
             self._cache = (None, None)
 
     # ================================================================ reading goals.md
@@ -628,7 +617,7 @@ class Goals:
                     if old := _TAG.match(rest):
                         rest = rest[old.end():]
                     text = f"{text[:piece.start]}[{id}] {rest}"
-                write_file(self.path, text, encoding)
+                write_safely(self.path, text.encode(encoding))
             here = {g["id"] for g in reading.goals}
             gone = [{**g, "gone": g.get("gone") or self.today().isoformat()} for g in self._load()["goals"] if g["id"] not in here]
             self._save(goals=reading.goals + gone, roles=reading.roles, confirmed=self.fingerprint(text))
@@ -638,7 +627,7 @@ class Goals:
         """What was found in goals.md, as a question. After this, 'yes' confirms it."""
         reading = self.reading()
         self._write_outline(reading, confirmed=False)
-        self.waiting = (self.fingerprint(), datetime.now() + ANSWER_WITHIN)
+        self.waiting = self.fingerprint()
         first = not self.ready
         new = [g for g in reading.new if not g["parent"]]
         items = [g for g in reading.new if g["parent"]]
@@ -917,7 +906,7 @@ class Goals:
         if reading.unused:
             text.append("\n## Lines I didn't use\n\n" + "\n".join(f"- {u}" for u in reading.unused))
         try:
-            write_file(self.outline_path, "\n".join(text) + "\n")
+            write_safely(self.outline_path, "\n".join(text) + "\n")
         except OSError as e:  # open in another program: it's only for checking
             print(f"[goals] couldn't write {self.outline_path.name}: {e}")
 
@@ -952,10 +941,10 @@ class Goals:
     def _answer(self, text):
         """The answer to 'is that right?', or None if this isn't one."""
         waiting, self.waiting = self.waiting, None
-        if not waiting or datetime.now() > waiting[1]:
+        if not waiting:
             return None
         if said_yes(text, ("save",)) or re.match(r"^\s*(?:yes|yeah|yep),? (?:that's|it's|they're|all|looks?) [\w ]{0,20}(?:right|correct|good|fine|perfect)[\s.!]*$", text, re.I):
-            if waiting[0] != self.fingerprint():
+            if waiting != self.fingerprint():
                 return "Your goals file has changed since then. " + self.read_goals_file()
             return self.confirm_goals()
         no = "" if said_no(text, verbs=("save",)) else after_no(text)

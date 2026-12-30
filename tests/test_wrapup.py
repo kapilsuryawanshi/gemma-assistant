@@ -76,6 +76,7 @@ def clock(monkeypatch, w):
         def now(cls, tz=None):
             return cls(*w.now.timetuple()[:5])
     monkeypatch.setattr(wrapup, "datetime", Clock)
+    monkeypatch.setattr("questions.datetime", Clock)
 
 
 def add(w, title, due=None, **more):

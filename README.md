@@ -18,6 +18,7 @@ The project is a handful of Python files plus whatever you download:
 | `home.py` | The `Assistant` folder: settings, `soul.md`, the memory files and the old journal |
 | `phrases.py` | What short answers mean (a yes, a no, an undo) and which words are the same, for all features |
 | `dates.py` | Which day is meant by 'tomorrow', 'last Friday' or 'December 28', and how a day is said, for all features |
+| `questions.py` | A question that it asked you, which stays open for a few minutes |
 | `store.py` | Saves what it keeps in files, so that a damaged or locked file is never overwritten |
 | `memory.py` | What it remembers about you: learning, finding, tidying and forgetting notes |
 | `care.py` | What's going on in your life that it asks about, and keeping closed things closed |
@@ -645,7 +646,7 @@ It remembers what's going on in your life the way a friend would, and checks in 
 - If more than one reminder fits, or none fits exactly, it asks. Answer with *"yes"*, *"no"*, *"the second one"*, *"the 3 pm one"* or a new time.
 - If you say it another way (*"I don't need the fruit reminder any more"*), the model picks the function to call. The app checks what it picked, and asks before cancelling, or when it isn't clear which reminder was meant.
 - In the quick bar, typed or spoken, all of this works the same way.
-- Reminders are saved to disk, so they survive a restart. If `reminders.json` is ever damaged, it's put aside as `reminders.damaged.json`.
+- Reminders are saved to disk, so they survive a restart. If `reminders.json` is ever damaged, it's put aside as `reminders.unreadable-` with the date and time.
 - **They ask first:** *"Hey Kapil?"*, and the reminder comes after your yes (see [Check-ins](#check-ins) for what counts as one). Without a yes, it tries again every 2 minutes. If you're away from the computer, it calls once and then again when you're back. A reminder stays in the list until it's been said, and says its time if it comes late.
 - They call you even in do-not-disturb or quiet hours, but not [during a call](#quiet-during-calls): then they come after it.
 

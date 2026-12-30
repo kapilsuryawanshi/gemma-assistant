@@ -55,7 +55,6 @@ import base64
 import collections
 import ctypes
 import io
-import json
 import math
 import os
 import threading
@@ -69,6 +68,7 @@ import filetext
 from formatted import Formatted
 from longtext import joined_texts
 from onscreen import LIVE_SECONDS, WORKING, WordByWord, work_area
+from store import JsonStore
 from talklist import TalkList, cut
 
 try:
@@ -640,7 +640,7 @@ class QuickBar(Formatted):
         self.then = None                               # what happens to your words: "edit", "send", or None (see spoken)
         self.on_reads, self.reads = on_reads, reads    # answers are read aloud; on_reads(False) = not any more
         self.on_submit, self.on_cancel, self.on_quiet = on_submit, on_cancel, on_quiet
-        self.settings_path = settings_path             # where the bar's size is remembered (None: not)
+        self.file = JsonStore(settings_path, note=lambda text: None) if settings_path else None   # where the bar's size is remembered (None: not)
         self.on_open = on_open                         # called each time it opens
         self.on_email = on_email                       # called with the key of an email whose link was clicked
         self.page_path, self.page = None, None    # the page about the conversation, and its window (page.py)
@@ -1638,34 +1638,21 @@ class QuickBar(Formatted):
     # ------------------------------------------------------------ resizing
     def _load_size(self):
         """{'cols': .., 'lines': ..} saved last time, or {} for the normal size."""
-        if not self.settings_path:
-            return {}
-        try:
-            with open(self.settings_path, encoding="utf-8") as fh:
-                data = json.load(fh)
-        except (OSError, ValueError):
-            return {}
-        if not isinstance(data, dict):
-            return {}
+        data = self.file.load() if self.file else {}
         return {**{k: int(data[k]) for k in ("cols", "lines") if isinstance(data.get(k), (int, float))},
                 **({"list": False} if data.get("list") is False else {}),
                 **({"closed": [str(f) for f in data["closed"]]} if isinstance(data.get("closed"), list) else {})}
 
     def _save_size(self):
-        if not self.settings_path:
+        if not self.file:
             return
         try:
             data = {**({"cols": self.cols, "lines": self.max_lines} if self.sized else {}), **({} if self.listed else {"list": False}),
                     **({"closed": sorted(self.closed)} if self.closed else {})}
             if not data:  # back to the normal size: nothing to remember
-                if os.path.exists(self.settings_path):
-                    os.remove(self.settings_path)
-                return
-            os.makedirs(os.path.dirname(self.settings_path) or ".", exist_ok=True)
-            tmp = self.settings_path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as fh:
-                json.dump(data, fh)
-            os.replace(tmp, self.settings_path)
+                self.file.remove()
+            else:
+                self.file.save(data)
         except OSError:
             pass
 

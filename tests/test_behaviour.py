@@ -1,6 +1,6 @@
 """The rules for how it behaves: asking first, and touching only their own section of soul.md."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -140,5 +140,5 @@ def test_old_backups_go(home):
 
 def test_a_routine_keeps_to_the_rules():
     routine = {"activity": "go through my tasks", "only_if": False, "said": []}
-    system = report_messages(routine, {}, "Jarvis", "Kapil", behaviour.datetime.now(), ["Call me boss."])[0]["content"]
+    system = report_messages(routine, {}, "Jarvis", "Kapil", datetime.now(), ["Call me boss."])[0]["content"]
     assert "asked you to behave: Call me boss." in system

@@ -21,14 +21,13 @@ Nothing in here needs the microphone, the voice or assistant.py.
 import hashlib
 import json
 import re
-import shutil
-import threading
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from dates import MONTHS, WEEKDAYS, end_of_month, first_of_month, monday_of, past_day, spoken_day
-from home import write_safely
+from questions import OpenQuestion
+from store import JsonStore, write_safely
 from meetings import period
 from phrases import argument, content_words, counted, joined, plain_words, said_no, said_yes, same_word, says_undo
 from results import Results
@@ -498,41 +497,32 @@ def _table(rows, widest=None):
 
 
 class Reports:
+    open = OpenQuestion(ANSWER_WITHIN)   # {"kind": "format" or "project", ...}
+
     def __init__(self, folder, path, facts, ask_model=None, copy=None, note=print, on_start=None, today=None):
         """folder: for the formats and drafts. path: reports.json. facts: workfacts.WorkFacts. ask_model(prompt, schema) returns
         parsed JSON. copy(text) puts a text on the clipboard and says whether it did. on_start() is called before it starts."""
         self.folder, self.path, self.facts, self.ask_model = Path(folder), Path(path), facts, ask_model
         self.copy, self.note, self.on_start, self.today = copy or (lambda text: False), note, on_start or (lambda: None), today or date.today
         self.projects = facts.projects
-        self.lock = threading.RLock()
+        self.file = JsonStore(self.path, note)
+        self.lock = self.file.lock
         self.heard = ""
         self.draft, self.draft_at = None, datetime.min     # the last one, which what you say next may be about
-        self.open = None       # a question: {"kind": "format" or "project", "until", ...}
         self.before = None     # (what was changed, reports.json, projects.md, a format's name and text): for 'undo that'
         self.fresh = False     # did the last turn change something? Then a bare 'undo that' is about it
         self._shown = ("", "")
 
     # ================================================================ files
     def _load(self):
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-            if not isinstance(data, dict):
-                raise ValueError("not what it should be")
-        except FileNotFoundError:
-            data = {}
-        except (OSError, ValueError) as e:
-            if self.path.exists():
-                kept = self.path.with_name(f"{self.path.stem}.unreadable-{datetime.now():%Y%m%d-%H%M%S}.json")
-                shutil.move(self.path, kept)
-                self.note(f"Couldn't read {self.path.name} ({e}). It's kept as {kept.name}.")
-            data = {}
+        data = self.file.load()
         told = [t for t in data.get("told") or [] if isinstance(t, dict) and isinstance(t.get("hours"), (int, float)) and t.get("day")]
         return {**data, "told": [{"project": None, "what": "", **t} for t in told], "understood": data.get("understood") if isinstance(data.get("understood"), dict) else {},
                 "drafts": data.get("drafts") if isinstance(data.get("drafts"), dict) else {}}
 
     def _save(self, **changes):
         with self.lock:
-            write_safely(self.path, json.dumps({**self._load(), **changes}, indent=1, ensure_ascii=False))
+            self.file.save({**self._load(), **changes})
 
     def _remember(self, what, name=None):
         """Keeps how everything was, for 'undo that'."""
@@ -870,7 +860,7 @@ class Reports:
         loose = self._loose(draft) if draft.has_hours else []
         if not loose:
             return ""
-        self.open = {"kind": "project", "what": loose[0], "until": datetime.now() + ANSWER_WITHIN}
+        self.open = {"kind": "project", "what": loose[0]}
         return f" Which project is {loose[0]} for?"
 
     def _recent(self):
@@ -965,7 +955,7 @@ class Reports:
         answer = f"Noted: {_hours(said[0])} for {name or text} on {when:%A}, {date_text(when)}."
         if not self._recent():
             if not name:
-                self.open = {"kind": "project", "what": entry["what"], "until": datetime.now() + ANSWER_WITHIN}
+                self.open = {"kind": "project", "what": entry["what"]}
                 answer += " Which project is that for?"
             return answer
         return self._changed(answer)
@@ -973,7 +963,8 @@ class Reports:
     def set_project(self, project=None, code=None, belongs=None):
         name, _ = self._project_said(project)
         given = [belongs] if isinstance(belongs, str) else belongs if isinstance(belongs, list) else []
-        asked = self.open["what"] if self.open and self.open["kind"] == "project" else None
+        question = self.open or {}
+        asked = question["what"] if question.get("kind") == "project" else None
         code = argument(code)
         if code and re.sub(r"\W+", "", code).lower() not in re.sub(r"\W+", "", self.heard).lower():
             code = None  # made up
@@ -1025,7 +1016,8 @@ class Reports:
     # ---- the formats
     def change_report_format(self, report=None, change=None):
         """The model writes the format again, the code says what's different, and it's used after your yes."""
-        name = self.open["name"] if self.open and self.open["kind"] == "format" else self._meant(report)
+        question = self.open if (self.open or {}).get("kind") == "format" else None
+        name = question["name"] if question else self._meant(report)
         if not name and (draft := self._recent()) and not argument(report):
             name = draft.name
         if not name:
@@ -1036,7 +1028,7 @@ class Reports:
         if not self.ask_model:
             return None
         self.on_start()
-        old = self.open["text"] if self.open and self.open["kind"] == "format" else self.text_of(name)
+        old = question["text"] if question else self.text_of(name)
         was = read_format(old)
         parts = layout_in(self.heard)
         if len(parts) == 1 and not parts[0].heading and was.sections:
@@ -1053,7 +1045,7 @@ class Reports:
             return "I couldn't work out that format, so nothing has changed. Name the headings or the columns that you want, in their order."
         if [vars(s) for s in was.sections] == [vars(s) for s in now.sections] and was.settings == now.settings and was.lead == now.lead and was.title == now.title:
             return "I don't see what has to change for that. Name the heading or the column, and what should happen to it."
-        self.open = {"kind": "format", "name": name, "text": new, "until": datetime.now() + ANSWER_WITHIN}
+        self.open = {"kind": "format", "name": name, "text": new}
         said = f"The {name} would then have: {'; '.join(self._parts_said(now))}.{self._settings_said(was, now)}"
         still = {x for s in now.sections for x in (s.heading.lower(), s.text)}  # one with a new heading isn't gone
         gone = [s.heading for s in was.sections if s.heading and s.heading.lower() not in still and s.heading not in still and not (s.text and s.text in still)] if old else []
@@ -1069,8 +1061,8 @@ class Reports:
     def _settings_said(was, now):
         return "".join(f" {k[:1].upper() + k[1:]}: {v}." for k, v in now.settings.items() if was.settings.get(k) != v)
 
-    def _use_format(self):
-        name, text = self.open["name"], self.open["text"]
+    def _use_format(self, question):
+        name, text = question["name"], question["text"]
         self.folder.mkdir(parents=True, exist_ok=True)
         self._remember(f"the change to the {name}", name)
         write_safely(self._file(name), text)
@@ -1106,13 +1098,11 @@ class Reports:
         text = self.heard
         if fresh and self.before and says_undo(text):
             return self._undo()
-        if self.open and datetime.now() > self.open["until"]:
-            self.open = None
-        if not self.open:
+        if not (question := self.open):
             return None
-        if self.open["kind"] == "format":
+        if question["kind"] == "format":
             if said_yes(text, ("use", "save", "change")):
-                return self._use_format()
+                return self._use_format(question)
             if said_no(text, verbs=("use", "save", "change")):
                 self.open = None
                 return "Okay, the format stays as it was."
@@ -1122,7 +1112,7 @@ class Reports:
             return "Okay, I left it without a project."
         # 'Northwind', as the answer to which project it is
         name, known = self._project_said(None)
-        if known and len(text.split()) <= len(name.split()) + 5 and not re.search(r"\?|^\W*(?:what|who|when|where|how|why|show|tell|draft|open)\b|\bnot\b(?! work)|n't\b(?! work)|\d", text, re.I) and self._things_named(name, [], self.open["what"]):
+        if known and len(text.split()) <= len(name.split()) + 5 and not re.search(r"\?|^\W*(?:what|who|when|where|how|why|show|tell|draft|open)\b|\bnot\b(?! work)|n't\b(?! work)|\d", text, re.I) and self._things_named(name, [], question["what"]):
             return self.set_project(name)
         return None
 
@@ -1163,10 +1153,11 @@ class Reports:
             out += f" You just drafted the {draft.name} for {self._period_name(draft.first, draft.last)}."
             if draft.has_hours:
                 out += " Its hours:\n" + "\n".join(f"- {r.day:%A}: {r.project or '(no project)'}, {hours_text(r.hours)} hours: {'; '.join(r.what)}"[:140] for r in draft.rows[:30])
-        if self.open and self.open["kind"] == "project":
-            out += f"\nYou just asked the user which project this is for: {self.open['what']}. If they answer that, call set_project. If they talk about something else, don't."
-        if self.open and self.open["kind"] == "format":
-            out += f"\nYou just showed the user a new format for the {self.open['name']}, and asked if it's right. If they want it different, call change_report_format."
+        question = self.open or {}
+        if question.get("kind") == "project":
+            out += f"\nYou just asked the user which project this is for: {question['what']}. If they answer that, call set_project. If they talk about something else, don't."
+        if question.get("kind") == "format":
+            out += f"\nYou just showed the user a new format for the {question['name']}, and asked if it's right. If they want it different, call change_report_format."
         return out
 
     @property
