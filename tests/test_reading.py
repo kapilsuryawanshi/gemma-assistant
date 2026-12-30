@@ -43,7 +43,7 @@ def app(monkeypatch):
     face = SimpleNamespace(bar_stream=lambda f: log.append(("write", f)), bar_done=lambda stopped: log.append("written"),
                            bar_speaking=lambda on: log.append(("speaking", on)), bar_error=lambda _m: log.append("error"),
                            bar_check_room=lambda: a.room_checks.append("waited" in log),
-                           bar_status=lambda s: a.statuses.append(s), bubble_thinking=lambda: a.statuses.append("bubble"))
+                           bar_status=lambda s: a.statuses.append(s), bar_open=threading.Event())
     a.presence = SimpleNamespace(face=face, set=lambda *_: None, note=lambda *_: None, react=lambda *_: None)
     a.convo, a._show_talks = MagicMock(messages=lambda **_: [], handled=False), lambda **_: None
     a.args, a.name = SimpleNamespace(model="m", ask_tokens=9999, checkin=30), "Jarvis"
@@ -117,15 +117,6 @@ def test_the_model_thinks_first_when_you_ask_for_it(app, monkeypatch):
         app.handle_ask({"instruction": text})
     assert asked == [False, True, True] and app.thinking.on
     assert app.statuses == ["Working on it\u2026", "Thinking\u2026", "Thinking\u2026"]
-
-
-@pytest.mark.parametrize("think, shown", [(False, []), (True, ["bubble"])])
-def test_the_bubble_says_thinking_only_when_the_model_thinks(app, think, shown):
-    app._bubble_begin = app._bubble_end = lambda: None
-    app.home = SimpleNamespace(user_name=lambda: "Kapil")
-    app.stream = iter(())
-    app.speak_reply([], think=think)
-    assert app.statuses == shown
 
 
 @pytest.fixture

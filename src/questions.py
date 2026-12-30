@@ -35,3 +35,11 @@ class OpenQuestion:
         else:
             within = self.within(question) if callable(self.within) else self.within
             feature.__dict__[self.name] = (question, self.clock(feature) + within)
+
+
+def hold(feature):
+    """What it asked is still in sight: the time to answer a question that's open starts again. (It doesn't open one
+    whose time was over.)"""
+    for name, kind in vars(type(feature)).items():
+        if isinstance(kind, OpenQuestion) and (question := getattr(feature, name)) is not None:
+            setattr(feature, name, question)

@@ -37,7 +37,7 @@ def app(home):
     a.speaker = types.SimpleNamespace(cancelled=threading.Event(), reset=lambda: None, wait=lambda: None, say=a.said.append)
     a.convo = FakeTalks(lambda: a.turns)
     a.models = types.SimpleNamespace(get=lambda _: None)
-    a._bubble_begin = a._bubble_end = lambda: None
+    a._bubble_begin = a._bubble_end = lambda *_: None
     a.busy, a.reading_ahead = threading.Event(), threading.Lock()
     a.system_prompt = lambda: "instructions"
     return a

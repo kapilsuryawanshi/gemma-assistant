@@ -9,7 +9,8 @@ few messages word for word. That goes to the model, instead of everything that w
 Pinning one, or putting it in a folder, only changes where it is in the list: the files stay where they are.
 
 You choose the conversation: the one you used last goes on, however long ago that was, until you pick another one
-or start a new one. What the assistant brings up by itself is in a conversation of its own.
+or start a new one. What the assistant brings up by itself is in a conversation of its own, and so is what you ask in
+the speech bubble. Each of those starts with a clean slate and has no page: the last ones are only kept to look back at.
 
 Working on a page takes a model call, so it's done at quiet moments, every few exchanges, and the page is a little
 behind. If you talk on without a pause, it's done while an answer is being read out. The messages it's behind with
@@ -48,6 +49,7 @@ TRIES = 3
 OFFERED = 15             # conversations to choose from by voice
 DELETED_DAYS = 30        # how long what you deleted is still there
 CHECKINS = "Check-ins"   # the conversation with what the assistant brings up by itself
+QUICK = "Quick chats"    # the one with what you asked in the speech bubble
 NEW = "New conversation"
 EARLIER = "Earlier conversations"  # the page made of the summary that older versions kept
 
@@ -99,7 +101,7 @@ class Talk:
     as a reminder, which is no part of the page."""
 
     def __init__(self, turns=(), page="", file=None, started=None, last=0.0, lists=None, id=None, title="", kind="", folder=""):
-        """title: the name you gave it. kind: "checkins", or nothing. folder: the one it's in, in the list."""
+        """title: the name you gave it. kind: "checkins", "quick", or nothing. folder: the one it's in, in the list."""
         self.turns, self.doc, self.file = list(turns), Document.parse(page), file
         if lists is not None:
             self.doc.lists = set(lists)
@@ -129,7 +131,7 @@ class Talk:
     @property
     def name(self):
         if self.title or self.kind or self.doc.title:
-            return self.title or (CHECKINS if self.kind else self.doc.title)
+            return self.title or ({"quick": QUICK}.get(self.kind, CHECKINS) if self.kind else self.doc.title)
         return _short(next((t.get("shown") or t["content"] for t in self.turns if t["role"] == "user" and not t.get("aside")), "")) or NEW
 
     def __bool__(self):
@@ -200,6 +202,8 @@ class Talks:
             self._read_page(talk)
         self.talk = came or self.find(data.get("current")) or Talk()
         self.back_to = data.get("back_to")
+        if self.talk.kind == "quick" and self.back_to is not None:  # it was closed with the bubble open
+            self.talk, self.back_to = self.find(self.back_to) or Talk(), None
         self.save()
         if came or data.get("turns") is not None:
             self.home.page_path.unlink(missing_ok=True)  # (each page has one file now)
@@ -396,7 +400,7 @@ class Talks:
     def listing(self):
         """The conversations, the one you used last at the top."""
         with self.lock:
-            talks = sorted(self.all, key=lambda t: t.last, reverse=True)
+            talks = sorted((t for t in self.all if t or t.kind != "quick"), key=lambda t: t.last, reverse=True)
             return talks if any(t is self.talk for t in talks) else [self.talk, *talks]
 
     def select(self, id):
@@ -416,7 +420,7 @@ class Talks:
 
     def new(self, title="", folder=""):
         with self.lock:
-            if self.talk or title or folder != self.talk.folder:
+            if self.talk or self.talk.kind or title or folder != self.talk.folder:
                 self.talk = Talk(title=title, last=time.time() if title else 0.0, folder=folder)
                 if title:
                     self._keep(self.talk)
@@ -602,21 +606,64 @@ class Talks:
             talk = self.checkins()
             if talk is self.talk or not talk:
                 return False
-            back = self.talk.id
-            self.select(talk.id)
-            self.back_to = back or ""
-        self.save()
+            self._visit(talk)
         return True
 
     def leave_checkins(self, after):
         """Goes back to the conversation you were in, when the answer to a check-in was more than this many seconds
         ago. Not when you chose the check-ins yourself. True if it did."""
         with self.lock:
-            if self.talk.kind != "checkins" or self.back_to is None or time.time() - self.talk.last < after:
+            return self.talk.kind == "checkins" and time.time() - self.talk.last >= after and self.go_back()
+
+    def _visit(self, talk):
+        """Goes to one that isn't yours, and remembers which one to go back to."""
+        if talk is self.talk:
+            return
+        back = self.back_to if self.talk.kind and self.back_to is not None else self.talk.id
+        self.select(talk.id)
+        self.back_to = back or ""
+        self.save()
+
+    def go_back(self):
+        """From the check-ins or a quick exchange to the conversation you were in. Not when you chose it yourself. True if it did."""
+        with self.lock:
+            if not self.talk.kind or self.back_to is None:
                 return False
             if not self.select(self.back_to):
                 self.new()
             return True
+
+    # ---- quick exchanges, in the speech bubble
+    def start_quick(self):
+        """You say something in a new bubble: that has nothing to do with what was said before."""
+        with self.lock:
+            talk = next((t for t in self.all if t.kind == "quick"), None) or Talk(kind="quick")
+            self.log_words(talk.id, talk.name, [(said_at(t), t.get("shown") or t["content"]) for t in talk.waiting() if t["role"] == "user"])
+            for t in talk.turns:
+                t["noted"] = t["old"] = True
+            talk.turns = talk.turns[-SHOWN:]
+            self._keep(talk)
+            self.attach(talk.id, [], [])
+            self._visit(talk)
+
+    def keep_quick(self, answering=False):
+        """You go on with it in the quick bar: then it becomes a conversation like the others. answering: an answer is
+        still coming. Without anything in it, it goes back to the one you were in."""
+        with self.lock:
+            talk = self.talk
+            if talk.kind != "quick":
+                return
+            before, now = [t for t in talk.turns if t.get("old")], [t for t in talk.turns if not t.get("old")]
+            if not now and not answering:
+                self.go_back()
+                return
+            talk.turns, talk.kind, talk.started, talk.last, self.back_to = now, "", time.time(), time.time(), None
+            if before:  # (the answer that's coming goes to this one, so it's the others that move)
+                when = said_at(before[-1]).timestamp()
+                self._keep(Talk(before, kind="quick", started=when, last=when))
+            self._keep(talk)
+        self.save()
+        self._changed()
 
     # ---- during a talk
     def add(self, user, assistant, talk=None, aside=False, attached=False, images=None, shown=None, sources=""):
@@ -761,7 +808,7 @@ class Talks:
         """(a conversation, what there is to do for it), or None. The one that's going on is first."""
         quiet = time.time() - self.talk.last > NOTE_AFTER
         for talk in [only] if only else [self.talk, *(t for t in self.all if t is not self.talk)]:
-            if talk.failed < TRIES:
+            if talk.failed < TRIES and talk.kind != "quick":  # (those have no page)
                 waiting = talk.waiting()
                 if self._from_you(waiting) and (only or talk is not self.talk or quiet or len(waiting) >= NOTE_AT):
                     return talk, "note"
@@ -784,7 +831,7 @@ class Talks:
             return False
         with self.lock:
             waiting = self.talk.waiting()
-        return len(waiting) >= BEHIND_AT and self._from_you(waiting)
+        return len(waiting) >= BEHIND_AT and self._from_you(waiting) and self.talk.kind != "quick"
 
     def compact(self, cancel=None, catch_up=False):
         """One step: a few messages worked into a page. An interruption changes nothing.
@@ -874,7 +921,7 @@ class Talks:
     # ---- going on with another one by voice
     def earlier(self):
         """The conversations besides this one, newest first."""
-        return [t for t in self.listing() if t is not self.talk and t.kind != "checkins"][:OFFERED]
+        return [t for t in self.listing() if t is not self.talk and not t.kind][:OFFERED]
 
     def go_on_with(self, number=0):
         try:
