@@ -176,7 +176,9 @@ def world(model, folder):
         called.extend(calls[:1])
         return calls
     box = Toolbox(tools)
-    for module in (d, r, p, s, m, c, rev, Results(folder / "goal-results.md", g, e, t), f, e, g, Reminders(home, model), t, cal, Routines(folder / "routines.json", run=lambda i: None, calendar=True)):
+    steps = box.steps = assistant.Steps(lambda messages, again: assistant.ollama_chat(model, messages, temperature=0.8 if again else 0, most=600))
+    steps.kits = [assistant.TaskKit(t)]
+    for module in (d, r, p, s, m, c, rev, Results(folder / "goal-results.md", g, e, t), f, e, g, Reminders(home, model), t, cal, Routines(folder / "routines.json", run=lambda i: None, calendar=True), steps):
         box.register(module)
     return r, box, called
 

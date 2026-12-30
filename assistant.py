@@ -142,6 +142,7 @@ from emails import Emails
 from evidence import Evidence
 import filing
 from filehistory import FileHistory
+from filekit import FileKit
 from filing import Filing
 from finished import Finished
 from goals import Goals
@@ -166,8 +167,10 @@ from results import Results
 from reviews import Reviews
 from routines import REPEATS, REPORT_SCHEMA, Routines, is_reminder, report_messages, task_facts, tidy_report, watched
 from single import SingleInstance
+from steps import Steps
 from suggest import confirms, suggestions
 from talks import EarlierTalks, Talks
+from taskkit import TaskKit
 from tasks import Tasks, spoken_day
 from thinking import Thinking
 from toolbox import Toolbox
@@ -409,6 +412,8 @@ class Assistant:
     meetings = None  # your Outlook calendar (see meetings.py), where that can be read
     debriefs = None  # what you tell after meetings (see debrief.py)
     emails = None    # your Outlook emails (see emails.py), likewise
+    tasks = None     # your to-do list (see tasks.py)
+    steps = None     # what takes more than one function (see steps.py)
     sorter = None    # what to do with what others want from you (see triage.py)
     reports = None   # drafts of your timesheet and other reports (see reports.py)
 
@@ -490,6 +495,10 @@ class Assistant:
                              last_answer=self._last_answer, talk=self._talk_so_far, note=self.presence.note, on_start=self._filing_started,
                              history=FileHistory(self.home.file_history_path, self.presence.note), watch=True)
         self.filing.stopped = lambda: self._stops_filing().is_set()
+        self.steps = Steps(lambda messages, again: ollama_chat(args.tool_model or args.model, messages, temperature=0.8 if again else 0, most=600, cancel=self._stops_filing()),
+                           note=self.presence.note, on_start=self._filing_started, stopped=self.filing.stopped)
+        self.steps.kits = [FileKit(self.filing), TaskKit(self.tasks, self.emails.mail)]
+        self.toolbox.steps = self.steps
         self.finished = Finished(self.home.finished_path, self.filing, self.goals, self.evidence,
                                  lambda prompt, schema: ollama_json(args.model, prompt, schema))
         self.reviews.finished = self.checkins.finished = self.finished
@@ -502,7 +511,7 @@ class Assistant:
                                          self.finished, self.emails, doing=self.checkins.doing_on),
                                lambda prompt, schema: ollama_json(args.model, prompt, schema), copy=self._copy_draft, note=self.presence.note, on_start=self._report_started)
         self.earlier = EarlierTalks(self.convo, self.show_page) if self._paged() else None
-        for module in (self.earlier, self.debriefs, self.wrapup, self.reports, self.planner, self.sorter, self.emails, self.checkins, self.reviews, self.results, self.finished, self.evidence, self.goals, self.reminders, self.tasks, self.meetings, self.routines, self.behaviour, self.thinking, self.filing, self.web):  # an answer to a check-in comes first
+        for module in (self.earlier, self.debriefs, self.wrapup, self.reports, self.planner, self.sorter, self.emails, self.checkins, self.reviews, self.results, self.finished, self.evidence, self.goals, self.reminders, self.tasks, self.meetings, self.routines, self.behaviour, self.thinking, self.filing, self.steps, self.web):  # an answer to a check-in comes first
             if module:
                 self.toolbox.register(module)
         self.call_watch = Calls(self._not_calls)    # is another app using the microphone?
@@ -1897,7 +1906,7 @@ class Assistant:
         elif not text or req.get("context") or req.get("images") or req.get("action"):
             return False
         self.presence.set("thinking", "Working out what to do")
-        typed = [m for m in (self.goals, self.planner, self.filing, self.finished, self.reviews, self.wrapup) if m]  # their answers may have a layout here
+        typed = [m for m in (self.goals, self.planner, self.filing, self.finished, self.reviews, self.wrapup, self.tasks, self.steps) if m]  # their answers may have a layout here
         for m in typed:
             m.typed = True
         if self.filing:
@@ -1964,6 +1973,8 @@ class Assistant:
             return answer
         if repeats and reminder_request(heard):
             return NO_ROUTINE
+        if self.steps and not writing and (answer := self.steps.last_resort(text)):
+            return answer
         if files and self.filing.wants_change(text):
             return filing.NOT_DONE
         return NOT_DONE if not writing and WANTS_CHANGE.search(text) else None
@@ -2440,7 +2451,7 @@ class Assistant:
         return self.ask_cancel if self.filing.typed else self.speaker.cancelled
 
     def _filing_started(self, what):
-        doing = {"read": "Reading the file", "write": "Writing the file", "sort": "Looking at the names", "search": "Looking through your files"}[what]
+        doing = {"read": "Reading the file", "write": "Writing the file", "sort": "Looking at the names", "search": "Looking through your files", "plan": "Working out the steps"}[what]
         self.presence.set("thinking", doing)
         if self.filing.typed:
             self.presence.face.bar_status(doing + "\u2026")
@@ -2576,6 +2587,10 @@ class Assistant:
         if not question and outside and self.web.maybe(text) and not self.web.about(text) and self._use_tools(text, only=[self.web], recent=recent):
             return True
 
+        if self.steps and not question and not from_memory and (answer := self.steps.last_resort(text)):
+            self.say_fixed(answer)
+            self._add(text, answer, aside=True)
+            return True
         if self.filing and self.filing.wants_change(text):  # no function was called, and the model would say that it did it
             self.say_fixed(filing.NOT_DONE)
             return True
