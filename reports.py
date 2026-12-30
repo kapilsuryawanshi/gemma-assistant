@@ -31,6 +31,7 @@ from evidence import past_day
 from home import write_safely
 from meetings import period
 from results import Results
+from skillbook import BOOK, BUILT_IN
 from tasks import _NO, _UNDO, _YES, _YES_START, _content, _count, _given, _join, _same_word, _words, spoken_day
 from toolbox import Tool
 from workfacts import KINDS, NOT_WORK, is_in
@@ -56,28 +57,8 @@ Round to: a quarter of an hour
 ## Per project
 | Project | Code | Hours |
 """
-STATUS = """# Status report
-
-Covers: a week
-
-## Summary
-Two or three sentences for my manager
-
-## Done
-What I finished, by project
-
-## Worked on
-What went on without being finished
-
-## Decisions
-What was decided
-
-## Risks and delays
-What's stuck or late, and what I'm waiting for
-
-## Next
-What's planned for the time after this
-"""
+SKILL = "status-report"     # its layout and how its summary is written are in skills/status-report
+STATUS = (BUILT_IN / SKILL / "layout.md").read_text(encoding="utf-8")
 STANDARD = {"timesheet": TIMESHEET, "status report": STATUS}
 
 # ================================================================ formats
@@ -696,9 +677,8 @@ class Reports:
         lines = "\n".join(f"- {said[f.kind]}: {self._line(f)}" + (f" [project {f.project}]" if f.project else "") for f in facts[:SUMMARY_FACTS])
         try:
             text = self.ask_model(
-                f"Write the part '{section.heading}' of a work report, as the user, in the first person. What it has to be: {section.text or 'a short summary'}\n\nWhat's noted:\n{lines}\n\n"
-                f"Write {how['most'] or 'two or three'} plain, factual sentences, with the most important things first. Use only what's noted. Don't add numbers, names, effects or praise, and don't call "
-                "something finished that isn't.", {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}}}).get("text")
+                BOOK.fill(SKILL, "summary.md", heading=section.heading, what=section.text or "a short summary", facts=lines, sentences=how["most"] or "two or three"),
+                {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}}}).get("text")
         except Exception as e:
             self.note(f"[reports] {type(e).__name__}: {e}")
             return ["(for you to write)"]

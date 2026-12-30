@@ -44,6 +44,7 @@ class Presence:
                          on_bar_cancel=app.on_bar_cancel, on_bar_mic=app.on_bar_mic, on_bar_open=app.on_bar_open,
                          on_bar_reads=app.on_bar_reads, bar_reads=app.bar_reads, on_bar_room=app.on_bar_room,
                          on_bar_new=app.on_bar_new, on_bar_voice=app.on_bar_voice, on_bar_email=app.on_bar_email,
+                         on_bar_skills=app.on_bar_skills,
                          on_bar_talk=app.on_bar_talk if app.args.history == "document" else None,
                          camera_index=app.args.camera,
                          settings_path=face_settings, name=name,

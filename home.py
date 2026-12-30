@@ -117,6 +117,7 @@ class Home:
         self.results_path = self.root / "goal-results.md"
         self.reports_path = self.root / "reports.json"
         self.reports_folder = self.root / "reports"
+        self.skills_folder = self.root / "skills"
         self.checkins_path = self.root / "checkins.json"
         self.routines_path = self.root / "routines.json"
         self.face_settings_path = self.root / "face.json"

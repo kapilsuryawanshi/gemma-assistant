@@ -646,3 +646,51 @@ def test_files_can_be_dropped_on_the_bar(bar, tmp_path):
     tcl.call("tkdnd::generic::HandleDrop", over, ".", 0, x, y, 0)
     assert pump(bar.win, lambda: bar.texts) and bar._texts() == [("dropped", "my notes.txt")]
     assert "Ask Assistant" in bar.hint.cget("text")
+
+
+# ================================================================ skills in the plus menu
+
+SKILLS = [("plan", "Makes a plan for a bigger request and carries it out."), ("process-emails", "Goes through your emails.")]
+
+
+@pytest.fixture
+def skilled(root, monkeypatch):
+    monkeypatch.setattr(quickbar, "bring_to_front", lambda _win: None)
+    b = quickbar.QuickBar(root, root, on_submit=lambda r: b.sent.append(r), skills=lambda: b.found)
+    b.sent, b.found = [], list(SKILLS)
+    b.open()
+    return b
+
+
+def skill_menu(b):
+    menu = b._plus_menu()
+    at = [i for i in range(menu.index("end") + 1) if menu.type(i) == "cascade"]
+    return menu.nametowidget(menu.entrycget(at[0], "menu")) if at else None
+
+
+def test_all_skills_found_are_in_the_plus_menu(skilled):
+    menu = skill_menu(skilled)
+    labels = [menu.entrycget(i, "label") for i in range(menu.index("end") + 1)]
+    assert labels[0].startswith("Plan  \u2013  Makes a plan") and labels[1].startswith("Process emails")
+    skilled.found = []
+    assert skill_menu(skilled) is None
+
+
+def test_a_picked_skill_is_a_card_for_one_request(skilled):
+    skill_menu(skilled).invoke(0)
+    assert cards(skilled)[0][:2] == ["SKILL", "Plan"]
+    skilled._set_input("a proposal for the migration")
+    skilled._enter(key())
+    assert skilled.sent[0]["skill"] == "plan" and skilled.sent[0]["instruction"] == "a proposal for the migration"
+    assert skilled.skill is None and cards(skilled) == [] and "(skill: plan)" in log(skilled)
+
+
+def test_a_skill_can_be_sent_without_words_and_taken_off(skilled):
+    skill_menu(skilled).invoke(1)
+    skilled._pick_skill(None)
+    assert cards(skilled) == []
+    skilled._enter(key())
+    assert skilled.sent == []
+    skill_menu(skilled).invoke(1)
+    skilled._enter(key())
+    assert skilled.sent[0]["skill"] == "process-emails" and skilled.sent[0]["instruction"] == ""

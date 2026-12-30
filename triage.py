@@ -29,6 +29,7 @@ from pathlib import Path
 
 from checkins import Topic
 from emails import similar, working_days
+from skillbook import BOOK
 from tasks import NO_GOAL, _content, _count, _given, _join, _same_word, parse_due, spoken_day
 from toolbox import Tool
 
@@ -188,27 +189,35 @@ def suggest(facts, goal, due, today, promised=False):
 
 # ================================================================ the drafts
 
+SKILL = "reply-drafts"       # the texts are in skills/reply-drafts/replies.md
+
+
+def _text(kind, /, **values):
+    return BOOK.part(SKILL, "replies.md", kind, **values)
+
+
 def letter(who, body, name):
     first = who.split()[0] if who and not re.match(r"(?:the|my|our)\b", who, re.I) else ""
-    return f"Hi {first},\n\n{body}\n\nBest regards,\n{name}" if first else f"Hi,\n\n{body}\n\nBest regards,\n{name}"
+    return _text("letter", greeting=f"Hi {first}" if first else "Hi", text=body, name=name)
 
 
 def reply_body(choice, item, thing="", day=None, who=""):
     """The text of a reply for a choice, or '' when none is needed."""
     # what you promised yourself, or agreed in a meeting, isn't an answer to an email
-    thanks = f"A short update on {thing or 'what I promised you'}." if item["promised"] or not item["email"] else f"Thank you for your email about {thing}." if thing else "Thank you for your email."
+    thanks = _text("update on a promise", thing=thing or "what I promised you") if item["promised"] or not item["email"] else (
+        _text("thanks for the email about something", thing=thing) if thing else _text("thanks for the email"))
     if choice == DO:
-        return f"{thanks} I'm working on it" + (f", and you will have it by {written_day(day)}." if day else " and will get back to you as soon as it's done.")
+        return _text("do it by a day", thanks=thanks, day=written_day(day)) if day else _text("do it", thanks=thanks)
     if choice == QUICK:
-        return f"{thanks} Here is my answer:\n\n[your answer]"
+        return _text("quick answer", thanks=thanks)
     if choice == LATER:
-        late = item["due"] and day and day > _day(item["due"])
-        return f"{thanks} " + (f"I won't be able to do this by {written_day(_day(item['due']))}, but I can do it by {written_day(day)}. Please let me know if that causes a problem." if late else
-                               f"I have planned this, and you will have it by {written_day(_day(item['due']) or day)}.")  # not the day it's planned for: that may move
+        if item["due"] and day and day > _day(item["due"]):
+            return _text("planned too late", thanks=thanks, needed=written_day(_day(item["due"])), day=written_day(day))
+        return _text("planned", thanks=thanks, day=written_day(_day(item["due"]) or day))  # not the day it's planned for: that may move
     if choice == DELEGATE:
-        return f"{thanks} {_cap(_theirs(who))} will take care of this and get back to you."
+        return _text("someone else does it", thanks=thanks, who=_cap(_theirs(who)))
     if choice == IGNORE:
-        return f"{thanks} Unfortunately, I can't take this on because of other priorities. Thank you for your understanding."
+        return _text("no", thanks=thanks)
     return ""
 
 
@@ -219,13 +228,11 @@ def _theirs(who):
 def handover_body(item):
     asked = f" {item['who']} asked for it" + (f" and needs it by {written_day(_day(item['due']))}." if item["due"] else ".") if item["who"] else (
         f" It's needed by {written_day(_day(item['due']))}." if item["due"] else "")
-    return f"Could you please take care of the following?\n\n{_cap(item['title'])}.{asked}\n\nPlease let me know if you can do this."
+    return _text("request to take it over", task=_cap(item["title"]), background=asked)
 
 
 def reminder_body(item):
-    at = written_day(_day(item["at"]))
-    asked = f"On {at} we agreed that I would get {item['title']} from you" if item["source"] else f"On {at} I asked you for {item['title']}"
-    return f"{asked}, and I haven't received an answer yet. Could you please let me know when I can expect it?"
+    return _text("reminder after a meeting" if item["source"] else "reminder", day=written_day(_day(item["at"])), what=item["title"])
 
 
 # ================================================================ the feature
@@ -580,6 +587,10 @@ class Sorter:
         return self._add_drafts(new)
 
     def _add_drafts(self, new):
+        if new and self.ask_model and (wishes := BOOK.wishes(SKILL)):  # what you want in every draft
+            for d in new:
+                d["text"] = self._rewritten(d, " ".join(w.rstrip(".") + "." for w in wishes)) or d["text"]
+
         def change(data):
             for d in new:
                 data["last"] = d["id"] = data.get("last", 0) + 1
@@ -672,22 +683,24 @@ class Sorter:
         self._draft = (d["id"], datetime.now() + CHANGE_WITHIN)
         return f"The draft to {self._yours(d['to'])} is on your clipboard." if self.copy(d["text"]) else self._show_with(f"This is the draft to {self._yours(d['to'])}.", [d])
 
+    def _rewritten(self, d, wish):
+        """The text of a draft with this change, or None when that didn't work or something was made up."""
+        prompt = BOOK.fill(SKILL, "change.md", name=self.name(), to=d["to"], draft=d["text"], wish=wish)
+        try:
+            text = str(self.ask_model(prompt, {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}}}).get("text") or "").strip()
+        except Exception as e:
+            print(f"[sort] couldn't change a draft: {type(e).__name__}: {e}")
+            return None
+        known = f"{d['text']} {wish}".lower()
+        return None if len(text) < 20 or any(f.lower() not in known for f in _FIGURES.findall(text)) else text
+
     def change_draft(self, change=None, which=None):
         """Lets the model rewrite a draft the way you say."""
         n, d = self._pick(which)
         if not d:
             return self._which()
-        name, wish = self.name(), self.heard or _given(change) or ""
-        prompt = (f"This is a draft of an email that {name} will send to {d['to']}:\n\n<draft>\n{d['text']}\n</draft>\n\n{name} wants this change: {wish}\n\n"
-                  f"Rewrite the draft with that change. Keep it short and formal, unless {name} wants it otherwise. Keep the greeting and the name at the end. Add no facts, dates or "
-                  f"reasons that aren't in the draft or in what {name} said.")
-        try:
-            text = str(self.ask_model(prompt, {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}}}).get("text") or "").strip()
-        except Exception as e:
-            print(f"[sort] couldn't change a draft: {type(e).__name__}: {e}")
-            text = ""
-        known = f"{d['text']} {wish}".lower()
-        if len(text) < 20 or any(f.lower() not in known for f in _FIGURES.findall(text)):
+        text = self._rewritten(d, self.heard or _given(change) or "")
+        if not text:
             return "I couldn't make that change without adding something you didn't say, so the draft is as it was."
 
         def edit(data):
@@ -958,6 +971,15 @@ class Sorter:
         if drafts := self.drafts():
             out += "\nDrafts:\n" + "\n".join(f"- {n}: to {d['to']}, about {d['title']}" for n, d in enumerate(drafts[:10], 1))
         return out
+
+    @property
+    def for_skills(self):
+        """The functions for drafts, whatever was said."""
+        which = ("string", "Which draft: its number, or who it's to. Only if the user said so", False)
+        return [Tool("remind_person", "Draft a reminder to someone who hasn't answered the user yet, for the user to review.", self.remind_person, {
+                    "who": ("string", "To whom or about what, only if the user said so. Empty for everybody who is late", False)}),
+                Tool("show_drafts", "Show or read out the drafts of replies and reminders.", self.show_drafts, {"which": which}),
+                Tool("change_draft", "Change the text of a draft, the way the user says.", self.change_draft, {"change": ("string", "What to change", True), "which": which})]
 
     @property
     def tools(self):
