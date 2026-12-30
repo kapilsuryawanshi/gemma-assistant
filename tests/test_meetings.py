@@ -356,11 +356,11 @@ def test_what_goes_along_in_conversation(m):
 # ---------------------------------------------------------------- which sentences are for it
 
 @pytest.mark.parametrize("text", [
-    "What's on my calendar today?", "Do I have any meetings tomorrow?", "What's my next meeting?", "Am I free at 3?", "When am I free tomorrow?",
-    "Do I have anything on Friday?", "What do I have this afternoon?", "How does my day look?", "What time is the design review?",
-    "Book a meeting with Sam", "Is there a free slot this afternoon?", "How long until my next call?", "Cancel my workshop tomorrow", "Find me two hours to work on my goals", "What's happening tomorrow?",
-    "Anything I should attend this afternoon?", "What's the plan for tomorrow?", "I had lunch with Sam, when is my next meeting?"])
-def test_for_the_calendar(m, text):
+    "What's on my calendar today?", "Do I have any meetings tomorrow?", "What's my next meeting?",
+    "What do I have this afternoon?", "How does my day look?", "What time is the design review?",
+    "Book a meeting with Sam", "Is there a free slot this afternoon?", "Cancel my workshop tomorrow", "Find me two hours to work on my goals", "What's happening tomorrow?",
+    "I had lunch with Sam, when is my next meeting?"])
+def test_for_the_calendar(m, text):  # by its words. What's put differently is in eval_choosing.py
     assert m.about(text)
 
 
