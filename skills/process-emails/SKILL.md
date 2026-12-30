@@ -1,6 +1,6 @@
 ---
 name: process-emails
-description: Processes the new Outlook emails, writes down what they ask for, and tells who still has to answer. Use when the user wants their emails or inbox processed or worked through.
+description: Processes the new Outlook emails, notes what they ask for, and tells who still has to answer. Use when the user wants their emails or inbox processed or worked through.
 first: process_emails, waiting_for
 instead_of: check_email, email_tasks
 answer: results

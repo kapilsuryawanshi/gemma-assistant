@@ -98,7 +98,8 @@ class Skills:
         for s in self.book.all():
             known = set(_content(f"{s.spoken} {s.description}")) - _SMALL
             hits = sum(any(_same_word(w, k) for k in known) for w in dict.fromkeys(said))
-            if hits >= 2 or hits and hits == len(set(said)) or self._says_name(s, text) and len(_words(s.spoken)) > 1:
+            enough = 2 if s.answer != "results" else max(2, len(set(said)) // 2 + 1)  # one that only runs functions has no subject of its own: most of the request has to be about it
+            if hits >= enough or hits and hits == len(set(said)) or self._says_name(s, text) and len(_words(s.spoken)) > 1:
                 out.append((-hits, s.name, s))
         return [s for *_, s in sorted(out)[:3]]
 

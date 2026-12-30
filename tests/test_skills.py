@@ -139,7 +139,7 @@ def test_the_model_chooses_from_the_skills_that_fit(w):
     assert "use_skill" in w.offered and "status-report" not in w.seen[0]
 
 
-@pytest.mark.parametrize("text", ["What's the plan for tomorrow?", "How do I write a good project plan?", "What emails came in?", "Add buy milk to my tasks", "Plan my goal for the platform", "I have to improve my presentation skills", "Draft my timesheet"])
+@pytest.mark.parametrize("text", ["What's the plan for tomorrow?", "How do I write a good project plan?", "What emails came in?", "Move all tasks from emails to the project Inbox", "Add buy milk to my tasks", "Plan my goal for the platform", "I have to improve my presentation skills", "Draft my timesheet"])
 def test_other_requests_get_no_skill(w, text):
     w(text)
     assert not w.skills.about(text) and "use_skill" not in w.offered
