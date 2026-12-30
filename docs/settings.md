@@ -13,7 +13,7 @@ Most settings are in the tray menu: right-click the tray icon. Others are option
 | **Send my screen when I talk** | [Lets it see your screen](talking.md#let-it-see-your-screen), until you quit |
 | **Do not disturb** | [Keeps it quiet](talking.md#keep-it-quiet), until you quit |
 | **Show face** | An animated face on your screen |
-| **Show what you both say (speech bubble)** | A bubble with the words, when the quick bar is closed |
+| **Show what you both say (speech bubble)** | [The speech bubble](talking.md#go-on-in-the-speech-bubble). Without it, holding Right Ctrl opens the quick bar. |
 | **Copy replies to the clipboard** | Puts each answer on the clipboard |
 | **Model** | [Another model](#pick-another-model) |
 | **Context window** | [How much it can read at once](#give-the-model-more-room) |
