@@ -562,3 +562,16 @@ def test_the_model_does_the_rest(reminders, monkeypatch, text):
     asked = []
     monkeypatch.setattr("reminders.ollama_json", lambda _m, prompt, _s: asked.append(prompt) or {"when": "2027-01-05 09:00", "what": "x"})
     assert reminders.parse(text, datetime(2026, 12, 28, 14, 30)) == (datetime(2027, 1, 5, 9), "x") and asked
+
+
+@pytest.mark.parametrize("said", ["next Friday at 9 am", "at 9 am next Friday"])
+def test_next_friday_is_in_the_week_after(reminders, said):
+    reminders.context("", NOW)
+    assert "January 1" in reminders._tool_set("call the vendor", said)  # NOW is Wednesday, December 23
+
+
+@pytest.mark.parametrize("said, when", [("tomorrow at 9", "9:00 AM"), ("next Friday at 9", "9:00 AM"), ("tomorrow at 4", "4:00 PM"), ("on Friday", "Friday at 9:00 AM"), ("at 9", "today at 9:00 PM")])
+def test_a_new_reminder_is_in_the_daytime(reminders, said, when):
+    now = NOW.replace(hour=20)
+    reminders.context("", now)
+    assert when in reminders._tool_set("call the vendor", said)

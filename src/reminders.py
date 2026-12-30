@@ -11,7 +11,7 @@ from datetime import datetime, time, timedelta
 
 import requests
 
-from dates import next_weekday
+from dates import WEEKDAY, next_weekday, parse_due
 from ollama_client import ollama_json
 from phrases import ORDINALS, after_no, said_no, said_yes, same_word, stem
 from questions import OpenQuestion
@@ -275,10 +275,11 @@ class Reminders:
     def pending(self):
         return self.file.load()
 
-    def parse(self, text, now=None):
-        """Returns (when: datetime, what: str) or None."""
+    @staticmethod
+    def exact(text, now=None):
+        """(when, what) when the sentence is surely for later and code can work out the time: 'in 20 minutes', or 'at 4 to
+        call mum'. Otherwise None: it may be a question ('remind me what we decided on Monday'), which the model judges."""
         now = now or datetime.now()
-        what = None
         m = RELATIVE.search(text)
         if m and re.search(r"hour|hr|min|sec", m.group(0), re.I):
             # 'in 20 minutes' is done exactly, without the model ('in 2 days at 9' is not)
@@ -286,17 +287,23 @@ class Reminders:
             rest = (text[:m.start()] + " " + text[m.end():])
             rest = re.sub(r".*?(?:" + REMIND.pattern + r")\s*(?:to\s+)?", "", rest, count=1,
                           flags=re.I).strip(" ,.")
-            what = re.sub(r"^(to|that|about|for)\s+", "", rest, flags=re.I).strip(" ,.") or None
-            if what:
+            if what := re.sub(r"^(to|that|about|for)\s+", "", rest, flags=re.I).strip(" ,."):
                 return now + delta, what
-        if (asked := reminder_request(text)) and (done := split_time(asked, now)):
+        asked = reminder_request(text)
+        return split_time(asked, now) if asked else None
+
+    def parse(self, text, now=None):
+        """Returns (when: datetime, what: str) or None. Only for what's known to be a reminder."""
+        now = now or datetime.now()
+        if done := self.exact(text, now):
             return done
+        days = ", ".join(f"{now + timedelta(days=n):%A %Y-%m-%d}" for n in range(1, 8))  # small models count wrong
         prompt = (
-            f"Current local date and time: {now:%A %Y-%m-%d %H:%M}.\n"
+            f"Current local date and time: {now:%A %Y-%m-%d %H:%M}. The next days: {days}.\n"
             f"The user said: \"{text}\"\n\n"
             "Extract the reminder. 'when' is the absolute local date and time as YYYY-MM-DD HH:MM. "
             "Resolve relative phrases ('tomorrow at 9', 'tonight', 'at 3' = the next 3 o'clock still "
-            "in the future, assume PM for 1 to 7 if unclear). 'what' is what to remind them of, as a "
+            "in the future, assume PM for 1 to 7 if unclear). If they gave only a day, the time is 09:00. If they said no time or day at all, 'when' is empty. 'what' is what to remind them of, as a "
             "short instruction like 'call the vendor'."
         )
         schema = {"type": "object", "required": ["when", "what"],
@@ -304,7 +311,9 @@ class Reminders:
         try:
             out = ollama_json(self.model, prompt, schema)
             when = datetime.strptime(out["when"].strip()[:16], "%Y-%m-%d %H:%M")
-            what = what or out["what"].strip()
+            what = out["what"].strip()
+            if when <= now and when.date() == now.date() and not DAY.search(plain(text)):
+                when += timedelta(days=1)  # 'at half past 4', said at five
             if when <= now or not what:
                 return None
             return when, what
@@ -476,7 +485,9 @@ class Reminders:
                      "new_text": ("string", "The new text, only if they want it to say something else", False)}),
             Tool("cancel_reminder", "Cancel, remove or delete a reminder, or take it off the list.", self._tool_cancel,
                  {"number": number}),
-            Tool("list_reminders", "Read out the reminders, when the user asks which ones there are.", lambda: self.read_out(self.asked[1]), {}),
+            Tool("answer_now", "The user wants to know something now, like 'remind me what we agreed' or 'remind me which calls I have'. "
+                 "Not for what they want to be reminded of later.", lambda: None, {}),
+            Tool("list_reminders", "Read out the reminders, when the user asks which reminders there are. Not for tasks, meetings or anything else.", lambda: self.read_out(self.asked[1]), {}),
         ]
 
     sounds_like = ("remind me at four to call the bank", "let me know when it's time to leave", "tell me in ten minutes to take the bread out",
@@ -555,14 +566,27 @@ class Reminders:
         return self._ask(f"Do you want me to change your reminder for {spoken_when(reminder_time(r), now)}, "
                          f"{r['what']},{to}?", now, [r], "change", act)
 
+    def read(self, text):
+        """What to say to a 'remind me' that is no question, but that the model called no function for: small models like to
+        ask for a time themselves, also when it was said. None if it isn't clear what the reminder is."""
+        if parsed := self.parse(text, self.now):
+            self.add(*parsed)
+            return f"Okay, I'll remind you {spoken_when(parsed[0], self.now)} to {parsed[1]}."
+        what = re.match(r"\s*to\s+(\S.*)", reminder_request(text) or "", re.I | re.S)
+        return self._new_at(what[1].strip(" ,.!?"), "", self.now) if what else None
+
     def _first_time(self, said, now):
         """When a new reminder is for, from words like 'today at 10 pm'."""
         text = plain(said)
         if re.search(DURATION, text) or CLOCK.search("at " + text):
-            when = self._new_time(said, now, now)
+            # '9' is the one in the daytime, unless that has passed; without a clock time, it's the time it is now
+            usual = now.replace(hour=13, minute=0) if CLOCK.search("at " + text) else now
+            when = self._new_time(said, usual, now)
             if when and when <= now and not DAY.search(text):
                 when += timedelta(days=1)  # 'at 9 am', said at noon
             return when if when and when > now else None
+        if m := re.fullmatch(rf"(?:(?:on|for) )?(tomorrow|(?:next )?{WEEKDAY})", text):  # only a day: at nine, as for routines
+            return datetime.combine(parse_due(m[1], now.date()), time(9))
         parsed = self.parse(f"remind me {said} to do it", now)
         return parsed and parsed[0]
 
@@ -681,10 +705,12 @@ class Reminders:
             clock, said = read_clock(m), said[:m.start()] + " " + said[m.end():]
             if not clock:
                 return None
-        if m := DAY.search(said):
+        if m := re.search(rf"\bnext {WEEKDAY}\b", said):  # small models take it for this week's
+            day, said = m[0], said[:m.start()] + " " + said[m.end():]
+        elif m := DAY.search(said):
             day, said = m.group(1), said[:m.start()] + " " + said[m.end():]
         if (clock or (day and day != "tonight")) and not set(said.split()) - TIME_FILLER:
-            as_was = datetime.combine(day_of(day, now.date()) if day else old.date(), old.time())
+            as_was = datetime.combine((parse_due(day, now.date()) if day.startswith("next ") else day_of(day, now.date())) if day else old.date(), old.time())
             hour, minute, sure = clock or (old.hour, old.minute, True)
             if day == "tonight" and 5 <= hour <= 11:
                 hour += 12  # the model sometimes makes 'ten tonight' into 'tonight at 10 AM'

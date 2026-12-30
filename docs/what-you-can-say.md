@@ -20,6 +20,7 @@ Example sentences on one page, to print or keep open. Say or type them your own 
 
 - *"Remind me in 20 minutes to stretch"*
 - *"What are my reminders?"*
+- *"Remind me what we decided on Monday"* (it answers now)
 - *"Add fix the login page to the Website project, high priority, due Friday"*
 - *"What's due today?"*
 - *"I'm done with the login page"*
