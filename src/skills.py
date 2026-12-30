@@ -37,7 +37,7 @@ ROOM = 9000                 # characters of everything that was looked up or wri
 
 # These change nothing: they tell something, or make a draft to look at. A new function isn't in here until someone puts it here.
 ONLY_TELLS = frozenset("""list_tasks list_reminders show_meetings next_meeting find_free_time list_goals goal_details show_plan list_evidence
-    todays_focus what_i_did week_of_work meeting_outcomes show_top_three email_tasks waiting_for find_emails process_emails draft_report show_report_format
+    todays_focus check_focus what_i_did week_of_work meeting_outcomes show_top_three email_tasks waiting_for find_emails process_emails draft_report show_report_format
     remind_person show_drafts change_draft decided list_files read_file search_files answer_from_files search_web look_up_wikipedia read_web_page
     list_routines list_behaviour_rules""".split())
 # What a skill may propose. The others are switches of the assistant itself, or only make sense in a conversation

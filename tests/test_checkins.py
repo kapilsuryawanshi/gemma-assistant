@@ -365,7 +365,7 @@ def test_the_notes_for_check_ins(heard):
 def test_facts_are_plain_lines(c):
     c.tasks.add_task("call the bank", due="yesterday")
     c.reminders = FakeReminders(("2026-12-23 15:00", "stretch"))
-    c._log("the budget slides", NOW)
+    c.note_doing("the budget slides", NOW)
     assert c.facts(NOW) == ["Task overdue: call the bank (was due yesterday)", "Reminder at 15:00: stretch",
                             "Said at 10:00 they were doing: the budget slides"]
 

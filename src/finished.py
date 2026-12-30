@@ -146,6 +146,10 @@ class Finished:
     def _save(self, data):
         self.file.save(data)
 
+    def records(self):
+        """What was found and answered about each document."""
+        return self._load()["files"]
+
     def _mark(self, path, /, **values):
         with self.lock:
             data = self._load()

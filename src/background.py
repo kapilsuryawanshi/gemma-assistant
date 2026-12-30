@@ -50,7 +50,8 @@ class Background:
         self.goals = Look("goals", self.goals_due, self.sort_goals, 30, 600)
         self.looks = [self.goals,
                       Look("check-in", self.scan_due, self.scan_notes, 60, 600),
-                      Look("finished", self.documents_due, self.look_at_documents, 300, 1800, at=time.time() + 120)]
+                      Look("finished", self.documents_due, self.look_at_documents, 300, 1800, at=time.time() + 120),
+                      Look("focus", self.day_due, self.judge_day, 120, 120, at=time.time() + 180)]
 
     # ---------------------------------------------------------- the thread
     def loop(self):
@@ -237,6 +238,14 @@ class Background:
 
     def look_at_documents(self, ask):
         self.app.presence.note("[finished] documents that may be evidence: " + (", ".join(self.app.finished.look(ask)) or "none"))
+
+    def day_due(self):
+        """Something that today went to, of which it isn't known yet whether it's for a goal (see focus.py)."""
+        return self.app.focus and not self.app.args.no_proactive and self.app.focus.due(datetime.now())
+
+    def judge_day(self, ask):
+        for p in self.app.focus.work(ask, datetime.now()):
+            self.app.presence.note(f"[focus] {p.text}: {p.goal or p.verdict}")
 
     # ---------------------------------------------------------- emails, and what others want from you
     def look_at_emails(self):

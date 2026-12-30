@@ -191,7 +191,7 @@ def test_a_picked_skill_does_the_request_with_what_is_attached(skilled):
 
 
 def test_the_plus_menu_gets_the_skills_from_the_folders(skilled, tmp_path):
-    assert [n for n, _ in skilled.app.on_bar_skills()] == ["plan", "process-emails", "reply-drafts", "status-report"]
+    assert [n for n, _ in skilled.app.on_bar_skills()] == ["focus-check", "plan", "process-emails", "reply-drafts", "status-report"]
     (tmp_path / "skills" / "brief").mkdir(parents=True)
     (tmp_path / "skills" / "brief" / "SKILL.md").write_text("---\ndescription: Sums up a client.\n---\nBe brief.", encoding="utf-8")
     assert ("brief", "Sums up a client.") in skilled.app.on_bar_skills()

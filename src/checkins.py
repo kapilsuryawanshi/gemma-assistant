@@ -137,6 +137,7 @@ class Checkins:
         self.meetings, self.emails, self.sorter = meetings, emails, sorter
         self.finished = None   # documents that may be evidence (finished.py)
         self.wrapup = None     # the end of your workday (wrapup.py)
+        self.focus = None      # a day that goes to other things than your goals (focus.py)
         self.file = JsonStore(self.path)
         self.lock = self.file.lock
         self.asked = None      # (topic, what was said, when) until you answer
@@ -285,9 +286,9 @@ class Checkins:
         priority, the weightage of their goal decides."""
         order = {"high": 0, "normal": 1, "low": 2}
         due = [t for t in self.tasks.store.load() if t["status"] != "done" and t["due"] and t["due"] <= today.isoformat()]
-        return sorted(due, key=lambda t: (order[t["priority"]], -self._weight(t), t["due"]))
+        return sorted(due, key=lambda t: (order[t["priority"]], -self.weight(t), t["due"]))
 
-    def _weight(self, task):
+    def weight(self, task):
         """The weightage of the goal that a task counts towards, or 0."""
         goal = self.goals and self.goals.ready and self.goals.get(self.goals.objective_of(task["goal"] or "") or "")
         return (goal["final_weight"] or goal["weight"] or 0) if goal else 0
@@ -299,7 +300,7 @@ class Checkins:
         last = (today + timedelta(days=AHEAD_DAYS)).isoformat()
         coming = [t for t in self.tasks.store.load() if t["status"] not in ("done", "blocked") and self.goals.get(t["goal"] or "")
                   and t["due"] and today.isoformat() < t["due"] <= last]
-        return sorted(coming, key=lambda t: (t["due"], -self._weight(t)))
+        return sorted(coming, key=lambda t: (t["due"], -self.weight(t)))
 
     def _last_activity(self, data, now):
         """What you last said you're doing today, or None."""
@@ -322,6 +323,8 @@ class Checkins:
             out.append(Topic("review", "review", 82, ""))
         out += self.emails.topics(now) if self.emails else []
         out += self.sorter.topics(now) if self.sorter else []
+        if self.focus and (nudge := self.focus.topic(now)):
+            out.append(nudge)
         asked = {t.key for t in out}
         for t in self.tasks.store.load():
             if t["status"] == "done" or f"task:{t['title']}" in asked or self.sorter and self.sorter.with_others(t):
@@ -361,9 +364,15 @@ class Checkins:
                 ("What are you working on right now?", "What has your attention right now?"))))
         return out
 
+    def left_alone(self, key, now):
+        """Did you ask not to hear about this today, or ever? key: that of a Topic."""
+        return self._quiet(self._load(), key, now)
+
     def _may_ask(self, data, topic, now):
         if self._quiet(data, topic.key, now):
             return False
+        if topic.kind == "focus":
+            return True  # focus.py knows when
         words = _words(topic.about)
         if words and any(words <= _words(text) for _, _, text in self.spoken_today()):
             return False  # a scheduled job already brought it up today
@@ -469,16 +478,21 @@ class Checkins:
             self.finished.open = None
         if self.wrapup and topic.kind != "wrapup":
             self.wrapup.open = None
-        if topic.kind not in ("mention", "goals", "review", "mail", "sort", "document", "wrapup"):  # goals.py, planning.py, emails.py, triage.py, finished.py and wrapup.py wait for the answer themselves
+        if self.focus:
+            self.focus.raised(topic, now)
+        if topic.kind not in ("mention", "goals", "review", "mail", "sort", "document", "wrapup", "focus"):  # goals.py, planning.py, emails.py, triage.py, finished.py, wrapup.py and focus.py wait for the answer themselves
             self.asked = (topic, said, now)
         if topic.kind == "evidence":
             self.evidence.expect()
         if topic.task:  # 'yes, it's done' is about this one
             self.tasks.latest = (topic.task["title"], topic.task["project"])
 
+    def said_on(self, day):
+        """What you said you were doing on a day: [(when, what)]."""
+        return [(_when(e["at"]), e["text"]) for e in self._load()["log"] if e["at"][:10] == day.isoformat()]
+
     def doing_on(self, day):
-        """What you said you were doing on a day."""
-        return [e["text"] for e in self._load()["log"] if e["at"][:10] == day.isoformat()]
+        return [text for _, text in self.said_on(day)]
 
     # ================================================================ your day, in words
     def facts(self, now=None):
@@ -501,7 +515,7 @@ class Checkins:
         return out
 
     # ================================================================ the tools
-    def _log(self, text, now=None):
+    def note_doing(self, text, now=None):
         now = now or datetime.now()
 
         def change(data):
@@ -524,7 +538,7 @@ class Checkins:
             activity = activity[0].lower() + activity[1:]
         if not re.match(r"(?!meeting|morning|evening|thing)\w+ing\b|on\b|in\b|at\b", activity):
             activity = f"working on {activity}"  # so 'you were ...' always fits
-        self._log(activity)
+        self.note_doing(activity)
         tasks = [t for t in self.tasks.store.load() if t["status"] != "done"]
         found = [t for t in tasks if t["title"] == task and any(
             w[:4] == v[:4] for w in _words(activity) for v in _words(task))]  # 'emails, then the deck' is about emails

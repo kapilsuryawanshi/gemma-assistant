@@ -75,6 +75,7 @@ The files in `src`:
 | `outlook.py` | Reads the calendar of classic Outlook, and nothing else |
 | `debrief.py` | What came out of a meeting: decisions, your tasks and what others owe you |
 | `emails.py` | Your Outlook emails: makes tasks of what they ask of you, and follows up on yours |
+| `focus.py` | The nudge back to your goals, on a day that goes to other things |
 | `triage.py` | What to do with what others want from you: compares it with your goals, and drafts replies and reminders |
 | `outlook_mail.py` | Reads the emails in classic Outlook, and opens one there |
 | `toolbox.py` | Function calling: how reminders and other features offer the model things it can do |
@@ -628,6 +629,19 @@ Then it asks whether you agree with the three. Say *"yes"*, or change them in yo
 - **On a day with the [weekly review](#goals)**, that takes its place.
 - *"Stop the daily wrap-up"* turns it off. It's kept in `wrapup.json`.
 
+### A nudge back to your goals
+
+When a workday goes to other things than your [goals](#goals), a check-in says so once and names the next step: *"Today so far: fixing the printer and filling in expenses. That doesn't count towards your goals. Next for G1, Migrate the billing platform: write the cost report, due Friday. You are free until 3 PM. Will you start on it now?"* Like every check-in, it asks *"Hey Kapil?"* first and never comes [during a call](#quiet-during-calls) or a meeting.
+
+- **What it knows of your day:** what you told it you're doing, the tasks you finished, the documents you worked on, your meetings and your evidence. It doesn't watch your windows, programs or websites. The more you tell it, the better it knows.
+- **When it comes:** on weekdays, from two hours after your working hours begin until an hour before they end (`--work-hours`), and only when *nothing* today was for a goal, at least two things (or one that you started 90 minutes ago) clearly weren't, and there's an open task for a goal, due within three weeks or without a date. No meeting may start within half an hour.
+- **When it stays quiet:** when what you did isn't clear enough to say, when most of it had to be done (due, high priority, or one of the three you agreed to start with), and after the [end of your workday](#the-end-of-your-workday). Breaks and private things never count against you, and neither do meetings.
+- **Your answer:** *"yes"* starts the task, and it asks later how it went. *"I'll start with the slides instead"* starts that one. *"Later"* brings it up once more in about an hour. *"No"* leaves it for the day. *"That was urgent"* is fine too.
+- **When it's wrong, say so:** *"the expenses are for the billing goal"*. It remembers that, and uses it as an example for judging similar work.
+- **Ask any time:** *"Am I on track with my goals today?"* or *"Where did my time go today?"* It's also a [skill](#skills), so *"do a focus check every day at 2"* works.
+- **Change it:** the words of the nudge and the questions for the model are in `skills/focus-check`. *"In the focus check skill, work for Contoso always counts"* changes how it judges.
+- *"Stop nudging me about my goals"* turns it off. It's kept in `focus.json`.
+
 ### It talks to you, not about you
 
 Memory notes name you ("Kapil asked about sleep tips"), because that's clearest for the model. When it speaks to you, it's told to turn that into "you" and "your": *"How's your voice assistant project going?"*, not *"updates on Kapil's project"*. Your projects are yours, so it won't say it's working on them. As a safety net, every spoken sentence goes through a small fixer that turns *"Kapil's …"* into *"your …"* and *"Kapil was/is/has …"* into *"you were/you're/you have …"* (greeting you by name is left alone). The quick bar gets the same rule, except for drafts it writes as you.
@@ -857,6 +871,7 @@ A function is something the assistant can do, such as reading your emails or add
 | **process emails** | Reads all new emails, makes tasks of what they ask, and says who still has to answer |
 | **reply drafts** | Drafts replies and reminders for you to review |
 | **status report** | Drafts your status report |
+| **focus check** | Says what today went to, and what the [next step for a goal](#a-nudge-back-to-your-goals) is |
 | **plan** | Plans a bigger request first, such as a proposal, an analysis or a workshop, shows the plan, and carries it out step by step |
 
 **Use one:** ask for the job (*"process my emails"*), name it (*"use the plan skill to write a proposal for..."*), or pick it under **+ → Skills** in the quick bar, where every skill in the folders is listed. *"What skills do you have?"* lists them too, and a [routine](#routines-scheduled-jobs) can run one on a schedule.
@@ -1089,6 +1104,7 @@ Assistant/
   tasks.json            your task list
   debriefs.json         what you told after meetings: decisions, and which tasks and follow-ups came from them
   wrapup.json           the last day you wrapped up, and the top three you agreed on
+  focus.json            whether what you worked on was for a goal, and what you said about that
   triage.json           what it thinks of the actions others want from you, and the drafts of replies and reminders
   file-history.json     on which days the files in your folders were changed (names, not what's in them)
   emails.json           which emails your tasks came from, and whose answers you are waiting for (not what the emails say)
@@ -1170,6 +1186,7 @@ python tests/eval_memory.py                              # finding the right mem
 python tests/eval_calendar.py                            # the calendar, with made-up meetings
 python tests/eval_debrief.py                             # what it makes of meetings told afterwards, made-up ones
 python tests/eval_wrapup.py                              # the end of the workday, and changing the top three
+python tests/eval_focus.py                               # the nudge back to your goals: what's for a goal, and your answers
 python tests/eval_triage.py                              # what it suggests for made-up actions (--voice: spoken decisions, --drafts: changing a draft)
 python tests/eval_emails.py                              # what it makes of emails, made-up ones (--voice: questions about them)
 python tests/eval_skills.py                              # skills: picking one, changing one, on a schedule (plan: next to a direct answer)

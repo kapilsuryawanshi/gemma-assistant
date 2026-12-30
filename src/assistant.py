@@ -69,6 +69,7 @@ It speaks up on its own
   - After a meeting it asks what came out of it, and keeps the decisions, your tasks and what others owe you (debrief.py).
   - "Sort my actions": goes through what others want from you, compares it with your goals and drafts replies (triage.py).
   - At the end of the workday it goes over what got done, what's open and what comes first tomorrow (wrapup.py).
+  - When a workday goes to other things than your goals, it says so once and names the next step for a goal (focus.py).
   - "Draft my timesheet", "draft my status report for last week": from what it knows, in your own format (reports.py).
   - Tasks: "add fix the login page to my tasks", "I finished the login page", "what's due today?".
 
@@ -102,6 +103,7 @@ Everything it knows lives in one folder (default: "Assistant" next to the src fo
     emails.json          which emails your tasks came from, and whose answers you're waiting for (not the emails themselves)
     debriefs.json        what you told after meetings: decisions, and which tasks and follow-ups came from them
     wrapup.json          the last day you wrapped up, and the three things you start the next one with
+    focus.json           whether what you worked on was for a goal, and what you said about that
     triage.json          what it thinks of the actions that others want from you, and drafts of replies
     routines.json        what it does regularly on a schedule
     face.json            the face window's size, frame, keep-on-top and position
@@ -151,6 +153,7 @@ from filehistory import FileHistory
 from filekit import FileKit
 from filing import Filing
 from finished import Finished
+from focus import Focus
 from goals import Goals
 from home import HOME_FOLDER, Home, default_home
 from activity import told
@@ -444,12 +447,15 @@ class Assistant:
             self.home.wrapup_path, self.tasks, self.goals, self.evidence, self.reviews, self.meetings, self.emails, self.sorter, self.debriefs,
             self.finished, doing=self.checkins.doing_on, ends=work_hours(args.work_hours)[1],
             talked_about=lambda day: [e["name"] for e in self.convo.activity.day(day)])
+        self.focus = self.checkins.focus = Focus(
+            self.home.focus_path, self.tasks, self.goals, self.checkins, self.evidence, self.meetings, self.finished, self.wrapup, self.sorter,
+            lambda prompt, schema: ollama_json(args.model, prompt, schema, self._stops()), self.home.user_name, work_hours(args.work_hours))
         self.reports = Reports(self.home.reports_folder, self.home.reports_path,
                                WorkFacts(Projects(self.home.reports_folder / "projects.md"), self.tasks, self.evidence, self.goals, self.meetings, self.debriefs,
                                          self.finished, self.emails, doing=self.checkins.doing_on),
                                lambda prompt, schema: ollama_json(args.model, prompt, schema), copy=self._copy_draft, note=self.presence.note, on_start=self._report_started)
         self.earlier = EarlierTalks(self.convo, self.show_page)
-        for module in (self.skills, self.earlier, self.debriefs, self.wrapup, self.reports, self.planner, self.sorter, self.emails, self.checkins, self.reviews, self.results, self.finished, self.evidence, self.goals, self.reminders, self.tasks, self.meetings, self.routines, self.behaviour, self.thinking, self.filing, self.steps, self.web):  # an answer to a check-in comes first
+        for module in (self.skills, self.earlier, self.debriefs, self.wrapup, self.focus, self.reports, self.planner, self.sorter, self.emails, self.checkins, self.reviews, self.results, self.finished, self.evidence, self.goals, self.reminders, self.tasks, self.meetings, self.routines, self.behaviour, self.thinking, self.filing, self.steps, self.web):  # an answer to a check-in comes first
             if module:
                 self.toolbox.register(module)
         self.choosing = Choosing(self.home.choices_path, self.memory.search, self.toolbox, self.presence.note, on=not args.no_learn)
@@ -1829,7 +1835,7 @@ class Assistant:
         elif not req.get("skill") and not self._is_plain(req):
             return None
         self.presence.set("thinking", "Working out what to do")
-        typed = [m for m in (self.goals, self.planner, self.filing, self.finished, self.reviews, self.wrapup, self.tasks, self.steps, self.skills) if m]  # their answers may have a layout here
+        typed = [m for m in (self.goals, self.planner, self.filing, self.finished, self.reviews, self.wrapup, self.focus, self.tasks, self.steps, self.skills) if m]  # their answers may have a layout here
         for m in typed:
             m.typed = True
         if self.filing:
@@ -2106,6 +2112,7 @@ class Assistant:
     planner = None  # plans for them (planning.py)
     reviews = None  # the weekly review (reviews.py)
     wrapup = None  # the end of your workday (wrapup.py)
+    focus = None  # a nudge back to your goals (focus.py)
     results = None  # the results file about them (results.py)
     finished = None  # documents you finished, as evidence (finished.py)
     behaviour = None  # how you asked it to behave (behaviour.py)
