@@ -1,6 +1,8 @@
 """The quick bar's voice-first controls, in real (but unseen) windows.
 Skipped where there's no screen."""
 
+import os
+import sys
 import time
 from types import SimpleNamespace
 
@@ -482,7 +484,7 @@ def test_attachments_are_cards_in_the_text_box(bar, monkeypatch, tmp_path):
     from PIL import Image
     files = {"Offer.pdf": found("The offer in full", "3 pages", images=2), "Plan.docx": found("The plan"),
              "Scan.pdf": found(size="2 pages", pictures=[Image.new("RGB", (9, 9))] * 2)}
-    monkeypatch.setattr(quickbar.filetext, "read", lambda path: files[path.rpartition("/")[2]])
+    monkeypatch.setattr(quickbar.filetext, "read", lambda path: files[os.path.basename(path)])
     assert cards(bar) == []
     bar._open_files([str(tmp_path / "Offer.pdf"), str(tmp_path / "Plan.docx")])
     assert bar._texts() == [("The offer in full", "Offer.pdf"), ("The plan", "Plan.docx")]
@@ -543,15 +545,21 @@ def test_files_can_be_dropped_on_the_bar(bar, tmp_path):
         pytest.skip("not for this computer")
     path = tmp_path / "my notes.txt"
     path.write_text("dropped")
-    tcl, over = bar.root.tk, str(bar.input)
+    tcl, over, windows = bar.root.tk, str(bar.input), sys.platform == "win32"
     x, y = bar.input.winfo_rootx() + 5, bar.input.winfo_rooty() + 5
-    kinds = "text/uri-list"
-    tcl.call("set", "tkdnd::generic::_dropped_data", (str(path),))
-    tcl.call("tkdnd::generic::HandleEnter", over, ".", kinds, kinds, "copy", "copy")
-    tcl.call("tkdnd::generic::HandlePosition", over, ".", 0, x, y)
+    if windows:   # what Explorer sets off
+        tcl.call("tkdnd::olednd::HandleDragEnter", str(bar.win), "CF_HDROP", "copy", "", x, y, "15", (str(path),))
+    else:
+        kinds = "text/uri-list"
+        tcl.call("set", "tkdnd::generic::_dropped_data", (str(path),))
+        tcl.call("tkdnd::generic::HandleEnter", over, ".", kinds, kinds, "copy", "copy")
+        tcl.call("tkdnd::generic::HandlePosition", over, ".", 0, x, y)
     assert "Drop it here" in bar.hint.cget("text")
-    tcl.eval(f"proc tkdnd::generic::GetDroppedData {{args}} {{ return [list {{{path}}}] }}")
-    tcl.call("tkdnd::generic::HandleDrop", over, ".", 0, x, y, 0)
+    if windows:
+        tcl.call("tkdnd::olednd::HandleDrop", str(bar.win), "", x, y, "CF_HDROP", (str(path),))
+    else:
+        tcl.eval(f"proc tkdnd::generic::GetDroppedData {{args}} {{ return [list {{{path}}}] }}")
+        tcl.call("tkdnd::generic::HandleDrop", over, ".", 0, x, y, 0)
     assert pump(bar.win, lambda: bar.texts) and bar._texts() == [("dropped", "my notes.txt")]
     assert "Ask Assistant" in bar.hint.cget("text")
 

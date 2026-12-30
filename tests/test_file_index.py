@@ -1,4 +1,5 @@
 """Finding files at any depth, by their dates and names, in several folders, and keeping up with what changes."""
+import ctypes
 import os
 import sys
 import time
@@ -17,6 +18,21 @@ from workfolder import Refused, WorkFolders, labels
 NOW = datetime(2026, 12, 29, 14, 45)  # a Tuesday
 
 
+def made_at(path, when):
+    """Windows also knows when a file was made, and Python can't set that."""
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    kernel.SetFileTime.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 3
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    ticks = int((when + 11644473600) * 10_000_000)   # 0.1 microseconds since 1601
+    handle = kernel.CreateFileW(str(path), 0x100, 7, None, 3, 0, None)   # 0x100: to change its dates. 3: it's there already
+    ok = kernel.SetFileTime(handle, wintypes.FILETIME(ticks & 0xFFFFFFFF, ticks >> 32), None, None)
+    kernel.CloseHandle(handle)
+    assert ok, ctypes.get_last_error()
+
+
 def put(root, place, text="x", days_ago=0.0):
     path = root / place
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -25,6 +41,8 @@ def put(root, place, text="x", days_ago=0.0):
         noon = datetime.combine(date.today(), datetime.min.time()) + timedelta(hours=12)
         when = (noon - timedelta(days=days_ago)).timestamp()
         os.utime(path, (when, when))
+        if sys.platform == "win32":
+            made_at(path, when)
     return path
 
 

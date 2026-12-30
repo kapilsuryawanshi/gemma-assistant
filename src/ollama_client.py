@@ -7,8 +7,9 @@ This file imports nothing from the other parts, so they can all import it freely
 import http.client
 import json
 import re
+import select
 import socket
-import threading
+import time
 from contextlib import closing
 from types import SimpleNamespace
 
@@ -77,6 +78,27 @@ def _check(r):
         raise failure(r.text, r.status_code)
 
 
+class _Stoppable(socket.socket):
+    """A connection that stops waiting for an answer as soon as cancel is set. It looks every 0.05 seconds, because
+    on Windows nothing that another thread does to a connection wakes up the one that waits for it."""
+
+    def __init__(self, sock, cancel):
+        """Takes over the connection of sock."""
+        timeout = sock.gettimeout()
+        super().__init__(sock.family, sock.type, sock.proto, fileno=sock.detach())
+        self.settimeout(timeout)
+        self.cancel = cancel
+
+    def recv_into(self, *args):
+        until = time.monotonic() + self.gettimeout()
+        while not select.select([self], [], [], 0.05)[0]:
+            if self.cancel.is_set():
+                raise Interrupted()
+            if time.monotonic() > until:
+                raise TimeoutError("timed out")
+        return super().recv_into(*args)
+
+
 def answers(body, cancel=None, timeout=180):
     """What Ollama answers to one chat call, piece by piece: one if it isn't streamed.
 
@@ -87,20 +109,10 @@ def answers(body, cancel=None, timeout=180):
     if cancel is not None and cancel.is_set():
         raise Interrupted()
     connection = http.client.HTTPConnection(OLLAMA.split("//")[1], timeout=timeout)
-    over = threading.Event()
-
-    def watch(sock):
-        while not over.wait(0.05):
-            if cancel.is_set():
-                try:
-                    sock.shutdown(socket.SHUT_RDWR)  # wakes up whoever is reading from it
-                except OSError:
-                    pass  # it was over just now
-                return
     try:
         connection.request("POST", "/api/chat", json.dumps(body), {"Content-Type": "application/json"})
         if cancel is not None:
-            threading.Thread(target=watch, args=(connection.sock,), daemon=True).start()
+            connection.sock = _Stoppable(connection.sock, cancel)
         with connection.getresponse() as r:
             if r.status >= 400:
                 raise failure(r.read().decode("utf-8", "replace"), r.status)
@@ -123,7 +135,6 @@ def answers(body, cancel=None, timeout=180):
                 if isinstance(e, (http.client.IncompleteRead, ValueError)) else requests.ConnectionError)
         raise kind(str(e)) from e
     finally:
-        over.set()
         connection.close()
 
 
