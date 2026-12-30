@@ -195,6 +195,95 @@ MORE_CHAT = [
 ]
 ALSO = {"Steps": {"Filing"}, "Sorter": {"Emails"}}   # who else can do it
 
+# What word patterns of these features listened for until choosing by meaning took over. Check it before removing more of them.
+THIRD = {
+    "Behaviour": ["In the future, skip the greetings",
+        "Your answers are far too long",
+        "Your tone was a bit harsh yesterday, soften it",
+        "You shouldn't use so many exclamation marks",
+        "You always repeat my question, drop that",
+        "You need to be quicker to the point",
+        "You are being too chatty",
+        "More humour would be fine by me",
+        "You must call me by my first name",
+        "Your voice messages have too much detail",
+        "Your replies sound like a robot, loosen up",
+        "Your greeting is annoying",
+        "I find your jokes tiring",
+        "You sound grumpy lately, be warmer",
+        "Your summaries leave out too much",
+        "Shorter sentences would help me",
+        "You explain things I already know",
+        "Your language is too formal for me",
+        "You could be a bit more encouraging",
+        "Less enthusiasm please",
+        "Your explanations are hard to follow",
+        "You talk too fast for me",
+        "Your comments come across as rude",
+        "You are too cheerful in the morning",
+        "Your replies need fewer numbers",
+        "You keep apologising, no need for that",
+        "Your wording is very stiff",
+        "I would like you warmer",
+        "You interrupt me a lot",
+        "Your answers lack examples"],
+    "Checkins": ["What did I do today?",
+        "What have I been working on this afternoon?",
+        "What did I get done this morning?",
+        "What is important for today?",
+        "What had I done by noon?"],
+    "Debriefs": ["In the call with Contoso we agreed to delay the rollout",
+        "The workshop outcome was that Lena takes over testing",
+        "We decided in the sync to drop the old API",
+        "What did we agree on with the vendor?",
+        "Give me the action items from the interview",
+        "The review meeting concluded that we need more budget",
+        "What have we decided about hosting?",
+        "Notes from the session: Omar will send the figures",
+        "In the budget meeting we settled on a freeze until June",
+        "The call ended with Mia promising the contract by Friday",
+        "At the sync they chose the second design",
+        "We came out of the workshop with four tasks",
+        "The interview went well, they will send an offer",
+        "Our session decided that Ben owns the release",
+        "What was the outcome of the steering call?",
+        "Which decisions came from Tuesday's review?",
+        "After the demo the client asked for a new export",
+        "The team agreed to skip the pilot",
+        "During the kickoff we chose Postgres",
+        "The client call ended with a yes from their side",
+        "In the stand-up Kim offered to fix the login",
+        "We left the meeting without a decision on pricing",
+        "The board said no to the extra budget",
+        "At the retro we agreed on shorter sprints",
+        "The negotiation finished with a two percent discount",
+        "In our talk with legal, they asked for a new clause",
+        "The planning session gave me two jobs",
+        "The team decided against the migration"],
+    "Meetings": ["Am I free on Thursday afternoon?",
+        "Are we busy tomorrow morning?",
+        "Is there a free hour between two and five?",
+        "Do I have anything on Friday?",
+        "Can I fit in a dentist visit tomorrow?",
+        "Which sessions do I attend this week?",
+        "Any plans for Tuesday?",
+        "I need a quick call with Sam, when would that work?",
+        "When does my next sync start?",
+        "Did I have something at noon?",
+        "Will I have time for lunch on Monday?",
+        "Is anyone free from three to four?",
+        "When am I free tomorrow?",
+        "How long until my next call?",
+        "Anything I should attend this afternoon?",
+        "What's the plan for tomorrow?"],
+    "Routines": ["From now on, read me the headlines at eight",
+        "Monitor the exchange rate and tell me each evening",
+        "Watch my inbox every hour",
+        "Stop asking me about lunch every day",
+        "Stop checking the stock price each morning",
+        "Watch out for new job postings every day"],
+}
+
 
 def build():
     """The assistant with everything in it, but without a voice."""
@@ -227,6 +316,7 @@ def build():
     a.emails.reads = True
     a.earlier.talks.earlier = lambda *_: [MagicMock(started=time.time(), doc=MagicMock(sections=[]))]
     a.memory.search.ready = True
+    a.choosing.prepare()
     return a
 
 
@@ -305,6 +395,7 @@ def main():
     a = build()
     score(a, "FIRST", FIRST, CHAT, model)
     score(a, "SECOND", SECOND, MORE_CHAT, model)
+    score(a, "THIRD", THIRD, [], model)
 
 
 if __name__ == "__main__":

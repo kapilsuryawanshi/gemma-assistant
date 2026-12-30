@@ -16,14 +16,12 @@ LONGEST_RULE = 140    # characters
 ANSWER_WITHIN = timedelta(minutes=3)
 
 _REMINDING = r"remind|reminders?|tasks?|routines?|goals?|every (?:day|morning|evening|week|hour|\w+day)"
-_ABOUT_YOU = re.compile(
-    r"\bfrom now on\b|\bin (?:the )?future\b|\b(?:with|to|call|calling|at|asking|telling|teas(?:e|ing)) me\b|"
-    r"\b(?:your|you're|you are|you were) (?:\w+ ){0,3}(?:answers?|repl(?:y|ies)|jokes?|tone|humou?r|sarcas\w+|personality|behaviou?r|"
-    r"attitude|greetings?|voice|language|too|so|always|very|being)\b|\bbehav\w+|\b(?:i want|i need|i'd like|i would like|i'd prefer|"
-    r"i prefer|i'd rather) (?:it if )?you\b|\byou (?:should|shouldn't|must|mustn't|can|need to|don't (?:have|need) to|talk|sound|joke|always|never|keep)\b|"
-    r"\b(?:be|sound|act) (?:a (?:bit|little) |much |even )?(?:more|less|nicer|funnier|kinder|brief\w*|direct|short\w*|serious|honest|polite|formal|casual)\b|"
-    r"^\W*(?:(?:please|jarvis|also|and|oh|ok|okay|hey|so|no)\W+)*(?:stop|don't|do not|never|always|no more|quit|speak|talk|answer|keep)\b|"
-    r"\b(?:stop|fewer|less|no more|enough|more) (?:with )?(?:the |your |making )?(?:jok\w+|sarcas\w+|humou?r|teasing)|\b(?:your|the|that|my|this) rules?\b", re.I)
+_ABOUT_YOU = re.compile(r"\bfrom now on\b|\b(?:with|to|call|calling|at|asking|telling|teas(?:e|ing)) me\b|\bbehav\w+|"
+                        r"\b(?:i want|i need|i'd like|i would like|i'd prefer|i prefer|i'd rather) (?:it if )?you\b|"
+                        r"\b(?:be|sound|act) (?:a (?:bit|little) |much |even )?(?:more|less|nicer|funnier|kinder|brief\w*|direct|short\w*|serious|honest|polite|formal|casual)\b|"
+                        r"^\W*(?:(?:please|jarvis|also|and|oh|ok|okay|hey|so|no)\W+)*(?:stop|don't|do not|never|always|no more|quit|speak|talk|answer|keep)\b|"
+                        r"\b(?:your|the|that|my|this) rules?\b|"
+                        r"\b(?:stop|fewer|less|no more|enough|more) (?:with )?(?:the |your |making )?(?:jok\w+|sarcas\w+|humou?r|teasing)", re.I)
 _RULE_TALK = re.compile(r"\brules?\b|\bhow (?:have|did) i ask(?:ed)? you to (?:behave|be|talk)\b|\basked you to (?:change|behave)\b", re.I)
 _LIST = re.compile(r"^\W*(?:(?:hey|ok|okay|so|and|please|can you|could you|tell me)\W+)*(?:what (?:are|were) (?:your|the|my) rules|"
                    r"(?:list|show me|read me|read|say|tell me) (?:your|the|my) rules|which rules (?:do you have|have i given you|are there)|"
@@ -206,7 +204,8 @@ class Behaviour:
     def drop_question(self):
         self.waiting, self.fresh = None, False
 
-    sounds_like = ("from now on, keep your answers short", "don't call me that any more", "always answer formally")
+    sounds_like = ("from now on, keep your answers short", "don't call me that any more", "always answer formally",
+                   "your answers have too much detail", "you sound unfriendly")
 
     def about(self, text):
         text = text.replace("\u2019", "'")
