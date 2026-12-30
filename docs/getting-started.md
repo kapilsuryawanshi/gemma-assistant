@@ -27,7 +27,7 @@ The bubble stays until you close it with the cross or **Esc**. To ask more, hold
 
 1. Press **Ctrl+Alt+Space**. The speech bubble opens, ready to type in.
 2. Type *"Explain in two sentences what an API gateway does"* and press **Enter**.
-3. Under the answer are up to three suggestions for what to ask next. Click one, or type your own.
+3. Under the answer are up to three suggestions for what to ask next. Click one, or type your own. (To turn them off, untick **Suggest what to ask next** in the [tray menu](settings.md#the-tray-menu).)
 
 The answer is on your clipboard already, so you can paste it anywhere. **Esc** stops the voice, and pressing it again closes the bubble.
 

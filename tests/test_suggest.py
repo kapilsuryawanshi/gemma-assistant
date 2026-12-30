@@ -49,7 +49,8 @@ def app(monkeypatch, suggest):
     a.args, a.running, a.jobs, a.presence = types.SimpleNamespace(model="m"), True, assistant.queue.Queue(), MagicMock()
     a.reading_ahead, a.suggest_lock, a.suggest_count, a.read_due = threading.Lock(), threading.Lock(), 0, False
     a.suggesting, a.talking, a.wake_listening = threading.Event(), threading.Event(), threading.Event()
-    a.go, a.seen = threading.Event(), []
+    a.go, a.seen, a.suggest_on, a.saved = threading.Event(), [], True, {}
+    a._save_setting = a.saved.__setitem__
 
     def model(_model, question, answer, earlier, stop, wrote):
         a.seen.append((question, earlier, wrote))
@@ -139,3 +140,17 @@ def test_the_question_of_the_ai_is_not_answered(monkeypatch):
     for waits in ("Shall I delete them?", "I found 2 notes. Shall I delete them?", "Please provide the details of the drive."):
         assert suggestions("m", "How long?", waits) == []
     assert len(asked) == 1
+
+
+def test_the_tray_menu_turns_them_off_and_on(app):
+    app._suggest("Why?", "Because.")
+    assert wait(lambda: app.seen)
+    app.toggle_suggestions()  # while they're being written
+    assert wait(lambda: app.read_due) and not app.suggesting.is_set() and app.saved == {"suggest_prompts": False}
+    app.presence.face.bar_suggest.assert_called_once_with([])  # the ones that were there go away
+    app._suggest("Why?", "Because.")
+    assert not app.suggesting.is_set() and len(app.seen) == 1
+    app.toggle_suggestions()
+    app.go.set()
+    app._suggest("Why?", "Because.")
+    assert app.saved == {"suggest_prompts": True} and wait(lambda: app.presence.face.bar_suggest.call_args[0] == (["Next?"],))

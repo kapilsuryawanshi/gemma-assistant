@@ -11,6 +11,7 @@ import pytest
 tk = pytest.importorskip("tkinter")
 import face  # noqa: E402
 import quickbar  # noqa: E402
+from fakes import conversation  # noqa: E402
 
 
 @pytest.fixture
@@ -303,34 +304,34 @@ def test_the_face_is_hidden_until_turned_on_and_that_is_remembered(root, tmp_pat
 
 # ---------------------------------------------------------------- the last spoken exchange, in the bar
 def log(bar):
-    return bar.out.get("1.0", "end")
+    return conversation(bar.out) + "\n"
 
 
 def doing(bar):
-    """What it says it's doing, under its name."""
+    """What it says it's doing, under your question."""
     return bar.out.get("status", "end-1c").strip()
 
 
-def test_what_it_is_doing_shows_under_its_name(bar):
+def test_what_it_is_doing_shows_under_your_question(bar):
     bar.spoken("Summarize these.")
-    assert log(bar).endswith("ASSISTANT\nWorking on it\u2026\n")
+    assert log(bar).endswith("\nWorking on it\u2026\n")
     bar.status("Reading part 1 of 2\u2026")
-    assert log(bar).endswith("ASSISTANT\nReading part 1 of 2\u2026\n")
+    assert log(bar).endswith("\nReading part 1 of 2\u2026\n")
     bar.stream("\n")
     bar.stream("**First**")
     bar.stream(" file.\nIt rained.")
-    assert log(bar).endswith("ASSISTANT\n**First** file.\nIt rained.\nWriting\u2026\n")
+    assert log(bar).endswith("\n**First** file.\nIt rained.\nWriting\u2026\n")
     bar.speaking(True)
     bar.stream(" A lot.")
     assert log(bar).endswith("It rained. A lot.\n" + quickbar.SPEAKING + "\n")
     bar.speaking(False)
     assert doing(bar) == quickbar.WRITING  # you stopped the voice, and it's still writing
     bar.done()
-    assert log(bar).endswith("ASSISTANT\nFirst file.\nIt rained. A lot.\n")
+    assert log(bar).endswith("\nFirst file.\nIt rained. A lot.\n")
     bar.status("Reading the page\u2026")
     assert doing(bar) == ""  # too late
     bar.spoken("And then?")
-    assert log(bar).endswith("A lot.\n\nYOU  And then?\nASSISTANT\nWorking on it\u2026\n")
+    assert log(bar).endswith("A lot.\n\n> And then?\nWorking on it\u2026\n")
 
 
 def test_it_stays_on_its_own_line_when_the_answer_starts_with_a_whole_line(bar):
@@ -343,13 +344,13 @@ def test_it_stays_on_its_own_line_when_the_answer_starts_with_a_whole_line(bar):
 def test_what_it_was_doing_goes_when_it_stops_or_fails(bar):
     bar.spoken("Explain.")
     bar.done(stopped=True)
-    assert log(bar).endswith("ASSISTANT\n(stopped)\n")
+    assert log(bar).endswith("\n(stopped)\n")
     bar.spoken("Explain.")
     bar.stream("Because")
     bar.done(stopped=True)
     assert log(bar).endswith("Because\nStopped\n")
     bar.spoken("Explain.")
-    assert "Because\n\nYOU" in log(bar)
+    assert "Because\n\n>" in log(bar)
     bar.stream("Bec")
     bar.error("Ollama isn't running.")
     bar.speaking(False)
@@ -610,3 +611,57 @@ def test_a_skill_can_be_sent_without_words_and_taken_off(skilled):
     skill_menu(skilled).invoke(1)
     skilled._enter(key())
     assert skilled.sent[0]["skill"] == "process-emails" and skilled.sent[0]["instruction"] == ""
+
+
+# ---------------------------------------------------------------- what you said, in a bubble on the right
+def bubbles(bar):
+    bar.win.update()
+    return [bar.out.nametowidget(name) for name in bar.out.window_names()]
+
+
+def ask(bar, text, answer="Fine."):
+    bar.submit(text)
+    bar.stream(answer)
+    bar.done()
+
+
+def test_what_you_said_is_on_the_right(bar):
+    ask(bar, "Short?")
+    ask(bar, "A longer question. " * 30)
+    short, long = sorted(bubbles(bar), key=lambda b: b.winfo_reqheight())
+    wide = bar.out.winfo_width()
+    assert short.winfo_reqwidth() < wide / 3 and wide * 0.6 < long.winfo_reqwidth() <= wide * short.SHARE + 1
+    bar.out.see("1.0")
+    bar.win.update()
+    x, _y, w, _h = bar.out.bbox("1.0")
+    assert abs(x + w - wide) <= 2
+    assert "ASSISTANT" not in log(bar) and "YOU" not in log(bar)
+
+
+def test_the_bubbles_follow_the_width_of_the_log(bar):
+    ask(bar, "A longer question. " * 30)
+    bubble, = bubbles(bar)
+    before = bubble.winfo_reqwidth(), bubble.winfo_reqheight()
+    bar.cols += 30
+    bar._fit_size()
+    bar.win.update()
+    assert bubble.winfo_reqwidth() > before[0] and bubble.winfo_reqheight() < before[1]
+
+
+def test_what_you_said_can_be_copied(bar):
+    ask(bar, "Summarize this.")
+    bubble, = bubbles(bar)
+    bar.root.clipboard_clear()
+    bar.root.clipboard_append("before")
+    bubble._copy()
+    assert bar.root.clipboard_get() == "before"  # nothing is selected
+    bubble.select_from(bubble.words, 0)
+    bubble.select_to(bubble.words, 8)
+    bubble._copy()
+    assert bar.root.clipboard_get() == "Summarize"
+
+
+def test_a_new_conversation_takes_the_bubbles_away(bar):
+    ask(bar, "Short?")
+    bar._clear_log()
+    assert bubbles(bar) == [] and bar.out.get("1.0", "end-1c") == ""

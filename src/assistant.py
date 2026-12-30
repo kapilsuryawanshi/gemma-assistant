@@ -374,6 +374,7 @@ class Assistant:
         self.bar_reads = bool(saved.get("read_quick_bar", True))  # read the quick bar's answers aloud
         self.wake_on = bool(saved.get("wake_word", False)) or args.wake_debug  # listen for the wake word
         self.hands_free = bool(saved.get("hands_free", False))    # listen for a reply after it speaks
+        self.suggest_on = bool(saved.get("suggest_prompts", True))  # suggest what you could ask next
         self.bubble_now = False                # the reply being spoken goes into the bubble
         args.model = starting_model(args.model, saved.get("model"))
         # --stt ollama can't pass a size on, and then Ollama would load the model again for each thing you say
@@ -1203,6 +1204,16 @@ class Assistant:
         self.presence.note(f"[hands-free] {'ON: just answer after it speaks' if self.hands_free else 'OFF'}")
         self.presence.refresh_menu()
 
+    def toggle_suggestions(self):
+        self.suggest_on = not self.suggest_on
+        if not self.suggest_on:
+            self._no_suggestions()
+            if self.presence.face:
+                self.presence.face.bar_suggest([])  # the ones that are there now go away
+        self._save_setting("suggest_prompts", self.suggest_on)
+        self.presence.note(f"[suggested prompts] {'ON' if self.suggest_on else 'OFF'}")
+        self.presence.refresh_menu()
+
     def toggle_copy(self):
         self.copy_on = not self.copy_on
         self._save_setting("copy_reply", self.copy_on)
@@ -1372,8 +1383,8 @@ class Assistant:
         part of the conversation. Other work after an answer waits until self.suggesting is clear.
         earlier: your question before this one."""
         self._no_suggestions()
-        if not self.running or not needs_memory(question) and SMALL_TALK.search(question) or confirms(answer):
-            return  # after a "thanks" or an "okay, I'll remind you" there's nothing to go on with
+        if not self.suggest_on or not self.running or not needs_memory(question) and SMALL_TALK.search(question) or confirms(answer):
+            return  # turned off in the tray menu; or after a "thanks" or an "okay, I'll remind you" there's nothing to go on with
         with self.suggest_lock:
             count = self.suggest_count
             self.suggesting.set()

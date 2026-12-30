@@ -80,6 +80,8 @@ class Presence:
                                  visible=self.face is not None),
                 pystray.MenuItem("Show what you both say (speech bubble)", lambda: app.toggle_bubble(),
                                  checked=lambda _: app.bubble_on, visible=self.face is not None),
+                pystray.MenuItem("Suggest what to ask next", lambda: app.toggle_suggestions(),
+                                 checked=lambda _: app.suggest_on, visible=self.face is not None),
                 pystray.MenuItem("Copy replies to the clipboard", lambda: app.toggle_copy(),
                                  checked=lambda _: app.copy_on),
                 line,

@@ -14,6 +14,7 @@ Most settings are in the tray menu: right-click the tray icon. Others are option
 | **Do not disturb** | [Keeps it quiet](talking.md#keep-it-quiet), until you quit |
 | **Show face** | An animated face on your screen |
 | **Show what you both say (speech bubble)** | [The speech bubble](talking.md#go-on-in-the-speech-bubble). Without it, holding Right Ctrl or pressing Ctrl+Alt+Space opens the quick bar. |
+| **Suggest what to ask next** | Shows up to three suggestions under an answer, which you can click to send. Untick it to have none. |
 | **Copy replies to the clipboard** | Puts each answer on the clipboard |
 | **Model** | [Another model](#pick-another-model) |
 | **Context window** | [How much it can read at once](#give-the-model-more-room) |

@@ -4,6 +4,7 @@ import pytest
 
 tk = pytest.importorskip("tkinter")
 import quickbar  # noqa: E402
+from fakes import conversation  # noqa: E402
 from tracked import Action, Item, Section  # noqa: E402
 
 TASK = Item("Send it", "Northwind", "Friday", tick=Action("Done", lambda: "Done."), actions=(Action("Change\u2026", fill="Change \u201cSend it\u201d: "), Action("Remove", lambda: ("Removed: Send it", lambda: "It's back."))))
@@ -128,7 +129,7 @@ def test_what_you_send_goes_to_the_conversation(bar):
     bar.open_overview("tasks")
     bar._set_input("And now?")
     bar.submit()
-    assert bar.sent == ["And now?"] and not bar._in_overview() and "And now?" in bar.out.get("1.0", "end")
+    assert bar.sent == ["And now?"] and not bar._in_overview() and "> And now?" in conversation(bar.out)
 
 
 def test_esc_goes_back_first_and_then_closes_the_bar(bar):
