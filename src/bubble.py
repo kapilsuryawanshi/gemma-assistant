@@ -1,7 +1,7 @@
 """The speech bubble: the quick bar (quickbar.py) in a small shape, for a quick exchange.
 
-    It opens when the assistant speaks up by itself (a check-in, a reminder, ...), and when you hold Right Ctrl or
-    say the wake word. What it says is typed out in step with its voice, and you answer right there: the text box is
+    It opens when the assistant speaks up by itself (a check-in, a reminder, ...), when you hold Right Ctrl or say the
+    wake word, and with Ctrl+Alt+Space, ready to type. What it says is typed out in step with its voice, and you answer right there: the text box is
     the quick bar's own, with the plus menu and the mic.
     It never goes away by itself. The cross in the corner (or Esc) closes it, and the arrows next to that open the
     same exchange in the quick bar.
@@ -48,8 +48,7 @@ class Bubble:
         self.side.pack_forget()
         self.small_head.pack(fill="x", before=self.note_box)
         self.win.configure(bg=self.BUBBLE_EDGE)
-        self.hint_text = "Reply\u2026"
-        self.hint.configure(text=self.hint_text)
+        self._set_hint("Reply\u2026")
         self._fit_size()
         self.body.pack_propagate(True)  # as high as what's in it
 
@@ -73,12 +72,33 @@ class Bubble:
         self.body.pack_propagate(False)
         self.win.geometry("")  # its size is what's asked for again
         self.win.configure(bg=self.BAR_EDGE)
-        self.hint_text = self.bar_hint
-        self.hint.configure(text=self.hint_text)
+        self._set_hint(self.bar_hint)
         self.out.configure(height=1)
         self._fit_size()
         self._show_list()
         self._refresh_attachments()
+
+    def _set_hint(self, text):
+        """What the empty text box says."""
+        self.hint_text = text
+        self.hint.configure(text=text)
+
+    def open_to_ask(self, text=None, source=None, small=True):
+        """You pressed Ctrl+Alt+Space: a bubble that's ready to type in, or the one that's open already. The second time,
+        when you're in the bubble, it goes on in the bar. That's also used when it's open, or when small is False.
+        text: what you had selected, to attach."""
+        if not small or self.shown and not self.small or self.shown and not text and self._has_keyboard():
+            return self.open(text, source)
+        new = not self.shown
+        self._show(small=True)
+        if new:
+            self._set_hint(f"Ask {self.name}\u2026")
+        if text:  # (after it has become a bubble: what was in the bar is put aside then)
+            self._add_text(text, source)
+
+    def _has_keyboard(self):
+        """Does what you type go to this window?"""
+        return str(self.win.tk.call("focus", "-displayof", self.win)).startswith(str(self.win))
 
     def _empty(self, draft=""):
         """Nothing said, and this in the text box."""
@@ -171,6 +191,8 @@ class Bubble:
         self.telling["there"] = True
         if not self.shown:
             self._show(quietly=True, small=True)
+        if self.small:
+            self._set_hint("Reply\u2026")
         self.by_voice = False  # it stays, also when nothing comes of what you're saying
         self._drop_suggestions()
         self._show_status("")

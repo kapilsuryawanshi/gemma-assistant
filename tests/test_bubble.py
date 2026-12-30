@@ -346,6 +346,57 @@ def test_open_the_sidebar(app):
     assert app.sidebar_is_open() and [t["content"] for t in app.convo.talk.turns] == ["What day is it?", "It's Friday."]
 
 
+def presses_the_key(app, monkeypatch, selected=None):
+    """Ctrl+Alt+Space, with this selected in Outlook."""
+    monkeypatch.setattr(assistant, "grab_selection", lambda own_title: (selected, "Outlook" if selected else None))
+    app.args.no_grab = False
+    app.open_to_ask(grab=True)
+    show(app)
+
+
+def test_the_key_opens_the_bubble_to_type_in(app, monkeypatch):
+    app.bar._set_input("a draft")
+    presses_the_key(app, monkeypatch, "Could we move the call?")
+    assert app.bubble_is_open() and app.fronts and draft(app) == ""
+    assert app.bar.hint.cget("text") == "Ask Jarvis\u2026" and [t["name"] for t in app.bar.texts] == ["Outlook"]
+    sent = []
+    monkeypatch.setattr(app, "ask_message", lambda req, _: sent.append(req) or {"role": "user", "content": req["instruction"]})
+    types(app, "Make this shorter")
+    assert "It's Friday." in log(app) and app.convo.talk.kind == "quick" and "Could we move the call?" in str(sent[0])
+    assert app.bar.hint.cget("text") == "Reply\u2026"
+    app.bar.close()
+    assert app.convo.talk is app.main and draft(app) == "a draft" and not app.bar.texts
+
+
+def test_the_key_again_goes_on_in_the_sidebar(app, monkeypatch):
+    typing = []
+    monkeypatch.setattr(app.bar, "_has_keyboard", lambda: bool(typing))
+    says(app, "How is it going?")
+    app.fronts.clear()
+    presses_the_key(app, monkeypatch)  # you're still in another app: now you can type your answer
+    assert app.bubble_is_open() and app.fronts and "How is it going?" in log(app) and app.bar.hint.cget("text") == "Reply\u2026"
+    types(app, "Halfway")
+    assert app.convo.talk.kind == "checkins"
+    typing.append(1)
+    presses_the_key(app, monkeypatch)
+    assert app.sidebar_is_open() and "Halfway" in log(app)
+    presses_the_key(app, monkeypatch, "Some text")
+    assert app.sidebar_is_open() and app.bar.texts
+
+
+def test_the_key_twice_opens_the_conversation_you_were_in(app, monkeypatch):
+    monkeypatch.setattr(app.bar, "_has_keyboard", lambda: True)
+    presses_the_key(app, monkeypatch)
+    presses_the_key(app, monkeypatch)
+    assert app.sidebar_is_open() and app.convo.talk is app.main and "In March." in log(app)
+
+
+def test_without_the_bubble_the_key_opens_the_sidebar(app, monkeypatch):
+    app.bubble_on = False
+    presses_the_key(app, monkeypatch, "Some text")
+    assert app.sidebar_is_open() and app.bar.texts
+
+
 def test_after_a_restart_you_are_back_where_you_were(app, home):
     talks_to(app, "What day is it?")
     again = Talks(home, "m", app.presence, "Jarvis")

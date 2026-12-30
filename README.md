@@ -314,8 +314,8 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 | `--no-ready-beep` | off | In [hands-free mode](#hands-free-mode), don't chime when it's finished and listening for your reply |
 | `--no-face` | off | Don't show the animated face window |
 | `--face-size N` | `1.0` | Starting size of the face window (e.g. `1.5`). Once you resize it with Bigger / Smaller, the remembered size wins; delete `Assistant/face.json` to use this again. |
-| `--ask-key KEYS` | `<ctrl>+<alt>+<space>` | Hotkey that opens the quick bar, written the way `pynput` writes keys (e.g. `<ctrl>+<alt>+g`). `none` turns it off. |
-| `--no-grab` | off | Don't copy the selected text into the quick bar when the hotkey opens it |
+| `--ask-key KEYS` | `<ctrl>+<alt>+<space>` | Hotkey that opens the speech bubble to type in, written the way `pynput` writes keys (e.g. `<ctrl>+<alt>+g`). `none` turns it off. |
+| `--no-grab` | off | Don't copy the selected text into the speech bubble when the hotkey opens it |
 | `--ask-tokens N` | `3500` | Show a warning in the quick bar when a request is longer than about this many tokens |
 | `--camera N` | `0` | Which camera the quick bar uses, if you have more than one |
 | `--screen` | off | Send a screenshot of the screen under the mouse with what you say (see [It can see your screen](#it-can-see-your-screen-when-you-talk)) |
@@ -340,8 +340,8 @@ python src/assistant.py --list-mics
 - **"couldn't download …"**: download the file named in the message from openWakeWord's v0.5.1 release on GitHub and save it in the `wakewords` folder.
 - **The wake word fires by itself** (TV, music, meetings): raise `--wake-threshold` to `0.6`–`0.75`, or untick **Listen for "Hey Jarvis"** in the tray menu for a while.
 - **The wake word doesn't react**: start with `--wake-debug` and watch the scores while you say "Hey Jarvis". If they stay near `0.00`, it isn't hearing you: check `--mic` (see `--list-mics`). If they rise but stay under 0.5, lower `--wake-threshold` to the level you see (e.g. `0.35`). The console prints `[wake] heard "Hey Jarvis" (0.87)` whenever it fires.
-- **The quick bar doesn't take your typing**: click inside its text box once. Windows sometimes refuses to move keyboard focus away from the app you were in.
-- **The quick bar hotkey does nothing**: another app may already use Ctrl+Alt+Space. Pick another one with `--ask-key`.
+- **The quick bar or the speech bubble doesn't take your typing**: click inside its text box once. Windows sometimes refuses to move keyboard focus away from the app you were in.
+- **The hotkey does nothing**: another app may already use Ctrl+Alt+Space. Pick another one with `--ask-key`.
 
 ### Notes for Linux / macOS
 
@@ -390,14 +390,15 @@ This is **off by default**: when the assistant has finished speaking, the mic st
 - **The speech bubble** opens at the bottom right of the screen, just above the taskbar (or next to the face, while that's showing):
   - when the assistant speaks up by itself: a check-in, a reminder, a greeting, a routine. It types out the words in step with the voice.
   - when you hold Right Ctrl or say the wake word. Your words show in its text box as they're understood, are sent when you're done, and the answer comes right under them.
+  - when you press Ctrl+Alt+Space in any app: then it's ready to type in, and text you had selected is attached.
 - **Answer right there:** it has the same text box as the quick bar, with the plus menu (files, screen, camera, skills) and the mic. Type and press Enter, click the mic, or hold Right Ctrl. You can go on for as long as you like without opening the quick bar.
 - **It stays until you close it**, with the cross in the corner or Esc. That also stops the voice. If you say nothing after holding Right Ctrl, it closes again by itself. A tap of Right Ctrl only stops the voice; the whole text is still there to read.
 - **Answering later:** a question from a check-in that you closed is there when you open the quick bar, for 12 hours or until you answer it or pick another conversation. Everything it says by itself is in the **Check-ins** conversation. When you missed *"Hey Kapil?"*, press **Yes, go ahead** in the bubble.
 - **Quick exchanges are separate:** each new bubble starts with a clean slate, so a quick question doesn't end up in the conversation you were having in the quick bar. The last 20 or so stay in **Quick chats** in the list of conversations, to look back at.
-- **Going on in the quick bar:** the arrows next to the cross (or Ctrl+Alt+Space, a click on the tray icon, or *"open the sidebar"*) open the exchange there, and it becomes a conversation of its own.
-- While the quick bar is open, that's used instead of the bubble. The bubble never takes the keyboard focus from what you're typing in, until you click in it, and like the face it's left out of screenshots.
+- **Going on in the quick bar:** the arrows next to the cross (or Ctrl+Alt+Space while you're in the bubble, a click on the tray icon, or *"open the sidebar"*) open the exchange there, and it becomes a conversation of its own.
+- While the quick bar is open, that's used instead of the bubble. The bubble never takes the keyboard focus from what you're typing in, until you click in it or press Ctrl+Alt+Space, and like the face it's left out of screenshots.
 - **Copied to the clipboard:** each answer to a question you asked, spoken or in the quick bar, is put on the clipboard as soon as it's finished, ready to paste. The console shows `[clipboard] reply copied`. Its own greetings, check-ins and reminders are *not* copied, so they never overwrite something you copied yourself. Neither are short confirmations like "Got it, I'll remember that."
-- **Turning them off:** untick **Show what you both say (speech bubble)** or **Copy replies to the clipboard** in the tray menu. Without the bubble, holding Right Ctrl opens the quick bar. Both are on by default, and your choice is remembered in `settings.json`.
+- **Turning them off:** untick **Show what you both say (speech bubble)** or **Copy replies to the clipboard** in the tray menu. Without the bubble, holding Right Ctrl or pressing Ctrl+Alt+Space opens the quick bar. Both are on by default, and your choice is remembered in `settings.json`.
 
 ### Switching models
 
@@ -487,10 +488,10 @@ You talk to it like you do to the face, and it answers in writing as well as out
 | How | What happens |
 |---|---|
 | **The arrows in the [speech bubble](#seeing-what-you-both-say)** | Go on in the bar with a quick exchange that started there. (Holding Right Ctrl or saying the wake word opens the bubble, not the bar. While the bar is open, what you say goes there.) |
-| **Ctrl+Alt+Space** in any app | Copies the text you have selected (an email in Outlook, a paragraph in a browser) and opens the bar next to the face with that text in it: *From Outlook: "Could we move the…" · 48 words*. Your clipboard is put back the way it was afterwards. |
+| **Ctrl+Alt+Space** in any app | Copies the text you have selected (an email in Outlook, a paragraph in a browser) and opens the [speech bubble](#seeing-what-you-both-say) with that text attached, ready to type in: *From Outlook: "Could we move the…" · 48 words*. Your clipboard is put back the way it was afterwards. **Press it again** in the bubble to go on in the bar. While the bar is open, that's used. |
 | **Left-click the tray icon** | Opens or closes the bar |
 | **Click the face** (when it's showing) | Opens or closes the bar. (Dragging still moves the face.) |
-| **Right-click the face** or the **tray icon** → *Ask Jarvis* | Opens the bar |
+| **Right-click the face** or the **tray icon** → *Ask Jarvis* | The same as Ctrl+Alt+Space, without the selected text |
 | **Say** *"open the chat"* | Opens the bar |
 
 **Using it**
@@ -591,7 +592,7 @@ Attach one and ask, for example *"what are the risks and gaps in this proposal?"
   | Purple | Do not disturb |
 
   Left-click the icon to open or close the quick bar. Right-click it for the menu, in groups:
-  - **Ask Jarvis** (the quick bar) and **Overview**
+  - **Ask Jarvis** (the speech bubble, ready to type in) and **Overview**
   - What it listens to and sees: **Listen for "Hey Jarvis"**, **Hands-free: listen for my reply after speaking**, **Send my screen when I talk**, **Do not disturb**
   - What you see of it: **Show face**, **Show what you both say (speech bubble)**, **Copy replies to the clipboard**
   - **Model** (see [Switching models](#switching-models)), **Context window** (see [The context window](#the-context-window)) and **Open Jarvis's folder**

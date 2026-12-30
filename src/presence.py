@@ -49,7 +49,7 @@ class Presence:
                          on_bar_talk=app.on_bar_talk,
                          camera_index=app.args.camera,
                          settings_path=face_settings, name=name,
-                         ask_key_label=key, on_visible=self.refresh_menu,
+                         ask_key_label=key, on_ask_menu=app.open_to_ask, on_visible=self.refresh_menu,
                          hide_from_capture=app.args.screen) if (face and Face is not None) else None
         threading.Thread(target=self._spin, daemon=True).start()
         if pystray is not None:
@@ -58,7 +58,7 @@ class Presence:
                 # not in the menu: what a left click on the icon does, the same as clicking the face
                 pystray.MenuItem("Open / close the quick bar", lambda: self.face and self.face.toggle_bar(),
                                  default=True, visible=False),
-                pystray.MenuItem(f"Ask {name}" + (f" ({key})" if key else ""), lambda: app.open_quickbar(),
+                pystray.MenuItem(f"Ask {name}" + (f" ({key})" if key else ""), lambda: app.open_to_ask(),
                                  visible=self.face is not None),
                 pystray.MenuItem("Overview: tasks, reminders, jobs, goals, memory", lambda: self.face.open_overview(),
                                  visible=self.face is not None),

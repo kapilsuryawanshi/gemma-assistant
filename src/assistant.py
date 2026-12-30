@@ -24,8 +24,8 @@ Controls
   tray menu; drag it to move it, right-click it for more.
 
 What you both say, on screen
-  A speech bubble (bubble.py) opens when it speaks up by itself, and when you hold Right Ctrl or say the wake
-  word. It shows your words as they're understood and types out what it says in step with the voice, and it has
+  A speech bubble (bubble.py) opens when it speaks up by itself, when you hold Right Ctrl or say the wake
+  word, and with Ctrl+Alt+Space. It shows your words as they're understood and types out what it says in step with the voice, and it has
   the quick bar's text box, so you can answer right there. It stays until you close it. (With the quick bar
   open, that's used instead.)
   Its spoken answers to you are also copied to the clipboard (not its own greetings and
@@ -38,8 +38,8 @@ It can see your screen when you talk (off unless you turn it on)
   or with the assistant's own check-ins.
 
 Written answers: the quick bar (quickbar.py)
-  Ctrl+Alt+Space (any app)  opens a panel next to the face, with your selected text in it
   Click the tray icon ..... opens or closes it; so does clicking the face
+  Ctrl+Alt+Space (any app)  opens the speech bubble to type in, with your selected text. Press it again for the quick bar
   Type in its text box (Enter sends), or click its mic icon and talk: stop to edit your words
   first, or send them right away. Holding Right Ctrl while you talk sends them. Its plus icon attaches a file, part of the screen
   or the camera. Answers are written into the bar, ready to copy, and read aloud as they're written
@@ -1251,9 +1251,15 @@ class Assistant:
     # ---------------------------------------------------------- quick bar callbacks
     def on_ask_hotkey(self):
         # the keyboard hook must return at once; copying the selection takes a moment
-        threading.Thread(target=self.open_quickbar, args=(True,), daemon=True).start()
+        threading.Thread(target=self.open_to_ask, args=(True,), daemon=True).start()
 
-    def open_quickbar(self, grab=False):
+    def open_quickbar(self):
+        if self.presence.face:
+            self.presence.face.open_bar()
+
+    def open_to_ask(self, grab=False):
+        """Opens the speech bubble, ready to type in, or the quick bar if that's open or the bubble is turned off (see
+        Bubble.open_to_ask). grab: with what you've selected in the app you're in."""
         face = self.presence.face
         if face is None:
             return
@@ -1263,7 +1269,7 @@ class Assistant:
                 text, source = grab_selection(own_title=self.name)
             except Exception as e:
                 self.presence.note(f"[quick bar] couldn't copy the selection: {e}")
-        face.open_bar(text, source)
+        face.open_to_ask(text, source, self.bubble_on)
 
     def on_second_start(self):
         """It was started again while it's running: open the chat, so you see that it's here."""
@@ -3119,9 +3125,9 @@ def main():
     ap.add_argument("--face-size", type=float, default=1.0, help="Size of the face window (default 1.0)")
     # Not Ctrl+Space: Word and Outlook use it to clear the formatting of the selected text.
     ap.add_argument("--ask-key", default="<ctrl>+<alt>+<space>",
-                    help="Hotkey that opens the quick bar, in pynput form (default <ctrl>+<alt>+<space>; 'none' = off)")
+                    help="Hotkey that opens the speech bubble to type in, in pynput form (default <ctrl>+<alt>+<space>; 'none' = off)")
     ap.add_argument("--no-grab", action="store_true",
-                    help="Don't copy the selected text into the quick bar when the hotkey opens it")
+                    help="Don't copy the selected text into the speech bubble when the hotkey opens it")
     ap.add_argument("--ask-tokens", type=int, default=3500,
                     help="Warn in the quick bar when a request is longer than about this many tokens")
     ap.add_argument("--camera", type=int, default=0,

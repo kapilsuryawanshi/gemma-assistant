@@ -8,15 +8,15 @@ The quick bar is the panel for longer work: you type, attach things, read answer
 
 | Do this | What happens |
 |---|---|
-| **Ctrl+Alt+Space** in any app | Opens it. Text that you had selected comes along. |
 | Left-click the tray icon | Opens or closes it |
+| Press **Ctrl+Alt+Space** twice, in any app | The first time opens the speech bubble, the second time the quick bar |
 | Click the arrows in the [speech bubble](talking.md#go-on-in-the-speech-bubble) | Goes on in the quick bar with what you were talking about |
 | **Esc** | Stops the voice if it's reading aloud. Press it again to close the bar. |
 
 ## Work on a text from another app
 
 1. Select the text, for example an email in Outlook.
-2. Press **Ctrl+Alt+Space**. A card shows that the text came along.
+2. Press **Ctrl+Alt+Space**. The speech bubble opens, and a card shows that the text came along.
 3. Say what you want: *"reply saying Thursday 2 pm works, Friday doesn't"*, *"summarize this"* or *"fix the grammar"*.
 4. Paste the answer. It's on the clipboard already.
 

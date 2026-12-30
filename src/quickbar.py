@@ -1,8 +1,9 @@
 """
 quickbar.py - the quick bar: a small panel next to the assistant's face, for written answers.
 
-    Click the face, or press Ctrl+Alt+Space in any app, and the bar opens beside it.
-    Text you had selected comes along ("From Outlook: ..."), so you only say what to do with it.
+    Click the face or the tray icon, and the bar opens beside it. Ctrl+Alt+Space in any app opens it as a small
+    speech bubble, and pressing it again there opens the whole bar.
+    Text you had selected comes along with the key ("From Outlook: ..."), so you only say what to do with it.
 
     Say what you want done ("reply saying Thursday works", "summarize this").
     Text box ........ always there: Enter sends, Shift+Enter is a new line. It grows as you write.
@@ -1845,6 +1846,8 @@ class QuickBar(Bubble, Formatted):
         """A request went out: add it to the log; the answer is written in under it."""
         self.busy, self.call_there = True, False
         self.result = ""
+        if self.small:
+            self._set_hint("Reply\u2026")
         self.close_overview()  # the answer comes in the conversation
         self.clear_note()
         self._drop_suggestions()
