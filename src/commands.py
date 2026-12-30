@@ -79,6 +79,7 @@ UNDO = re.compile(r"^\s*(?:please\s+)?(?:undo(?:\s+(?:that|it))?|(?:bring|put)\s
 NOT_FOUND = "I couldn't find that in my memory. You can also edit my memory folder directly."
 NOT_SEARCHED = "Sorry, I don't know that, and searching the web didn't work just now."
 NO_ROUTINE = ("Sorry, I couldn't set that up. Try something like, every weekday at nine, remind me to take my vitamins.")
+NO_REMINDER = "Sorry, I didn't catch when. Try something like, remind me at three PM to call the vendor."
 RECALL = re.compile(r"what do you (?:remember|know) about me\b", re.I)
 # Only the plain question; other ways of asking go to function calling.
 LIST_REMINDERS = re.compile(r"^\W*(?:(?:hey|ok|okay|so|please|can you|could you)\W+)*(?:what|which|list|read|show|tell me|"
@@ -141,16 +142,21 @@ class Commands:
         return self.functions(text, heard, typed)
 
     def reminder(self, heard, typed):
-        """The plain ways to ask for a reminder, or to hear them."""
-        asks = reminder_request(heard) if typed else REMIND.search(heard)
+        """What's surely a reminder, or a question for the list of them. Any other 'remind me' may be a question ('remind me
+        what we decided on Monday'), so there the model chooses, in functions()."""
         if LIST_REMINDERS.search(heard) and not REMIND.search(heard):
             return Done(self.app.reminders.read_out(), copy=True, keep=False)
-        if not asks:
+        if not self.asks_reminder(heard, typed) or REPEATS.search(heard):  # 'remind me every day at 9 to ...' is a routine
             return None
-        if REPEATS.search(heard):  # 'remind me every day at 9 to ...' is a routine
-            return self.use_tools(heard, only=self.modules(heard, typed)) or Done(NO_ROUTINE, keep=False)
-        self.app.presence.set("thinking", "Setting a reminder")
-        return Done(self.new_reminder(heard))
+        if not (found := self.app.reminders.exact(heard)):
+            return None
+        self.app.toolbox.called = "set_reminder"
+        self.app.reminders.add(*found)
+        return Done(f"Okay, I'll remind you {spoken_when(found[0])} to {found[1]}.")
+
+    @staticmethod
+    def asks_reminder(heard, typed):
+        return bool(reminder_request(heard) if typed else REMIND.search(heard))
 
     def functions(self, text, heard, typed):
         """What the model can choose a function for. When it chose none, it isn't said that it was done."""
@@ -161,6 +167,7 @@ class Commands:
         if typed and len(text) >= LONG and not files:
             return None
         modules, recent = self.modules(text, typed), self.recent(typed)
+        app.toolbox.called = None
         offered = app.toolbox.offered(heard, modules)
         if self.surely_looks_back(heard, offered):  # there's nothing for the model to choose
             app.look_back.look()
@@ -168,6 +175,18 @@ class Commands:
             return done
         if app.look_back and app.look_back.wanted:
             return None  # that's answered in conversation, from what was collected (knowledge.py)
+        question = REMIND.split(heard, maxsplit=1)[-1].strip(" ,")
+        if app.toolbox.called == "answer_now" and question:
+            # 'which meetings I have tomorrow'. Not for the internet: it's something that came up before
+            known = [m for m in self.modules(question, typed) if m is not app.web]
+            return self.use_tools(question, only=known) if app.toolbox.offered(question, known) else None
+        if self.asks_reminder(heard, typed) and app.toolbox.called is None:  # the model didn't say that it's a question (answer_now) either
+            repeats = REPEATS.search(heard)
+            if not repeats and (said := app.reminders.read(heard)):
+                return Done(said)
+            if is_question(question):  # 'Remind me again, what's the difference between ...?'
+                return None
+            return Done(NO_ROUTINE if repeats else NO_REMINDER, keep=False)
         if not typed and self.may_be_online(text) and app.web.maybe(text) and not app.web.about(text) and (done := self.use_tools(text, only=[app.web], recent=recent)):
             return done
         about_a_text = typed and (WRITING.search(text) or THEN_ASKS.search(text))
@@ -270,15 +289,7 @@ class Commands:
             return known == 1 and bool(re.search(r"\b(?:did|was|were)\b", text, re.I))
         return known >= 0.5
 
-    # ---------------------------------------------------------- reminders and memory
-    def new_reminder(self, heard):
-        """Sets the reminder that was asked for. Returns what to say."""
-        self.app.toolbox.called = "set_reminder"
-        if not (parsed := self.app.reminders.parse(heard)):
-            return "Sorry, I didn't catch when. Try something like, remind me at three PM to call the vendor."
-        self.app.reminders.add(*parsed)
-        return f"Okay, I'll remind you {spoken_when(parsed[0])} to {parsed[1]}."
-
+    # ---------------------------------------------------------- memory
     def memory_command(self, text, sure=True):
         """Remember, forget, bring back, and what it knows about you. Returns a Done, or None if it's none of those.
         sure=False: 'forget the last part' may also be about the text you're working on."""

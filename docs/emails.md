@@ -1,12 +1,12 @@
 # Emails and what others want
 
-The assistant reads the inbox and sent emails of **classic Outlook** on Windows. It makes tasks of what they ask, remembers who owes you an answer, and drafts replies. It can't send, move or delete an email.
+The assistant reads the inbox and sent emails of **classic Outlook** on Windows. It suggests a task when an email asks something of you, remembers who owes you an answer, and drafts replies. It can't send, move or delete an email.
 
 ## Set it up
 
 1. Keep Outlook open.
 2. In the project folder, run `python src/outlook_mail.py`. It reads a few recent emails, or says what's wrong.
-3. Run `python src/emails.py`. It shows which tasks it would make of the last two days, without saving anything.
+3. Run `python src/emails.py`. It shows which tasks it would suggest from the last two days, without saving anything.
 
 From then on it looks every five minutes. The first time, it goes back a week.
 
@@ -14,21 +14,30 @@ To stop it: *"stop making tasks from my emails"*.
 
 ## Get tasks out of your emails
 
-This happens by itself. The next check-in tells you what's new. To do it now, say *"process my emails"*.
+It looks for them by itself and **suggests** them. Nothing is on your task list until you accept it. To look now, say *"process my emails"*.
 
 | In the email | What happens |
 |---|---|
-| Somebody asks you for something | It becomes a task, with the day if there is one |
-| You promised something | That becomes a task too |
+| Somebody asks you for one thing | It suggests that as a task, with the day if there is one |
+| Somebody asks you for several things | Still one task: *respond to the 4 action items in the email from Priya Shah about Kick-off*, for the earliest day |
+| You promised something | It suggests a task for that too |
 | You asked somebody for something | It [waits for the answer](#chase-answers) with you |
 | News, tips, newsletters | Nothing |
 
-**Tip:** make an Outlook folder called **Action**, **To do** or **Follow up**. An email that you put there always becomes a task.
+**Accept or dismiss them** in the [overview](quick-bar.md#see-everything-it-keeps-and-does-for-you), at the top of the **Tasks** tab under **Suggested from your emails**. You see what the email asks for, and a link that opens it in Outlook. **Undo** takes your choice back.
+
+Or answer when a check-in names them: *"yes"*, *"only the first one"*, *"dismiss both"*, *"not now"*. *"Undo that"* works here too. What you don't decide stays there: a small number on the overview's icon and on the tray icon shows how many wait, and a check-in asks about them once a day. What you dismiss doesn't come back.
+
+![Suggested tasks in the overview, with Accept and Dismiss](images/suggested-tasks.png)
+
+A task that you accepted keeps the link to its email in the overview.
+
+**Tip:** make an Outlook folder called **Action**, **To do** or **Follow up**. An email that you put there always gives a suggested task.
 
 - *"What do my emails need from me?"*
 - *"Did I get an email from Marta?"*
 - *"Open the email about the cost estimate"* opens it in Outlook. In the quick bar, you can click the link under the answer.
-- *"That's not for me"* removes a task that isn't yours.
+- *"That's not for me"* dismisses a suggestion that it has just named.
 
 ![Links to the emails under an answer](images/email-links.png)
 

@@ -11,11 +11,12 @@ import time
 
 from models import CONTEXT_CHOICES, context_label, context_size, label, missing, same_model
 from onscreen import THINKING
+from phrases import count_label, counted
 from wording import pretty_key
 
 try:
     import pystray
-    from PIL import Image, ImageDraw
+    from PIL import Image, ImageDraw, ImageFont
 except ImportError:
     pystray = None
 
@@ -38,6 +39,7 @@ class Presence:
         self.label, self.t0 = None, 0.0
         self.state = "idle"
         self.icon = None
+        self.waiting = 0    # suggested tasks that wait for your decision
         name = app.name
         key = pretty_key(app.args.ask_key)
         self.face = Face(face_scale, on_error=self.note, on_ask=app.on_ask, on_bar_quiet=app.stop_speaking,
@@ -136,8 +138,24 @@ class Presence:
 
     def _image(self, state):
         img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-        ImageDraw.Draw(img).ellipse((6, 6, 58, 58), fill=self.COLORS[state] + (255,))
+        draw = ImageDraw.Draw(img)
+        draw.ellipse((6, 6, 58, 58), fill=self.COLORS[state] + (255,))
+        if self.waiting:  # a count in the corner, large enough to read at 16 pixels
+            draw.ellipse((22, 22, 63, 63), fill=(255, 200, 100, 255), outline=(16, 19, 26, 255), width=3)
+            try:
+                draw.text((43, 43), count_label(self.waiting), fill=(16, 19, 26, 255), font=ImageFont.load_default(32 if self.waiting < 10 else 25), anchor="mm")
+            except (TypeError, ValueError, OSError):
+                pass  # an older Pillow can't write that large: then it's a dot
         return img
+
+    def set_waiting(self, count):
+        """How many suggested tasks wait for you: on the tray icon and on the overview's icon."""
+        if count == self.waiting:
+            return
+        self.waiting = count
+        self._update_icon()
+        if self.face:
+            self.face.bar_waiting(count)
 
     def set(self, state, label=None):
         """state: idle/listening/thinking/speaking. label: text for the spinner (None = no spinner).
@@ -161,7 +179,8 @@ class Presence:
             self.icon.title = f"{self.app.name} - " + (
                 "do not disturb" if shown == "dnd" else
                 "working" if shown == "thinking" and self.label != THINKING else
-                f"quiet while {self.app.in_call} uses the microphone" if shown == "idle" and self.app.in_call else shown)
+                f"quiet while {self.app.in_call} uses the microphone" if shown == "idle" and self.app.in_call else shown) + (
+                f", {counted(self.waiting, 'suggested task')}" if self.waiting else "")
 
     def react(self, name):
         """A short facial expression: 'happy', 'confused' or 'wake'."""

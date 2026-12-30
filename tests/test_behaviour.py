@@ -47,7 +47,7 @@ def test_anything_but_a_yes_changes_nothing(ear, home, answer):
 
 
 def test_a_yes_that_comes_too_late(ear, home, monkeypatch):
-    monkeypatch.setattr(behaviour, "ANSWER_WITHIN", timedelta(0))
+    monkeypatch.setattr(behaviour, "ANSWER_WITHIN", timedelta(seconds=-1))  # (not 0: the clock of Windows takes steps)
     ear.hear("Keep your answers short", SHORT)
     ear.hear("Yes")
     assert home.rules() == []

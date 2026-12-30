@@ -18,7 +18,7 @@ import re
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from dates import on_day, parse_due, spoken_day
+from dates import days_asked, on_day, parse_due, spoken_day
 from emails import due_day, similar, title_of
 from meetings import VAGUE, period
 from phrases import argument, content_words, plain_words, said_yes, same_word
@@ -560,16 +560,21 @@ class Debriefs:
         still = mine[:2] + theirs[:2]
         return (said + (f" Still open from then: {'; '.join(still)}." if still else "")).strip()
 
+    def _not_noted(self, answer):
+        """'What did we decide on Monday?' names no meeting, so it can be about a conversation with the assistant. Then
+        None: it's answered from what came up on that day."""
+        return None if days_asked(self.heard, self.now.date()) and not self.about(self.heard) else answer
+
     def meeting_outcomes(self, about=None, day=None):
         """'What did we decide in the design review?'"""
         found, now = self._load()["debriefs"], self.now
         if not found:
-            return "I have no notes from meetings yet. After a meeting, say debrief, and tell me what came out of it."
+            return self._not_noted("I have no notes from meetings yet. After a meeting, say debrief, and tell me what came out of it.")
         when = period(self.heard, now.date())
         if when:
             found = [d for d in found if when.first.isoformat() <= d["start"][:10] <= when.last.isoformat()]
             if not found:
-                return f"I have no notes from a meeting {when.name}."
+                return self._not_noted(f"I have no notes from a meeting {when.name}.")
         skip = VAGUE | set("decide decided decision decisions agree agreed outcome outcomes note notes come came out action actions items points promised result results our we us last with what which who whom how exactly again tell remember latest previous most recent".split())
         said = content_words(self.heard)
         wanted = [w for w in dict.fromkeys(content_words(f"{argument(about) or ''} {self.heard}")) if any(same_word(w, s) for s in said) and w not in content_words(when.name if when else "")]
@@ -586,7 +591,7 @@ class Debriefs:
         if telling:
             best = max((fits(whole(d), telling) for d in found), default=0)
             if not best:
-                return f"I have nothing noted about that. The last meeting you told me about was {self._name(found[-1])}."
+                return self._not_noted(f"I have nothing noted about that. The last meeting you told me about was {self._name(found[-1])}.")
             found = [d for d in found if fits(whole(d), telling) == best]
         elif most := max((fits(d["title"], [w for w in wanted if w in VAGUE and w not in ("meeting", "meetings")]) for d in found), default=0):
             found = [d for d in found if fits(d["title"], [w for w in wanted if w in VAGUE and w not in ("meeting", "meetings")]) == most]

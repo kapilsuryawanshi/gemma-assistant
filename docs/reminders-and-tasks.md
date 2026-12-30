@@ -16,7 +16,9 @@ A **reminder** speaks up at a set time. A **task** sits on your list until it's 
 
 **When the time comes**, it calls your name and waits for your yes. Without one it tries again every 2 minutes. If you're away, it tries again when you're back. During a call it waits until the call is over.
 
-**"At 9"** means the next 9 o'clock. From 1 to 7 it means the afternoon, so say *"7 am"* if you mean the morning.
+**"At 9"** means the next 9 o'clock. From 1 to 7 it means the afternoon, so say *"7 am"* if you mean the morning. With only a day (*"on Friday"*), it's 9 am.
+
+**"Remind me" can also be a question.** *"Remind me what we decided on Monday"* or *"Remind me which meetings I have tomorrow"* is answered now, and sets no reminder. If you leave out the time (*"Remind me to call mum"*), it asks when.
 
 ## Tasks
 

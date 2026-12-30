@@ -419,7 +419,7 @@ class Tasks:
         return said.strip()
 
     def add_from_email(self, title, due, email):
-        """A task that emails.py found in an email. due: 'YYYY-MM-DD' or None. email: how emails.py knows that email."""
+        """A suggested task from an email that you accepted (see emails.py). due: 'YYYY-MM-DD' or None. email: how emails.py knows that email."""
         self.store.add_quietly({"title": title, "project": None, "priority": "normal", "status": "todo", "due": due,
                                 "created": self.today().isoformat(), "done_on": None, "goal": None, "email": email})
 

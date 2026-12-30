@@ -2,6 +2,7 @@
 
 import http.client
 import json
+import select
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -17,11 +18,15 @@ DONE = json.dumps({"message": {"content": "Hi"}, "done": True})
 
 @pytest.fixture
 def ollama(monkeypatch):
-    """A stand-in for Ollama that answers with server.answer once server.go is set."""
+    """A stand-in for Ollama that answers with server.answer once server.go is set. server.left: the caller hung up before that."""
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             server.asked.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
-            server.go.wait(5)
+            until = time.time() + 5
+            while not server.go.wait(0.01) and time.time() < until:
+                if select.select([self.connection], [], [], 0)[0]:  # nothing more is sent, so the caller hung up
+                    server.left.set()
+                    return
             status, text = server.answer
             try:
                 self.send_response(status)
@@ -33,7 +38,7 @@ def ollama(monkeypatch):
         def log_message(self, *_):
             pass
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    server.asked, server.go, server.answer = [], threading.Event(), (200, "{}")
+    server.asked, server.go, server.left, server.answer = [], threading.Event(), threading.Event(), (200, "{}")
     threading.Thread(target=server.serve_forever, daemon=True).start()
     monkeypatch.setattr(http.client, "HTTPConnection", CONNECTION)
     monkeypatch.setattr(ollama_client, "OLLAMA", f"http://127.0.0.1:{server.server_port}")
@@ -52,7 +57,7 @@ def test_it_reads_all_of_it(ollama):
 def test_it_can_be_stopped_while_ollama_reads(ollama):
     began = time.time()
     assert ollama_client.read_ahead("m", [], lambda: bool(ollama.asked)) is False
-    assert time.time() - began < 2
+    assert time.time() - began < 2 and ollama.left.wait(2)
 
 
 def test_an_error_is_an_error(ollama):
@@ -78,6 +83,7 @@ def test_stop_works_before_the_first_word(ollama, call):
     except ollama_client.Interrupted:
         assert call != "an answer"
     assert ollama.asked and time.time() - began < 2
+    assert ollama.left.wait(2)  # so the model is free for the next question
 
 
 @pytest.mark.parametrize("call", CALLS)
