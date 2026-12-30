@@ -15,7 +15,9 @@ It's ready when the window says `Jarvis is ready`. The first answer can take a w
 2. Say: *"What can you help me with?"*
 3. Let go.
 
-The quick bar, a panel at the bottom right of your screen, opens as soon as you hold the key. Your words appear in it while you talk. Then the answer comes, written and spoken.
+The speech bubble opens at the bottom right of your screen as soon as you hold the key. Your words appear in it while you talk. Then the answer comes, written and spoken.
+
+The bubble stays until you close it with the cross or **Esc**. To ask more, hold Right Ctrl again, or type in the bubble.
 
 **To cut it short**, tap Right Ctrl. The voice stops.
 
@@ -24,10 +26,10 @@ The quick bar, a panel at the bottom right of your screen, opens as soon as you 
 ## 3. Type something
 
 1. Press **Ctrl+Alt+Space**, or left-click the tray icon.
-2. Type *"Explain in two sentences what an API gateway does"* and press **Enter**.
+2. The quick bar opens, a larger panel for longer work. Type *"Explain in two sentences what an API gateway does"* and press **Enter**.
 3. Under the answer are up to three suggestions for what to ask next. Click one, or type your own.
 
-The answer is on your clipboard already, so you can paste it anywhere. **Esc** stops the voice, and pressing it again closes the panel.
+The answer is on your clipboard already, so you can paste it anywhere. **Esc** stops the voice, and pressing it again closes the quick bar.
 
 ## 4. Set a reminder
 

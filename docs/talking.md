@@ -11,7 +11,18 @@ Hold **Right Ctrl** in any app, speak, and let go. You can talk for as long as y
 | Double-tap **Right Ctrl** | Do not disturb goes on or off |
 | Right Ctrl with another key, such as C | Nothing: your normal shortcuts still work |
 
-Your words appear on the screen while you talk. It may correct a few of them when you're done.
+## Go on in the speech bubble
+
+What you say, and the answer, appear in a small window at the bottom right: the speech bubble.
+
+![The speech bubble, with a question from the assistant, an answer and suggestions](images/bubble.png)
+
+- **Answer or ask more** right there: hold Right Ctrl again, click the mic, or type and press **Enter**. The **+** attaches files, your screen or the camera, as in the [quick bar](quick-bar.md).
+- **It stays until you close it** with the cross or **Esc**.
+- **For something longer**, click the arrows next to the cross. The exchange goes on in the quick bar and becomes a conversation of its own.
+- **Each new bubble starts fresh**, so it doesn't know what you said in the one before. The last 20 or so are in **Quick chats**, in the list of conversations in the quick bar.
+
+While the quick bar is open, what you say goes there instead.
 
 Each answer to a question of yours is also put on the clipboard. To stop that, untick **Copy replies to the clipboard** in the tray menu.
 
@@ -29,8 +40,10 @@ Tick **Hands-free: listen for my reply after speaking** in the tray menu. After 
 
 When the assistant has something to say, it first asks *"Hey Kapil?"* (with your name) and listens for about six seconds.
 
-- **Say yes**, *"go ahead"* or *"what's up?"* and it goes on. You can also answer within three minutes with Right Ctrl.
+- **Say yes**, *"go ahead"* or *"what's up?"* and it goes on. You can also press **Yes, go ahead** in the bubble, or answer within three minutes with Right Ctrl.
 - **Say no, or nothing**, and it tries again: after 2 minutes for a reminder, after 10 to 15 minutes for anything else.
+
+A question that you closed isn't lost. For 12 hours, it's there when you open the quick bar.
 
 ## Keep it quiet
 
