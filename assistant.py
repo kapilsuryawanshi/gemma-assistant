@@ -135,6 +135,7 @@ from audio import (MIC_RATE, SENTENCE_END, PushToTalk, Speaker, WhisperSTT, beep
 from behaviour import Behaviour
 from calls import Calls
 from checkins import Checkins, Topic, note_day
+from dates import days_asked, spoken_day
 from debrief import Debriefs
 from desktop import ask_for_folder, grab_screen_under_mouse, idle_seconds
 from emails import Emails
@@ -146,7 +147,7 @@ from filing import Filing
 from finished import Finished
 from goals import Goals
 from home import HOME_FOLDER, Home, default_home
-from activity import days_asked, told
+from activity import told
 from longspeech import LongSpeech
 from longtext import how_many, joined_texts, needs_text, part_size, take_notes
 from meetings import WORK_HOURS, Meetings, related_to
@@ -157,10 +158,11 @@ from ollama_client import (OLLAMA, CutOff, Interrupted, TooLong, all_on_graphics
                            last_answer, ollama_chat, ollama_json, ollama_tools, read_ahead, stream_chat, tokens,
                            what_went_wrong)
 from onscreen import THINKING, WORKING
+from phrases import after_no, said_no, said_yes
 from planning import Planner
 from presence import Presence
 from reminders import (CHANGE_REMINDER, REMIND, Reminders, answers_call, heard_reminder, reminder_request, reminder_time,
-                       said_yes, spoken_when)
+                       spoken_when)
 from reports import Reports
 from results import Results
 from reviews import Reviews
@@ -172,7 +174,7 @@ from steps import Steps
 from suggest import confirms, suggestions
 from talks import EarlierTalks, Talks
 from taskkit import TaskKit
-from tasks import Tasks, spoken_day
+from tasks import Tasks
 from thinking import Thinking
 from toolbox import Toolbox
 from triage import Sorter
@@ -2215,7 +2217,7 @@ class Assistant:
             return None
         if said_yes(text, also=("forget", "delete", "remove", "them", "both", "all")):
             return self._forget(asked[1], notes=asked[2])
-        if re.match(r"\W*(?:no|nope|nah|don't|do not|leave|keep|never ?mind)\b", text, re.I) and len(text.split()) <= 6:
+        if said_no(text, verbs=("forget", "delete", "remove")) or after_no(text) is not None and len(text.split()) <= 6:
             return "Okay, I kept it."
         return None
 

@@ -19,8 +19,8 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
+from phrases import said_no, said_yes
 from toolbox import COMPARES, ORDERS, SEVERAL, Tool
-from reminders import said_yes
 
 MOST_STEPS = 20_000_000   # pieces of the program that are run, all rounds of its loops included
 LONGEST_RUN = 30          # seconds
@@ -494,7 +494,6 @@ def work_out(request, write, offers, sight, start, now=None, note=lambda text: N
 ANSWER_WITHIN = 300       # seconds for your yes
 SAID_LINES = 5            # lines of an answer that are read aloud
 _CORRECTS = re.compile(r"^\W*(?:(?:no|yes|ok|okay|please)\W+(?:but\b)?\W*)?(?:only|just|but|except|use|without|also|and|not|leave|skip|make|instead|start|with|by|include|exclude|keep|put|in)\b|\binstead\b", re.I)
-_NO = re.compile(r"^\W*(?:no|nope|nah|cancel|stop|don'?t|do not|never ?mind|forget it|leave (?:it|them))\b(?:[ ,]+(?:thanks|thank you|do it|do that|that|it|them|as (?:it is|they are)))*[\s.!]*$", re.I)
 _COUNTS = re.compile(r"\bhow many\b|\bcount\b", re.I)
 _HOW_TO = re.compile(r"^\W*(?:how (?:do|can|could|should|would) (?:i|you|we|one)|what(?:'s| is) the (?:best|easiest|fastest) way)\b", re.I)
 
@@ -552,7 +551,7 @@ class Steps:
         if not waiting or time.time() > waiting[0]:
             return None
         _, copies, before = waiting
-        if _NO.match(text):
+        if said_no(text, ("cancel", "stop", "stop it", "cancel it")):
             return "Okay, I left everything as it was."
         if said_yes(text):
             self.changed = [k.owner for k, _ in copies]

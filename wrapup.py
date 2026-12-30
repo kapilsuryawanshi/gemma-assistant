@@ -16,9 +16,10 @@ import re
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from dates import spoken_day
 from meetings import clock, span
+from phrases import capital, content_words, counted, joined, said_no, said_yes, same_word
 from store import JsonStore
-from tasks import _NO, _YES, _YES_START, _content, _count, _join, _same_word, spoken_day
 from toolbox import Tool
 
 BEFORE_END = timedelta(minutes=30)     # offered this long before your working hours end
@@ -56,11 +57,7 @@ def _named(items):
     """'a, b and c', with a number for what's left."""
     items = list(items)
     more = len(items) - NAMED
-    return ", ".join(items[:NAMED]) + f" and {more} more" if more > 0 else _join(items)
-
-
-def _cap(text):
-    return text[:1].upper() + text[1:]
+    return ", ".join(items[:NAMED]) + f" and {more} more" if more > 0 else joined(items)
 
 
 class WrapUp:
@@ -122,7 +119,7 @@ class WrapUp:
         day = next_workday(now.date())
         top = self._suggest(items, day, now.date())
         parts = [("Done today", self._done(items, now)), ("Still open", self._open(items, top, now.date())),
-                 (_cap(spoken_day(day, now.date())), self._ahead(day, now.date()))]
+                 (capital(spoken_day(day, now.date())), self._ahead(day, now.date()))]
         ends_day = now.hour >= COUNTS_FROM_HOUR
         if ends_day:
             self._keep(done=now.date().isoformat())
@@ -155,7 +152,7 @@ class WrapUp:
         today = now.date().isoformat()
         done, said = [t["title"] for t in items if t["status"] == "done" and t["done_on"] == today], []
         if done:
-            said.append(f"Today you finished {_count(len(done))}: {_named(done)}.")
+            said.append(f"Today you finished {counted(len(done))}: {_named(done)}.")
         data = self._load()
         if data.get("for") == today and data["top"]:
             hit = len(set(data["top"]) & set(done))
@@ -166,9 +163,9 @@ class WrapUp:
         attended = len(self.meetings.attended(now)) if self.meetings else 0
         decisions = sum(len(d["decisions"]) for d in self.debriefs.told_on(now.date())) if self.debriefs else 0
         if attended:
-            said.append(f"You had {_count(attended, 'meeting')}" + (f" and noted {_count(decisions, 'decision')}" if decisions else "") + ".")
+            said.append(f"You had {counted(attended, 'meeting')}" + (f" and noted {counted(decisions, 'decision')}" if decisions else "") + ".")
         elif decisions:
-            said.append(f"You noted {_count(decisions, 'decision')} from your meetings.")
+            said.append(f"You noted {counted(decisions, 'decision')} from your meetings.")
         if self.finished and (files := self.finished.worked_on(now.date(), now.date())):
             said.append(re.sub(r"\s*\n+(?:- )?", " ", files).replace("**", ""))
         if not done and not logged:
@@ -189,17 +186,17 @@ class WrapUp:
         due = [t for t in items if t["status"] not in ("done", "blocked") and t["due"] and t["due"] <= today.isoformat()]
         if due:
             rest = [t["title"] for t in due if t not in top]  # the others are named with the three
-            said.append(f"{_count(len(due))} that {'was' if len(due) == 1 else 'were'} due {'is' if len(due) == 1 else 'are'} still open"
+            said.append(f"{counted(len(due))} that {'was' if len(due) == 1 else 'were'} due {'is' if len(due) == 1 else 'are'} still open"
                         + (f"{':' if len(rest) == len(due) else ', including'} {_named(rest)}" if rest else "") + ".")
         waiting = len(self.sorter.actions()) if self.sorter else 0
         if waiting:
-            said.append(f"{_count(waiting, 'action')} from others {'waits' if waiting == 1 else 'wait'} for your decision.")
+            said.append(f"{counted(waiting, 'action')} from others {'waits' if waiting == 1 else 'wait'} for your decision.")
         late = self.sorter.owed() if self.sorter else []
         if late:
             owing = "; ".join(f"{w['who'] or 'someone'} still owes you {w['title']}" for w in late[:2])
-            said.append(_cap(owing) + (f"; and {len(late) - 2} more late answers" if len(late) > 3 else "; and 1 more late answer" if len(late) == 3 else "") + ".")
+            said.append(capital(owing) + (f"; and {len(late) - 2} more late answers" if len(late) > 3 else "; and 1 more late answer" if len(late) == 3 else "") + ".")
         if self.sorter and (drafts := len(self.sorter.drafts())):
-            said.append(f"{_count(drafts, 'draft')} {'is' if drafts == 1 else 'are'} ready for your review.")
+            said.append(f"{counted(drafts, 'draft')} {'is' if drafts == 1 else 'are'} ready for your review.")
         return said or ["Nothing that was due is left open."]
 
     # ---- the next day
@@ -262,7 +259,7 @@ class WrapUp:
         """Keeps the three, and goes on to the last question of the day."""
         ends_day, self.open = bool(self.open and self.open["ends_day"]), None
         self._keep(**{"for": day.isoformat(), "top": top})
-        return f"Noted for {spoken_day(day, self._today())}: {_join(top)}." + self._evidence(ends_day)
+        return f"Noted for {spoken_day(day, self._today())}: {joined(top)}." + self._evidence(ends_day)
 
     def _evidence(self, ends_day):
         if not (ends_day and self.evidence and self.goals and self.goals.ready):
@@ -287,11 +284,11 @@ class WrapUp:
 
     def _said(self, title):
         """Were most words of this title said just now?"""
-        words, said = set(_content(title)), _content(self.heard)
-        return bool(words) and sum(any(_same_word(w, v) for v in said) for w in words) >= 0.5 * len(words)
+        words, said = set(content_words(title)), content_words(self.heard)
+        return bool(words) and sum(any(same_word(w, v) for v in said) for w in words) >= 0.5 * len(words)
 
     def _touched(self, title):
-        return any(_same_word(w, v) for w in _content(title) for v in _content(self.heard) if len(v) > 3)
+        return any(same_word(w, v) for w in content_words(title) for v in content_words(self.heard) if len(v) > 3)
 
     def set_top_three(self, tasks=None):
         """tasks: the new list, in order. Titles that aren't on the to-do list become tasks, if you said them."""
@@ -302,8 +299,8 @@ class WrapUp:
         for title in given:
             title = re.sub(r"\s+", " ", str(title)).strip(" .")
             known = titles.get(title.lower())
-            if not known and title and (fits := [t["title"] for t in items if (words := _content(title)) and all(
-                    any(_same_word(w, v) for v in _content(t["title"])) for w in words)]):
+            if not known and title and (fits := [t["title"] for t in items if (words := content_words(title)) and all(
+                    any(same_word(w, v) for v in content_words(t["title"])) for w in words)]):
                 known = fits[0] if len(fits) == 1 else None
                 if not known:
                     return f"Which one do you mean: {'; '.join(fits[:NAMED])}?"
@@ -333,7 +330,7 @@ class WrapUp:
     def show_top_three(self):
         day, top = self._current()
         if self._load().get("for") == day.isoformat() and top:
-            return f"First {spoken_day(day, self._today())}: {_join(top)}."
+            return f"First {spoken_day(day, self._today())}: {joined(top)}."
         self._ask(day, top)
         return self._laid_out([], [t for title in top for t in self.tasks.store.load() if t["title"] == title][:TOP], day, self._today())
 
@@ -356,9 +353,9 @@ class WrapUp:
         if _LATER.match(text):
             self.open = None
             return ("Okay." + self._evidence(question["ends_day"])).strip()
-        if question["top"] and _YES.match(text) and _YES_START.match(text):
+        if question["top"] and said_yes(text, ("keep", "keep them", "keep those")):
             return self._settle(question["day"], question["top"])
-        if (no := _NO.match(text)) and not text[no.end():].strip(" .!"):
+        if said_no(text):
             question["until"] = datetime.now() + ANSWER_WITHIN
             return f"What should come first {spoken_day(question['day'], self._today())}?"
         return None

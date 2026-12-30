@@ -19,8 +19,9 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from dates import parse_due, spoken_day
+from phrases import capital, joined
 from store import JsonStore
-from tasks import parse_due, spoken_day
 from toolbox import Tool
 
 ANSWER_WITHIN = timedelta(minutes=3)      # how long what you say may be the answer to a check-in
@@ -91,15 +92,6 @@ class Topic:
     task: dict = None      # the task it's about
     about: str = ""        # what it's about in a few words, for the model and the log
     care: dict = None      # something going on in your life: assistant.py words these with the model
-
-
-def _join(items):
-    items = list(items)
-    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
-
-
-def _cap(text):
-    return text[:1].upper() + text[1:]
 
 
 def _words(text):
@@ -337,7 +329,7 @@ class Checkins:
         for t in self.tasks.store.load():
             if t["status"] == "done" or f"task:{t['title']}" in asked or self.sorter and self.sorter.with_others(t):
                 continue
-            title, high = _cap(t["title"]), t["priority"] == "high"
+            title, high = capital(t["title"]), t["priority"] == "high"
             due = date.fromisoformat(t["due"]) if t["due"] else None
             if t["status"] == "blocked":
                 score, text = 45, (f"{title} was blocked. Is it moving again?", f"Is {t['title']} still blocked?")
@@ -414,13 +406,13 @@ class Checkins:
         if self.emails and (new := self.emails.new_tasks_line()):
             said.append(new)
         if chosen:
-            said.append(f"You planned to start today with {_join(chosen)}." + (
-                f" Also due: {_join(t['title'] for t in others[:2])}" + (f", and {len(others) - 2} more" if len(others) > 2 else "") + "." if others else ""))
+            said.append(f"You planned to start today with {joined(chosen)}." + (
+                f" Also due: {joined(t['title'] for t in others[:2])}" + (f", and {len(others) - 2} more" if len(others) > 2 else "") + "." if others else ""))
         if items:
             said.append(f"Here's what matters today: {'; '.join(items[:BRIEF_ITEMS])}"
                         + (f"; and {left} more that {'is' if left == 1 else 'are'} due" if left > 0 else "") + ".")
         if reminders := self._reminders(now)[:2]:
-            said.append("I'll remind you " + _join(
+            said.append("I'll remind you " + joined(
                 f"at {_when(r['when']):%I:%M %p} to {r['what']}".replace("at 0", "at ") for r in reminders) + ".")
         notes = [i for i in self._not_closed(data["important"]) if i["day"] == today.isoformat()
                  and not self._quiet(data, f"note:{i['note']}", now)]
@@ -614,9 +606,9 @@ class Checkins:
         done = [t["title"] for t in self.tasks.store.load() if t["done_on"] == day.isoformat()]
         said = []
         if done:
-            said.append(f"{name} you finished {_join(done)}.")
+            said.append(f"{name} you finished {joined(done)}.")
         if doing:
-            said.append(f"{'You also' if done else name + ' you'} told me you were {_join(doing)}.")
+            said.append(f"{'You also' if done else name + ' you'} told me you were {joined(doing)}.")
         return " ".join(said) or None  # nothing noted: the activity log may know
 
     def todays_focus(self):
@@ -627,7 +619,7 @@ class Checkins:
         brief = self._brief(data, now).text
         if brief.startswith("What's the main"):
             started = [t["title"] for t in self.tasks.store.load() if t["status"] == "in_progress"]
-            return "Nothing is due today." + (f" You're in the middle of {_join(started)}." if started else "")
+            return "Nothing is due today." + (f" You're in the middle of {joined(started)}." if started else "")
         return brief.rsplit(" What will you", 1)[0]
 
     # ---- for the toolbox (toolbox.py says what each of these is for)

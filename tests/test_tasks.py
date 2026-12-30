@@ -9,6 +9,7 @@ import pytest
 import assistant
 from fakes import FakeTalks
 import tasks
+from phrases import same_word
 from toolbox import Toolbox
 
 TODAY = date(2026, 12, 23)  # a Wednesday
@@ -104,12 +105,12 @@ def test_a_task_is_found_however_it_is_said(t, said):
 @pytest.mark.parametrize("a, b", [("writing", "write"), ("invoices", "invoice"), ("planning", "plan"),
                                   ("groceries", "grocery"), ("called", "call"), ("boxes", "box")])
 def test_same_word(a, b):
-    assert tasks._same_word(a, b)
+    assert same_word(a, b)
 
 
 @pytest.mark.parametrize("a, b", [("car", "card"), ("plan", "plane"), ("test", "text"), ("class", "clas")])
 def test_different_words(a, b):
-    assert not tasks._same_word(a, b) or (a, b) == ("plan", "plane")  # one e apart: accepted, as in write/writing
+    assert not same_word(a, b) or (a, b) == ("plan", "plane")  # one e apart: accepted, as in write/writing
 
 
 def test_nothing_changes_when_several_fit(t):

@@ -18,9 +18,8 @@ from difflib import SequenceMatcher
 from functools import lru_cache
 
 import filetext
-from reminders import said_yes
+from phrases import COMMON, ORDINALS, argument, counted, joined, plain_words, said_no, said_yes, says_undo, stem
 from routines import REPEATS
-from tasks import _COMMON, _NO, _ORDINALS, _UNDO, _count, _given, _join, _stem, _words
 from toolbox import Tool, Unable
 from web import passages
 from wording import is_question
@@ -156,7 +155,7 @@ def _having(entries, stems, of=lambda e: e.name):
 
 def _name_words(text):
     """'Northwind_budgetPlan-2026.xlsx' -> northwind, budget, plan, 2026, xlsx"""
-    return _words(re.sub(r"[_\W]+", " ", re.sub(r"(?<=[a-z])(?=[A-Z])", " ", text)))
+    return plain_words(re.sub(r"[_\W]+", " ", re.sub(r"(?<=[a-z])(?=[A-Z])", " ", text)))
 
 
 def _asked_words(text):
@@ -165,12 +164,12 @@ def _asked_words(text):
 
 @lru_cache(maxsize=50_000)
 def _one_stem(word):
-    stem = _stem(word)
-    return stem[:-1] if len(stem) > 3 and stem.endswith("e") else stem
+    short = stem(word)
+    return short[:-1] if len(short) > 3 and short.endswith("e") else short
 
 
 def _stems(words):
-    """Also without a final e, so that 'write' and 'writing' are the same (see _same_word in tasks.py)."""
+    """Also without a final e, so that 'write' and 'writing' are the same (see phrases.same_word)."""
     return set(map(_one_stem, words))
 
 
@@ -183,7 +182,7 @@ def _kind(word):
 
 def _kinds(text):
     """The extensions of the kinds of files that are named: 'word documents', '.xlsx'"""
-    return {ext for w in _name_words(_given(text) or "") if (k := _kind(w)) for ext in KINDS[k]}
+    return {ext for w in _name_words(argument(text) or "") if (k := _kind(w)) for ext in KINDS[k]}
 
 
 def _when(t):
@@ -343,9 +342,9 @@ class Filing:
     def _which(self, said, again, folders=False, only_folders=False):
         """The one entry that's meant. Otherwise it's refused, with a question if there are several; the answer to that
         goes to again(entry)."""
-        said = _given(said) or ""
+        said = argument(said) or ""
         entries = [e for e in self.folder.entries() if (e.is_folder if only_folders else folders or not e.is_folder)]
-        number = next((n for w, n in _ORDINALS.items() if re.search(rf"\b{w}\b(?! (?:quarter|draft|version))", said, re.I)), None)
+        number = next((n for w, n in ORDINALS.items() if re.search(rf"\b{w}\b(?! (?:quarter|draft|version))", said, re.I)), None)
         recent = [e for e in self._recent() if any(e.place == x.place for x in entries)]
         if number is not None and recent and -len(recent) <= number < len(recent) and len(_asked_words(said)) <= 1:
             return recent[number]
@@ -366,7 +365,7 @@ class Filing:
 
     def _several(self, said, again):
         """The entries that are meant, when it can be more than one. said: a list of names or descriptions."""
-        said = [s for s in (_given(s) for s in (said if isinstance(said, list) else re.split(r",| and ", str(said or "")))) if s] or [""]
+        said = [s for s in (argument(s) for s in (said if isinstance(said, list) else re.split(r",| and ", str(said or "")))) if s] or [""]
         entries, out = self.folder.entries(), []
         for one in said:
             low = one.lower().strip(" .")
@@ -394,7 +393,7 @@ class Filing:
 
     def _is_top(self, said):
         """Does this mean everything you picked, rather than a folder in it?"""
-        low = (_given(said) or "").lower().strip(" ./\\")
+        low = (argument(said) or "").lower().strip(" ./\\")
         return low in _TOP or list(self.folder.roots) == [""] and low == self.folder.roots[""].name.lower()
 
     def _folder(self, said, again=None, near=""):
@@ -403,7 +402,7 @@ class Filing:
         top = self.folder.root_of(near) if near else next(iter(self.folder.roots))
         if self._is_top(said):
             return top, False
-        said = re.sub(r"^(?:the|my|a|an) (?:new )?|\s+(?:sub-?)?folder$", "", _given(said) or "", flags=re.I).strip(" .\"'/\\").replace("\\", "/")
+        said = re.sub(r"^(?:the|my|a|an) (?:new )?|\s+(?:sub-?)?folder$", "", argument(said) or "", flags=re.I).strip(" .\"'/\\").replace("\\", "/")
         folders = [e for e in self.folder.entries() if e.is_folder]
         words = _stems(_asked_words(said))
         hits = [e for e in folders if e.place.lower() == said.lower()] or [e for e in folders if e.name.lower() == said.lower()] or \
@@ -434,16 +433,16 @@ class Filing:
         return re.sub(r"[_-]+", " ", place.stem).strip() + (f" in {place.folder.rpartition('/')[2]}" if place.folder else "")
 
     def _names(self, entries):
-        return _join(self._name(e) for e in entries)
+        return joined(self._name(e) for e in entries)
 
     def _listed(self, entries, dated=False):
         """Names for an answer: a list on the screen, a few of them aloud."""
         most = SHOWN if self.typed else SPOKEN
-        more = f"{_count(len(entries) - most, 'other')}"
+        more = f"{counted(len(entries) - most, 'other')}"
         if self.typed:
             return "\n" + "\n".join(f"- {e.place}{'/' if e.is_folder else ''}" + (f" ({_when(max(e.changed, e.made))})" if dated else "") for e in entries[:most]) + (f"\n- and {more}" if len(entries) > most else "")
         names = [self._name(e) for e in entries[:most]] + ([more] if len(entries) > most else [])
-        return " " + _join(names) + "."
+        return " " + joined(names) + "."
 
     def _doing(self, action, *args, **more):
         """Runs what a function asks for, and turns what can go wrong into something to say."""
@@ -470,7 +469,7 @@ class Filing:
         return self._doing(self._create, name, text, write_about, folder)
 
     def _create(self, name, text, about, folder):
-        name, text, about = _spoken_dots(_given(name) or ""), (text or "").strip(), _given(about)
+        name, text, about = _spoken_dots(argument(name) or ""), (text or "").strip(), argument(about)
         text = "" if text.lower() in ("none", "null", "n/a", "empty") else text
         name = re.sub(r"\s+(?:text |markdown )?file$", "", name, flags=re.I)
         where, base = name.replace("\\", "/").rpartition("/")[::2]
@@ -499,11 +498,11 @@ class Filing:
 
     def _made_up(self, text):
         """Did the model think of this text itself, rather than write down what you said?"""
-        said, words = _stems(_words(self.asked)), _stems(_words(text))
+        said, words = _stems(plain_words(self.asked)), _stems(plain_words(text))
         return len(words - said) > max(2, len(words) // 3)
 
     def _title(self, text):
-        words = _words(next((ln for ln in text.splitlines() if ln.strip(" #*-")), ""))[:6]
+        words = plain_words(next((ln for ln in text.splitlines() if ln.strip(" #*-")), ""))[:6]
         return clean_name(" ".join(words).capitalize()) or f"Note {datetime.now():%Y-%m-%d %H%M}"
 
     def _written(self, about):
@@ -538,14 +537,14 @@ class Filing:
         return self._doing(self._create_folder, name, inside)
 
     def _create_folder(self, name, inside):
-        if _given(inside) and _given(name):
+        if argument(inside) and argument(name):
             parent, new = self._folder(inside)
             if parent and not new:
                 name = f"{parent}/{clean_name(name)}"
                 if not self.folder.entry(name):
                     return self._made_folder(name)
         place, new = self._folder(name)
-        if not _given(name) or self.folder.is_root(place):
+        if not argument(name) or self.folder.is_root(place):
             return "What should I call the folder?"
         if not new:
             return f"There's already a folder {place}."
@@ -563,12 +562,12 @@ class Filing:
         return self._doing(self._rename, file, new_name)
 
     def _rename(self, file, new_name, entry=None):
-        name = clean_name(_spoken_dots(_given(new_name) or "").replace("\\", "/").rpartition("/")[2])
+        name = clean_name(_spoken_dots(argument(new_name) or "").replace("\\", "/").rpartition("/")[2])
         if not name:
             return "What should the new name be?"
         if not entry:
             there = self.folder.entries()
-            low, old, new = self.asked.lower(), (_given(file) or "").lower(), (_given(new_name) or "").lower()
+            low, old, new = self.asked.lower(), (argument(file) or "").lower(), (argument(new_name) or "").lower()
             if old not in _IT and -1 < low.find(new) < low.rfind(old) and not self._match(old, there) and len(self._match(name, there)) == 1:
                 file, new_name, name = name, file, clean_name(_spoken_dots(file))  # the model had them the wrong way round
             entry = self._which(file, lambda e: self._rename(file, new_name, e), folders=True)
@@ -662,16 +661,16 @@ class Filing:
             self._keep(*(s[2] if s[0] == "move" else s[1] for s in steps), *there)
         if not steps and not there and len(left) == 1:
             return str(next(iter(left.values())))
-        said = f"Done: {_count(len(steps) + len(there), 'change')}." if steps or there else ""
+        said = f"Done: {counted(len(steps) + len(there), 'change')}." if steps or there else ""
         if left:
-            said += f" {_count(len(left), 'file')} stayed as {'it was' if len(left) == 1 else 'they were'}, because the name was taken or the file is in use: {self._names([Entry(p, False) for p in [*left][:SPOKEN]])}."
+            said += f" {counted(len(left), 'file')} stayed as {'it was' if len(left) == 1 else 'they were'}, because the name was taken or the file is in use: {self._names([Entry(p, False) for p in [*left][:SPOKEN]])}."
         return said.strip() + (" Say undo that to go back." if steps else "")
 
     def move_files(self, files=None, folder=None):
         return self._doing(self._move, files, folder)
 
     def _move(self, files, folder, entries=None):
-        if not _given(folder):
+        if not argument(folder):
             return "Which folder should I move it to?"
         entries = entries or self._several(files, lambda e: self._move(files, folder, [e]))
         to, new = self._folder(folder, lambda e: self._move(files, e.place, entries), near=entries[0].place)
@@ -697,10 +696,10 @@ class Filing:
             self._keep(*(to for _, _, to in done))
         if not done and len(left) == 1:
             raise left[0][1]
-        what = _count(len(done), "item") if len(done) != 1 else self._name(done[0][1])
+        what = counted(len(done), "item") if len(done) != 1 else self._name(done[0][1])
         said = f"I've moved {what}{' to ' + where if where else ''}." if done else ""
         if left:
-            said += (f" {_count(len(left), 'file')} stayed where {'it was' if len(left) == 1 else 'they were'}, because the name was taken or the file is in use: "
+            said += (f" {counted(len(left), 'file')} stayed where {'it was' if len(left) == 1 else 'they were'}, because the name was taken or the file is in use: "
                      f"{self._names([Entry(p, False) for p, _ in left[:SPOKEN]])}.")
         return said.strip() + (" Say undo that to put them back." if len(done) > 1 else "")
 
@@ -725,8 +724,8 @@ class Filing:
         self._keep(*back)
         if steps[0][0] == "add":
             return f"Okay, I took that out of {self._name(back[0])} again."
-        rest = f" {_count(len(steps) - len(back), 'file')} couldn't be put back." if len(back) < len(steps) else ""
-        return f"Okay, {self._name(back[0]) if len(back) == 1 else _count(len(back), 'item')} is back as it was.{rest}".replace("items is", "items are")
+        rest = f" {counted(len(steps) - len(back), 'file')} couldn't be put back." if len(back) < len(steps) else ""
+        return f"Okay, {self._name(back[0]) if len(back) == 1 else counted(len(back), 'item')} is back as it was.{rest}".replace("items is", "items are")
 
     # ---------------------------------------------------------------- sorting the folder
     def organize_files(self, by=None, folder=None):
@@ -738,7 +737,7 @@ class Filing:
         if at is None and not self._is_top(folder):
             at, new = self._folder(folder, lambda e: self._organize(by, folder, e.place))
             if new:
-                return f"There's no folder called {_given(folder)}."
+                return f"There's no folder called {argument(folder)}."
         places = [at] if at else list(self.folder.roots)
         files = [e for e in self.folder.entries() if not e.is_folder and e.folder in places]
         if not files:
@@ -757,11 +756,11 @@ class Filing:
         count = Counter(t.rpartition("/")[0] for _, t in moves)
         if self.typed:
             plan = "\n".join(f"- **{f}**: " + ", ".join(p.rpartition("/")[2] for p, t in moves if t.startswith(f + "/")) for f in count)
-            said = f"This is how I'd sort {_count(len(moves), 'file')}:\n{plan}\n\nShall I go ahead?"
+            said = f"This is how I'd sort {counted(len(moves), 'file')}:\n{plan}\n\nShall I go ahead?"
         else:
             most = count.most_common(SPOKEN)
             rest = len(count) - len(most)
-            said = (f"I'd sort {_count(len(moves), 'file')} into folders: " + _join([f"{n} in {f}" for f, n in most] + ([f"the rest in {_count(rest, 'other folder')}"] if rest else []))
+            said = (f"I'd sort {counted(len(moves), 'file')} into folders: " + joined([f"{n} in {f}" for f, n in most] + ([f"the rest in {counted(rest, 'other folder')}"] if rest else []))
                     + ". Shall I go ahead?")
         self.waiting = (time.time(), "sort", moves, None)
         return said
@@ -801,19 +800,19 @@ class Filing:
                 # the model may take a kind, a subject or a day for a folder
                 if filedates.asked(self.asked) or _kinds(folder):
                     place, kind = "", kind or folder
-                elif len(hits := self._match(_given(folder), [e for e in self.folder.entries() if not e.is_folder])) == 1:
+                elif len(hits := self._match(argument(folder), [e for e in self.folder.entries() if not e.is_folder])) == 1:
                     return self._read("", hits[0])  # 'what's in my ideas file?'
                 else:
-                    return f"There's no folder called {_given(folder)}."
+                    return f"There's no folder called {argument(folder)}."
         self.listed = (time.time(), place, kind)
         inside = [e for e in self.folder.entries() if (not place or e.place.startswith(place + "/")) and not self.folder.is_root(e.place)]
-        name = place or (_join(r.name for r in self.folder.roots.values()))
+        name = place or (joined(r.name for r in self.folder.roots.values()))
         # the model may name a kind that you didn't: 'documents' aren't only Word documents
         said = _kinds(" ".join(w for w in _name_words(self.asked) if w not in _name_words(place)))
-        ext = _kinds(kind) & said if _given(kind) else _kinds(" ".join(w for w in _name_words(self.asked) if w not in {"text", "word", "recording", *_name_words(place)}))
+        ext = _kinds(kind) & said if argument(kind) else _kinds(" ".join(w for w in _name_words(self.asked) if w not in {"text", "word", "recording", *_name_words(place)}))
         files = [e for e in inside if not e.is_folder and (not ext or e.kind in ext)]
         only_folders = bool(re.search(r"\bfolders\b", self.asked, re.I) and not re.search(r"\bfiles?\b", self.asked, re.I))
-        what = _join(sorted(k if k in ("PDFs", "Word documents") else k.lower() for k in KINDS if set(KINDS[k]) & ext)) if ext else "files"
+        what = joined(sorted(k if k in ("PDFs", "Word documents") else k.lower() for k in KINDS if set(KINDS[k]) & ext)) if ext else "files"
         if when := filedates.asked(self.asked):
             return self._list_changed(files, name, what, *when)
         if filedates.NEWEST.search(self.asked):
@@ -834,8 +833,8 @@ class Filing:
             return f"In {name} there's nothing yet.{self._partly()}"
         self.at_hand = (time.time(), folders if only_folders or not files else files)
         if only_folders:
-            return f"In {name} there {'is' if len(folders) == 1 else 'are'} {_count(len(folders), 'folder')}:{self._listed(folders)}" if folders else f"In {name} there are no folders."
-        parts = _join(_count(len(x), w) for x, w in ((files, "file"), (folders, "folder")) if x)
+            return f"In {name} there {'is' if len(folders) == 1 else 'are'} {counted(len(folders), 'folder')}:{self._listed(folders)}" if folders else f"In {name} there are no folders."
+        parts = joined(counted(len(x), w) for x, w in ((files, "file"), (folders, "folder")) if x)
         said = f"In {name} there {'is' if len(inside) == 1 else 'are'} {parts}, subfolders included" if folders else f"In {name} there {'is' if len(files) == 1 else 'are'} {parts}"
         if len(files) <= (SHOWN if self.typed else SPOKEN):
             return f"{said}:{self._listed(files or folders)}{self._partly()}"
@@ -844,11 +843,11 @@ class Filing:
         count = Counter(e.place.split("/")[depth] if e.place.count("/") > depth else "" for e in files)
         newest = sorted(files, key=lambda e: e.changed, reverse=True)[:NEWEST_SHOWN if self.typed else 2]
         if self.typed:
-            where = [f"- {f}/ ({_count(n, 'file')})" if f else f"- {_count(n, 'loose file')}" for f, n in count.most_common(SHOWN)]
-            return f"{said}:\n" + "\n".join(where) + (f"\n- and {_count(len(count) - SHOWN, 'other folder')}" if len(count) > SHOWN else "") + \
+            where = [f"- {f}/ ({counted(n, 'file')})" if f else f"- {counted(n, 'loose file')}" for f, n in count.most_common(SHOWN)]
+            return f"{said}:\n" + "\n".join(where) + (f"\n- and {counted(len(count) - SHOWN, 'other folder')}" if len(count) > SHOWN else "") + \
                 f"\n\nThe latest ones:{self._listed(newest, dated=True)}{self._partly()}"
-        most = [f"{n} in {f}" if f else _count(n, "loose file") for f, n in count.most_common(3)]
-        return f"{said}. {'Most are' if len(count) > 3 else 'That is'} {_join(most)}. The latest are {self._names(newest)}.{self._partly()}"
+        most = [f"{n} in {f}" if f else counted(n, "loose file") for f, n in count.most_common(3)]
+        return f"{said}. {'Most are' if len(count) > 3 else 'That is'} {joined(most)}. The latest are {self._names(newest)}.{self._partly()}"
 
     def _list_changed(self, files, name, what, start, end, said):
         """The files that are new or changed in this time, the newest first."""
@@ -876,7 +875,7 @@ class Filing:
         if not self.typed:
             return head + self._listed([e for _, _, e in hits]) + self._partly()
         return head + "\n" + "\n".join(f"- {e.place} ({how}, {_when(t)})" for t, how, e in hits[:SHOWN]) + \
-            (f"\n- and {_count(len(hits) - SHOWN, 'other')}" if len(hits) > SHOWN else "") + self._partly()
+            (f"\n- and {counted(len(hits) - SHOWN, 'other')}" if len(hits) > SHOWN else "") + self._partly()
 
     def _partly(self):
         """Said when it may not have seen everything."""
@@ -902,7 +901,7 @@ class Filing:
             self.cached += len(text)
             if self.cached > MOST_CACHED:
                 self.texts, self.cached = {}, len(text)
-            self.texts[key] = (text, _stems(set(_words(text))))
+            self.texts[key] = (text, _stems(set(plain_words(text))))
         return self.texts[key]
 
     def _look_through(self, words):
@@ -948,14 +947,14 @@ class Filing:
         self.at_hand = (time.time(), hits)
         if len(files) == 1 and _TO_READ.search(self.asked) and files[0].kind in (*TEXT, *filetext.KINDS):
             return self._read("", files[0])  # 'read my notes from December 14'
-        what = _join(_count(len(x), w) for x, w in ((files, "file"), ([e for e in hits if e.is_folder], "folder")) if x)
+        what = joined(counted(len(x), w) for x, w in ((files, "file"), ([e for e in hits if e.is_folder], "folder")) if x)
         return f"I found {what} with {said} in the name:{self._listed(hits, dated=True)}{self._partly()}"
 
     def _search(self, words):
-        said = _given(words) or self.asked
+        said = argument(words) or self.asked
         when = filedates.asked(self.asked)
         if when or filedates.NEWEST.search(self.asked):
-            said = " ".join(w for w in re.split(r"\s+", said) if not set(_words(w)) <= filedates.FILLER) or ""
+            said = " ".join(w for w in re.split(r"\s+", said) if not set(plain_words(w)) <= filedates.FILLER) or ""
         wanted = _stems(_asked_words(said))
         if not wanted:
             return self._list(None, None) if when or filedates.NEWEST.search(self.asked) else "What should I look for?"
@@ -968,21 +967,21 @@ class Filing:
             hits = [h for h in hits if self._in_time(h[2], when)]
         most = max((len(has) for has, _, _ in hits), default=0)
         hits = [e for has, _, e in sorted(hits, key=lambda h: (-h[1], h[2].place)) if len(has) == most]
-        rest = f" I ran out of time for {_count(late, 'file')}, so there may be more." if late else ""
+        rest = f" I ran out of time for {counted(late, 'file')}, so there may be more." if late else ""
         if not hits:
             return f"I found nothing about {said} in your files.{rest}"
         self.at_hand = (time.time(), hits)
         if len(hits) == 1 and _TO_READ.search(self.asked) and hits[0].kind in (*TEXT, *filetext.KINDS):
             return self._read("", hits[0])  # 'read my notes from December 14'
-        less = f"No file has all of that, but {_count(len(hits), 'file')} {'comes' if len(hits) == 1 else 'come'} close:" if most < len(wanted) else \
-            f"I found {said} in {_count(len(hits), 'file')}:"
+        less = f"No file has all of that, but {counted(len(hits), 'file')} {'comes' if len(hits) == 1 else 'come'} close:" if most < len(wanted) else \
+            f"I found {said} in {counted(len(hits), 'file')}:"
         if not self.typed:
             return less + self._listed(hits) + rest
         lines = []
         for e in hits[:SHOWN]:
-            line = next((" ".join(ln.split()) for ln in self._text(e)[0].splitlines() if wanted & _stems(_words(ln))), "")
+            line = next((" ".join(ln.split()) for ln in self._text(e)[0].splitlines() if wanted & _stems(plain_words(ln))), "")
             lines.append(f"- **{e.place}**" + (f": {line[:140]}{'…' if len(line) > 140 else ''}" if line else ""))
-        return less + "\n" + "\n".join(lines) + (f"\n- and {_count(len(hits) - SHOWN, 'other')}" if len(hits) > SHOWN else "") + rest
+        return less + "\n" + "\n".join(lines) + (f"\n- and {counted(len(hits) - SHOWN, 'other')}" if len(hits) > SHOWN else "") + rest
 
     # ---------------------------------------------------------------- reading. The answer is made from `found`
     def read_file(self, file=None):
@@ -1010,7 +1009,7 @@ class Filing:
         return self._doing(self._answer, question)
 
     def _answer(self, question):
-        wanted = _stems(_asked_words(f"{self.asked} {_given(question) or ''}"))
+        wanted = _stems(_asked_words(f"{self.asked} {argument(question) or ''}"))
         hits, _ = self._look_through(wanted)
         hits = [h for h in hits if self._text(h[2])[0]]
         spread = Counter(w for has, _, _ in hits for w in has)  # a word that's in every file says little
@@ -1022,7 +1021,7 @@ class Filing:
         text = "\n\n".join(f"=== {e.place} ===\n{passages(self._text(e)[0], self.asked, share)}" for e in files)
         self.at_hand = (time.time(), files)
         self.note("[folder] answering from " + ", ".join(e.place for e in files))
-        self.found = Found(self.asked, text, "your files " + _join(e.name for e in files) if len(files) > 1 else files[0].name, files)
+        self.found = Found(self.asked, text, "your files " + joined(e.name for e in files) if len(files) > 1 else files[0].name, files)
         return None
 
     # ---- for the toolbox (toolbox.py says what each of these is for)
@@ -1044,15 +1043,15 @@ class Filing:
             return None
         if waiting and time.time() - waiting[0] < ANSWER_SECONDS:
             _, kind, what, again = waiting
-            if _NO.match(text):
+            if said_no(text, ("cancel", "stop", "leave everything", "leave them all"), verbs=("move", "sort", "rename")):
                 return "Okay, I left everything as it was."
             if kind == "sort" and said_yes(text):
                 return self._doing(self._carry_out, what)
             if kind == "which" and (entry := self._answered(text, what)):
                 return self._doing(again, entry)
-        if fresh == "new" and _UNDO.match(text):
+        if fresh == "new" and says_undo(text):
             return "I'd have to delete it for that, and I don't delete anything. You can remove it yourself."
-        if self.done and (_UNDO_FILES.search(text) or fresh and _UNDO.match(text)):
+        if self.done and (_UNDO_FILES.search(text) or fresh and says_undo(text)):
             return self.undo()
         if not _NOT_THESE.search(text):
             if _DELETE.search(text):
@@ -1064,7 +1063,7 @@ class Filing:
                 return self.create_file(name=m["name"], folder=m["folder"] or m["folder2"])
             if time.time() - self.listed[0] < REMEMBERED and len(text.split()) <= 7 and filedates.asked(text) and not _MAKES.match(text) and \
                     (filedates.NEW.search(text) or filedates.CHANGED.search(text) or not re.search(r"\b(?:do|did|does|i|we|you|was|were|is|are)\b", text, re.I)) and \
-                    {*_words(text)} <= filedates.FILLER | _NO_NAME | _ALSO:   # 'and yesterday?', 'from last week instead'
+                    {*plain_words(text)} <= filedates.FILLER | _NO_NAME | _ALSO:   # 'and yesterday?', 'from last week instead'
                 self.asked = f"files {text}"
                 _, place, kind = self.listed
                 return self._doing(self._list, None, kind, place)
@@ -1073,7 +1072,7 @@ class Filing:
                 return self.list_files()
             if self._only_when(text):
                 self.asked = text
-                return self._doing(self._list, None, " ".join(w for w in _words(text) if _kind(w)))
+                return self._doing(self._list, None, " ".join(w for w in plain_words(text) if _kind(w)))
             if _ORGANIZE.match(text) or _MESS.search(text):
                 self.asked = text
                 return self.organize_files()
@@ -1085,7 +1084,7 @@ class Filing:
             return False
         if not (_FILES.search(text) or _ALL_OF_IT.search(text)):
             return False
-        return all(w.isdigit() or w in filedates.FILLER | _NO_NAME | _ALSO or _kind(w) for w in _words(text))
+        return all(w.isdigit() or w in filedates.FILLER | _NO_NAME | _ALSO or _kind(w) for w in plain_words(text))
 
     def wants_change(self, text):
         """Does this ask for a change in the folder? If no function was called for it, the model would say that it's done."""
@@ -1100,7 +1099,7 @@ class Filing:
             entries, names = self.folder.entries(wait=False), self.folder.all_names()
         except (Refused, OSError):
             return False
-        said = {w for w in _stems(_asked_words(text)) if len(w) > 1 and w not in _COMMON and w[:-1] in names}
+        said = {w for w in _stems(_asked_words(text)) if len(w) > 1 and w not in COMMON and w[:-1] in names}
         if not said:
             return False
         group = re.search(r"\b(?:move|put|file|collect|gather)\b", text, re.I)   # 'file the invoices under Accounting': several have that word
@@ -1127,7 +1126,7 @@ class Filing:
         """Which of these you picked, in answer to 'which one do you mean?'"""
         if len(text.split()) > 10:
             return None
-        number = next((n for w, n in _ORDINALS.items() if re.search(rf"\b{w}\b", text, re.I)), None)
+        number = next((n for w, n in ORDINALS.items() if re.search(rf"\b{w}\b", text, re.I)), None)
         if number is not None and -len(entries) <= number < len(entries):
             return entries[number]
         hits = self._match(text, entries)
@@ -1150,12 +1149,12 @@ class Filing:
 
     def names_some(self, text):
         """Does this have a word from the name of a file or folder?"""
-        said = {w for w in _stems(_asked_words(text)) if len(w) > 3 and w not in _COMMON and w[:-1] in self.folder.all_names()}
+        said = {w for w in _stems(_asked_words(text)) if len(w) > 3 and w not in COMMON and w[:-1] in self.folder.all_names()}
         return bool(said) and not self.attached and any(said & _stems(_name_words(e.name)) for e in self.folder.entries(wait=False))
 
     def names_a_kind(self, text):
         """'Number the photos': files, without that word"""
-        return not (self.attached or _NOT_THESE.search(text) or _DRAFT.search(text)) and any(w.endswith("s") and w not in ("words", "texts", "docs") and _kind(w) for w in _words(text))
+        return not (self.attached or _NOT_THESE.search(text) or _DRAFT.search(text)) and any(w.endswith("s") and w not in ("words", "texts", "docs") and _kind(w) for w in plain_words(text))
 
     def context(self, text="", now=None):
         self.asked, self.found = text or self.asked, None

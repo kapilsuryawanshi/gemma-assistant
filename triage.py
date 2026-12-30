@@ -25,10 +25,12 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from checkins import Topic
+from dates import on_day, parse_due, spoken_day
 from emails import similar, working_days
+from phrases import NUMBER_WORDS, argument, capital, content_words, counted, joined, said_no, said_yes, same_word
 from skillbook import BOOK
 from store import JsonStore
-from tasks import NO_GOAL, _content, _count, _given, _join, _same_word, parse_due, spoken_day
+from tasks import NO_GOAL
 from toolbox import Tool
 
 ANSWER_WITHIN = timedelta(minutes=10)  # how long the action it asked about stays open: you may look at the email first
@@ -60,9 +62,7 @@ _EDIT = re.compile(r"\b(?:short(?:er|en)|long(?:er)?|formal|friendl(?:y|ier)|pol
 _OWN = re.compile(r"\b(?:remind me|my (?:list|tasks?|to-?dos?|calendar)|goals?)\b", re.I)  # then it isn't about the draft
 
 # The answers, while an action is open. Whatever isn't as clear as this goes to the model.
-_YES = re.compile(r"^\W*(?:(?:yes|yeah|yep|sure|ok|okay|agreed?|i agree|correct|right|exactly|fine|good|sounds good|that's (?:right|fine|good)|do that|go ahead|please|as you suggest(?:ed)?|"
-                  r"yes please|perfect|thanks|thank you)\b[\s,.!]*)+$", re.I)
-_NO = re.compile(r"^\W*(?:no|nope|not really|i disagree|something else|no thanks|not that)[\s,.!]*$", re.I)
+_OTHER_NO = ("i disagree", "something else", "not that")
 _STOP = re.compile(r"^\W*(?:(?:ok|okay|no|please|let's|thanks)[\s,]+)*(?:stop(?: (?:it|here|there|sorting|now))?|that's (?:enough|all|it)(?: for (?:now|today))?|enough(?: for (?:now|today))?|cancel|"
                    r"(?:let's )?(?:continue|do the rest|go on|the rest)(?: (?:with )?(?:this|it|that))? (?:later|tomorrow|another time)|not now)[\s,.!]*(?:please|thanks|thank you)?[\s.!]*$", re.I)
 _SKIP = re.compile(r"^\W*(?:(?:ok|okay|please|let's)[\s,]+)*(?:skip|next|pass|leave (?:it|this|that)(?: open)?|i don't know(?: yet)?|not sure(?: yet)?)(?: (?:it|this|that|one|for now|please|this one|that one))*[\s.!]*$", re.I)
@@ -91,19 +91,9 @@ _TO = re.compile(r"\b(?:to|let|have|assign|ask)\s+(?!me\b|do\b|be\b|it\b|this\b|
 _CAN = re.compile(r"^\W*(?:(?:no|yes|i think|maybe|actually)[\s,]+)*((?!i\b|you\b|it\b|we\b)[^\W\d_][\w'-]*(?: [A-Z][\w'-]*)?) (?:can|should|could|will)\b", re.I)
 _NOBODY = {"someone", "somebody", "anyone", "else", "him", "her", "them", "it", "that", "this", "me", "you", "do", "delegate", "yes", "no", "someone else", "somebody else", "monday", "tuesday", "wednesday",
            "thursday", "friday", "saturday", "sunday", "tomorrow", "today", "who", "i", "we"}
-_NUMBERS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5}
 _FIGURES = re.compile(r"\d+|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\b(?:today|tonight|tomorrow|yesterday)\b|\b(?:january|february|march|april|june|july|august|september|october|november|december)\b", re.I)
 
 _NOTHING_SENT = "I don't send anything."
-
-
-def _cap(text):
-    return text[:1].upper() + text[1:]
-
-
-def _on(day, today):
-    said = spoken_day(day, today)
-    return said if said in ("today", "tomorrow", "yesterday") else f"on {said}"
 
 
 def _day(text):
@@ -143,10 +133,10 @@ def judge(item, name, ask_model, goal="", roles=""):
         "- size: 'minutes' for an answer, a confirmation, an approval, filling in a form or a timesheet, a booking or sending a file that exists. 'hours' for writing, designing, "
         "reviewing, estimating, collecting, a training, a talk. 'days' for more",
         _form(what=None, thing=None, kind=["fun", "duty", "chore", "expert"], size=["minutes", "hours", "days"]))
-    known, thing = _content(f"{item['title']} {item['subject']}"), re.sub(r"\s+", " ", str(got.get("thing") or "")).strip(" .,:;!?'\"")
+    known, thing = content_words(f"{item['title']} {item['subject']}"), re.sub(r"\s+", " ", str(got.get("thing") or "")).strip(" .,:;!?'\"")
     if (verb := item["title"].split()[0].lower()) == thing.split(" ")[0].lower():
         thing = thing[len(verb):].strip()  # 'update the plan' is about the plan
-    if not _content(thing) or len(thing) > 60 or any(not any(_same_word(w, k) for k in known) for w in _content(thing)):
+    if not content_words(thing) or len(thing) > 60 or any(not any(same_word(w, k) for k in known) for w in content_words(thing)):
         thing = ""  # it isn't in the request
     if thing and thing.islower() and not re.match(r"(?:the|a|an|my|your|our|his|her|their|this|that|how|what|which|whether|\d+)\b", thing):
         thing = "the " + thing
@@ -213,7 +203,7 @@ def reply_body(choice, item, thing="", day=None, who=""):
             return _text("planned too late", thanks=thanks, needed=written_day(_day(item["due"])), day=written_day(day))
         return _text("planned", thanks=thanks, day=written_day(_day(item["due"]) or day))  # not the day it's planned for: that may move
     if choice == DELEGATE:
-        return _text("someone else does it", thanks=thanks, who=_cap(_theirs(who)))
+        return _text("someone else does it", thanks=thanks, who=capital(_theirs(who)))
     if choice == IGNORE:
         return _text("no", thanks=thanks)
     return ""
@@ -226,7 +216,7 @@ def _theirs(who):
 def handover_body(item):
     asked = f" {item['who']} asked for it" + (f" and needs it by {written_day(_day(item['due']))}." if item["due"] else ".") if item["who"] else (
         f" It's needed by {written_day(_day(item['due']))}." if item["due"] else "")
-    return _text("request to take it over", task=_cap(item["title"]), background=asked)
+    return _text("request to take it over", task=capital(item["title"]), background=asked)
 
 
 def reminder_body(item):
@@ -349,8 +339,8 @@ class Sorter:
     def _shares_a_word(self, item, id):
         """What somebody owes you is only a few words ('the numbers'), and the model finds a goal for anything. So
         one of them, or of the subject, has to be in the goal."""
-        words = _content(f"{item['title']} {item['subject']}")
-        return any(_same_word(w, v) for w in words for v in _content(self._in_words(id)))
+        words = content_words(f"{item['title']} {item['subject']}")
+        return any(same_word(w, v) for w in words for v in content_words(self._in_words(id)))
 
     def _in_words(self, id):
         """'Grow the community: mentor two architects', for an item under a goal."""
@@ -408,7 +398,7 @@ class Sorter:
             return "Nothing is waiting for a decision from you, and nobody owes you a late answer."
         self.queue, self.tally, self.last = [i["key"] for i in items], Counter(), None
         n, m = len([i for i in items if i["kind"] == "action"]), len([i for i in items if i["kind"] == "owed"])
-        said = _join(filter(None, [f"{_count(n, 'action')} to decide on" if n else "", f"{_count(m, 'late answer')} from others" if m else ""]))
+        said = joined(filter(None, [f"{counted(n, 'action')} to decide on" if n else "", f"{counted(m, 'late answer')} from others" if m else ""]))
         goals = "" if self._goals_now() else " I don't have your goals yet, so I can't compare these with them."
         return f"You have {said}.{goals} " + self._next(first=True)
 
@@ -429,7 +419,7 @@ class Sorter:
         if item["kind"] == "owed":
             how = " You can say remind, wait, or drop it." if first else ""
             return f"{self._line(item)} {self._why(item, facts)}I suggest a reminder. Shall I draft it?".replace("  ", " ") + how
-        advice = {DO: "I suggest doing it yourself.", QUICK: "I suggest doing it quickly, as it takes only minutes.", LATER: f"I suggest scheduling it {_on(day, self.tasks.today())}." if day else "",
+        advice = {DO: "I suggest doing it yourself.", QUICK: "I suggest doing it quickly, as it takes only minutes.", LATER: f"I suggest scheduling it {on_day(day, self.tasks.today())}." if day else "",
                   DELEGATE: "I suggest delegating it.", IGNORE: "I suggest ignoring it."}.get(choice, "I have no suggestion for this one.")
         how = " Do you agree? You can also say do it, do it quickly, schedule, delegate, ignore, or skip." if first else " Do you agree?"
         return f"{self._line(item)} {self._why(item, facts)}{advice}" + (how if choice else " What would you like to do with it?")
@@ -437,11 +427,11 @@ class Sorter:
     def _line(self, item):
         today = self.tasks.today()
         if item["kind"] == "owed":
-            return f"{item['who'] or 'Someone'} still owes you {item['title']}, {'agreed' if item['source'] else 'asked for'} {_on(_day(item['at']), today)}."
+            return f"{item['who'] or 'Someone'} still owes you {item['title']}, {'agreed' if item['source'] else 'asked for'} {on_day(_day(item['at']), today)}."
         due = _day(item["due"])
         when = f", {'was due' if due < today else 'due'} {spoken_day(due, today)}" if due else ""
         who = f"You promised {item['who']}: " if item["promised"] and item["who"] else f"{item['who']} asks: " if item["who"] else ""
-        return _cap(f"{who}{item['title']}{when}.")
+        return capital(f"{who}{item['title']}{when}.")
 
     def _why(self, item, facts):
         if not self._goals_now() or not facts:
@@ -460,12 +450,12 @@ class Sorter:
         if not tally:
             return "That was the last one."
         names = {DO: "to do yourself", QUICK: "to do quickly", LATER: "scheduled", DELEGATE: "delegated", IGNORE: "ignored", DONE: "already done", REMIND: "to remind", WAIT: "to wait for", DROP: "dropped"}
-        said = f"That was the last one: {_join(f'{tally[k]} {v}' for k, v in names.items() if tally[k])}."
+        said = f"That was the last one: {joined(f'{tally[k]} {v}' for k, v in names.items() if tally[k])}."
         quick = self._sorted(QUICK)
         if tally[QUICK] and quick:
             said += f" {self._quick_line(quick)}"
         if drafts := len(self.drafts()):
-            said += f" {_count(drafts, 'draft')} {'is' if drafts == 1 else 'are'} ready for your review. Say, show my drafts."
+            said += f" {counted(drafts, 'draft')} {'is' if drafts == 1 else 'are'} ready for your review. Say, show my drafts."
         return said
 
     def _quick_line(self, quick):
@@ -480,7 +470,7 @@ class Sorter:
             return self._chase(item, choice, day)
         if choice == LATER and not day:
             self.item, self.asking, self.until = item, "day", datetime.now() + ANSWER_WITHIN
-            return f"For which day? {_cap(_on(self._free_day(_day(item['due'])), today))} looks good."
+            return f"For which day? {capital(on_day(self._free_day(_day(item['due'])), today))} looks good."
         if choice == LATER and day < today:
             self.item, self.asking, self.until = item, "day", datetime.now() + ANSWER_WITHIN
             return "That day is over. Which day should it be?"
@@ -545,7 +535,7 @@ class Sorter:
     def _with_drafts(self, answer, new):
         if not new:
             return answer
-        to = _join(f"{'a reminder' if d['choice'] == REMIND else 'a request' if d['handover'] else 'a reply'} to {self._yours(d['to'])}" for d in new)
+        to = joined(f"{'a reminder' if d['choice'] == REMIND else 'a request' if d['handover'] else 'a reply'} to {self._yours(d['to'])}" for d in new)
         answer += f" I've drafted {to}."
         return self._show_with(answer, new)
 
@@ -635,11 +625,11 @@ class Sorter:
         """(number, draft) that's meant: by number, by who it's to, or the one shown last. (0, None) if that isn't clear."""
         drafts = self.drafts()
         which = str(which or "").strip().lower()
-        n = _NUMBERS.get(which) or (int(which) if which.isdigit() else 0)
+        n = NUMBER_WORDS.get(which) or (int(which) if which.isdigit() else 0)
         if n:
             return (n, drafts[n - 1]) if n <= len(drafts) else (0, None)
-        if words := _content(which):
-            fits = [(n, d) for n, d in enumerate(drafts, 1) if any(_same_word(w, v) for w in words for v in _content(f"{d['to']} {d['title']}"))]
+        if words := content_words(which):
+            fits = [(n, d) for n, d in enumerate(drafts, 1) if any(same_word(w, v) for w in words for v in content_words(f"{d['to']} {d['title']}"))]
             if len(fits) == 1:
                 return fits[0]
         if self._draft and datetime.now() < self._draft[1] and (hit := next(((n, d) for n, d in enumerate(drafts, 1) if d["id"] == self._draft[0]), None)):
@@ -666,7 +656,7 @@ class Sorter:
             return self._show_with(f"This is the draft to {self._yours(one['to'])} ({one['title']}).", [one], n if len(drafts) > 1 else None)
         if which or aloud:
             return self._which()
-        return self._show_with(f"You have {_count(len(drafts), 'draft')} to review: {'; '.join(self._yours(d['to']) + ' (' + d['title'] + ')' for d in drafts[:MOST_SAID])}"
+        return self._show_with(f"You have {counted(len(drafts), 'draft')} to review: {'; '.join(self._yours(d['to']) + ' (' + d['title'] + ')' for d in drafts[:MOST_SAID])}"
                                + (f"; and {len(drafts) - MOST_SAID} more" if len(drafts) > MOST_SAID else "") + f". They're in the sidebar. {_NOTHING_SENT}", drafts)
 
     def copy_draft(self, which=None):
@@ -692,7 +682,7 @@ class Sorter:
         n, d = self._pick(which)
         if not d:
             return self._which()
-        text = self._rewritten(d, self.heard or _given(change) or "")
+        text = self._rewritten(d, self.heard or argument(change) or "")
         if not text:
             return "I couldn't make that change without adding something you didn't say, so the draft is as it was."
 
@@ -708,16 +698,16 @@ class Sorter:
         owed = self.owed(late=False)
         if not owed:
             return "You're not waiting for an answer from anyone that I know of."
-        words = [w for w in _content(_given(who) or "") if any(_same_word(w, h) for h in _content(self.heard))]
-        hits = [i for i in owed if any(_same_word(w, v) for w in words for v in _content(f"{i['who']} {i['title']}"))] if words else [i for i in owed if i["by"] < self.tasks.today().isoformat()] or owed
+        words = [w for w in content_words(argument(who) or "") if any(same_word(w, h) for h in content_words(self.heard))]
+        hits = [i for i in owed if any(same_word(w, v) for w in words for v in content_words(f"{i['who']} {i['title']}"))] if words else [i for i in owed if i["by"] < self.tasks.today().isoformat()] or owed
         if not hits:
-            return f"I don't see anything that you're waiting for from {_given(who)}."
+            return f"I don't see anything that you're waiting for from {argument(who)}."
         if words and len(hits) > 1:
             return f"Which one do you mean: {'; '.join(i['title'] + ', from ' + i['who'] for i in hits[:MOST_SAID])}?"
         for i in hits:
             self._forget_drafts(i["key"])
         new = self._add_drafts([self._new_draft(i, REMIND, i["who"], reminder_body(i)) for i in hits])
-        return self._show_with(f"I've drafted {_join('a reminder to ' + i['who'] + ' about ' + i['title'] for i in hits)}. {_NOTHING_SENT}", new)
+        return self._show_with(f"I've drafted {joined('a reminder to ' + i['who'] + ' about ' + i['title'] for i in hits)}. {_NOTHING_SENT}", new)
 
     def _reminder_for(self, id):
         """emails.py opens your email because somebody hasn't answered it: a reminder to go with that, or ''."""
@@ -743,7 +733,7 @@ class Sorter:
             return self._quick_line(found)
         said = "; ".join(t["title"] + (f", with {self._yours(t['sorted'].get('who', 'someone'))} since {spoken_day(_day(t['sorted']['on']), today)}" if choice == DELEGATE else
                                        f", {spoken_day(_day(t['due']), today)}" if t["due"] else "") for t in found[:MOST_SAID])
-        return f"{ {DELEGATE: 'You delegated', LATER: 'You scheduled', DO: 'You chose to do yourself'}[choice]} {_count(len(found), 'action')}: {said}."
+        return f"{ {DELEGATE: 'You delegated', LATER: 'You scheduled', DO: 'You chose to do yourself'}[choice]} {counted(len(found), 'action')}: {said}."
 
     def weigh_action(self, task=None):
         """'Is the webinar worth my time?': what it thinks of one action."""
@@ -755,12 +745,12 @@ class Sorter:
 
     def _named(self, title):
         """The task that's meant, as an item, or what to say when that isn't clear."""
-        if self._is_open() and not (set(_content(title or "")) - set(_content(self.item["title"]))):
+        if self._is_open() and not (set(content_words(title or "")) - set(content_words(self.item["title"]))):
             return self.item
         tasks = [t for t in self.tasks.store.load() if t["status"] != "done"]
-        hits, exact = self.tasks._find(_given(title) or "", tasks, tasks)
-        heard = _content(self.heard)
-        hits = [t for t in hits if any(_same_word(w, h) for w in _content(f"{t['title']} {self._action(t)['who']}") for h in heard)]
+        hits, exact = self.tasks._find(argument(title) or "", tasks, tasks)
+        heard = content_words(self.heard)
+        hits = [t for t in hits if any(same_word(w, h) for w in content_words(f"{t['title']} {self._action(t)['who']}") for h in heard)]
         if exact and len(hits) == 1:
             return self._action(hits[0])
         if hits:
@@ -783,8 +773,8 @@ class Sorter:
         if not choice:
             return None
         day = parse_due(self.heard, self.tasks.today()) if choice in (LATER, WAIT) else None
-        name = _given(who) or ""
-        if not any(_same_word(w, h) for w in _content(name) for h in _content(self.heard)):
+        name = argument(who) or ""
+        if not any(same_word(w, h) for w in content_words(name) for h in content_words(self.heard)):
             name = self._name_in(self.heard) if choice == DELEGATE else ""
         return self._then(item, self._decide(item, choice, day, name))
 
@@ -811,13 +801,13 @@ class Sorter:
         n = len(self.actions())
         if n:
             late = len(self.owed())
-            out.append(Topic("sort", "sort", 86, f"{_count(n, 'action')} from others {'is' if n == 1 else 'are'} waiting for your decision"
-                             + (f", and {_count(late, 'answer')} to you {'is' if late == 1 else 'are'} late" if late else "") + ". Shall we go through them now?"))
+            out.append(Topic("sort", "sort", 86, f"{counted(n, 'action')} from others {'is' if n == 1 else 'are'} waiting for your decision"
+                             + (f", and {counted(late, 'answer')} to you {'is' if late == 1 else 'are'} late" if late else "") + ". Shall we go through them now?"))
         raised = self._load()["raised"]
         for t in self._sorted(DELEGATE):
             last = max(_day(t["sorted"]["on"]), _day(raised.get(t["title"])) or date.min)
             if t["status"] == "blocked" and today.weekday() < 5 and working_days(last, SOON) <= today:
-                out.append(Topic("task", f"task:{t['title']}", 74, f"{_cap(spoken_day(_day(t['sorted']['on']), today) if (today - _day(t['sorted']['on'])).days < 2 else _on(_day(t['sorted']['on']), today))} "
+                out.append(Topic("task", f"task:{t['title']}", 74, f"{capital(spoken_day(_day(t['sorted']['on']), today) if (today - _day(t['sorted']['on'])).days < 2 else on_day(_day(t['sorted']['on']), today))} "
                                  f"you gave this to {self._yours(t['sorted'].get('who', 'someone'))}: {t['title']}. Is it done?", task=t, about=t["title"]))
         return out
 
@@ -844,9 +834,9 @@ class Sorter:
             return self.copy_draft(m["n"])
         if self.asking == "start" and datetime.now() < self.until:
             self.asking = ""
-            if _YES.match(text):
+            if said_yes(text):
                 return self.sort_actions()
-            if _NO.match(text) or _STOP.match(text) or _SKIP.match(text):
+            if said_no(text) or _STOP.match(text) or _SKIP.match(text):
                 return "Okay. Say, sort my actions, when it suits you."
             return None
         if self.queue and not self._is_open() and _ON.match(text):
@@ -868,7 +858,7 @@ class Sorter:
             left = len(self.queue) + 1
             tally = self._finish() if sum(self.tally.values()) else ""
             self._close()
-            return f"Okay. {_count(left, 'action')} {'is' if left == 1 else 'are'} left for later." + (tally.replace("That was the last one:", " Decided:") if tally else "")
+            return f"Okay. {counted(left, 'action')} {'is' if left == 1 else 'are'} left for later." + (tally.replace("That was the last one:", " Decided:") if tally else "")
         if _SKIP.match(text):
             return "Okay, I leave it open. " + self._next()
         if _BACK.match(text):
@@ -876,21 +866,24 @@ class Sorter:
         facts = self._facts(item)
         choice, day = self._advice(item, facts)
         said_day = parse_due(text, today)
+        # 'do it' chooses what to do with it, where it's a yes to other questions
+        agrees = said_yes(text, ("good", "as you suggest", "as you suggested")) and not re.search(r"\b(?:do (?:it|this)|i will)\b", text, re.I)
+        refuses = said_no(text, _OTHER_NO)
         if asking == "day":
-            if _YES.match(text):
+            if agrees:
                 return self._then(item, self._decide(item, LATER, self._free_day(_day(item["due"]))))
             if said_day and len(text.split()) <= 8:
                 return self._then(item, self._decide(item, LATER, said_day))
         if asking == "who" and len(text.split()) <= 8 and not _QUESTION.search(text):
             name = self._name_in(text) or re.sub(r"^\W*(?:(?:ask|give it to|to|let|i think|maybe|it's|for)\s+)+|(?:[\s,]+(?:please|can do it|should do it|could do it))+[\s.!]*$|[.!?,]+$", "", text, flags=re.I).strip()
-            if name and name.lower() not in _NOBODY and len(name.split()) <= 3 and not any(p.search(text) for c, p in _CHOICES if c not in (DELEGATE, DO)) and not _NO.match(text):
+            if name and name.lower() not in _NOBODY and len(name.split()) <= 3 and not any(p.search(text) for c, p in _CHOICES if c not in (DELEGATE, DO)) and not refuses:
                 return self._then(item, self._decide(item, DELEGATE, who=name if re.match(r"(?:my|the|our)\b", name, re.I) else name[:1].upper() + name[1:]))
-        if _YES.match(text):
+        if agrees:
             if not choice:
                 self.asking = ""
                 return "What would you like to do with it: do it, do it quickly, schedule, delegate, or ignore?"
             return self._then(item, self._decide(item, choice, day))
-        if _NO.match(text):
+        if refuses:
             return "What would you like instead: " + ("wait longer, or drop it?" if item["kind"] == "owed" else "do it, do it quickly, schedule, delegate, ignore, or skip?")
         if _WHY.match(text):
             return self._reason(item, facts)
@@ -909,7 +902,7 @@ class Sorter:
     def _reason(self, item, facts):
         self.until = datetime.now() + ANSWER_WITHIN
         if item["kind"] == "owed":
-            return f"It should have been there {_on(_day(item['by']), self.tasks.today())}. Shall I draft a reminder?"
+            return f"It should have been there {on_day(_day(item['by']), self.tasks.today())}. Shall I draft a reminder?"
         if "size" not in facts:
             return "I couldn't judge this one. What would you like to do with it?"
         return (f"{self._why(item, facts)}I expect it to take {'only minutes' if facts['size'] == 'minutes' else facts['size']}. That's an estimate from the wording. "
@@ -928,12 +921,12 @@ class Sorter:
         """'Remind Tom about the quote', when Tom owes you one. 'Remind me' is a reminder for you."""
         if not _CHASE.search(text) or re.search(r"\bremind me\b|\bme a reminder\b", text, re.I):
             return False
-        words = [w for w in _content(text) if len(w) > 2]
-        return any(_same_word(w, v) for i in self.owed(late=False) for v in _content(i["who"]) for w in words) or bool(re.search(r"\b(?:follow(?:ing)?[ -]?ups?|chase|nudge)\b", text, re.I) and self.owed(late=False))
+        words = [w for w in content_words(text) if len(w) > 2]
+        return any(same_word(w, v) for i in self.owed(late=False) for v in content_words(i["who"]) for w in words) or bool(re.search(r"\b(?:follow(?:ing)?[ -]?ups?|chase|nudge)\b", text, re.I) and self.owed(late=False))
 
     def _on_the_list(self, text):
-        words = _content(text)
-        return any(sum(any(_same_word(w, v) for w in words) for v in set(_content(t["title"]))) >= 1 for t in self.tasks.store.load() if t["status"] != "done")
+        words = content_words(text)
+        return any(sum(any(same_word(w, v) for w in words) for v in set(content_words(t["title"]))) >= 1 for t in self.tasks.store.load() if t["status"] != "done")
 
     def about(self, text):
         text = text.replace("\u2019", "'")

@@ -15,7 +15,7 @@ import re
 from datetime import date, datetime
 from pathlib import Path
 
-from tasks import _content, _count, _join
+from phrases import content_words, counted, joined
 from toolbox import Tool
 
 DRAFT_EVIDENCE = 25   # most pieces of evidence about one goal that the model reads
@@ -54,7 +54,7 @@ class Results:
         goals, tops = self.goals.all(), self.goals.objectives()
         gaps, everything = self._gaps(), self.evidence.all()
         no_proof = [e for e in everything if not e["where"]]
-        out = ["# Goal results\n", f"Made on {self.today():%B} {self.today().day}, {self.today().year}, from {_count(len(everything), 'piece')} of "
+        out = ["# Goal results\n", f"Made on {self.today():%B} {self.today().day}, {self.today().year}, from {counted(len(everything), 'piece')} of "
                "logged evidence. The number after each piece, like (E3), is its ID in evidence.json.\n"]
         if gaps or no_proof:
             out.append("## Still missing\n")
@@ -148,7 +148,7 @@ class Results:
                 "names, effects or praise that aren't there, and don't say that the objective was met.")
             schema = {"type": "object", "required": ["response"], "properties": {"response": {"type": "string"}}}
             draft = re.sub(r"\s+", " ", str(ask_model(prompt, schema).get("response") or "")).strip()
-            covered = set(_content(draft)) & set(_content(facts))
+            covered = set(content_words(draft)) & set(content_words(facts))
             if len(covered) < 2 or self._made_up(draft, facts + " " + top["title"]):
                 draft = self._plain(mine)
             self.drafts[top["id"]] = (self._key(mine), draft)
@@ -175,7 +175,7 @@ class Results:
             said += ". I'll put better drafts of your responses in it when it's quiet"
         if not gaps:
             return said + ". Every goal has evidence."
-        return f"{said}. There's no evidence yet for {_join(self.goals.name(g['id']) for g in gaps)}."
+        return f"{said}. There's no evidence yet for {joined(self.goals.name(g['id']) for g in gaps)}."
 
     # ---- for the toolbox (toolbox.py says what each of these is for)
     def command(self, text, now=None):

@@ -23,8 +23,8 @@ import threading
 from datetime import date, datetime, timedelta
 from pathlib import Path, PurePath, PureWindowsPath
 
-from tasks import (_NO, _UNDO, _WEEKDAYS, _YES, _YES_START, _content, _count, _given, _join, _same_word, parse_due,
-                   spoken_day)
+from dates import past_day, spoken_day
+from phrases import argument, asks_something, content_words, counted, joined, said_no, said_yes, same_word, says_undo
 from toolbox import Tool
 
 ANSWER_WITHIN = timedelta(minutes=3)  # how long a question about evidence stays open
@@ -38,25 +38,7 @@ _DID = re.compile(r"\b(?:i|we)(?:'ve| have)?(?: \w+ly| just| already| also| now|
                   r"gave|got|won|built|wrote|led|sent|made|set|did|done|taught|spoke|brought|put|took|went|met|cut|won)\b", re.I)
 _NOT_DONE = re.compile(r"\b(?:not|haven't|hasn't|didn't|never|almost|nearly|will|want(?:ed)? to|need(?:ed)? to|have to|had to|should|if)\b", re.I)
 _SKIP = re.compile(r"^(?:(?:no|nope|skip|nothing|none|not now|later|that's|that|is|it|all|leave|just|thanks|thank you|more|to add|please)\b[\s,.!]*)+$", re.I)
-_QUESTION = re.compile(r"^(?:what|who|when|where|why|how|which|is|are|does|did|do|can|could|will|would)\b|\?\s*$", re.I)
 _WRONG = re.compile(r"^(?:no|nope|yes|yeah|actually|rather|it|its|it's|that|that's|for|to|towards?|goal|objective|g ?\d+)\b[^?]*$", re.I)
-
-
-def past_day(text, today):
-    """The day something was done: 'yesterday', 'last Friday', 'December 3'. None if it isn't clear."""
-    if m := re.search(r"\b(" + "|".join(_WEEKDAYS) + r")\b", text.lower()):
-        return today - timedelta(days=(today.weekday() - _WEEKDAYS.index(m[1])) % 7 or 7)
-    if re.search(r"\blast week\b", text, re.I):
-        return today - timedelta(days=today.weekday() + 3)  # its Friday
-    if re.search(r"\blast (?:night|evening)\b", text, re.I):
-        return today - timedelta(days=1)
-    day = parse_due(text, today)
-    if day and day > today and not re.search(r"\d{4}", text):
-        try:
-            day = day.replace(year=day.year - 1)
-        except ValueError:
-            return None
-    return day if day and day <= today else None
 
 
 def spoken_place(where):
@@ -179,7 +161,7 @@ class Evidence:
         self.open = {"kind": kind, "turn": self.turn, "until": datetime.now() + ANSWER_WITHIN, **about}
 
     def _names(self, ids):
-        return _join(self.goals.name(i) for i in ids)
+        return joined(self.goals.name(i) for i in ids)
 
     def _logged(self, entry):
         """What to say about new evidence, with a question about what's missing."""
@@ -199,7 +181,7 @@ class Evidence:
         """The question for the end of the day."""
         today = [e["what"] for e in self.all() if e["date"] == self.today().isoformat()]
         if today:
-            return f"Today I logged {_join(today[-3:])} for your goals. Did anything else move a goal forward?"
+            return f"Today I logged {joined(today[-3:])} for your goals. Did anything else move a goal forward?"
         return "Before the day is over: did anything today move one of your goals forward?"
 
     def _answer(self, text):
@@ -215,7 +197,7 @@ class Evidence:
                 self.expected = expected  # until the model has looked at it
             return None
         if question["kind"] == "details":
-            if _QUESTION.search(text):  # something else
+            if asks_something(text):  # something else
                 self.open = None
                 return None
             if _SKIP.match(text):
@@ -223,13 +205,13 @@ class Evidence:
                 return "Okay, it's logged as it is."
             return None  # the model finds the result and the place in it
         self.open = None
-        no, named = _NO.match(text), self.goals.mentioned(text) if _WRONG.match(text) and len(text.split()) <= 12 else []
+        named = self.goals.mentioned(text) if _WRONG.match(text) and len(text.split()) <= 12 else []
         if named:
             ids = [g["id"] for g in named]
             ids = ids if re.search(r"\d|\bgoal\b", text) else ids[:1]
-        elif no and not text[no.end():].strip(" .!") or re.search(r"\bno goal\b|\bnot? .*\bany goal\b", text, re.I):
+        elif said_no(text, verbs=("log", "save", "add")) or re.search(r"\bno goal\b|\bnot? .*\bany goal\b", text, re.I):
             return "Okay, it isn't linked to a goal." if question.get("id") else "Okay, I won't log it."
-        elif question["goals"] and _YES.match(text) and _YES_START.match(text):
+        elif question["goals"] and said_yes(text, ("log", "save", "add")):
             ids = question["goals"]
         else:
             return None
@@ -241,11 +223,11 @@ class Evidence:
     # ================================================================ what the model can call
     def _said(self, words):
         """Were these words really said? A detail that the model made up must not become evidence."""
-        content, said = _content(words or ""), _content(self.asked)
-        return bool(content) and sum(any(_same_word(w, v) for v in said) for w in content) >= 0.75 * len(content)
+        content, said = content_words(words or ""), content_words(self.asked)
+        return bool(content) and sum(any(same_word(w, v) for v in said) for w in content) >= 0.75 * len(content)
 
     def _checked(self, value):
-        value = (_given(value) or "").strip(" .")
+        value = (argument(value) or "").strip(" .")
         return value if value and self._said(value) else None
 
     def _goals_said(self):
@@ -270,12 +252,12 @@ class Evidence:
         if not (ids or id or explicit or self.expected):
             return None  # 'I finished lunch'
         day = self.today()
-        if (when := _given(when)) and self._said(when):
+        if (when := argument(when)) and self._said(when):
             day = past_day(when, day)
             if not day:
                 return f"I didn't understand when that was, so I haven't logged it. Try something like, yesterday, or {self.today():%B} 3."
         entry = {"what": what, "result": self._checked(result), "where": self._checked(where), "date": day.isoformat()}
-        if entry["result"] and set(_content(entry["result"])) <= set(_content(what)):
+        if entry["result"] and set(content_words(entry["result"])) <= set(content_words(what)):
             entry["result"] = None  # the model repeated itself
         if ids:
             self.expected, self.fresh = None, True
@@ -291,9 +273,9 @@ class Evidence:
 
     def _open_task(self):
         """The title of the open task that was said to be done, if all its words were said."""
-        said = _content(self.asked)
-        fits = [t["title"] for t in self.tasks.store.load() if t["status"] != "done" and (words := _content(t["title"]))
-                and all(any(_same_word(w, v) for v in said) for w in words) and len(words) > 1]
+        said = content_words(self.asked)
+        fits = [t["title"] for t in self.tasks.store.load() if t["status"] != "done" and (words := content_words(t["title"]))
+                and all(any(same_word(w, v) for v in said) for w in words) and len(words) > 1]
         return fits[0] if len(fits) == 1 else None
 
     def _which(self, words=None):
@@ -301,9 +283,9 @@ class Evidence:
         items = self.all()
         if self.open and self.open["kind"] == "details":
             return next((e for e in items if e["id"] == self.open["id"]), None)
-        wanted = [w for w in _content(words or "") if w not in ("evidence", "last", "proof")]
+        wanted = [w for w in content_words(words or "") if w not in ("evidence", "last", "proof")]
         if wanted and self._said(words):
-            fits = [e for e in items if all(any(_same_word(w, v) for v in _content(e["what"])) for w in wanted)]
+            fits = [e for e in items if all(any(same_word(w, v) for v in content_words(e["what"])) for w in wanted)]
             if len(fits) == 1 or len({e["what"] for e in fits}) == 1:
                 return fits[-1]
             return None
@@ -325,7 +307,7 @@ class Evidence:
         parts = [f"the result: {entry['result']}"] if "result" in new else []
         parts += [f"where the proof is: {entry['where']}"] if "where" in new else []
         parts += [f"that it's for {self._names(entry['goals'])}"] if "goals" in new else []
-        return f"Okay, I've noted {_join(parts)}."
+        return f"Okay, I've noted {joined(parts)}."
 
     def remove_evidence(self, evidence=None):
         found = self._which(evidence)
@@ -336,7 +318,7 @@ class Evidence:
         return f"Okay, I removed the evidence {found['what']}."
 
     def list_evidence(self, goal=None):
-        named = self._goals_said() or ([id] if (id := self.goals.find(_given(goal) or "")) and self.goals.mentioned(self.asked) else [])
+        named = self._goals_said() or ([id] if (id := self.goals.find(argument(goal) or "")) and self.goals.mentioned(self.asked) else [])
         if not named:
             items = self.all()
             if not items:
@@ -344,10 +326,10 @@ class Evidence:
             without = [g["id"] for g in self.goals.objectives() if not self.all(g["id"])]
             counts = [f"{len(n)} for {self.goals.name(g['id'])}" for g in self.goals.objectives() if (n := self.all(g["id"]))]
             loose = [e for e in items if not any(self.goals.get(i) for i in e["goals"])]
-            said = f"I have {_count(len(items), 'piece')} of evidence" + (f": {_join(counts)}" if counts else "") + "."
+            said = f"I have {counted(len(items), 'piece')} of evidence" + (f": {joined(counts)}" if counts else "") + "."
             if loose:
                 said += f" {len(loose)} without a goal: {'; '.join(e['what'] for e in loose[-SPOKEN:])}."
-            return said + (f" There's nothing yet for {_join(self.goals.name(i) for i in without)}." if without else "")
+            return said + (f" There's nothing yet for {joined(self.goals.name(i) for i in without)}." if without else "")
         said = []
         for id in named:
             items = self.all(id)
@@ -358,18 +340,18 @@ class Evidence:
                      + (f", result: {e['result']}" if e["result"] else "") + (f", proof: {spoken_place(e['where'])}" if e["where"] else "")
                      for e in reversed(items[-SPOKEN:])]
             more = f" And {len(items) - SPOKEN} older." if len(items) > SPOKEN else ""
-            said.append(f"For {self.goals.name(id)}, I have {_count(len(items), 'piece')} of evidence: {'; '.join(lines)}.{more}")
+            said.append(f"For {self.goals.name(id)}, I have {counted(len(items), 'piece')} of evidence: {'; '.join(lines)}.{more}")
         return " ".join(said)
 
     def _progress(self, id):
         items = self.all(id)
-        return f"{_count(len(items), 'piece')} of evidence: {'; '.join(e['what'] for e in items[-SPOKEN:])}" if items else ""
+        return f"{counted(len(items), 'piece')} of evidence: {'; '.join(e['what'] for e in items[-SPOKEN:])}" if items else ""
 
     # ---- for the toolbox (toolbox.py says what each of these is for)
     def command(self, text, now=None):
         self.turn += 1
         self.asked, (fresh, self.fresh) = text, (self.fresh, False)
-        if fresh and _UNDO.match(text):
+        if fresh and says_undo(text):
             return self.remove_evidence()
         return self._answer(text)
 

@@ -6,22 +6,15 @@ The code works this out from your words, because a small model leaves the date o
 import re
 from datetime import datetime, time, timedelta
 
-WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
-MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
-_NUMBERS = {w: n for n, w in enumerate("one two three four five six seven eight nine ten eleven twelve".split(), 1)} | {
-    "a": 1, "an": 1, "couple of": 2, "a couple of": 2, "few": 3, "a few": 3}
-_N = r"(\d+|(?:a )?(?:couple of|few)|" + "|".join(sorted(_NUMBERS, key=len, reverse=True)) + r")"
-_MONTH = r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+from dates import AMOUNT, MONTH, WEEKDAYS, amount, month_number
+from phrases import AMOUNTS
+
 
 NEW = re.compile(r"\b(?:creat\w+|new|added|made|arrived|saved|downloaded)\b", re.I)
 CHANGED = re.compile(r"\b(?:modif\w+|chang\w+|edit\w+|updat\w+|touched|worked on)\b", re.I)
 NEWEST = re.compile(r"\b(?:newest|latest|most recent(?:ly)?|last (?:changed|modified|edited|updated|created|added|files?|documents?|\d+ files?))\b", re.I)
 # a month or a weekday may as well be part of a name, so it needs one of these in front
 _AT = r"(?:(?:from|on|since|before|after|until|during|dated|of|for|in)\s+(?:the\s+)?(?:last\s+)?)"
-
-
-def _number(word):
-    return int(word) if word.isdigit() else _NUMBERS.get(word, 1)
 
 
 def _month_start(year, month):
@@ -50,16 +43,16 @@ def asked(text, now=None):
 def _span(t, now):
     today = _day(now.date())
     a_day = timedelta(days=1)
-    if m := re.search(rf"\b(?:last|past|previous)\s+(?:{_N}\s+)?(minute|hour|day)s?\b(?<!last day)", t):
-        n = _number(m[1] or "1")
+    if m := re.search(rf"\b(?:last|past|previous)\s+(?:{AMOUNT}\s+)?(minute|hour|day)s?\b(?<!last day)", t):
+        n = amount(m[1] or "1")
         if m[2] != "day":
             return now - timedelta(**{m[2] + "s": n}), now + a_day, f"in the last {'' if n == 1 else f'{n} '}{m[2]}{'' if n == 1 else 's'}"
         return today - a_day * (n - 1 if n > 1 else 1), today + a_day, f"in the last {n} days"
-    if m := re.search(rf"\b(?:last|past|previous)\s+{_N}\s+(week|month)s\b", t):
-        n = _number(m[1])
+    if m := re.search(rf"\b(?:last|past|previous)\s+{AMOUNT}\s+(week|month)s\b", t):
+        n = amount(m[1])
         return today - a_day * (7 if m[2] == "week" else 30) * n, today + a_day, f"in the last {n} {m[2]}s"
-    if m := re.search(rf"\b{_N}\s+(day|week|month)s?\s+ago\b", t):
-        n = _number(m[1])
+    if m := re.search(rf"\b{AMOUNT}\s+(day|week|month)s?\s+ago\b", t):
+        n = amount(m[1])
         if m[2] == "day":
             return today - a_day * n, today - a_day * (n - 1), f"{n} day{'' if n == 1 else 's'} ago"
         if m[2] == "week":
@@ -94,20 +87,20 @@ def _span(t, now):
         if named or re.search(rf"\b{_AT}{m[1]}\b", t):
             day = today - a_day * ((today.weekday() - WEEKDAYS.index(m[1])) % 7 or 7)
             return day, day + a_day, f"on {m[1].capitalize()}"
-    day_first = re.search(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?{_MONTH}\b(?:,?\s+(20\d\d))?(?! folder)", t)
-    month_first = re.search(rf"\b{_MONTH}\s+(\d{{1,2}})(?:st|nd|rd|th)?\b(?!\d)(?:,?\s+(20\d\d))?(?! folder)", t)
+    day_first = re.search(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?{MONTH}(?:,?\s+(20\d\d))?(?! folder)", t)
+    month_first = re.search(rf"\b{MONTH}\s+(\d{{1,2}})(?:st|nd|rd|th)?\b(?!\d)(?:,?\s+(20\d\d))?(?! folder)", t)
     if (m := day_first or month_first) and (named or re.search(rf"\b{_AT}{re.escape(m[0])}", t)):
         number, month = (m[1], m[2]) if day_first else (m[2], m[1])
         try:
-            day = datetime(int(m[3] or today.year), MONTHS.index(month[:3]) + 1, int(number))
+            day = datetime(int(m[3] or today.year), month_number(month), int(number))
         except ValueError:
             return None
         if day > today and not m[3]:
             day = day.replace(year=day.year - 1) if (day.month, day.day) != (2, 29) else day
         return day, day + a_day, f"on {day:%B} {day.day}" + (f", {day.year}" if day.year != today.year else "")
-    if (m := re.search(rf"\b{_MONTH}\b(?:\s+(20\d\d))?(?! folder)", t)) and (named or re.search(rf"\b{_AT}{re.escape(m[0])}", t)) \
+    if (m := re.search(rf"\b{MONTH}(?:\s+(20\d\d))?(?! folder)", t)) and (named or re.search(rf"\b{_AT}{re.escape(m[0])}", t)) \
             and not (m[1] == "may" and not re.search(r"\b(?:in|since|before|during|from|of|last) may\b", t)):
-        month = MONTHS.index(m[1][:3]) + 1
+        month = month_number(m[1])
         start = datetime(int(m[2] or today.year - (month > today.month)), month, 1)
         return start, _month_start(start.year, month + 1), f"in {start:%B %Y}"
     if named and (m := re.search(r"\b(?:in|since|before|after|during) (20\d\d)\b(?! folder)", t)):
@@ -119,4 +112,4 @@ def _span(t, now):
 FILLER = frozenset("""today yesterday morning afternoon evening tonight week weeks month months year years day days hour hours minute minutes last past
     previous this since before after until during recent recently lately latest newest ago now created create creation made make new added add modified modify modification
     changed change changes changing edited edit updated update updates touched worked dated date saved instead only also just got get been were was did show list see tell give
-    most couple few and""".split()) | set(WEEKDAYS) | set(_NUMBERS)
+    most couple few and""".split()) | set(WEEKDAYS) | set(AMOUNTS)

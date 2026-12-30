@@ -4,7 +4,7 @@ from datetime import date, datetime
 
 import pytest
 
-from activity import days_asked
+from dates import add_months, days_asked, parse_due, past_day
 from memory import split_fact
 from wording import ago, part_of_day
 
@@ -86,21 +86,50 @@ def test_other_questions_have_no_window(text):
     assert days_asked(text, TODAY) is None
 
 
-# Known bugs, found while writing these tests. Each one says what should happen; strict means the
-# test run fails once the bug is fixed, as a reminder to move the case up to the tests above.
 @pytest.mark.parametrize("text, today, expected", [
-    pytest.param("What did we talk about the day before yesterday?", TODAY, day(12, 21),
-                 id="day-before-yesterday-read-as-yesterday"),
-    pytest.param("What were the 3 decisions we talked about?", TODAY, None,
-                 id="3-decisions-read-as-december-3"),
-    pytest.param("What did I say on December 20, 2024?", TODAY, day(12, 20, 2024),
-                 id="year-is-ignored"),
-    pytest.param("What did I say on February 29?", date(2025, 1, 10), day(2, 29, 2024),
-                 id="february-29-not-found-in-other-years"),
+    ("What did we talk about the day before yesterday?", TODAY, day(12, 21)),
+    ("What were the 3 decisions we talked about?", TODAY, None),  # not December 3
+    ("What did I say on December 20, 2024?", TODAY, day(12, 20, 2024)),
+    ("What did I say on February 29?", date(2025, 1, 10), day(2, 29, 2024)),
 ])
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="known bug in days_asked")
-def test_known_bugs(text, today, expected):
+def test_what_used_to_go_wrong(text, today, expected):
     assert days_asked(text, today) == expected
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("the day before yesterday", date(2026, 12, 21)),
+    ("two days ago", date(2026, 12, 21)),
+    ("this week", TODAY),                  # used to be a day in the year before
+    ("this month", TODAY),
+    ("last Friday", date(2026, 12, 18)),
+    ("Wednesday", date(2026, 12, 16)),
+    ("last week", date(2026, 12, 18)),
+    ("December 24", date(2025, 12, 24)),
+    ("tomorrow", None),
+    ("in 3 days", None),
+    ("next week", None),
+])
+def test_a_day_that_was(text, expected):
+    assert past_day(text, TODAY) == expected
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("February 29", date(2028, 2, 29)),
+    ("the 28th of December", date(2026, 12, 28)),
+    ("Sept. 5", date(2027, 9, 5)),
+    ("December 20, 2024", date(2024, 12, 20)),
+    ("the 3 decisions", None),
+    ("marketing 5", None),
+    ("in a couple of months", date(2027, 2, 23)),
+])
+def test_a_day_to_come(text, expected):
+    assert parse_due(text, TODAY) == expected
+
+
+def test_months_of_different_lengths():
+    assert add_months(date(2027, 1, 31), 1) == date(2027, 2, 28)
+    assert add_months(date(2026, 12, 31), 2) == date(2027, 2, 28)
+    assert add_months(date(2027, 3, 15), -3) == date(2026, 12, 15)
 
 
 @pytest.mark.parametrize("stamp, expected", [

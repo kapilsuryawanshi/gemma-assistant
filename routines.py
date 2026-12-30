@@ -22,7 +22,9 @@ import threading
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from tasks import PRIORITIES, parse_due, spoken_day
+from dates import WEEKDAYS, parse_due, spoken_day
+from phrases import ORDINALS, joined, said_no, said_yes, same_word
+from tasks import PRIORITIES
 from toolbox import Tool
 
 SHORTEST_GAP = 15      # minutes; anything more often would be nagging, and keep the model busy
@@ -52,7 +54,6 @@ _OUTSIDE = {  # what it would need for some jobs, but doesn't have
 # {"kind": "month", "day": 1, "times": ["09:00"]}                                      31 = the last day
 # {"kind": "month", "nth": 1, "weekday": 0, "times": ["09:00"]}                        -1 = the last one
 
-_WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 _NUMBERS = {w: n for n, w in enumerate("""zero one two three four five six seven eight nine ten eleven twelve thirteen
     fourteen fifteen sixteen seventeen eighteen nineteen twenty""".split())}
 _NUMBERS.update({"thirty": 30, "forty": 40, "forty-five": 45, "fifty": 50, "sixty": 60, "ninety": 90})
@@ -170,14 +171,14 @@ def parse_schedule(text, now=None, repeats=None):
     t = re.sub(r"\b(?:week ?days?|(?:work|business) ?days?|working days?)\b", " weekdays ", t)
     days, off = None, set()
     if m := re.search(r"\b(?:except|but not|excluding|apart from)\b(.*)", t):
-        off = {i for i, d in enumerate(_WEEKDAYS) if d in m[1]} | ({5, 6} if "weekend" in m[1] else set())
+        off = {i for i, d in enumerate(WEEKDAYS) if d in m[1]} | ({5, 6} if "weekend" in m[1] else set())
         t = re.sub(r"\b(?:except|but not|excluding|apart from)\b(?:\s*(?:on|the|for|and|,|weekends?|" + _DAY_NAME + r"s?))+", " ", t)
         if not off:
             raise BadSchedule("I didn't understand which days to leave out.")
     if m := re.search(rf"\b({_DAY_NAME})s? (?:to|through|thru|until|till) ({_DAY_NAME})s?\b", t):
-        a, b = _WEEKDAYS.index(m[1]), _WEEKDAYS.index(m[2])
+        a, b = WEEKDAYS.index(m[1]), WEEKDAYS.index(m[2])
         days = {(a + i) % 7 for i in range((b - a) % 7 + 1)}
-    elif named := {i for i, d in enumerate(_WEEKDAYS) if re.search(rf"\b{d}s?\b", t)}:
+    elif named := {i for i, d in enumerate(WEEKDAYS) if re.search(rf"\b{d}s?\b", t)}:
         days = named
     elif "weekdays" in t:
         days = {0, 1, 2, 3, 4}
@@ -217,7 +218,7 @@ def parse_schedule(text, now=None, repeats=None):
     if re.search(r"\bmonth(?:ly|s)?\b", t):
         if m := re.search(rf"\b(first|second|third|fourth|last|1st|2nd|3rd|4th) ({_DAY_NAME})\b", t):
             nth = _NTH.get(m[1]) or int(m[1][0])
-            month = {"nth": nth, "weekday": _WEEKDAYS.index(m[2])}
+            month = {"nth": nth, "weekday": WEEKDAYS.index(m[2])}
             t = t.replace(m[0], " ")
         elif m := re.search(r"\b(\d{1,2})(?:st|nd|rd|th)\b|\b(first|last)(?: day)?\b|\bday (\d{1,2})\b", t):
             day = int(m[1] or m[3] or {"first": 1, "last": 31}[m[2]])
@@ -322,11 +323,6 @@ def _spoken_clock(clock):
     return f"{h % 12 or 12}{f':{m:02}' if m else ''} {'AM' if h < 12 else 'PM'}"
 
 
-def _join(items):
-    items = list(items)
-    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
-
-
 def _spoken_days(days):
     if len(days) == 7:
         return "every day"
@@ -335,8 +331,8 @@ def _spoken_days(days):
     if days == [5, 6]:
         return "every Saturday and Sunday"
     if len(days) == 6:
-        return f"every day except {_WEEKDAYS[(set(range(7)) - set(days)).pop()].capitalize()}"
-    return "every " + _join(_WEEKDAYS[d].capitalize() for d in days)
+        return f"every day except {WEEKDAYS[(set(range(7)) - set(days)).pop()].capitalize()}"
+    return "every " + joined(WEEKDAYS[d].capitalize() for d in days)
 
 
 def _ordinal(n):
@@ -351,7 +347,7 @@ def spoken_schedule(s):
         if len(s["days"]) < 7:
             said += ", " + _spoken_days(s["days"])
         return said + (f", between {_spoken_clock(s['from'])} and {_spoken_clock(s['to'])}" if s["from"] else "")
-    at = " at " + _join(_spoken_clock(c) for c in s["times"])
+    at = " at " + joined(_spoken_clock(c) for c in s["times"])
     if s["kind"] == "days":
         return _spoken_days(s["days"]) + at
     if s["kind"] == "gap":
@@ -363,7 +359,7 @@ def spoken_schedule(s):
     if "day" in s:
         return f"on the {'last day' if s['day'] == 31 else _ordinal(s['day'])} of every month" + at
     nth = next(w for w, n in _NTH.items() if n == s["nth"])
-    return f"on the {nth} {_WEEKDAYS[s['weekday']].capitalize()} of every month" + at
+    return f"on the {nth} {WEEKDAYS[s['weekday']].capitalize()} of every month" + at
 
 
 def _spoken_moment(at, now):
@@ -560,11 +556,7 @@ _ONLY_IF = re.compile(r"\b(?:warn|alert|notify|tell) me (?:only )?(?:if|when)\b|
 # 'I go running every morning' tells something about you, and asks for nothing.
 _JUST_TELLING = re.compile(r"^\s*(?:(?:well|so|and|oh|yeah)[\s,]+)*(?:i|we|he|she|they|my \w+)\b(?!.*\b(?:you|your|me|us|remind\w*|routine|"
                            r"want|need|like|should|please)\b)[^,.;:!?]*[.!]?\s*$", re.I)
-_YES = re.compile(r"^(?:(?:yes|yeah|yep|yup|sure|ok|okay|correct|right|exactly|please|go ahead|do|it|that|remove|delete|stop|"
-                  r"cancel|the|routine|thanks|thank you)\b[\s,.!]*)+$", re.I)
-_NO = re.compile(r"^(?:no|nope|nah|never ?mind|don't|do not|leave it|keep it|forget it)\b[\s,.!]*(?:thanks|thank you|leave it|"
-                 r"keep it|do it|do that)?[\s,.!]*$", re.I)
-_ORDINALS = {"first": 0, "second": 1, "third": 2, "fourth": 3, "last": -1}
+_VERBS = ("remove", "delete", "stop", "cancel")
 _FILLER = frozenset("""a an the i my me you your it its this that one ones of in on at to for with and or is are be please
     routine routines schedule scheduled job jobs check every day do does stop start remove delete cancel pause resume run
     change now not no don't more any want need can could""".split())
@@ -573,11 +565,6 @@ _FILLER = frozenset("""a an the i my me you your it its this that one ones of in
 def _words(text):
     words = (re.sub(r"'s$", "", w) for w in re.findall(r"[^\W_]+(?:'\w+)?", str(text).lower().replace("\u2019", "'")))
     return [w for w in words if w not in _FILLER and len(w) > 1]
-
-
-def _similar(a, b):
-    a, b = (re.sub(r"(?:ing|ed|es|s|e)$", "", w) if len(w) > 4 else w for w in (a, b))
-    return a == b
 
 
 def _true(value):
@@ -682,7 +669,7 @@ class Routines:
         if len(listed) == 1 and str(number or "").strip() in ("", "0"):
             return act(listed[0])
         self._ask("which", (listed, act))
-        return f"Which routine should I {verb}: {_join(x['name'] for x in listed)}?"
+        return f"Which routine should I {verb}: {joined(x['name'] for x in listed)}?"
 
     def _ask(self, kind, details):
         self.waiting = (kind, details, self.asked[1] + ANSWER_WITHIN)
@@ -785,7 +772,7 @@ class Routines:
                  "schedule": schedule, "active": True, "created": now.strftime(STAMP), "next": at.strftime(STAMP),
                  "last": None, "said": [], "reminder": bool(_REMIND_ME.search(said)) or is_reminder(draft)}
             self.store.save(items + [r])
-        looks = f" I'll look at {_join(SOURCES[s] for s in r['uses'])}" if r["uses"] else ""
+        looks = f" I'll look at {joined(SOURCES[s] for s in r['uses'])}" if r["uses"] else ""
         if r.get("skill"):
             looks = f" I'll use the skill {r['skill'].replace('-', ' ')}"
         if r["only_if"]:
@@ -806,7 +793,7 @@ class Routines:
         if on:
             said += f" Next is {on[0]['name']}, {_spoken_moment(datetime.strptime(on[0]['next'], STAMP), now)}." if len(on) > 1 else ""
         if off := [r["name"] for r in items if not r["active"]]:
-            said += f" {_join(off)[:1].upper() + _join(off)[1:]} {'is' if len(off) == 1 else 'are'} paused."
+            said += f" {joined(off)[:1].upper() + joined(off)[1:]} {'is' if len(off) == 1 else 'are'} paused."
         return said.strip()
 
     def change_routine(self, number=None, new_when=None, new_activity=None, state=None):
@@ -850,7 +837,7 @@ class Routines:
             self.failures.pop(r["id"], None)
             self.store.update(r["id"], next=at.strftime(STAMP), **values)
             after = f" Next time is {_spoken_moment(at, now)}." if values.get("active", r["active"]) else ""
-            return f"Okay, {r['name']} {_join(done)}.{after}"
+            return f"Okay, {r['name']} {joined(done)}.{after}"
 
         return self._with(number, "change", act)
 
@@ -903,10 +890,10 @@ class Routines:
 
     def _answer(self, waiting, text, now):
         kind, details, _ = waiting
-        if _NO.match(text):
+        if said_no(text, verbs=_VERBS, about=("routine",)):
             return "Okay, I haven't set it up." if kind == "when" else "Okay, I left it as it is."
         if kind == "remove":
-            return self._remove(details) if _YES.match(text) else None
+            return self._remove(details) if said_yes(text, _VERBS, ("routine",)) else None
         if kind == "when":
             draft, before = details
             if len(text.split()) > 15 or not (REPEATS.search(text) or re.search(r"\d|noon|midnight|morning|evening|day\b", text, re.I)):
@@ -917,10 +904,10 @@ class Routines:
         words = _words(text)
         if len(text.split()) > 10 or not words:
             return None
-        if len(words) == 1 and words[0] in _ORDINALS:
-            n = _ORDINALS[words[0]]
+        if len(words) == 1 and words[0] in ORDINALS:
+            n = ORDINALS[words[0]]
             return act(listed[n]) if n < len(listed) else None
-        fits = [r for r in listed if all(any(_similar(w, v) for v in _words(r["name"])) for w in words)]
+        fits = [r for r in listed if all(any(same_word(w, v) for v in _words(r["name"])) for w in words)]
         return act(fits[0]) if len(fits) == 1 else None
 
     def instead_of(self, text):
@@ -937,7 +924,7 @@ class Routines:
         said = _words(text)
         for r in self.store.load():
             words = set(_words(r["name"]))
-            hits = sum(any(_similar(w, v) for w in said) for v in words)
+            hits = sum(any(same_word(w, v) for w in said) for v in words)
             if words and hits >= min(2, len(words)):
                 return True
         return False

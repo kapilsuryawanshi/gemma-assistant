@@ -27,12 +27,12 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from evidence import past_day
+from dates import MONTHS, WEEKDAYS, end_of_month, first_of_month, monday_of, past_day, spoken_day
 from home import write_safely
 from meetings import period
+from phrases import argument, content_words, counted, joined, plain_words, said_no, said_yes, same_word, says_undo
 from results import Results
 from skillbook import BOOK, BUILT_IN
-from tasks import _NO, _UNDO, _YES, _YES_START, _content, _count, _given, _join, _same_word, _words, spoken_day
 from toolbox import Tool
 from workfacts import KINDS, NOT_WORK, is_in
 
@@ -75,7 +75,7 @@ class Section:
 
     @property
     def key(self):
-        return " ".join(_words(f"{self.heading} {self.text}")) or "-"
+        return " ".join(plain_words(f"{self.heading} {self.text}")) or "-"
 
 
 @dataclass
@@ -150,7 +150,6 @@ FIELDS = {
 _FIELD_NAMES = {
     "day": "day date", "weekday": "weekday", "project": "project customer client", "code": "code number id charge wbs", "hours": "hours time hrs duration", "what": "what description activity task comment item did work notes",
     "who": "who owner person", "due": "due deadline", "status": "status state", "goal": "goal objective"}
-_WEEKDAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
 
 def _standard():
     """The parts of the two formats above, as the model would have to read them."""
@@ -192,7 +191,7 @@ def part_from(kinds, section):
     summary = bool(re.search(r"\b(?:summary|summari[sz]e\w*|sentences?|paragraphs?|in (?:a )?few words|overview)\b", text, re.I)) and not section.columns
     if summary and kinds and kinds[0] in SUMMED_UP:
         kinds = SUMMED_UP
-    numbers = [int(w) if w.isdigit() else _NUMBER[w] for w in _words(text) if w.isdigit() or w in _NUMBER and w not in ("a", "an")]
+    numbers = [int(w) if w.isdigit() else _NUMBER[w] for w in plain_words(text) if w.isdigit() or w in _NUMBER and w not in ("a", "an")]
     return {"how": "user_writes" if not kinds else "summary" if summary else "list", "kinds": kinds,
             "by_project": bool(re.search(r"\b(?:by|per|for each|grouped|under each) (?:\w+ )?(?:projects?|customers?|clients?|assignments?)\b", text, re.I)),
             "most": max((n for n in numbers if 0 < n <= 20), default=0)}
@@ -240,7 +239,7 @@ def _weekday(name):
     word = name.lower().strip(". ")
     if word in ("m", "w", "f"):
         return "mwf".index(word) * 2
-    return next((n for n, day in enumerate(_WEEKDAYS) if len(word) >= 2 and day.startswith(word)), None)
+    return next((n for n, day in enumerate(WEEKDAYS) if len(word) >= 2 and day.startswith(word)), None)
 
 
 def _clean(text):
@@ -279,7 +278,7 @@ def _which(name, other, parts):
 
 def wrong_with(form, changes, said):
     """What can't be right about the changes that the model gave, in words that it can use to give better ones. '' if nothing."""
-    heard, there = _words(said), [_name(x) for s in form.sections for x in (s, *s.columns)]
+    heard, there = plain_words(said), [_name(x) for s in form.sections for x in (s, *s.columns)]
     for c in changes if isinstance(changes, list) else []:
         do, name, value = (c.get("do"), _clean(c.get("name")), str(c.get("value") or "")) if isinstance(c, dict) else (None, "", "")
         if do in ("rename", "remove", "move", "swap") and _at(name, there) is None:
@@ -287,13 +286,13 @@ def wrong_with(form, changes, said):
         if do in ("move", "swap") and (other := _clean(value) if do == "swap" else _place(value)[1]) and _at(other, there) is None:
             return f"There's no {other} in the report. The value has to name one of these: {', '.join(there)}."
         if do in ("add_part", "add_column"):
-            if name.lower() in (x.lower() for x in there) and not (do == "add_column" and name.lower() not in (x.lower() for s in form.sections for x in s.columns) and any(_same_word(w, h) for w in _words(name) for h in heard)):
+            if name.lower() in (x.lower() for x in there) and not (do == "add_column" and name.lower() not in (x.lower() for s in form.sections for x in s.columns) and any(same_word(w, h) for w in plain_words(name) for h in heard)):
                 return f"{name} is in the report already. The name has to be the new one that the user asks for."
-            if not any(_same_word(w, h) for w in _words(name) for h in heard):
+            if not any(same_word(w, h) for w in plain_words(name) for h in heard):
                 return f"The user didn't say {name}. Use the user's own words for the name."
         if do in ("only_parts", "only_columns"):
             for x in filter(None, map(_clean, value.split("|"))):
-                if _weekday(x) is None and not any(_same_word(w, h) for w in _words(x) for h in heard):
+                if _weekday(x) is None and not any(same_word(w, h) for w in plain_words(x) for h in heard):
                     return f"The user didn't say {x}. Give the names that the user lists, in the user's own words."
     return ""
 
@@ -332,7 +331,7 @@ def apply_changes(form, changes):
             if table is None:
                 parts.append(table := Section(name))
             if all(_weekday(c) is not None for c in cells):  # it also has to say what the hours of those days are for
-                cells = [next((c for c in table.columns if _words(c) and _words(c)[0] in _FIELD_NAMES["project"].split()), "Project"), *cells]
+                cells = [next((c for c in table.columns if plain_words(c) and plain_words(c)[0] in _FIELD_NAMES["project"].split()), "Project"), *cells]
             table.columns = cells
         elif do == "only_parts" and cells:
             parts = [replace(parts[at], heading=x) if (at := _at(x, parts)) is not None else Section(x) for x in cells]
@@ -401,17 +400,9 @@ def hours_in(text, day=HOURS_A_DAY):
     return out
 
 
-def _months_later(day, n):
-    month = day.year * 12 + day.month - 1 + n
-    return date(month // 12, month % 12 + 1, 1)
-
-
-_MONTHS = "january february march april may june july august september october november december".split()
-
-
 def days_meant(text, today, covers="week"):
     """(first, last) that a report is asked for, or None when the words don't say."""
-    t, monday = (text or "").lower().replace("\u2019", "'"), today - timedelta(days=today.weekday())
+    t, monday = (text or "").lower().replace("\u2019", "'"), monday_of(today)
     if re.search(r"\b(?:week before last|two weeks ago)\b", t):
         return monday - timedelta(days=14), monday - timedelta(days=8)
     if re.search(r"\b(?:last|past) (?:two|2) weeks\b", t):
@@ -420,31 +411,31 @@ def days_meant(text, today, covers="week"):
         back = m[1] in ("last", "previous", "past")
         if m[2] == "week":
             return (monday - timedelta(days=7), monday - timedelta(days=1)) if back else (monday, monday + timedelta(days=6))
-        first = _months_later(today, -1 if back else 0)
-        return first, _months_later(first, 1) - timedelta(days=1)
-    dates = [d for m in re.finditer(r"\b\d{4}-\d\d-\d\d\b|\b(?:" + "|".join(m[:3] for m in _MONTHS) + r")[a-z]* \d{1,2}(?:st|nd|rd|th)?\b(?:,? \d{4})?|\b\d{1,2}(?:st|nd|rd|th)? (?:of )?(?:"
-                                    + "|".join(m[:3] for m in _MONTHS) + r")[a-z]*\b(?: \d{4})?", t) if (d := past_day(m[0], today))]
+        first = first_of_month(today, -1 if back else 0)
+        return first, end_of_month(first)
+    dates = [d for m in re.finditer(r"\b\d{4}-\d\d-\d\d\b|\b(?:" + "|".join(m[:3] for m in MONTHS) + r")[a-z]* \d{1,2}(?:st|nd|rd|th)?\b(?:,? \d{4})?|\b\d{1,2}(?:st|nd|rd|th)? (?:of )?(?:"
+                                    + "|".join(m[:3] for m in MONTHS) + r")[a-z]*\b(?: \d{4})?", t) if (d := past_day(m[0], today))]
     if dates and re.search(r"\bweek\b", t):
         start = dates[0] - timedelta(days=dates[0].weekday())
         return start, start + timedelta(days=6)
     if len(dates) > 1 and dates[0] <= dates[1]:
         return dates[0], min(dates[1], dates[0] + timedelta(days=LONGEST_PERIOD))
-    if not dates and (m := re.search(r"\b(?:for|in|of) (" + "|".join(_MONTHS) + r")\b", t)):
-        first = date(today.year, _MONTHS.index(m[1]) + 1, 1)
+    if not dates and (m := re.search(r"\b(?:for|in|of) (" + "|".join(MONTHS) + r")\b", t)):
+        first = date(today.year, MONTHS.index(m[1]) + 1, 1)
         first = first.replace(year=first.year - 1) if first > today else first
-        return first, _months_later(first, 1) - timedelta(days=1)
-    day = dates[0] if dates else past_day(t, today) if re.search(r"\b(?:today|yesterday|" + "|".join(_WEEKDAYS) + r")\b", t) else None
+        return first, end_of_month(first)
+    day = dates[0] if dates else past_day(t, today) if re.search(r"\b(?:today|yesterday|" + "|".join(WEEKDAYS) + r")\b", t) else None
     return (day, day) if day else None
 
 
 def usual_days(covers, today):
     """The days that a report is about when you don't say: the period that's nearly over, or else the one before it."""
-    monday = today - timedelta(days=today.weekday())
+    monday = monday_of(today)
     if covers == "day":
         return today, today
     if covers == "month":
-        first = _months_later(today, 0 if (today + timedelta(days=5)).month != today.month else -1)
-        return first, _months_later(first, 1) - timedelta(days=1)
+        first = first_of_month(today, 0 if (today + timedelta(days=5)).month != today.month else -1)
+        return first, end_of_month(first)
     first = monday if today.weekday() >= 3 else monday - timedelta(days=7)
     return first - timedelta(days=7 if covers == "two weeks" else 0), first + timedelta(days=6)
 
@@ -592,7 +583,7 @@ class Reports:
             return hit
         if re.search(r"\btime ?-?(?:sheets?|cards?|registration)\b", self.heard, re.I):
             return "timesheet"
-        given = (_given(given) or "").lower()
+        given = (argument(given) or "").lower()
         return next((n for n in names if n.lower() == given), None)
 
     # ================================================================ understanding a format
@@ -611,7 +602,7 @@ class Reports:
 
     def _field(self, name, section):
         """What goes in a column: one of FIELDS, or a number for a day of the week."""
-        words = _words(name)
+        words = plain_words(name)
         if (day := _weekday(name)) is not None:
             return day
         hits = {f for f, known in _FIELD_NAMES.items() for w in words if w in known.split()}
@@ -684,7 +675,7 @@ class Reports:
             return ["(for you to write)"]
         text = re.sub(r"\s+", " ", str(text or "")).strip()
         made_up = Results._made_up(text, f"{lines} {section.heading} {section.text}")
-        if made_up or len(set(_content(text)) & set(_content(lines))) < 2:
+        if made_up or len(set(content_words(text)) & set(content_words(lines))) < 2:
             self.note(f"[reports] left out a summary with {', '.join(made_up) or 'nothing from the facts'} in it")
             return ["(for you to write)"]
         return [text]
@@ -760,23 +751,23 @@ class Reports:
         if draft.has_hours:
             loose = self._loose(draft)
             if loose:
-                out.append((f"{_count(len(loose), 'entry').replace('entrys', 'entries')} {'has' if len(loose) == 1 else 'have'} no project.", f"No project: {'; '.join(loose)}"))
+                out.append((f"{counted(len(loose), 'entry').replace('entrys', 'entries')} {'has' if len(loose) == 1 else 'have'} no project.", f"No project: {'; '.join(loose)}"))
             if w.unknown and not draft.only:
                 days = [f"{hours_text(h)} on {spoken_day(d, self.today()) if (self.today() - d).days > 6 else f'{d:%A}'}" for d, h in w.unknown]
-                out.append((f"{hours_text(sum(h for _, h in w.unknown))} working hours have nothing noted: {_join(days[:NAMED])}" + (f", and {len(days) - NAMED} more days" if len(days) > NAMED else "") + ".",
+                out.append((f"{hours_text(sum(h for _, h in w.unknown))} working hours have nothing noted: {joined(days[:NAMED])}" + (f", and {len(days) - NAMED} more days" if len(days) > NAMED else "") + ".",
                             f"Working hours with nothing noted: {', '.join(days)}"))
             if w.no_hours and not draft.only:
-                out.append((f"You worked on something on {_join(f'{d:%A}' for d in w.no_hours[:NAMED])}, but I counted no hours for it.", None))
+                out.append((f"You worked on something on {joined(f'{d:%A}' for d in w.no_hours[:NAMED])}, but I counted no hours for it.", None))
             if w.left_out >= 0.25 and not draft.only:
                 out.append((f"Your own blocks in the calendar aren't counted: {_hours(round(w.left_out * 4) / 4)}.", None))
             if any(r.estimated for r in draft.rows):
                 out.append(("", "Hours with a ~ are estimates: what was left of the working day after your meetings, divided over what you worked on that day"))
             uses = [f for s, _ in draft.parts if s.with_hours for f in (self._field(c, s) for c in s.columns)]
             if "code" in uses and (missing := [p for p in dict.fromkeys(r.project for r in draft.rows) if p and not self.projects.code(p)]):
-                out.append((f"I don't know the code of {_join(missing[:NAMED])}" + (f" and {len(missing) - NAMED} more" if len(missing) > NAMED else "") + ".", f"No code: {', '.join(missing)}"))
+                out.append((f"I don't know the code of {joined(missing[:NAMED])}" + (f" and {len(missing) - NAMED} more" if len(missing) > NAMED else "") + ".", f"No code: {', '.join(missing)}"))
         mine = [s.heading for s, part in draft.parts if part == ["(for you to write)"]]
         if mine:
-            out.append((f"{_join(mine)} {'is' if len(mine) == 1 else 'are'} for you to write.", None))
+            out.append((f"{joined(mine)} {'is' if len(mine) == 1 else 'are'} for you to write.", None))
         return out
 
     @staticmethod
@@ -829,19 +820,19 @@ class Reports:
         if found := days_meant(self.heard, today):
             return found
         ahead = period(self.heard, today)  # 'next week'
-        return (ahead.first, ahead.last) if ahead and ahead.first > today else days_meant(_given(day), today) or usual_days(form.covers, today)
+        return (ahead.first, ahead.last) if ahead and ahead.first > today else days_meant(argument(day), today) or usual_days(form.covers, today)
 
     def draft_report(self, report=None, days=None):
         name = self._meant(report)
         if not name:
-            return f"Which report do you mean: {_join(self.names())}?"
+            return f"Which report do you mean: {joined(self.names())}?"
         self._create()
         self.on_start()
         form = read_format(self.text_of(name))
         first, last = self._when(days, form)
         if first > self.today():
             return "Those days are still to come, so there's nothing to report yet."
-        rest = " ".join(w for w in _words(self.heard) if w not in _words(name))
+        rest = " ".join(w for w in plain_words(self.heard) if w not in plain_words(name))
         only = next((p for p in sorted(self.facts.project_names(), key=len, reverse=True) if is_in(p, rest)), None)
         try:
             draft = self._make(name, first, last, only)
@@ -909,11 +900,11 @@ class Reports:
     def _day_said(self, day):
         """The day that hours are for: in your words, or what the model made of them. Within the draft, if one is open."""
         draft, today = self._recent(), self.today()
-        for text in (self.heard, _given(day) or ""):
-            if m := re.search(r"\b(" + "|".join(_WEEKDAYS) + r")\b", text.lower()):
-                if draft and (fits := [d for n in range((draft.last - draft.first).days + 1) if (d := draft.first + timedelta(days=n)).weekday() == _WEEKDAYS.index(m[1])]) and len(fits) == 1:
+        for text in (self.heard, argument(day) or ""):
+            if m := re.search(r"\b(" + "|".join(WEEKDAYS) + r")\b", text.lower()):
+                if draft and (fits := [d for n in range((draft.last - draft.first).days + 1) if (d := draft.first + timedelta(days=n)).weekday() == WEEKDAYS.index(m[1])]) and len(fits) == 1:
                     return fits[0]
-                if today.weekday() == _WEEKDAYS.index(m[1]) and not re.search(r"\blast\b", text, re.I):
+                if today.weekday() == WEEKDAYS.index(m[1]) and not re.search(r"\blast\b", text, re.I):
                     return today
             if found := past_day(text, today):
                 return found
@@ -924,14 +915,14 @@ class Reports:
         names = self.facts.project_names()
         draft = self._recent()
         names += [r.project for r in draft.rows if r.project and r.project not in names] if draft else []
-        given = _given(project) or ""
+        given = argument(project) or ""
         for text in (given, self.heard):
-            if text and (hits := [n for n in names if is_in(n, text)]) and (text is self.heard or any(_same_word(w, h) for w in _content(given) or _words(given) for h in _words(self.heard))):
+            if text and (hits := [n for n in names if is_in(n, text)]) and (text is self.heard or any(same_word(w, h) for w in content_words(given) or plain_words(given) for h in plain_words(self.heard))):
                 return max(hits, key=len), True
         if re.search(r"\b(?:not work|isn'?t work|no work|private|personal)\b", self.heard, re.I) and not given or given.lower() in ("not work", "private", "personal"):
             return NOT_WORK, True
-        words = _words(given)
-        said = bool(words) and all(any(_same_word(w, h) for h in _words(self.heard)) for w in words)
+        words = plain_words(given)
+        said = bool(words) and all(any(same_word(w, h) for h in plain_words(self.heard)) for w in words)
         return (re.sub(r"^the\s+|\s+project$", "", given, flags=re.I).strip()[:40] or None if said else None), False
 
     def tell(self, entries, what):
@@ -959,11 +950,11 @@ class Reports:
         if not when:
             return "Which day is that for?"
         name, _ = self._project_said(project)
-        text = _given(what) or ""
-        if text and not any(_same_word(w, h) for w in _content(text) for h in _words(self.heard)):
+        text = argument(what) or ""
+        if text and not any(same_word(w, h) for w in content_words(text) for h in plain_words(self.heard)):
             text = ""  # made up
         if name is None:
-            text = text or _given(project) or ""
+            text = text or argument(project) or ""
             if not text:
                 return "Which project is that for?"
             name = self.projects.find(text, None, self.facts.project_names())
@@ -983,16 +974,16 @@ class Reports:
         name, _ = self._project_said(project)
         given = [belongs] if isinstance(belongs, str) else belongs if isinstance(belongs, list) else []
         asked = self.open["what"] if self.open and self.open["kind"] == "project" else None
-        code = _given(code)
+        code = argument(code)
         if code and re.sub(r"\W+", "", code).lower() not in re.sub(r"\W+", "", self.heard).lower():
             code = None  # made up
         draft, things = self._recent(), []
         titles = list(dict.fromkeys(w for r in draft.work.rows for w in r.what)) if draft else []
-        for text in filter(None, map(_given, given)):
+        for text in filter(None, map(argument, given)):
             if name and is_in(text, name) or code and code in text:
                 continue
             hits = [t for t in titles if is_in(text, t)]
-            if hits or all(any(_same_word(w, h) for h in _words(self.heard)) for w in _words(text)):
+            if hits or all(any(same_word(w, h) for h in plain_words(self.heard)) for w in plain_words(text)):
                 things += hits if len(hits) == 1 else [text]
         if not name:
             return "Which project do you mean?"
@@ -1009,16 +1000,16 @@ class Reports:
         self._projectless(things, name)
         self.open = None
         said = [f"the code of {name} is {code}"] if code else []
-        said += [f"{_join(things)} {'is' if len(things) == 1 else 'are'} left out of reports" if name == NOT_WORK else f"{_join(things)} belong{'s' if len(things) == 1 else ''} to {name}"] if things else []
+        said += [f"{joined(things)} {'is' if len(things) == 1 else 'are'} left out of reports" if name == NOT_WORK else f"{joined(things)} belong{'s' if len(things) == 1 else ''} to {name}"] if things else []
         return self._changed(f"Noted: {' and '.join(said)}.")
 
     def _things_named(self, name, titles, asked):
         """What you said belongs to a project, when the model left it out: [titles], or None when that isn't clear. asked: what
         it just asked about, which is meant when you name nothing else."""
-        rest = [w for w in _content(self.heard) if w not in self._ANSWER and not any(_same_word(w, n) for n in _words(name))]
+        rest = [w for w in content_words(self.heard) if w not in self._ANSWER and not any(same_word(w, n) for n in plain_words(name))]
         if not rest:
             return [asked] if asked else []
-        fits = {t: sum(any(_same_word(w, v) for v in _words(t)) for w in rest) for t in dict.fromkeys([*([asked] if asked else []), *titles])}
+        fits = {t: sum(any(same_word(w, v) for v in plain_words(t)) for w in rest) for t in dict.fromkeys([*([asked] if asked else []), *titles])}
         most = max(fits.values(), default=0)
         hits = [t for t in fits if fits[t] == most]
         return hits if most and len(hits) == 1 else None
@@ -1035,13 +1026,13 @@ class Reports:
     def change_report_format(self, report=None, change=None):
         """The model writes the format again, the code says what's different, and it's used after your yes."""
         name = self.open["name"] if self.open and self.open["kind"] == "format" else self._meant(report)
-        if not name and (draft := self._recent()) and not _given(report):
+        if not name and (draft := self._recent()) and not argument(report):
             name = draft.name
         if not name:
-            name = re.sub(r"\b(?:the|my|a|new|format|template|layout)\b", " ", _given(report) or "", flags=re.I)
+            name = re.sub(r"\b(?:the|my|a|new|format|template|layout)\b", " ", argument(report) or "", flags=re.I)
             name = re.sub(r"\s+", " ", name).strip().lower()
-            if not name or not all(any(_same_word(w, h) for h in _words(self.heard)) for w in _words(name)):
-                return f"Which report do you mean: {_join(self.names())}? Or give me a name for a new one."
+            if not name or not all(any(same_word(w, h) for h in plain_words(self.heard)) for w in plain_words(name)):
+                return f"Which report do you mean: {joined(self.names())}? Or give me a name for a new one."
         if not self.ask_model:
             return None
         self.on_start()
@@ -1066,13 +1057,13 @@ class Reports:
         said = f"The {name} would then have: {'; '.join(self._parts_said(now))}.{self._settings_said(was, now)}"
         still = {x for s in now.sections for x in (s.heading.lower(), s.text)}  # one with a new heading isn't gone
         gone = [s.heading for s in was.sections if s.heading and s.heading.lower() not in still and s.heading not in still and not (s.text and s.text in still)] if old else []
-        said += (f" No longer in it: {_join(gone)}." if gone else "") + " Shall I use that from now on?"
+        said += (f" No longer in it: {joined(gone)}." if gone else "") + " Shall I use that from now on?"
         self._shown = (said, f"```\n{new.strip()}\n```")
         return said
 
     @staticmethod
     def _parts_said(form):
-        return [(s.heading or "a table") + (f", a table with {_join(s.columns)}" if s.columns else "") for s in form.sections]
+        return [(s.heading or "a table") + (f", a table with {joined(s.columns)}" if s.columns else "") for s in form.sections]
 
     @staticmethod
     def _settings_said(was, now):
@@ -1093,7 +1084,7 @@ class Reports:
     def show_report_format(self, report=None):
         name = self._meant(report) or (self._recent().name if self._recent() else None)
         if not name:
-            return f"I have formats for these reports: {_join(self.names())}."
+            return f"I have formats for these reports: {joined(self.names())}."
         text = self.text_of(name)
         said = f"The {name} has: {'; '.join(self._parts_said(read_format(text)))}."
         self._shown = (said, f"```\n{text.strip()}\n```")
@@ -1105,7 +1096,7 @@ class Reports:
     _SPENT = re.compile(r"\b(?:spent|spend|worked|work|took (?:me|us)|log|book|note|put|charge|count|record|add)\b", re.I)
     _NOT_HOURS = re.compile(r"\bremind\w*\b|\b(?:in|within|every|for the next|after|before) (?:\w+ ){0,3}(?:hours?|minutes)\b|\bper week\b|\ba week\b|\?\s*$|^\W*(?:how|what|when|should|can i)\b", re.I)
     _GOES_ON = re.compile(r"\b(?:hours?|minutes|projects?|codes?|belongs?|sections?|parts?|headings?|columns?|format|layout|report|draft|not work|private|is (?:for|part of)|was (?:for|only)|were for|leave out|left out|remove|"
-                          r"add|move|put|change|rename|instead|estimates?|" + "|".join(_WEEKDAYS) + r")\b", re.I)
+                          r"add|move|put|change|rename|instead|estimates?|" + "|".join(WEEKDAYS) + r")\b", re.I)
     _LATER = re.compile(r"^\W*(?:not now|later|skip(?: (?:it|this|that))?|i don'?t know|no idea|none|no project|leave it|never ?mind|no,? thanks?(?: you)?|no)[\s.!]*$", re.I)
 
     _ANSWER = frozenset("project work working not isn't private personal belong belongs belonged part count counts leave left out one ones think should goes go under yes no okay sure guess probably".split())
@@ -1113,16 +1104,16 @@ class Reports:
     def command(self, text, now=None):
         self.heard, (fresh, self.fresh) = text.replace("\u2019", "'"), (self.fresh, False)
         text = self.heard
-        if fresh and self.before and _UNDO.match(text):
+        if fresh and self.before and says_undo(text):
             return self._undo()
         if self.open and datetime.now() > self.open["until"]:
             self.open = None
         if not self.open:
             return None
         if self.open["kind"] == "format":
-            if _YES.match(text) and _YES_START.match(text):
+            if said_yes(text, ("use", "save", "change")):
                 return self._use_format()
-            if (no := _NO.match(text)) and not text[no.end():].strip(" .!"):
+            if said_no(text, verbs=("use", "save", "change")):
                 self.open = None
                 return "Okay, the format stays as it was."
             return None
