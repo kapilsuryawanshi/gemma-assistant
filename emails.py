@@ -19,8 +19,6 @@ the last two days, without saving anything:
 """
 
 import hashlib
-import json
-import os
 import re
 import threading
 from datetime import date, datetime, timedelta
@@ -30,6 +28,7 @@ import outlook_mail
 from checkins import Topic
 from outlook_mail import MailError
 from skillbook import BOOK
+from store import JsonStore
 from tasks import _content, _count, _given, _join, _same_word, _words, parse_due, spoken_day
 from toolbox import Tool
 
@@ -306,7 +305,8 @@ class Emails:
         self.save, self.note, self.on_checked = save or (lambda s: None), note, on_checked or (lambda text: None)
         self.on, self.paused = bool(settings.get("on", True)), settings.get("paused") or ""
         self.again, self.reads, self.ask_model = again, reads, ask_model
-        self.lock = threading.RLock()        # emails.json
+        self.file = JsonStore(self.path, note)
+        self.lock = self.file.lock           # emails.json
         self.reading = threading.Lock()      # one reading at a time
         self.queue = []                      # emails that were read and not looked at yet, oldest first
         self.failed = {}                     # id: how often the model failed on it
@@ -324,11 +324,7 @@ class Emails:
     # ================================================================ emails.json
     def _load(self):
         with self.lock:
-            try:
-                data = json.loads(self.path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                data = {}
-            data = data if isinstance(data, dict) else {}
+            data = self.file.load()
             for key, kind in (("mails", dict), ("waiting", list), ("made", list), ("untold", list), ("answered", list)):
                 if not isinstance(data.get(key), kind):
                     data[key] = kind()
@@ -339,9 +335,7 @@ class Emails:
         with self.lock:
             data = self._load()
             out = change(data)
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
-            os.replace(tmp, self.path)
+            self.file.save(data)
             return out
 
     @staticmethod
@@ -504,16 +498,17 @@ class Emails:
             actions = find_actions(mail, name, ask_model)
             if not actions and in_action_folder(mail):  # you decided that there's something to do
                 actions = [{"title": title_of(f"handle the email from {mail['who']} about {subject_of(mail['subject'])}"), "due": None}]
-            key = self._record(mail)
+            key = self._key(mail)
             for w, says in news:
                 self._heard_back(w, says, mail, key)
             self._make_tasks(actions, mail, key)
         else:
             asked, promised = find_sent(mail, name, ask_model)
-            key = self._record(mail)
+            key = self._key(mail)
             self._you_wrote(mail, key)
             self._make_tasks(promised, mail, key)
             self._follow(asked, mail, key)
+        self._record(mail)  # last: if something goes wrong before this, the email is looked at again
 
     def _make_tasks(self, actions, mail, key):
         made = [m["title"] for m in self._load()["made"] if m["conversation"] == mail["conversation"]]

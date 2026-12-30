@@ -784,3 +784,15 @@ def test_the_other_process(monkeypatch):
 def test_it_changes_nothing_in_outlook():
     code = open(outlook_mail.__file__, encoding="utf-8").read()
     assert not [w for w in (".Save(", ".Send(", ".Delete(", ".Move(", ".Reply(", ".Forward(", "CreateItem", ".UnRead", ".SaveAs") if w in code]
+
+
+def test_an_email_is_looked_at_again_when_its_task_could_not_be_saved(e, monkeypatch):
+    e.model.received = [ESTIMATE]
+    add = e.tasks.add_from_email
+    monkeypatch.setattr(e.tasks, "add_from_email", lambda *_: (_ for _ in ()).throw(OSError("disk is full")))
+    with pytest.raises(OSError):
+        arrives(e, mail())
+    assert e.queue and not e._load()["mails"]
+    monkeypatch.setattr(e.tasks, "add_from_email", add)
+    e.work(e.model)
+    assert [t["title"] for t in e.tasks.store.load()] == ["send Priya the cost estimate"] and not e.queue

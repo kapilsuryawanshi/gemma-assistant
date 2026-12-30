@@ -15,13 +15,12 @@ assistant.py.
 """
 
 import hashlib
-import json
 import os
 import re
-import threading
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from store import JsonStore
 from tasks import _NO, _ORDINALS, _UNDO, _YES, _YES_START, _content, _count, _join, _same_word, spoken_day
 from toolbox import Tool
 from workfolder import Refused
@@ -126,7 +125,8 @@ class Finished:
         """filing: has changes(since, until) and text_of(change). ask_model(prompt, schema) returns parsed JSON."""
         self.path, self.filing, self.goals, self.evidence = Path(path), filing, goals, evidence
         self.ask_model, self.today = ask_model, today or date.today
-        self.lock = threading.RLock()
+        self.file = JsonStore(self.path)
+        self.lock = self.file.lock
         self.asked = ""
         self.turn = 0         # counts what you said, so that a question isn't dropped in the turn it's asked in
         self.open = None      # the question that's open: {items, turn, until}
@@ -135,18 +135,12 @@ class Finished:
 
     # ================================================================ finished.json
     def _load(self):
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            data = {}
-        data = data if isinstance(data, dict) else {}
+        data = self.file.load()
         data["files"] = [f for f in data.get("files") or [] if isinstance(f, dict) and f.get("path") and f.get("last")]
         return data
 
     def _save(self, data):
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, self.path)
+        self.file.save(data)
 
     def _mark(self, path, /, **values):
         with self.lock:

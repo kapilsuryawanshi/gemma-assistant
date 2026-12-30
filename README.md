@@ -16,6 +16,7 @@ The project is a handful of Python files plus whatever you download:
 | `assistant.py` | The assistant itself: starts everything, and decides what to say and when |
 | `reminders.py` | Reminders (keep this file and the ones below next to `assistant.py`) |
 | `home.py` | The `Assistant` folder: settings, `soul.md`, the memory files and the old journal |
+| `store.py` | Saves what it keeps in files, so that a damaged or locked file is never overwritten |
 | `memory.py` | What it remembers about you: learning, finding, tidying and forgetting notes |
 | `care.py` | What's going on in your life that it asks about, and keeping closed things closed |
 | `recall.py` | Finds the notes a question needs, and which notes are about the same thing, by meaning, with a small embedding model |
@@ -241,7 +242,7 @@ When you see `Jarvis is ready`, hold **Right Ctrl** and talk. (To say **"Hey Jar
 The name is used in every title and label: the face window, "Ask Jarvis" in the quick bar and menus, the tray ("Open Jarvis's folder", "Quit Jarvis"), the console, and the personality.
 
 - **Set it once** with `--name`, for example `Start Assistant.bat --name Friday`. It's saved in `Assistant/settings.json`, so later starts use it without the option.
-- **Or edit** `Assistant/settings.json` directly: `{"name": "Friday"}`, then restart.
+- **Or edit** `Assistant/settings.json` directly: `{"name": "Friday"}`, then restart. If there's a typing mistake in it, nothing is lost: it goes on with the settings that it read or saved last (`settings.backup.json`), and keeps your version as `settings.unreadable-….json`.
 - In `soul.md`, the personality file, `{name}` stands for the name, so you never need to change it there.
 
 The wake word is a separate setting, because each wake phrase needs its own trained model (see below). If the wake word is on and doesn't match the name, the assistant mentions it at startup.
@@ -280,7 +281,7 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 | `--list-mics` | – | List audio devices with their numbers, then exit |
 | `--checkin MIN` | `45` | Roughly how many minutes between unprompted check-ins |
 | `--away MIN` | `10` | Minutes with no keyboard/mouse input before you count as "away" |
-| `--quiet H-H` | off | Quiet hours for check-ins, e.g. `22-7`. Reminders still fire, and so do routines with a set time. |
+| `--quiet H-H` | off | Quiet hours for check-ins, e.g. `22-7` or `22:30-7:00`. Reminders still fire, and so do routines with a set time. |
 | `--no-proactive` | off | Never speak up on its own (reminders and the routines you set up still do) |
 | `--no-learn` | off | Don't learn memories from conversations automatically |
 

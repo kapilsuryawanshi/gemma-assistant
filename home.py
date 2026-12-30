@@ -4,22 +4,13 @@ topic files and old journal. The text a new soul.md starts with, its mission inc
 Nothing in here needs the microphone, the voice, the model or assistant.py.
 """
 
-import json
 import os
 import re
 import shutil
 from datetime import datetime
 from pathlib import Path
 
-def write_safely(path, text):
-    """Replaces a file in one step: a crash halfway leaves the old one, never half of the new one."""
-    tmp = path.with_name(path.name + ".tmp")
-    with tmp.open("w", encoding="utf-8") as fh:
-        fh.write(text)
-        fh.flush()
-        os.fsync(fh.fileno())  # or the new name could reach the disk before the words do
-    os.replace(tmp, path)
-
+from store import JsonStore, write_safely
 
 HOME_FOLDER = "Assistant"     # the default folder for memory, conversations, reminders and settings
 LEGACY_HOME_FOLDER = "Gemma"  # the folder's name in earlier versions: renamed automatically
@@ -99,6 +90,7 @@ class Home:
         for d in (self.root, self.memories, self.pages):
             d.mkdir(parents=True, exist_ok=True)
         self.settings_path = self.root / "settings.json"
+        self.settings = JsonStore(self.settings_path, backup=True)  # (you edit this one by hand)
         self.soul_path = self.root / "soul.md"
         self.index_path = self.root / "memory.md"
         self.conversation_path = self.root / "conversation.json"
@@ -148,19 +140,14 @@ class Home:
 
     # ---- settings (the assistant's name)
     def load_settings(self):
-        try:
-            data = json.loads(self.settings_path.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
-        except FileNotFoundError:
-            return {}
-        except (OSError, ValueError) as e:
-            print(f"Ignoring {self.settings_path} ({e})")
-            return {}
+        return self.settings.load()
 
     def save_settings(self, data):
-        tmp = self.settings_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, self.settings_path)
+        self.settings.save(data)
+
+    def change_settings(self, **values):
+        """Sets some of the settings. The others stay, also when another thread changes one at the same time."""
+        self.settings.change(lambda data: data.update(values))
 
     # ---- soul
     def _template_soul(self):
@@ -180,7 +167,7 @@ class Home:
         """Puts the mission into a soul.md from before there was one, in front of its first section. Your
         own text stays as it is, and a copy is kept. Once only: if you take the mission out, it stays out."""
         settings = self.load_settings()
-        if settings.get("mission_added"):
+        if settings.get("mission_added") or self.settings.unread:  # (can't be read now: the next start will do it)
             return
         text = self.soul_path.read_text(encoding="utf-8")
         if MISSION_HEADING.lower() not in text.lower():
@@ -191,13 +178,13 @@ class Home:
             text = (before + "\n\n" if before else "") + MISSION + ("\n" + text[at:] if first else "")
             self.soul_path.write_text(text, encoding="utf-8")
             print(f"Added the mission to {self.soul_path}. The old version is kept as soul.before-mission.md.")
-        self.save_settings({**settings, "mission_added": True})
+        self.change_settings(mission_added=True)
 
     def _make_formal(self):
         """Replaces the long, joking personality of earlier versions with the short, formal one, once. Your rules,
         a mission you changed, and sections you added yourself stay. The old file is kept."""
         settings = self.load_settings()
-        if settings.get("formal_soul"):
+        if settings.get("formal_soul") or self.settings.unread:
             return
         text = self.soul_path.read_text(encoding="utf-8")
         if text != DEFAULT_SOUL:
@@ -213,7 +200,7 @@ class Home:
             parts = [p.strip() for p in (intro, mission, style, *yours)]
             write_safely(self.soul_path, "\n\n".join(filter(None, parts)) + "\n")
             print(f"Made {self.soul_path} short and formal. The old version is kept as soul.before-formal.md.")
-        self.save_settings({**settings, "formal_soul": True})
+        self.change_settings(formal_soul=True)
 
     def rules(self):
         """How you asked it to behave (behaviour.py): the lines of that section in soul.md."""

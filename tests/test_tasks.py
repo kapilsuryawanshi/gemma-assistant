@@ -498,3 +498,8 @@ def test_yes_goes_to_whoever_asked_last(heard):
     heard("I don't need the stretch reminder", ("cancel_reminder", {"number": 1}))
     assert "cancelled" in heard("Yes")
     assert titles(a.tasks, status="done") == []
+
+
+def test_by_voice_it_does_not_claim_a_change_that_no_function_made(heard):
+    assert heard("Add buy milk to my to-do list") == assistant.NOT_DONE
+    assert heard("Add buy milk to my to-do list", ("add_task", {"titles": ["buy milk"]})).startswith("Added buy milk")

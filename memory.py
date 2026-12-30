@@ -396,7 +396,8 @@ class Memory:
         )
 
     def learn_from(self, exchanges, cancel=None):
-        """exchanges: list of (user_text, reply). One model call for the whole batch."""
+        """exchanges: list of (user_text, reply). One model call for the whole batch. Returns what was saved,
+        or None when that didn't work, so that it can be tried again."""
         convo = "\n".join(f"User: {u}\nAssistant: {a}" for u, a in exchanges)
         intro = (
             "You maintain long-term memory about the user of a voice assistant.\n\n"
@@ -418,8 +419,8 @@ class Memory:
         except Interrupted:
             raise
         except Exception as e:
-            self.presence.note(f"[memory] skipped: {e}")
-            return []
+            self.presence.note(f"[memory] couldn't learn from this now: {e}")
+            return None
 
     def _learn_care(self, out, said, cancel):
         """What's over is closed first, so that the same conversation can't bring it back."""
@@ -759,6 +760,8 @@ class Memory:
         if [fact_text(f) for f in new] == [fact_text(f) for f in facts]:
             return False  # nothing to merge
         with self.lock:
+            if self.home.topic_facts(topic_file) != facts:
+                return False  # a note was added or forgotten meanwhile: it gets tidied next time
             backup = self.home.memories / f"{topic_file[:-3]}.backup.txt"
             backup.write_text("\n".join(facts), encoding="utf-8")
             self.home.write_topic(topic_file, new)
