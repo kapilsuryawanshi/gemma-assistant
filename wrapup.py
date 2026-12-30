@@ -12,13 +12,12 @@ out what you'd change about the three.
 What you agreed on is kept in wrapup.json. Nothing in here needs the microphone, the voice or assistant.py.
 """
 
-import json
-import os
 import re
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from meetings import clock, span
+from store import JsonStore
 from tasks import _NO, _YES, _YES_START, _content, _count, _join, _same_word, spoken_day
 from toolbox import Tool
 
@@ -72,6 +71,7 @@ class WrapUp:
         """doing(day) gives what you said you were doing, talked_about(day) the names of the conversations. ends: the hour at
         which your work ends. The others are the parts of the assistant by those names; all but tasks may be None."""
         self.path, self.tasks, self.goals, self.evidence, self.reviews = Path(path), tasks, goals, evidence, reviews
+        self.file = JsonStore(self.path)
         self.meetings, self.emails, self.sorter, self.debriefs, self.finished = meetings, emails, sorter, debriefs, finished
         self.doing, self.talked_about, self.ends = doing or (lambda day: []), talked_about or (lambda day: []), ends
         self.heard, self.now = "", None
@@ -80,18 +80,13 @@ class WrapUp:
     # ================================================================ wrapup.json
     def _load(self):
         """{"done": the last day that was wrapped up, "for": day, "top": [titles you agreed on], "off": bool}"""
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            data = {}
-        data = data if isinstance(data, dict) else {}
+        data = self.file.load()
         top = data.get("top")
         return {**data, "top": [t for t in top if isinstance(t, str)] if isinstance(top, list) else []}
 
     def _keep(self, **values):
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({**self._load(), **values}, indent=1, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, self.path)
+        with self.file.lock:
+            self.file.save({**self._load(), **values})
 
     # ================================================================ when (see checkins.py)
     def has_the_day(self, now=None):

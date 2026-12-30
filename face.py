@@ -1825,7 +1825,8 @@ class Face:
             except Exception as e:
                 self.on_error(f"[folder] {e}")
 
-        def tick():
+        def update():
+            """Carries out what was asked of the window, and draws the next picture. False once it's closed."""
             while True:
                 try:
                     cmd = self.cmds.get_nowait()
@@ -1856,7 +1857,7 @@ class Face:
                     remember()
                     self.sounds.stop()
                     root.destroy()
-                    return
+                    return False
                 if cmd == "toggle":
                     cmd = "hide" if self.visible else "show"
                 if cmd == "hide":
@@ -1894,7 +1895,18 @@ class Face:
                     self.sounds.play(name)
             if quiet:
                 self.sounds.stop()
-            root.after(33, tick)
+            return True
+
+        def tick():
+            try:
+                goes_on = update()
+            except Exception as e:  # one thing that goes wrong must not freeze the face and the sidebar
+                if str(e) != state.get("trouble"):  # (30 times a second is a bit much)
+                    state["trouble"] = str(e)
+                    self.on_error(f"[face] {type(e).__name__}: {e}")
+                goes_on = True
+            if goes_on:
+                root.after(33, tick)
 
         tick()
         root.mainloop()

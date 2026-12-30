@@ -8,14 +8,12 @@ how the assistant knows not to bring the same thing up again, from here or from 
 Nothing in here needs the microphone, the voice or assistant.py.
 """
 
-import json
-import os
 import re
 import shutil
-import threading
 from datetime import datetime, timedelta
 
 from recall import Likeness, about_someone, words
+from store import JsonStore
 from wording import QUESTION
 
 CARE_KEEP_DAYS = 21           # something to follow up on (a sick child, an exam) is kept at most this long
@@ -87,23 +85,17 @@ class Care:
     def __init__(self, home, likeness=None):
         self.path = home.care_path
         self.likeness = likeness or Likeness()
-        self.lock = threading.RLock()
+        self.file = JsonStore(self.path)
+        self.lock = self.file.lock
 
     # ---- the file
     def _load(self):
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                data["items"] = [it for it in data.get("items") or [] if isinstance(it, dict) and it.get("about")]
-                return data
-        except (OSError, ValueError):
-            pass
-        return {"seeded": False, "items": []}
+        data = self.file.load()
+        data["items"] = [it for it in data.get("items") or [] if isinstance(it, dict) and it.get("about")]
+        return data
 
     def _store(self, data):
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, self.path)
+        self.file.save(data)
 
     @property
     def seeded(self):

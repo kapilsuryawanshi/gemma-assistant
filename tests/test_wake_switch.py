@@ -16,7 +16,7 @@ def app(monkeypatch):
     a.saved, a.notes, a.wake, a.wake_on = {}, [], None, False
     a.args = SimpleNamespace(wake="hey_jarvis", wake_threshold=0.5, mic=None, wake_debug=False)
     a.presence = SimpleNamespace(note=a.notes.append, refresh_menu=lambda: None)
-    a.home = SimpleNamespace(load_settings=lambda: dict(a.saved), save_settings=lambda data: a.saved.update(data))
+    a.home = SimpleNamespace(load_settings=lambda: dict(a.saved), change_settings=lambda **values: a.saved.update(values))
     monkeypatch.setattr(assistant, "beep", lambda *_: None)
     monkeypatch.setattr(assistant, "WakeWord", lambda *_, enabled, **__: SimpleNamespace(
         enabled=enabled, phrase="Hey Jarvis", model_path="hey_jarvis.onnx"))

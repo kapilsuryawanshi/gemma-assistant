@@ -9,12 +9,11 @@ a finished document that can be evidence, or a plan for a goal without one.
 'What did I work on last week?' gets only the part about what you did.
 """
 
-import json
-import os
 import re
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from store import JsonStore
 from tasks import _count, _join, spoken_day
 from toolbox import Tool
 
@@ -35,6 +34,7 @@ class Reviews:
 
     def __init__(self, path, goals, tasks, evidence, planner, today=None):
         self.path, self.goals, self.tasks, self.evidence, self.planner = Path(path), goals, tasks, evidence, planner
+        self.file = JsonStore(self.path)
         self.today = today or date.today
         self.finished = None   # the documents you worked on (finished.py)
         self.asked = ""
@@ -42,8 +42,8 @@ class Reviews:
     # ---- reviews.json: the day of the last review
     def _last(self):
         try:
-            return date.fromisoformat(json.loads(self.path.read_text(encoding="utf-8"))["last"])
-        except (OSError, ValueError, KeyError, TypeError):
+            return date.fromisoformat(self.file.load()["last"])
+        except (ValueError, KeyError, TypeError):
             return None
 
     def done_on(self, day):
@@ -51,9 +51,7 @@ class Reviews:
         return self._last() == day
 
     def _done(self):
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"last": self.today().isoformat()}), encoding="utf-8")
-        os.replace(tmp, self.path)
+        self.file.change(lambda data: data.update(last=self.today().isoformat()))
 
     def due(self, now=None):
         """Is it time for the review, and hasn't it been done?"""

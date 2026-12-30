@@ -207,6 +207,9 @@ LIVE_WORDS_EVERY = 0.4        # seconds from one live transcription to the next 
 
 NO_MIC = "I can't hear you, because the microphone doesn't open. Please check that it's connected and that Windows allows it."
 DEFAULT_NAME = "Jarvis"       # the assistant's name until you pick one with --name
+LEARN_AT_ONCE = 6    # exchanges in one model call that learns from them
+LEARN_AGAIN = 60     # seconds before what couldn't be learned is tried again ...
+LEARN_TRIES = 10     # ... each time a minute later, and how often in a row (about 45 minutes in all)
 IDLE_BEFORE_BACKGROUND = 20   # seconds of quiet before memory learning/summaries run
 PAST_CHARS_PER_TURN = 2500    # cap on what's loaded when you ask about a past day
 ASK_OVER_AFTER = 1800         # a quick-bar conversation left alone this long is over: what you asked is logged
@@ -305,6 +308,13 @@ WANTS_CHANGE = re.compile(r"^\W*(?:(?:please|ok|okay|hey|and|also|now|can you|co
                           r"\b(?:my (?:\w+ )?list|to-?do|tasks?|reminders?|routines?|as done)\b", re.I)
 NOT_DONE = ("Sorry, I couldn't do that, so nothing has changed. Try one short sentence, like, add buy milk to my list, or, "
             "remind me at 4 PM to call the bank.")
+
+
+def claims_a_change(text):
+    """Would the model's own answer to this say that something changed, although no function was called?"""
+    return bool(WANTS_CHANGE.search(text)) and not (WRITING.search(text) or THEN_ASKS.search(text))
+
+
 # A rule for how it behaves, rather than a wish about the text in the quick bar ('be less formal')
 LASTING = re.compile(r"\b(?:from now on|in (?:the )?future|always|never|rules?|every time)\b", re.I)
 
@@ -584,9 +594,8 @@ class Assistant:
         saved = str(settings.get("name") or "").strip()
         name = (from_args or "").strip() or saved or DEFAULT_NAME
         if name != saved:
-            settings["name"] = name
             try:
-                self.home.save_settings(settings)
+                self.home.change_settings(name=name)
             except OSError as e:
                 print(f"Couldn't save the name to {self.home.settings_path}: {e}")
         return name
@@ -1173,10 +1182,8 @@ class Assistant:
 
     # ---------------------------------------------------------- the speech bubble and the clipboard
     def _save_setting(self, key, value):
-        settings = self.home.load_settings()
-        settings[key] = value
         try:
-            self.home.save_settings(settings)
+            self.home.change_settings(**{key: value})
         except OSError as e:
             self.presence.note(f"[settings] couldn't save {key}: {e}")
 
@@ -2033,7 +2040,7 @@ class Assistant:
             return answer
         if files and self.filing.wants_change(text):
             return filing.NOT_DONE
-        return NOT_DONE if not writing and WANTS_CHANGE.search(text) else None
+        return NOT_DONE if claims_a_change(text) else None
 
     def _for_the_web(self, req):
         """Could this request in the quick bar be for the internet? One with a text or a picture never is."""
@@ -2654,6 +2661,9 @@ class Assistant:
             return True
         if self.filing and self.filing.wants_change(text):  # no function was called, and the model would say that it did it
             self.say_fixed(filing.NOT_DONE)
+            return True
+        if len(text) < 300 and claims_a_change(text):
+            self.say_fixed(NOT_DONE)
             return True
 
         # A normal conversational turn.
@@ -3341,10 +3351,8 @@ class Assistant:
     def _housekeeping(self, cancel):
         self.presence.note("[memory] weekly tidy: merging duplicates and dropping outdated notes...")
         changed = self.memory.housekeeping(cancel)
-        settings = self.home.load_settings()
-        settings["memory_housekeeping"] = stamp_now()
         try:
-            self.home.save_settings(settings)
+            self.home.change_settings(memory_housekeeping=stamp_now())
         except OSError as e:
             self.presence.note(f"[memory] couldn't note when the tidy ran: {e}")
         self.housekeeping_at = self._next_housekeeping()
@@ -3375,6 +3383,23 @@ class Assistant:
         """Memory learning and summaries wait until you've been quiet for a bit, so they never
         compete with a conversation for the GPU. Exchanges are learned in one batch."""
         pending, compact_due, results, unsorted = [], False, False, []
+        again = []      # what couldn't be learned, because the model didn't answer: the exchanges
+        learn_at = 0.0  # when to try those again
+        tries = 0       # how often that happened in a row
+        trouble = {}    # what went wrong when it looked whether there's something to do, so that it's said once
+
+        def check(what, look):
+            """look(), which says whether there's something to do. If a file can't be read, for instance, that must not end
+            this thread, because then nothing is learned any more until the next start."""
+            try:
+                found = look()
+            except Exception as e:
+                if trouble.get(what) != str(e):
+                    trouble[what] = str(e)
+                    self.presence.note(f"[{what}] {type(e).__name__}: {e}")
+                return False
+            trouble.pop(what, None)
+            return found
         while True:
             try:
                 job = self.background.get(timeout=1)
@@ -3388,29 +3413,32 @@ class Assistant:
                     unsorted.append(job[1])
                 elif job[0] == "forget":  # what was said about it before isn't learned any more
                     pending = [p for p in pending if not any(job[1](t) for t in p[:2])]
+                    again = [p for p in again if not any(job[1](t) for t in p[:2])]
             except queue.Empty:
                 pass
+            if again and (time.time() >= learn_at or not self.running):
+                pending, again = again + pending, []
             if self._paged():
-                compact_due = compact_due or self.convo.needs_compaction()
+                compact_due = compact_due or check("conversation", self.convo.needs_compaction)
             if self._read_ahead_due():
-                self._read_ahead()
-            if self.emails and self.emails.due() and (not pending or self.emails.asked_for):
+                check("read ahead", self._read_ahead)
+            if self.emails and check("email", self.emails.due) and (not pending or self.emails.asked_for):
                 self._look_at_emails()
-            if self.sorter and self.running and not pending and self.sorter.due():
+            if self.sorter and self.running and not pending and check("sort", self.sorter.due):
                 self._judge_actions()
             house = self.running and time.time() >= self.housekeeping_at  # the weekly tidy is due
             scan = False  # the daily look through the notes, for the check-ins
             if self.running and self.checkins and not self.args.no_proactive and time.time() >= self.next_scan:
                 self.next_scan = time.time() + 60
-                scan = self.checkins.scan_due()
+                scan = check("check-in", self.checkins.scan_due)
             sort = False  # goals.md has lines that weren't there before
             if self.running and self.goals and time.time() >= self.next_goals:
                 self.next_goals = time.time() + 30
-                sort = self.goals.settled() and self.goals.needs_sorting()
+                sort = check("goals", lambda: self.goals.settled() and self.goals.needs_sorting())
             documents = False  # you finished one that may be evidence for a goal
             if self.running and self.finished and not self.args.no_proactive and time.time() >= self.next_documents:
                 self.next_documents = time.time() + 300
-                documents = self.finished.look_due()
+                documents = check("finished", self.finished.look_due)
             if not pending and not compact_due and not house and not scan and not sort and not results and not unsorted and not documents:
                 self.bg_idle.set()
                 continue
@@ -3424,15 +3452,24 @@ class Assistant:
                     self.next_goals = 0.0
                 if documents:
                     self.next_documents = 0.0
-                self._catch_up()
+                check("conversation", self._catch_up)
                 continue
             cancel = self.bg_cancel if self.running else None  # when quitting, always finish
             self.bg_idle.clear()
             batch = []
             try:
                 if pending:
-                    batch, pending = pending[-6:], []
+                    batch, pending = pending[:LEARN_AT_ONCE], pending[LEARN_AT_ONCE:]
                     saved = self.memory.learn_from(batch, cancel)
+                    if saved is None:  # the model didn't answer: it's kept, but not for ever
+                        tries += 1
+                        if tries < LEARN_TRIES and self.running:
+                            again, learn_at = batch + again, time.time() + LEARN_AGAIN * tries
+                        else:
+                            self.presence.note(f"[memory] nothing could be learned from {len(batch)} exchange{'s' if len(batch) != 1 else ''}")
+                            tries = 0
+                    else:
+                        tries = 0
                     batch = []
                     if saved:
                         self.presence.note("[memory] + " + " | ".join(saved))
@@ -3476,7 +3513,7 @@ class Assistant:
             except Interrupted:
                 # You started talking: put the work back and finish it at the next quiet moment.
                 pending = batch + pending
-                compact_due = self.convo.needs_compaction()
+                compact_due = check("conversation", self.convo.needs_compaction)
                 self.next_scan = self.next_goals = self.next_documents = 0.0
             except Exception as e:
                 self.presence.note(f"[memory] {e}")
@@ -3491,11 +3528,11 @@ class Assistant:
         return min(gap, 11 * 60) if self.checkins and self.checkins.brief_due() else gap
 
     def _quiet_now(self):
-        if not self.args.quiet:
+        if not (hours := quiet_hours(self.args.quiet)):
             return False
-        start, end = (int(x) for x in self.args.quiet.split("-"))
-        h = datetime.now().hour
-        return (start <= h or h < end) if start > end else (start <= h < end)
+        (start, end), now = hours, datetime.now()
+        at = now.hour * 60 + now.minute
+        return (start <= at or at < end) if start > end else (start <= at < end)
 
     def _proactive_loop(self):
         while self.running:
@@ -3561,6 +3598,25 @@ def work_hours(text):
     return hours if hours[0] < hours[1] < 24 else WORK_HOURS
 
 
+def quiet_hours(text):
+    """'22-7', '22:30-7:00' or '10pm-7am' -> (from, to) in minutes after midnight. None when it makes no sense, or is empty."""
+    time_of_day = r"(\d{1,2})(?::(\d\d))?\s*([ap]m)?"
+    m = re.fullmatch(rf"\s*{time_of_day}\s*-\s*{time_of_day}\s*", text or "", re.I)
+    if not m:
+        return None
+    out = []
+    for hour, minute, half in (m.groups()[:3], m.groups()[3:]):
+        hour, minute = int(hour), int(minute or 0)
+        if half:
+            if not 1 <= hour <= 12:
+                return None
+            hour = hour % 12 + (12 if half.lower() == "pm" else 0)
+        if hour > 24 or minute > 59 or hour == 24 and minute:
+            return None
+        out.append(hour % 24 * 60 + minute)
+    return tuple(out)
+
+
 def main():
     ap = argparse.ArgumentParser(description="A local, always-available voice assistant")
     ap.add_argument("--name", default=None,
@@ -3589,7 +3645,7 @@ def main():
     ap.add_argument("--list-mics", action="store_true", help="List audio devices and exit")
     ap.add_argument("--checkin", type=float, default=45, help="Minutes between check-ins (default 45)")
     ap.add_argument("--away", type=float, default=10, help="Minutes idle before you count as away (default 10)")
-    ap.add_argument("--quiet", default="", help="Quiet hours for check-ins, e.g. 22-7 (reminders still fire)")
+    ap.add_argument("--quiet", default="", help="Quiet hours for check-ins, e.g. 22-7 or 22:30-7:00 (reminders still fire)")
     ap.add_argument("--no-proactive", action="store_true", help="Never speak up unprompted (except reminders)")
     ap.add_argument("--no-learn", action="store_true", help="Don't learn memories automatically")
 
@@ -3626,6 +3682,8 @@ def main():
     args = ap.parse_args()
     if args.stt == "gemma":
         args.stt = "ollama"
+    if args.quiet and not quiet_hours(args.quiet):
+        print(f"I don't understand --quiet {args.quiet}, so there are no quiet hours. Write it like 22-7 or 22:30-7:00.")
 
     if args.list_mics:
         print(sd.query_devices())

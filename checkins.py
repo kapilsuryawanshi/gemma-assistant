@@ -13,15 +13,13 @@ Nothing in here needs the microphone, the voice, the model or assistant.py.
 """
 
 import hashlib
-import json
-import os
 import random
 import re
-import threading
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from store import JsonStore
 from tasks import parse_due, spoken_day
 from toolbox import Tool
 
@@ -150,18 +148,15 @@ class Checkins:
         self.meetings, self.emails, self.sorter = meetings, emails, sorter
         self.finished = None   # documents that may be evidence (finished.py)
         self.wrapup = None     # the end of your workday (wrapup.py)
-        self.lock = threading.RLock()
+        self.file = JsonStore(self.path)
+        self.lock = self.file.lock
         self.asked = None      # (topic, what was said, when) until you answer
         self.answering = None  # the same, while your answer is handled
         self.heard = ""        # that answer
 
     # ================================================================ checkins.json
     def _load(self):
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            data = {}
-        data = data if isinstance(data, dict) else {}
+        data = self.file.load()
         for key, kind in (("asked", dict), ("quiet", dict), ("mentions", dict), ("log", list), ("important", list),
                           ("answers", dict)):
             if not isinstance(data.get(key), kind):
@@ -173,9 +168,7 @@ class Checkins:
         with self.lock:
             data = self._load()
             change(data)
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
-            os.replace(tmp, self.path)
+            self.file.save(data)
 
     # ================================================================ what memory says about today
     def _notes_to_judge(self, today):

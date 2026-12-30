@@ -19,10 +19,7 @@ What was judged and the drafts are kept in triage.json. What you decided is kept
 Nothing in here needs the microphone, the voice or assistant.py.
 """
 
-import json
-import os
 import re
-import threading
 from collections import Counter
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -30,6 +27,7 @@ from pathlib import Path
 from checkins import Topic
 from emails import similar, working_days
 from skillbook import BOOK
+from store import JsonStore
 from tasks import NO_GOAL, _content, _count, _given, _join, _same_word, parse_due, spoken_day
 from toolbox import Tool
 
@@ -245,7 +243,8 @@ class Sorter:
         self.path, self.tasks, self.goals, self.name, self.ask_model = Path(path), tasks, goals, name, ask_model
         self.emails = emails
         self.room, self.copy = room or (lambda minutes: ""), copy or (lambda text: False)
-        self.lock = threading.RLock()    # triage.json
+        self.file = JsonStore(self.path)
+        self.lock = self.file.lock       # triage.json
         self.next_look = datetime.min    # when to see if there's something to judge
         self.queue, self.item = [], None  # the keys still to go through, and what's open now
         self.until = datetime.min        # how long an answer is about it
@@ -260,11 +259,7 @@ class Sorter:
     # ================================================================ triage.json
     def _load(self):
         with self.lock:
-            try:
-                data = json.loads(self.path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                data = {}
-            data = data if isinstance(data, dict) else {}
+            data = self.file.load()
             for key, kind in (("judged", dict), ("drafts", list), ("raised", dict)):
                 if not isinstance(data.get(key), kind):
                     data[key] = kind()
@@ -274,9 +269,7 @@ class Sorter:
         with self.lock:
             data = self._load()
             out = change(data)
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
-            os.replace(tmp, self.path)
+            self.file.save(data)
             return out
 
     # ================================================================ what there is to decide

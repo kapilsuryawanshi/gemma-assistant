@@ -18,7 +18,7 @@ def app(monkeypatch):
     a.states, a.saved, a.handled, a.replies, a.listened = [], {}, [], [], []
     a.presence = SimpleNamespace(set=lambda state, *_: a.states.append(state), note=lambda *_: None,
                                  refresh_menu=lambda: None, mic_level=None)
-    a.home = SimpleNamespace(load_settings=lambda: dict(a.saved), save_settings=lambda data: a.saved.update(data))
+    a.home = SimpleNamespace(load_settings=lambda: dict(a.saved), change_settings=lambda **values: a.saved.update(values))
     a.show_words = lambda *_, **__: None
     a.handle_speech = lambda audio: a.handled.append(audio) or True
 

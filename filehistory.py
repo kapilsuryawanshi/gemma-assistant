@@ -8,14 +8,13 @@ with a new name or place keeps its days: it's known by its size and the exact ti
 Nothing in here needs a window, the model or assistant.py, and it never opens your files.
 """
 
-import json
 import os
 import threading
 import time
 from collections import Counter
 from datetime import date, datetime, timedelta
 
-from home import write_safely
+from store import JsonStore
 
 KEPT_DAYS = 60
 AT_ONCE = 20       # this many files written or made in the same minute aren't work: an archive, a copy, a download
@@ -30,14 +29,8 @@ class FileHistory:
         self.path, self.note = path, note
         self.lock = threading.RLock()
         self.unsaved = False
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            self.files = {k: v for k, v in data.items() if isinstance(v, dict) and isinstance(v.get("days"), dict)}
-        except FileNotFoundError:
-            self.files = {}
-        except (OSError, ValueError, AttributeError) as e:
-            note(f"[folder] starting a new file history ({e})")
-            self.files = {}
+        self.file = JsonStore(path, note)
+        self.files = {k: v for k, v in self.file.load().items() if isinstance(v, dict) and isinstance(v.get("days"), dict)}
 
     @staticmethod
     def _key(path):
@@ -91,9 +84,9 @@ class FileHistory:
                 f["days"] = {d: t for d, t in f["days"].items() if d >= first}
             made_since = time.time() - KEPT_DAYS * 86400
             self.files = {k: f for k, f in self.files.items() if f["days"] or f["made"] > made_since}
-            text, self.unsaved = json.dumps(self.files, ensure_ascii=False), False
+            files, self.unsaved = {k: {**f, "days": dict(f["days"])} for k, f in self.files.items()}, False
         try:
-            write_safely(self.path, text)
+            self.file.save(files)
         except OSError as e:
             self.unsaved = True
             self.note(f"[folder] couldn't save the file history: {e}")
