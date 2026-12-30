@@ -258,6 +258,19 @@ def test_an_older_email_moved_to_the_action_folder(e):
     assert e.fetch() == 0
 
 
+def test_these_are_the_tasks_it_just_named(e):
+    e.tasks.add_task("read a book")
+    e.model.received = [ESTIMATE]
+    arrives(e, mail())
+    e.tasks.list_tasks()
+    assert len(e.tasks.shown[1]) == 2
+    e.told()
+    assert e.tasks.shown[1] == [("send Priya the cost estimate", None)]
+    e.tasks.list_tasks()
+    ask(e, "Which emails need my attention?", "email_tasks")
+    assert e.tasks.shown[1] == [("send Priya the cost estimate", None)]
+
+
 def test_it_says_what_it_looked_at(e):
     arrives(e, mail("Hello, all is fine here.", subject="Offsite"), mail("x", bulk=True, conversation="c2"))
     said = ask(e, "Which emails need my attention?", "email_tasks")

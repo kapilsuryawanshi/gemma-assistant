@@ -3,7 +3,7 @@
     python tests/eval_filing.py                          the default model
     python tests/eval_filing.py gemma4:e2b --only budget     only what has this text in it ("part 1/2": half of them)
 
-Tasks, reminders and routines are registered too, as in the assistant, so mixing them up counts as a miss. Each case gets a
+Tasks, reminders and routines are registered too, as in the assistant, so mixing them up counts as a miss. steps.py takes part too, and has its own score in eval_steps.py. Each case gets a
 new folder with the same made-up files, and is judged by what happened to those.
 """
 
@@ -162,16 +162,7 @@ CASES = [
     ("What's the latest version of the packaging EBOM?", ("search_files", "list_files", "read_file", "answer_from_files"), same),
     ("What did we talk about last week?", None, same),
     ("How many documents did I create in the past month?", ANY, same),
-    # new names for many files (it asks first, so nothing has changed yet)
-    ("Organize all the  files, with the name prefixed with ther date of creation in format yyyy-mm-dd_", "(no model)", says("rename 11 files", "_ideas.txt", "go ahead")),
-    ("I want you to rename all the files to include the date of creation as prefix in their name, if not already done.", "(no model)", says("rename 11 files", "go ahead")),
-    ("Put the creation date in front of the names of the invoices", ("rename_files", "rename_file"), says("rename 2 files", "_invoice_1041")),
-    ("Every filename should begin with the day it was last modified", ("rename_files", "(no model)"), says("rename 11 files", "go ahead")),
-    ("Add the prefix draft_ to all files in Projects", ("rename_files", "(no model)"), says("rename 2 files", "draft_supplier")),
-    ("Change the spaces in all file names to dashes", ("rename_files", "(no model)"), says("old-roadmap.md", "go ahead")),
-    ("Prefix the budget file with its last modified date", ("rename_files", "rename_file"), lambda a, _: any(p.endswith("_northwind_budget_2027.md") and p[:2] == "20" for p in a)),
-    ("Take the word invoice_ out of the names of all PDFs", ("rename_files", "(no model)"), says("1041_hosting.pdf", "go ahead")),
-    ("Can you date stamp all my file names?", ("rename_files", "(no model)"), says("rename 11 files", "go ahead")),
+    # not about your files (new names for many files and such are in eval_steps.py)
     ("How do I create a file in Python?", None, same),
     ("I spent the morning sorting documents at the office", None, same),
     ("What's the difference between a file and a folder in Linux?", None, same),
@@ -211,23 +202,30 @@ def main():
             files = assistant.Filing(work, write=lambda p: assistant.ollama_chat(args.model, [{"role": "user", "content": p}]),
                                      choose=lambda p, schema: assistant.ollama_json(args.model, p, schema),
                                      last_answer=lambda: "Use the strangler pattern: move one service at a time.")
-            files.typed = True
+            planned = []
+            steps = assistant.Steps(lambda messages, again: planned.append(1) or assistant.ollama_chat(args.model, messages, temperature=0.8 if again else 0, most=600))
+            steps.kits = [assistant.FileKit(files), assistant.TaskKit(tasks)]
+            files.typed = steps.typed = True
+            box.steps = steps
             for module in (assistant.Reminders(MagicMock(reminders_path=root / "reminders.json"), args.model), tasks,
-                           assistant.Routines(root / "routines.json"), files):
+                           assistant.Routines(root / "routines.json"), files, steps):
                 box.register(module)
             answer = box.command(text, NOW)
             name = "(no model)" if answer else None
             if not answer:
                 answer = box.use_tools(text, now=NOW)
                 name = called[0][0] if called else None
+                answer = answer or (None if files.found else steps.last_resort(text))
             if found := files.take():
                 answer = assistant.ollama_chat(args.model, assistant.filing.answer_messages(found, "Jarvis", "Kapil"))
+            if steps.waiting:  # it worked out the steps itself, which counts as much as a function
+                answer += "\n" + box.command("yes", NOW)
             after = {p.relative_to(work).as_posix(): p.read_text(encoding="utf-8") for p in work.rglob("*") if p.is_file()}
-            good = name in (wanted if isinstance(wanted, tuple) else (wanted,)) and check(after, answer)
+            good = (name in (wanted if isinstance(wanted, tuple) else (wanted,)) or planned and answer) and check(after, answer)
             lost = [t for t in FILES.values() if t and not any(t.strip() in a for a in after.values())]
             assert not lost, f"{text!r} lost {lost}"
         right += bool(good)
-        print(f"{'ok  ' if good else 'MISS'} {text}\n       {name} {called[0][1] if called else ''}: {answer}", flush=True)
+        print(f"{'ok  ' if good else 'MISS'} {text}\n       {name}{' + steps' if planned else ''} {called[0][1] if called else ''}: {answer}", flush=True)
     print(f"{args.model}: {right} of {len(cases)}, {(time.time() - started) / max(1, len(cases)):.1f} s each")
 
 

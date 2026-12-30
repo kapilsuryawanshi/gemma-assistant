@@ -13,10 +13,11 @@ import os
 import re
 import shutil
 import threading
+import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from toolbox import Tool
+from toolbox import Tool, Unable
 
 STATUSES = {"todo": "to do", "in_progress": "in progress", "blocked": "blocked", "done": "done"}
 PRIORITIES = ("high", "normal", "low")
@@ -319,6 +320,8 @@ class Tasks:
         self.waiting = None  # (tasks, what to do with the chosen one, until when) after 'which one?'
         self.asked = None    # what was said, while the model's choice is carried out
         self.fresh = False   # did the last turn change a task? Then a bare 'undo that' is about it
+        self.shown = (0.0, [])   # when you last saw or heard a list of tasks, and which: [(title, project)], for 'mark these as done'
+        self.typed = False   # the answer is shown in the quick bar, so it may have a layout
 
     @property
     def latest(self):
@@ -368,7 +371,7 @@ class Tasks:
                 hits = self._rivals(found, among, items)
                 break
         if not hits:
-            return f"I couldn't find a task like {target}, so I haven't changed anything."
+            return Unable(f"I couldn't find a task like {target}, so I haven't changed anything.")
         if exact and len(hits) == 1 and self._mentioned(hits[0]):
             return self._do(hits[0], act)
         self.waiting = (hits[:4], act, datetime.now() + ANSWER_WITHIN)
@@ -723,6 +726,7 @@ class Tasks:
         if not items:
             return f"You don't have any {what.format('s')}."
         items.sort(key=self._order)
+        self.show(items)
         intro = f"You have {len(items)} {what.format('' if len(items) == 1 else 's')}"
         group_by_said, group_by = group_by, _choice(_given(group_by) or "", GROUPINGS, {"due date": "due", "projects": "project",
                                                               "priorities": "priority", "statuses": "status"})
@@ -741,6 +745,10 @@ class Tasks:
 
     def _as_evidence(self, task):
         return self.evidence.task_done(task) if self.evidence else ""
+
+    def show(self, items):
+        """You see or hear these tasks now, in this order: 'these' and 'the last two' are about them."""
+        self.shown = (time.time(), [(t["title"], t["project"]) for t in items])
 
     def undo_task_change(self):
         change = self.store.undo()
@@ -861,7 +869,7 @@ class Tasks:
                  "a set time.", self.add_task, {
                      "titles": ({"type": "array", "items": {"type": "string"}},
                                 "What to do, one short title for each task, like 'call the plumber'", True),
-                     "project": project, "priority": priority, "due": due, **goal}),
+                     "project": project, "priority": priority, "due": due, **goal}, simple="change"),
             Tool("update_task", "Change a task in the to-do list: rename it, move it to a project, or set its "
                  "priority, status or due date. Give only what changes.", self.update_task, {
                      "task": which, "title": ("string", "The new title, only when renaming", False),
@@ -869,17 +877,17 @@ class Tasks:
                      "status": ({"type": "string", "enum": list(STATUSES)}, "Only if the user said one", False),
                      "due": due, **goal,
                      "clear": ({"type": "array", "items": {"type": "string", "enum": ["project", "due"]}},
-                               "What to take off the task, only if the user asks for that", False)}),
+                               "What to take off the task, only if the user asks for that", False)}, simple="change"),
             Tool("complete_task", "Mark a task in the to-do list as done, when the user says they did it.",
-                 self.complete_task, {"task": which}),
+                 self.complete_task, {"task": which}, simple="change"),
             Tool("remove_task", "Delete a task from the to-do list, when the user no longer wants it.",
-                 self.remove_task, {"task": which}),
+                 self.remove_task, {"task": which}, simple="change"),
             Tool("list_tasks", "Read out the to-do list, or the part of it the user asks about.", self.list_tasks, {
                 "project": project, "priority": priority,
                 "status": ({"type": "string", "enum": ["open", *STATUSES, "all"]}, "Open if they didn't say", False),
                 "due": ("string", "Only tasks due then, like 'today', 'this week' or 'overdue'", False),
                 "group_by": ({"type": "string", "enum": groupings}, "How to group them, if they ask", False),
                 **({"goal": ("string", "Only tasks for this goal: its ID, like G2. Or unlinked, for tasks without a goal", False)}
-                   if goal else {})}),
+                   if goal else {})}, simple="tell"),
             Tool("undo_task_change", "Undo the last change to the to-do list.", self.undo_task_change, {}),
         ]

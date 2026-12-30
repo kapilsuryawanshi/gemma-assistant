@@ -49,6 +49,8 @@ The project is a handful of Python files plus whatever you download:
 | `evidence.py` | Evidence for your goals: what you did, the result and where the proof is (keep it next to the others) |
 | `planning.py` | Plans for your goals: steps with dates, checked against your hours (keep it next to the others) |
 | `reviews.py` | The weekly review of your goals (keep it next to the others) |
+| `reports.py` | Drafts of your timesheet, your status report and any other report that you give a format for (keep it next to the others) |
+| `workfacts.py` | What you did in a period, and how many hours went where, for those reports (keep it next to the others) |
 | `results.py` | The goal results file, for your appraisal form (keep it next to the others) |
 | `calls.py` | Notices when you're in a call, so it stays quiet (keep it next to the others) |
 | `checkins.py` | What it raises on its own during the day, and what you answer (keep it next to the others) |
@@ -59,9 +61,10 @@ The project is a handful of Python files plus whatever you download:
 | `triage.py` | What to do with what others want from you: compares it with your goals, and drafts replies and reminders (keep it next to the others) |
 | `outlook_mail.py` | Reads the emails in classic Outlook, and opens one there (keep it next to the others) |
 | `toolbox.py` | Function calling: how reminders and other features offer the model things it can do |
+| `steps.py` | Requests that no single function does: the model writes a small program for them, which can only use what a feature offers (keep it next to the others) |
+| `filekit.py`, `taskkit.py` | What such a program can use for files and for tasks (keep them next to the others) |
 | `filing.py` | The files in the folders you let it manage: which one you mean, and what's to be done with it (keep it next to the others) |
 | `workfolder.py` | What it can do in those folders, and nothing else: no deleting, no overwriting, nothing outside them (keep it next to the others) |
-| `bulknames.py` | New names for many files at once: what they become (keep it next to the others) |
 | `fileindex.py` | The list of all files in those folders, kept up to date while files change (keep it next to the others) |
 | `filehistory.py` | On which days each file was changed (keep it next to the others) |
 | `filedates.py` | Which days you mean in a question about files (keep it next to the others) |
@@ -710,6 +713,43 @@ It also lists **what you worked on**, from the documents that changed in your fo
 
 The model only sorts the lines of `goals.md` into objectives, items, measures and the rest. Titles, weightages and dates are copied from your text. A date that isn't certain (*Q3*, *5/6/2027*) is kept in your words. Everything stays on your computer.
 
+### Your timesheet and status report
+
+Say or type *"draft my timesheet"* or *"draft my status report for last week"*. The draft appears under the answer in the quick bar, goes on the clipboard, and is kept in `reports/drafts`. The first table of a timesheet is copied as cells, so it pastes into Excel or a web form. It's only a draft: the assistant can't reach your company's systems, and it sends nothing.
+
+**Where the hours come from.** The first one that's there wins:
+
+1. **What you say:** *"I spent three hours on Northwind yesterday"*, or after a draft, *"Tuesday was only two hours for Contoso"*. It replaces everything about that project on that day.
+2. **Your calendar:** meetings that you accepted. Two at the same time count once. Your own blocks aren't counted and aren't named, unless they belong to a project.
+3. **An estimate, marked with a ~:** what's left of the working day, divided over the tasks you finished, the documents you worked on, the evidence you logged and what you said you were doing that day.
+
+A day of which nothing is known isn't filled up. It tells you which hours are missing, and those notes are at the end of the file too.
+
+**Projects and codes.** A project is recognized by its name in a title, by the project of a task, or by the folder of a document. When it can't tell, it asks about one entry at a time: *"Which project is Vendor call for?"* Answer *"Northwind"*, *"that's not work"* or *"skip"*, and it remembers that. *"The code for Northwind is NW-4711"* works too. It's all in `reports/projects.md`, one line for each project, which you can also edit or paste.
+
+**The status report** has a summary, what you finished, what went on, decisions, risks and delays, and what's next. The lists are made by code from what's noted: tasks, evidence, documents, [meeting debriefs](#after-a-meeting) and what others owe you. Only the summary is written by the model, and one with a number or name that isn't in the facts is thrown away. Read it before you use it all the same. *"Draft a status report about Northwind"* keeps it to one project.
+
+**Your own format.** The two formats are only a start. Say what should change (*"put the risks first"*, *"round to half hours"*, *"add a section about training"*), or paste the layout that you have to use: *"Use this format for my timesheet: Date | Customer | WBS | Task | Hours"*. You see the new format first, and it's used after your yes. *"Make a monthly customer update with what was delivered and what's coming"* makes a new kind of report. A format is a small text file in `reports`:
+
+```
+# Timesheet
+
+Covers: a week
+Hours a day: 8
+Round to: a quarter of an hour
+
+## Hours
+| Project | Code | Mon | Tue | Wed | Thu | Fri | Hours |
+
+## Issues
+What's late, and what I'm waiting for
+```
+
+The model reads each new heading or column once and decides which facts go there. If a part asks for something that isn't noted, such as a budget or a rating, it's left for you to write. If something ends up under the wrong heading, say in a few words below it what belongs there.
+
+- **Which days:** *"this week"*, *"last week"*, *"for December"*, *"the week of January 6"*. Without that, it takes this week from Thursday on, and last week before that.
+- *"Undo that"* takes back the last change of hours, a project or a format. A draft that you edited is kept under another name when it's made again.
+
 ### Tasks
 
 A light to-do list, by voice. Say it any way you like: the model picks what to do, and the app works out which task you mean, makes the change and tells you exactly what it did. Each task has a status (to do, in progress, blocked or done), a priority (high, normal or low), and can have a project and a due date.
@@ -759,7 +799,7 @@ Give it one or more folders, and it can make, rename, sort, read and search the 
 
 - **Make files:** *"Create a file called shopping with milk and eggs"*, *"write a checklist for a design review and save it as review checklist"*, *"save that as migration plan"* (its last answer), *"add try CQRS to the ideas file"*, *"make a folder for travel"*. It makes text files (`.md` unless you name another kind), not Word or PDF files.
 - **Rename:** *"Rename the ideas file to architecture ideas"*. The extension stays, so the file still opens.
-- **Rename many at once:** *"Prefix all files with the date of creation in format yyyy-mm-dd_"*, *"replace spaces with underscores in all file names in Projects"*, *"add the prefix draft_ to all PDFs"*, *"remove the date prefix from all files"*. This includes subfolders. It shows what the names will be and waits for your yes. Files that start with a date already are skipped, in whatever way it's written. The date of creation is the one Windows keeps: for a file that was copied, that's the day of the copy, so ask for the *modified date* if you'd rather have that.
+- **Anything else**, with as many files as you like: see [Working out the steps](#working-out-the-steps).
 - **Move:** *"Put all the invoices in the Finance folder"*, *"move the packing list to Travel"*. A folder that isn't there is made.
 - **Sort everything:** *"Organize my files"* sorts the loose files by subject, going by their names; *"by type"* and *"by date"* work too. It says what it would do first, and waits for your yes. Files that are in a folder already stay there.
 - **Read:** *"What does the Northwind budget say about travel?"*, *"summarize the meeting notes"*. Text, Word, PowerPoint and PDF files; long ones are read in parts.
@@ -780,6 +820,19 @@ When several files fit what you said, it asks which one you mean. After that, *"
 - **Look up your files online.** A question about your files isn't sent to a search engine.
 
 Hidden files are left alone. Excel files and pictures can be moved, renamed and found by name, but not read. Files that OneDrive keeps online only are also found by name only, until you open them.
+
+### Working out the steps
+
+For most requests about files and tasks there's no ready-made function, and there doesn't have to be one. The model then writes a short program out of a few basic operations (rename, move, make a folder, read a text, complete a task ...), with any condition, calculation or comparison in it.
+
+- **Files:** *"Rename all files to include the date of creation as prefix, if not already done"*, *"put everything in the inbox that's bigger than 5 MB into a folder called Large"*, *"which files mention Priya but not a budget?"*, *"are there any duplicate files?"*, *"how much space does each folder take?"*.
+- **Tasks:** after *"show me my tasks"*, *"mark all these complete"*; *"postpone everything that's overdue to tomorrow"*, *"remove everything that came from Priya"*, *"make a task to review each PDF in the inbox"*.
+
+**You always agree first.** The program runs on a copy and changes nothing. You see how the request was understood and what would change, and it's done after your *yes*. Instead of yes or no you can correct it: *"only the ones from my emails"*, *"no, use only the year"*. *"Undo that"* takes all of it back.
+
+**What the program can't do:** it's read by `steps.py`, which only knows a small part of Python and the operations of the feature. It can't reach the internet or other files, can't import anything, and is stopped when it takes too long. For files, there's no operation to delete or overwrite.
+
+**How well it works** depends on the model. The small `gemma4:e2b` makes mistakes with unusual requests, so look at the list before you say yes. When it doesn't work out, say it in smaller steps. The console window shows the program.
 
 ### Your Outlook calendar
 
@@ -976,6 +1029,8 @@ Assistant/
   plans.json            the hours a week you gave each plan, and new due dates
   reviews.json          the day of the last weekly review
   goal-results.md       everything you did for your goals, for your appraisal form (made when you ask)
+  reports/              the formats of your reports, projects.md with your projects and codes, and the drafts
+  reports.json          hours that you told, and how it reads the parts of your formats
   tasks.json            your task list
   debriefs.json         what you told after meetings: decisions, and which tasks and follow-ups came from them
   wrapup.json           the last day you wrapped up, and the top three you agreed on
@@ -1033,6 +1088,8 @@ Tests listed as `xfailed` are known bugs: each describes what should happen, and
 
 Things the assistant can do are functions the model picks from. Each feature keeps its own in its own file, as a list of `Tool`s, and is added with one line in `Assistant.__init__`: `self.toolbox.register(feature)`. From then on the model is told about them. The top of `toolbox.py` describes what a feature needs; `Reminders` in `reminders.py`, `Tasks` in `tasks.py`, `Checkins` in `checkins.py` and `Routines` in `routines.py` are examples.
 
+Don't add a function for each way of asking. A function does one simple thing; for everything with several items, conditions or calculations, a feature offers its items and basic operations to `steps.py` as a kit. `TaskKit` in `taskkit.py` is a small example, and the top of the class `Steps` lists what a kit has.
+
 To see how reliably a model picks the right one, with Ollama running:
 ```bash
 python tests/eval_tools.py gemma4:e2b functiongemma     # reminders
@@ -1049,6 +1106,7 @@ python tests/eval_debrief.py                             # what it makes of meet
 python tests/eval_wrapup.py                              # the end of the workday, and changing the top three
 python tests/eval_triage.py                              # what it suggests for made-up actions (--voice: spoken decisions, --drafts: changing a draft)
 python tests/eval_emails.py                              # what it makes of emails, made-up ones (--voice: questions about them)
+python tests/eval_steps.py                               # requests that take several steps, with made-up files and tasks
 python tests/eval_filing.py                              # managing your folders, with made-up files
 python tests/eval_goals.py                               # goals: reading a form, correcting it, linking tasks, talking
 ```
