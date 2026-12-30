@@ -16,6 +16,8 @@ The project is a handful of Python files plus whatever you download:
 | `assistant.py` | The assistant itself: starts everything, and decides what to say and when |
 | `reminders.py` | Reminders (keep this file and the ones below next to `assistant.py`) |
 | `home.py` | The `Assistant` folder: settings, `soul.md`, the memory files and the old journal |
+| `phrases.py` | What short answers mean (a yes, a no, an undo) and which words are the same, for all features |
+| `dates.py` | Which day is meant by 'tomorrow', 'last Friday' or 'December 28', and how a day is said, for all features |
 | `store.py` | Saves what it keeps in files, so that a damaged or locked file is never overwritten |
 | `memory.py` | What it remembers about you: learning, finding, tidying and forgetting notes |
 | `care.py` | What's going on in your life that it asks about, and keeping closed things closed |
@@ -25,7 +27,7 @@ The project is a handful of Python files plus whatever you download:
 | `document.py` | Keeps such a page right: what the model may change and add |
 | `page.py` | The window that shows the page while you talk |
 | `formatted.py` | Bold, lists and headings, for the quick bar and that window |
-| `activity.py` | What was new in which conversation on each day, and which past days a question is about |
+| `activity.py` | What was new in which conversation on each day |
 | `audio.py` | Beeps, speech-to-text, the voice, and holding Right Ctrl to talk |
 | `longspeech.py` | Splitting long recordings for speech-to-text |
 | `wakeword.py` | The wake word |

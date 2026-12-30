@@ -37,8 +37,8 @@ from urllib.parse import quote_plus, urljoin, urlsplit
 import requests
 
 from ollama_client import Interrupted
+from phrases import argument, content_words, same_word
 from routines import REPEATS
-from tasks import _content, _given, _same_word
 from toolbox import Tool
 from wording import is_question
 
@@ -260,9 +260,9 @@ def passages(text, question, limit):
             part += ("\n" if part else "") + piece
     parts.append(part)
     room = max(1, limit // 610)
-    words = {w for w in _content(question) if w not in _ASKING and len(w) > 2}
-    low = [set(_content(p)) for p in parts]
-    hits = [{w for w in words if any(_same_word(w, v) for v in there)} for there in low]
+    words = {w for w in content_words(question) if w not in _ASKING and len(w) > 2}
+    low = [set(content_words(p)) for p in parts]
+    hits = [{w for w in words if any(same_word(w, v) for v in there)} for there in low]
     spread = {w: sum(w in h for h in hits) for w in words}  # a word that's everywhere says little
     score = [sum(1 / spread[w] for w in h) for h in hits]
     best = [i for i in sorted(range(len(parts)), key=lambda i: -score[i]) if score[i] > 0]
@@ -398,11 +398,11 @@ class Web:
     def search_web(self, query=None, anywhere=False, question=""):
         if said_url(self.asked) and not re.search(r"\bsearch|\bup\b", self.asked, re.I):
             return self.read_web_page()  # you named the page
-        query = _given(re.sub(r"\[[^\]]*\]|<[^>]*>", " ", query or "")) or self.asked  # 'weather in [your city]'
+        query = argument(re.sub(r"\[[^\]]*\]|<[^>]*>", " ", query or "")) or self.asked  # 'weather in [your city]'
         if not anywhere and _FACT.search(self.asked) and not (_WEB.search(self.asked) or _FRESH.search(self.asked)):
             return self.look_up_wikipedia(query)  # the model mixes these two up now and then
         words = set(re.findall(r"[\w']+", query.lower()))
-        if words & {"weather", "forecast", "temperature"} and not {w for w in _content(query) if w not in _PLACELESS and not w.isdigit()}:
+        if words & {"weather", "forecast", "temperature"} and not {w for w in content_words(query) if w not in _PLACELESS and not w.isdigit()}:
             if not (place := self.place()):
                 if not (_WEATHER.search(self.asked) or _FRESH.search(self.asked) or anywhere):
                     return None  # the model made that up: 'what's on for today?'
@@ -418,7 +418,7 @@ class Web:
             return str(e)
         pages = self._read_all(results)
         self._check_stopped()
-        question = question or (self.asked if len(_content(self.asked)) > 1 else query)  # not 'yes, please'
+        question = question or (self.asked if len(content_words(self.asked)) > 1 else query)  # not 'yes, please'
         blocks, sources = [], []
         opened = sum(p is not None for p in pages) or 1
         extracts = sum(len(r.text) + 100 for r in results)
@@ -434,7 +434,7 @@ class Web:
         return None
 
     def look_up_wikipedia(self, subject=None):
-        subject = _given(subject) or self.asked
+        subject = argument(subject) or self.asked
         named = re.search(r"\bwikipedia\b", self.asked, re.I)
         if said_url(self.asked) or _FRESH.search(self.asked) and not named:
             return self.search_web(subject)
@@ -455,7 +455,7 @@ class Web:
         others = "".join(f"\n\n---\n\nWikipedia: {a.title}\n{a.text[:700]}" for a in articles[1:])
         text = f"Wikipedia: {first.title}\n{passages(first.text, self.asked, FOUND_CHARS - len(others) - 200)}{others}"
         self.query, self.used, self.results, self.page, self.last_asked = subject, datetime.now(), articles, first, self.asked
-        question = self.asked if len(_content(self.asked)) > 1 else subject
+        question = self.asked if len(content_words(self.asked)) > 1 else subject
         self.found = Found(question, text, [first])
         return None
 
@@ -513,7 +513,7 @@ class Web:
     def _search_words(self, text, history):
         """What to search for, from what was said and the conversation before it. "" if that isn't clear."""
         said = "\n".join(f"{'User' if m['role'] == 'user' else 'Assistant'}: {m['content'][:400]}" for m in history)
-        words = [w for w in _content(text) if w not in _ASKING | {"google", "go", "do", "check", "searching", "please"}]
+        words = [w for w in content_words(text) if w not in _ASKING | {"google", "go", "do", "check", "searching", "please"}]
         if not words and not history:
             return ""
         prompt = (f"Today is {datetime.now():%A, %B %d, %Y}.\n"
@@ -526,7 +526,7 @@ class Web:
                   "- If nothing says what to search for, 'query' is empty.")
         schema = {"type": "object", "required": ["query"], "properties": {"query": {"type": "string"}}}
         try:
-            return _given(self.write(prompt, schema).get("query")) or ""
+            return argument(self.write(prompt, schema).get("query")) or ""
         except Interrupted:
             raise
         except Exception as e:
@@ -553,7 +553,7 @@ class Web:
         """The address that's meant: said just now, the number of a result, or the page that was just read."""
         if url := said_url(self.asked):
             return url
-        page = _given(page) or ""
+        page = argument(page) or ""
         if self._recent():
             number = next((n for w, n in _ORDER.items() if re.search(rf"\b{w}\b", self.asked, re.I)), None)
             if number is None and (m := re.fullmatch(r"\W*(\d+)\W*", page)):
@@ -565,7 +565,7 @@ class Web:
             if url in known:
                 return url
             if not url and known:
-                named = [k for k in known if any(len(w) > 2 and w in urlsplit(k).netloc for w in _content(page))]
+                named = [k for k in known if any(len(w) > 2 and w in urlsplit(k).netloc for w in content_words(page))]
                 if named or not page or _FOLLOW.search(self.asked):
                     return (named or known)[0]
         # An address the model made up only counts when you named the site: 'the BBC website' -> bbc.com
@@ -611,8 +611,8 @@ class Web:
         return done if opened else "Sorry, I couldn't open your browser."
 
     def google_in_browser(self, query=None):
-        query = _given(query) or ""
-        if self._recent() and self.query and query != self.query and not [w for w in _content(self.asked) if w not in _PLACELESS | _ASKING]:
+        query = argument(query) or ""
+        if self._recent() and self.query and query != self.query and not [w for w in content_words(self.asked) if w not in _PLACELESS | _ASKING]:
             query = self.query  # 'open it in Google'
         if not query:
             return "What should I google?"
@@ -621,7 +621,7 @@ class Web:
     def open_in_browser(self, page=None):
         url = self._which(page)
         if not url:
-            return self.google_in_browser(_given(page) or self.asked)
+            return self.google_in_browser(argument(page) or self.asked)
         return self._open(url, f"Okay, {Page('', url).site} is open in your browser.")
 
     # ---- for the toolbox (toolbox.py says what each of these is for)

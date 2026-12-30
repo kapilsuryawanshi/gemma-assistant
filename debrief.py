@@ -22,9 +22,10 @@ import threading
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from dates import on_day, parse_due, spoken_day
 from emails import due_day, similar, title_of
-from meetings import _VAGUE, _on, period
-from tasks import _content, _given, _same_word, _words, parse_due, spoken_day
+from meetings import VAGUE, period
+from phrases import argument, content_words, plain_words, said_yes, same_word
 from toolbox import Tool
 
 ASK_WITHIN = timedelta(hours=2)       # how long after a meeting it still asks
@@ -56,7 +57,6 @@ _SKIP = re.compile(r"^\W*(?:(?:no|nope|nah|nothing|none|skip|skip it|skip that|n
                    r"(?:it|that|the meeting) (?:was|got|has been) (?:cancell?ed|moved|postponed)|it didn't happen)\b", re.I)
 _LATER = re.compile(r"^\W*(?:(?:no|yes|ok|okay|maybe|please|ask me|do it|do that|let's do it|let's do that)[\s,]+)*(?:not (?:now|yet|right now)|later|in a (?:bit|moment|minute|while)|"
                     r"(?:ask me )?again later|in half an hour|give me a (?:minute|moment))(?:[\s,]+(?:please|thanks|thank you|maybe|today))*[\s.!]*$", re.I)
-_YES = re.compile(r"^\W*(?:(?:yes|yeah|yep|sure|ok|okay|please|go ahead|let's go|let's do it|ready|i'm ready|try again|again|do it)\b[\s,.!]*)+$", re.I)
 _QUESTION = re.compile(r"^\W*(?:what|who|when|where|why|how|which|is|are|does|did|do|can|could|would|should)\b.*\?\s*$|^\W*(?:what's|what is|what are|when's|who's|how do|can you|could you|will you)\b", re.I)
 # Something it's told to do, not what came out of the meeting
 _ORDER = re.compile(r"^\W*(?:(?:please|hey|ok|okay)[\s,]+)*(?:remind me|open|show|read|play|search|google|look up|write|draft|summari[sz]e|translate|tell me|set (?:a|the)|cancel (?:my|the)|"
@@ -179,8 +179,8 @@ def _said_name(who, told):
     """The name as it was said, or '' when it wasn't."""
     who = re.sub(r"\s+", " ", who).strip(" .")
     who = re.sub(r"^the\s+", "the ", who, flags=re.I)
-    said = _words(told)
-    return who[:40] if (words := _content(who)) and all(any(_same_word(w, v) for v in said) for w in words) else ""
+    said = plain_words(told)
+    return who[:40] if (words := content_words(who)) and all(any(same_word(w, v) for v in said) for w in words) else ""
 
 
 def checked(raw, told, name, today, sentence=""):
@@ -189,10 +189,10 @@ def checked(raw, told, name, today, sentence=""):
     waits = ""
     raw = {k: re.sub(r"\s+", " ", str(v if v is not None else "")).strip() for k, v in raw.items()}
     what, who, kind = title_of(raw.get("what", "")), raw.get("who", ""), raw.get("kind")
-    if not _content(what) or kind not in KINDS[:3]:
+    if not content_words(what) or kind not in KINDS[:3]:
         return None
-    said = _content(told)
-    if sum(any(_same_word(w, v) for v in said) for w in _content(what)) < 0.5 * len(_content(what)):
+    said = content_words(told)
+    if sum(any(same_word(w, v) for v in said) for w in content_words(what)) < 0.5 * len(content_words(what)):
         return None  # made up
     low = who.lower().strip(" .")
     if kind == "to_do" and _FROM_ME.search(sentence):
@@ -206,24 +206,24 @@ def checked(raw, told, name, today, sentence=""):
         kind = "done" if _ACCEPTED.search(sentence) and not _SETTLED.search(sentence) else kind
         # your own words, when they're short enough: who approved it matters
         return {"kind": kind, "what": _lower(own if 3 <= len(own.split()) <= 20 else _DECIDED.sub("", what))}
-    if len(_content(what)) < 2:
+    if len(content_words(what)) < 2:
         return None  # 'leads it'
     day = due_day(raw.get("due"), told, today)
     item = {"what": what, "due": day and day.isoformat(), "due_said": raw["due"] if day else ""}
     if low in ("i", "me", "you", name.lower(), "the user", "user") or low in _US | _NOBODY or not (other := _said_name(who, told)):
         return {"kind": "mine", **item, "who": "", "asked_by": waits, "unsure": low not in ("i", "me", "you", name.lower(), "the user", "user")}
     result = title_of(raw.get("result", ""))
-    fits = result and _STARTS.match(result) and sum(any(_same_word(w, v) for v in said + _content(what)) for w in _content(result)) >= 0.5 * len(_content(result))
+    fits = result and _STARTS.match(result) and sum(any(same_word(w, v) for v in said + content_words(what)) for w in content_words(result)) >= 0.5 * len(content_words(result))
     return {"kind": "theirs", **item, "who": other, "result": result if fits else f"this: {what}"}
 
 
 def _same_as(item):
-    return item["kind"], item.get("who"), item["due"] if "due" in item else None, sorted(_content(item["what"]))
+    return item["kind"], item.get("who"), item["due"] if "due" in item else None, sorted(content_words(item["what"]))
 
 
 def split(item):
     """'Call the vendor and book a room' is two tasks."""
-    if item["kind"] == "mine" and (m := _TWO.match(item["what"])) and len(_content(m["a"])) >= 2:
+    if item["kind"] == "mine" and (m := _TWO.match(item["what"])) and len(content_words(m["a"])) >= 2:
         return [{**item, "what": m["a"]}, {**item, "what": m["b"]}]
     return [item]
 
@@ -308,7 +308,7 @@ class Debriefs:
         for e in reversed(self.meetings.over(now, ASK_WITHIN)):
             event = _event(e)
             if e.end - e.start >= SHORTEST and data["asked"].get(self._key(event), 0) < ASK_TRIES and self._key(event) not in told and not any(
-                    _words(t) == _words(e.title) for t in self.never):
+                    plain_words(t) == plain_words(e.title) for t in self.never):
                 return event
         return None
 
@@ -336,17 +336,17 @@ class Debriefs:
         """The meeting that's meant: by the words of its title, else the one that was last, else none in the calendar."""
         today = self.meetings.today(now) if self.meetings else []
         there = [e for e in today if e.start <= now]
-        words = _content(text)
+        words = content_words(text)
 
         def fits(e):
-            hits = [w for w in dict.fromkeys(_content(e.title)) if any(_same_word(w, s) for s in words)]
-            return (len([w for w in hits if w not in _VAGUE]), len(hits))
+            hits = [w for w in dict.fromkeys(content_words(e.title)) if any(same_word(w, s) for s in words)]
+            return (len([w for w in hits if w not in VAGUE]), len(hits))
         best = max(map(fits, there), default=(0, 0))
         if best[0] or best[1] > 1:
             return _event([e for e in there if fits(e) == best][-1])
         m = _START.match(text)
         named = re.sub(r"^(?:the|my|a|an|this|that|our|last|today's)\s+", "", (m["what"] or "").strip(), flags=re.I) if m else ""
-        if [w for w in _content(named) if w not in ("meeting", "last", "call", "one", "just", "had")]:
+        if [w for w in content_words(named) if w not in ("meeting", "last", "call", "one", "just", "had")]:
             return {"title": title_of(named), "start": f"{now:%Y-%m-%d %H:%M}"}
         real = [e for e in there if e.meeting and now - e.start < timedelta(hours=6)]
         return _event(max(real, key=lambda e: e.end if e.end <= now else e.start)) if real else {"title": "", "start": f"{now:%Y-%m-%d %H:%M}"}
@@ -399,7 +399,7 @@ class Debriefs:
         already = []
         for item in items:
             if item["kind"] == "mine":
-                if any(_words(t["title"]) == _words(item["what"]) for t in there):
+                if any(plain_words(t["title"]) == plain_words(item["what"]) for t in there):
                     already.append(item)
                     continue
                 self.tasks.add_from_meeting(item["what"], item["due"], event["title"], id, item.get("asked_by") or asked_by(item["what"], o["told"], self.name()))
@@ -478,11 +478,11 @@ class Debriefs:
         if _LAST.match(what):
             gone = items[-1:]
         else:
-            wanted = [w for w in _content(what) if w not in ("last", "first", "one", "decision", "action")]
+            wanted = [w for w in content_words(what) if w not in ("last", "first", "one", "decision", "action")]
 
             def fits(i):
-                theirs = _content(f"{i['what']} {i.get('result', '')} {i.get('who', '')}")
-                return sum(any(_same_word(w, t) for t in theirs) for w in wanted)
+                theirs = content_words(f"{i['what']} {i.get('result', '')} {i.get('who', '')}")
+                return sum(any(same_word(w, t) for t in theirs) for w in wanted)
             best = max(map(fits, items), default=0)
             if not best or best < 0.5 * len(wanted):
                 return None
@@ -557,12 +557,12 @@ class Debriefs:
     def last_time(self, title, now=None):
         """For the briefing before a meeting: what came out of the one before it, or ''."""
         now = now or datetime.now()
-        same = [d for d in self._load()["debriefs"] if d["title"] and _words(d["title"]) == _words(title) and d["start"] < f"{now:%Y-%m-%d %H:%M}"]
+        same = [d for d in self._load()["debriefs"] if d["title"] and plain_words(d["title"]) == plain_words(title) and d["start"] < f"{now:%Y-%m-%d %H:%M}"]
         if not same:
             return ""
         d = same[-1]
         mine, theirs = self._state(d, now)
-        when = _on(date.fromisoformat(d["start"][:10]), now.date())
+        when = on_day(date.fromisoformat(d["start"][:10]), now.date())
         said = f"Decided last time, {when}: {'; '.join(d['decisions'][:2])}." if d["decisions"] else ""
         still = mine[:2] + theirs[:2]
         return (said + (f" Still open from then: {'; '.join(still)}." if still else "")).strip()
@@ -577,14 +577,14 @@ class Debriefs:
             found = [d for d in found if when.first.isoformat() <= d["start"][:10] <= when.last.isoformat()]
             if not found:
                 return f"I have no notes from a meeting {when.name}."
-        skip = _VAGUE | set("decide decided decision decisions agree agreed outcome outcomes note notes come came out action actions items points promised result results our we us last with what which who whom how exactly again tell remember latest previous most recent".split())
-        said = _content(self.heard)
-        wanted = [w for w in dict.fromkeys(_content(f"{_given(about) or ''} {self.heard}")) if any(_same_word(w, s) for s in said) and w not in _content(when.name if when else "")]
+        skip = VAGUE | set("decide decided decision decisions agree agreed outcome outcomes note notes come came out action actions items points promised result results our we us last with what which who whom how exactly again tell remember latest previous most recent".split())
+        said = content_words(self.heard)
+        wanted = [w for w in dict.fromkeys(content_words(f"{argument(about) or ''} {self.heard}")) if any(same_word(w, s) for s in said) and w not in content_words(when.name if when else "")]
         telling = [w for w in wanted if w not in skip]
 
         def fits(text, words):
-            theirs = _content(text)
-            return sum(any(_same_word(w, t) for t in theirs) for w in words)
+            theirs = content_words(text)
+            return sum(any(same_word(w, t) for t in theirs) for w in words)
 
         def whole(d):
             return " ".join([d["title"], *d["decisions"], *d["mine"], *d["done"], *(f"{w['who']} {w['what']}" for w in d["theirs"])])
@@ -593,15 +593,15 @@ class Debriefs:
             if not best:
                 return f"I have nothing noted about that. The last meeting you told me about was {self._name(found[-1])}."
             found = [d for d in found if fits(whole(d), telling) == best]
-        elif most := max((fits(d["title"], [w for w in wanted if w in _VAGUE and w not in ("meeting", "meetings")]) for d in found), default=0):
-            found = [d for d in found if fits(d["title"], [w for w in wanted if w in _VAGUE and w not in ("meeting", "meetings")]) == most]
+        elif most := max((fits(d["title"], [w for w in wanted if w in VAGUE and w not in ("meeting", "meetings")]) for d in found), default=0):
+            found = [d for d in found if fits(d["title"], [w for w in wanted if w in VAGUE and w not in ("meeting", "meetings")]) == most]
         only = bool(re.search(r"\b(?:decid\w+|decisions?|agreed?)\b", self.heard, re.I))
         if when and len(found) > 1:
             return " ".join(self._outcome(d, only) for d in found[-3:])
         return self._outcome(found[-1], only)
 
     def _name(self, d):
-        return (d["title"] or "a meeting") + " " + _on(date.fromisoformat(d["start"][:10]), self.now.date())
+        return (d["title"] or "a meeting") + " " + on_day(date.fromisoformat(d["start"][:10]), self.now.date())
 
     def _outcome(self, d, only=False):
         mine, theirs = self._state(d, self.now)
@@ -619,7 +619,7 @@ class Debriefs:
         off = bool(_OFF.search(self.heard))
         event = self.open["event"] if self.open and self.open["stage"] == "tell" else None
         if off and event and event["title"] and not re.search(r"\bmeetings\b|\b(?:every|each|any) meeting\b", self.heard, re.I):
-            self.never = [t for t in self.never if _words(t) != _words(event["title"])] + [event["title"]]
+            self.never = [t for t in self.never if plain_words(t) != plain_words(event["title"])] + [event["title"]]
             said = f"Okay, I won't ask after {event['title']} any more."
         else:
             self.asks = not off
@@ -669,7 +669,7 @@ class Debriefs:
         if _SKIP.search(text) and words < 12:
             self.open = None
             return "Okay, nothing noted."
-        if _YES.match(text):
+        if said_yes(text, ("let's go", "let's do it", "ready", "i'm ready", "try again", "again")):
             return self._tell("") if o["stage"] == "failed" else "Go ahead."
         if words < LEAST or _QUESTION.match(text) or _ORDER.match(text) and words < 15:
             return None

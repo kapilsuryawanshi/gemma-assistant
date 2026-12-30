@@ -18,7 +18,7 @@ for _name in ("sounddevice", "piper", "pynput"):
         sys.modules[_name] = mock.MagicMock()
 
 import assistant  # noqa: E402
-from memory import fact_text, forget_words, note_matches, same_word  # noqa: E402
+from memory import fact_text, forget_words, note_matches, surely_same_word  # noqa: E402
 
 CORE = ["Name is Kapil.", "[2026-12-01 10:00] Lives in the city of Pune."]
 WORK = ["[2026-12-01 10:00] Works with Kafka.", "[2026-12-02 10:00] Has a security review on March 13.",
@@ -103,8 +103,8 @@ def test_no_match_removes_nothing(bot, said):
     ("it", "its", False), ("see", "seed", False), ("3", "13", False), ("car", "care", False),
 ])
 def test_same_word(a, b, same):
-    assert same_word(a, b) is same
-    assert same_word(b, a) is same
+    assert surely_same_word(a, b) is same
+    assert surely_same_word(b, a) is same
 
 
 def test_names_in_other_scripts_match_as_whole_words():

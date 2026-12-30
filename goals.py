@@ -29,7 +29,9 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from tasks import _ADVICE, _NO, _YES, _YES_START, _content, _count, _given, _join, _same_word
+from dates import month_number
+from phrases import (ADVICE, NUMBER_WORDS, after_no, argument, content_words, counted, joined, said_no, said_yes,
+                     same_word)
 from toolbox import Tool
 
 LINES_AT_ONCE = 25     # most lines the model sorts in one call
@@ -86,7 +88,6 @@ _OWN_WEIGHT = re.compile(rf"[(\[:|\u2013\u2014-]\s*{_NUMBER}\s*%\s*[)\]]?\s*[.;]
 _OBJECTIVE_LABEL = re.compile(r"^(?:key |main )*(?:objective|goal|kra)s?\s*(?:#?\s*\d+\s*[:.)\u2013\u2014-]*|[:\u2013\u2014-])\s*(?=\S)", re.I)
 _MEASURE_LABEL = re.compile(rf"^{_LABELS['measure']}\s*\d*\s*[:=\u2013-]\s*(?=\S)", re.I)
 
-_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 _MONTH = (r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|"
           r"nov(?:ember)?|dec(?:ember)?)\b\.?")
 _YEAR = r"(\d{4}|'?\d{2})\b"
@@ -107,8 +108,7 @@ _VAGUE = re.compile(r"\b(?:(?:end of |by )?(?:Q[1-4]|H[12])(?:[\s,'-]*(?:FY)?[\s
 
 # ---- what you say
 _GOAL_TALK = re.compile(r"\b(?:goals?|objectives?|appraisals?|kras?|weightage|g ?\d+)\b", re.I)
-_SPOKEN_NUMBERS = {w: n for n, w in enumerate("one two three four five six seven eight nine ten eleven twelve".split(), 1)}
-_NUM = r"(\d{1,2}|" + "|".join(_SPOKEN_NUMBERS) + ")"
+_NUM = r"(\d{1,2}|" + "|".join(NUMBER_WORDS) + ")"
 _SPOKEN_ID = re.compile(rf"\b(?:g|gee|goal|objective)(?: number)?[\s-]*{_NUM}(?:\s*(?:\.|\bpoint\b|\bdot\b)\s*{_NUM})?\b(?!\s*%)", re.I)
 _PLEASE = r"^\s*(?:(?:please|hey|okay|ok|so|and|now|can you|could you|would you)[\s,]+)*"
 _READ = re.compile(_PLEASE + r"(?:re-?read|read|check|load|look (?:at|through)|go through|import|update) (?:in |through |over )?(?:my |the )?"
@@ -272,7 +272,7 @@ def last_day(text, today, period=None):
             month = hit[m].lower()
             if month == "may" and hit[m] != "May" and not y:
                 continue  # 'you may'
-            month = _MONTHS.index(month[:3]) + 1 if month[:3] in _MONTHS else int(month)
+            month = int(month) if month.isdigit() else month_number(month)
             day = int(hit[d]) if d else None
             if y == 3 and d == 1 and hit[m].isdigit():
                 if month > 12:
@@ -644,13 +644,13 @@ class Goals:
         items = [g for g in reading.new if g["parent"]]
         said = []
         if first:
-            under = f", with {_count(len(items), 'item')} under them" if items else ""
-            said.append(f"I found {_count(len(new), 'goal')} in your goals file{under}: {self._names(new)}.")
+            under = f", with {counted(len(items), 'item')} under them" if items else ""
+            said.append(f"I found {counted(len(new), 'goal')} in your goals file{under}: {self._names(new)}.")
         else:
             if new:
-                said.append(f"Your goals file has {_count(len(new), 'new goal')}: {self._names(new)}.")
+                said.append(f"Your goals file has {counted(len(new), 'new goal')}: {self._names(new)}.")
             if own := [g for g in items if g["parent"] not in {n["id"] for n in new}]:
-                said.append(f"{'There are' if len(own) > 1 else 'There is'} {_count(len(own), 'new item')}: {self._names(own)}.")
+                said.append(f"{'There are' if len(own) > 1 else 'There is'} {counted(len(own), 'new item')}: {self._names(own)}.")
             if reading.gone:
                 said.append(f"No longer in it: {self._names(reading.gone)}.")
         said += self._doubts(reading)
@@ -674,9 +674,9 @@ class Goals:
         if None not in found and abs(total - 100) > 0.5:
             out.append(f"The weightage adds up to {total:g} percent, not 100.")
         elif None in found and any(w is not None for w in found):
-            out.append(f"I found no weightage for {_join(g['id'] for g in tops if self._weight(g) is None)}.")
+            out.append(f"I found no weightage for {joined(g['id'] for g in tops if self._weight(g) is None)}.")
         if vague := [g for g in tops if not g["due"]]:
-            which = "any of them" if len(vague) == len(tops) else _join(g["id"] for g in vague)
+            which = "any of them" if len(vague) == len(tops) else joined(g["id"] for g in vague)
             out.append(f"I couldn't tell the exact due date for {which}." + (
                 " If they're all for the same period, write it at the top of the file, like, January to December "
                 f"{self.today().year + 1}." if len(vague) == len(tops) else ""))
@@ -699,7 +699,7 @@ class Goals:
             return "I read your goals file, but I couldn't find a goal in it. Try putting a number in front of each one."
         if self.pending():
             return self.propose()
-        return f"I've read your goals file. You have {_count(len(reading.objectives), 'goal')}, and the IDs are the same as before."
+        return f"I've read your goals file. You have {counted(len(reading.objectives), 'goal')}, and the IDs are the same as before."
 
     def confirm_goals(self):
         self.waiting = None
@@ -713,7 +713,7 @@ class Goals:
         except OSError as e:
             print(f"[goals] {e}")
             return "I couldn't write to your goals file, so nothing is saved yet. Close it if it's open somewhere, and say confirm my goals."
-        return f"Great, I've saved {_count(len(reading.objectives), 'goal')} and put the IDs in your goals file. I'll keep them in mind."
+        return f"Great, I've saved {counted(len(reading.objectives), 'goal')} and put the IDs in your goals file. I'll keep them in mind."
 
     def correct_goal(self, goal=None, kind=None):
         """Changes how a line was read, while the goals aren't confirmed: 'G4 is part of G3'."""
@@ -721,7 +721,7 @@ class Goals:
         if kind not in ("objective", "item", "measure", "other"):
             return None
         fresh = {g["id"]: g for g in reading.new}
-        target = _given(goal) or ""
+        target = argument(goal) or ""
         id = self._id_in(target)
         if id and id not in fresh:
             return f"{id} isn't one of the new goals, so I left it. You can change it in goals.md."
@@ -734,10 +734,10 @@ class Goals:
 
     def _lines_like(self, words):
         """The untagged lines of goals.md with the most of these words in them."""
-        words, score = set(_content(words)), {}
+        words, score = set(content_words(words)), {}
         for p in pieces(self._text()[0]):
             if not p.tag and p.kind != "role":
-                score[p.text] = sum(any(_same_word(w, v) for v in _content(p.text)) for w in words)
+                score[p.text] = sum(any(same_word(w, v) for v in content_words(p.text)) for w in words)
         best = max(score.values(), default=0)
         return [t for t, n in score.items() if n == best] if best else []
 
@@ -775,7 +775,7 @@ class Goals:
     def _id_in(text):
         """The ID said in a text: 'G3', 'goal three', 'G 3 point 2'. None if there's none."""
         def number(n):
-            return _SPOKEN_NUMBERS.get(n.lower()) or int(n)
+            return NUMBER_WORDS.get(n.lower()) or int(n)
         if not (m := _SPOKEN_ID.search(text or "")):
             return None
         return f"G{number(m[1])}" + (f".{number(m[2])}" if m[2] else "")
@@ -786,10 +786,10 @@ class Goals:
         out = [g for g in out if g and not g.get("gone")]
         if out:
             return out
-        words, scored = _content(text), []
+        words, scored = content_words(text), []
         for g in self.all():
-            title = set(_content(g["title"]))
-            hits = [v for v in title if len(v) > 2 and any(_same_word(w, v) for w in words)]
+            title = set(content_words(g["title"]))
+            hits = [v for v in title if len(v) > 2 and any(same_word(w, v) for w in words)]
             if len(hits) >= 2 and len(hits) >= len(title) * 0.4 or title and len(hits) == len(title):
                 scored.append((-len(hits) / len(title), g["id"], g))
         return [g for *_, g in sorted(scored)]
@@ -930,11 +930,11 @@ class Goals:
         named = "; ".join(", ".join(filter(None, [g["id"], shorten(g["title"], 60),
                                                   f"{self._weight(g):g} percent" if self._weight(g) is not None else None]))
                           for g in self.objectives())
-        return f"You have {_count(len(self.objectives()), 'goal')}: {named}."
+        return f"You have {counted(len(self.objectives()), 'goal')}: {named}."
 
     def goal_details(self, goal=None):
-        id = self.find(self.asked) or self.find(_given(goal) or "")
-        if not id or _ADVICE.search(self.asked):
+        id = self.find(self.asked) or self.find(argument(goal) or "")
+        if not id or ADVICE.search(self.asked):
             return None  # maybe no goal of yours: the conversation can answer
         if _PROGRESS.search(self.asked):  # never left to the model: it takes a weightage of 25% for progress
             known = self.progress(id)
@@ -944,7 +944,7 @@ class Goals:
         items = [i for i in self.all() if i["parent"] == id]
         said = [f"{self.name(id)}" + (f": {self._facts(g).replace('%', ' percent')}" if self._facts(g) else "") + "."]
         if items:
-            said.append(f"It has {_count(len(items), 'item')}: {'; '.join(shorten(i['title']) for i in items)}.")
+            said.append(f"It has {counted(len(items), 'item')}: {'; '.join(shorten(i['title']) for i in items)}.")
         if g["measures"]:
             said.append(f"It's measured by: {'; '.join(shorten(m) for m in g['measures'][:4])}.")
         return " ".join(said)
@@ -954,12 +954,13 @@ class Goals:
         waiting, self.waiting = self.waiting, None
         if not waiting or datetime.now() > waiting[1]:
             return None
-        if _YES.match(text) and _YES_START.match(text) or re.match(r"^\s*(?:yes|yeah|yep),? (?:that's|it's|they're|all|looks?) [\w ]{0,20}(?:right|correct|good|fine|perfect)[\s.!]*$", text, re.I):
+        if said_yes(text, ("save",)) or re.match(r"^\s*(?:yes|yeah|yep),? (?:that's|it's|they're|all|looks?) [\w ]{0,20}(?:right|correct|good|fine|perfect)[\s.!]*$", text, re.I):
             if waiting[0] != self.fingerprint():
                 return "Your goals file has changed since then. " + self.read_goals_file()
             return self.confirm_goals()
-        self.waiting = waiting if (no := _NO.match(text)) else None
-        if no and not text[no.end():].strip(" .!"):
+        no = "" if said_no(text, verbs=("save",)) else after_no(text)
+        self.waiting = waiting if no is not None else None
+        if no == "":
             return "Okay, I haven't saved them. Tell me what's wrong, like, G4 is part of G3. Or change the file, and tell me to read my goals."
         return None
 

@@ -9,7 +9,8 @@ import pytest
 import goals
 import tasks
 from checkins import Checkins
-from evidence import Evidence, past_day
+from dates import past_day
+from evidence import Evidence
 from toolbox import Toolbox
 
 FORM = "1. [G1] Delivery excellence (60%)\n   a. [G1.1] Finish the migration\n2. [G2] Learning (40%)\n"

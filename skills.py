@@ -21,10 +21,10 @@ import re
 from datetime import datetime, timedelta
 
 from behaviour import tidy_rule
+from phrases import argument, content_words, joined, plain_words, said_no, said_yes, same_word, says_undo
 from results import Results
 from routines import REPEATS
 from skillbook import LONGEST_WISH, MOST_WISHES
-from tasks import _NO, _UNDO, _YES, _YES_START, _content, _given, _join, _same_word, _words
 from toolbox import Tool
 
 ANSWER_WITHIN = timedelta(minutes=5)
@@ -49,6 +49,7 @@ _RUNS = re.compile(r"\b(?:us(?:e|ing)|run|start|do|apply|with|via|through|launch
 _QUESTION = re.compile(r"^\W*(?:(?:hey|ok|okay|so|and|but)\W+)*(?:what|who|whose|when|where|which|how|why|has|have|had|did|does|do|is|are|was|were)\b", re.I)
 _ABOUT_ONE = re.compile(r"\b(?:change|edit|improve|what|which|how|when|does|is|from now on|always|never|in (?:the )?future|forget|remove|delete|drop|tell me about|explain|describe)\b", re.I)
 _LIST = re.compile(r"^\W*(?:(?:hey|ok|okay|so|please|can you|could you)\W+)*(?:(?:what|which)(?: other)? skills\b[^,.;]*|(?:list|show|tell|name|read)(?: me)?(?: all| about)?(?: of)?(?: your| the| my| available)* skills(?: (?:you have|there are|that you have))?)[\s?.!]*$", re.I)
+_VERBS = ("save", "change", "remove", "delete", "use", "run")   # what a question about a skill offers to do
 _LASTING = re.compile(r"\b(?:from now on|in (?:the )?future|always|never|every time|whenever)\b", re.I)
 _CHANGES = re.compile(r"\b(?:change|edit|improve|adjust|adapt|update|should|shouldn't|must|don't|stop|skip|leave out|ignore|include|add|put|make)\b", re.I)
 _DROP = re.compile(r"^\W*(?:(?:please|ok|okay)\W+)*(?:forget|remove|delete|drop|take back|cancel)\b", re.I)
@@ -78,8 +79,8 @@ class Skills:
     @staticmethod
     def _says_name(skill, text):
         """Are all the words of its name in there? 'Process my new emails' is process-emails."""
-        said, name = _words(text), _words(skill.spoken)
-        return bool(name) and all(any(_same_word(w, s) for s in said) for w in name)
+        said, name = plain_words(text), plain_words(skill.spoken)
+        return bool(name) and all(any(same_word(w, s) for s in said) for w in name)
 
     def named(self, text):
         """The skill that's called one: 'the plan skill'. None if there's none."""
@@ -91,16 +92,16 @@ class Skills:
 
     def meant(self, text):
         """The skill that's surely meant, for a scheduled job: called a skill, or a name of more than one word."""
-        return self.named(text) or next((s for s in self.book.all() if len(_words(s.spoken)) > 1 and self._says_name(s, text)), None)
+        return self.named(text) or next((s for s in self.book.all() if len(plain_words(s.spoken)) > 1 and self._says_name(s, text)), None)
 
     def fitting(self, text):
         """The skills that this could be for, going by their names and descriptions. The model decides."""
-        said, out = [w for w in _content(text) if w not in _WEAK | _SMALL], []
+        said, out = [w for w in content_words(text) if w not in _WEAK | _SMALL], []
         for s in self.book.all():
-            known = set(_content(f"{s.spoken} {s.description}")) - _SMALL
-            hits = sum(any(_same_word(w, k) for k in known) for w in dict.fromkeys(said))
+            known = set(content_words(f"{s.spoken} {s.description}")) - _SMALL
+            hits = sum(any(same_word(w, k) for k in known) for w in dict.fromkeys(said))
             enough = 2 if s.answer != "results" else max(2, len(set(said)) // 2 + 1)  # one that only runs functions has no subject of its own: most of the request has to be about it
-            if hits >= enough or hits and hits == len(set(said)) or self._says_name(s, text) and len(_words(s.spoken)) > 1:
+            if hits >= enough or hits and hits == len(set(said)) or self._says_name(s, text) and len(plain_words(s.spoken)) > 1:
                 out.append((-hits, s.name, s))
         return [s for *_, s in sorted(out)[:3]]
 
@@ -170,7 +171,7 @@ class Skills:
         self._hear(request, now)
         tools = self._tools()
         if unknown := [t for t in [*skill.first, *skill.tools] if t not in tools]:
-            self.note(f"[skills] {skill.name}: there's no {_join(unknown)} here")
+            self.note(f"[skills] {skill.name}: there's no {joined(unknown)} here")
         calls = [(t, {}) for t in skill.first if t in tools]
         if offered := {t: tools[t] for t in skill.tools if t in tools and t not in skill.first}:
             more = self._choose(offered, request, f"You do a job for the user by calling functions. How to do it:\n\n{skill.body}{self.book.wishes_text(skill.name)}\n\n"
@@ -223,7 +224,7 @@ class Skills:
         self.waiting, self.kept = ("calls", (later, request), datetime.now() + ANSWER_WITHIN), self
         if self.typed:
             return "\n\n".join(filter(None, [answer, "This would change something:\n" + "\n".join(f"- {self._call_said(c)}" for c in later) + "\n\nShall I go ahead?"]))
-        return " ".join(filter(None, [answer, f"I would now {_join(self._call_said(c) for c in later)}. Shall I go ahead?"]))
+        return " ".join(filter(None, [answer, f"I would now {joined(self._call_said(c) for c in later)}. Shall I go ahead?"]))
 
     @staticmethod
     def _call_said(call):
@@ -252,7 +253,7 @@ class Skills:
     def _planned(self, skill, request, now, attached="", source=""):
         """Plans, shows the plan, and carries it out. Writing goes part by part: a small model says more, and forgets less, about one."""
         request = re.sub(r"^Use the skill .*", "", request)
-        if len(_content(request)) < 2 and not attached:
+        if len(content_words(request)) < 2 and not attached:
             return "What would you like me to plan and carry out?"
         request = request or f"Help me with the text from {source}"
         user, tools = self.name(), self._tools()
@@ -338,7 +339,7 @@ class Skills:
         copied = self.copy(result)
         if self.typed:
             return self._with_changes(f"{shown}\n\n---\n\n{result}", later, request)
-        said = f"I made a plan with {len(steps)} steps and carried it out: {_join(s['title'] for s in writes)}. The result is in the sidebar" + (" and on the clipboard." if copied else ".")
+        said = f"I made a plan with {len(steps)} steps and carried it out: {joined(s['title'] for s in writes)}. The result is in the sidebar" + (" and on the clipboard." if copied else ".")
         said = self._with_changes(said, later, request)
         self._shown = (said, f"{shown}\n\n---\n\n{result}")
         return said
@@ -377,7 +378,7 @@ class Skills:
 
     # ================================================================ what the model can call
     def use_skill(self, skill=None):
-        s = self.book.get(_given(skill) or "")
+        s = self.book.get(argument(skill) or "")
         return self.use(s, self.asked) if s else None
 
     def list_skills(self):
@@ -386,20 +387,20 @@ class Skills:
             return "I have no skills yet."
         if self.typed:
             return "These are my skills:\n" + "\n".join(f"- **{s.spoken}**: {s.short}" for s in skills) + "\n\nPick one from the plus menu, or say, use the plan skill to write a proposal."
-        return f"I have {len(skills)} skills: {_join(s.spoken for s in skills)}. You can say, use the skill {skills[0].spoken}."
+        return f"I have {len(skills)} skills: {joined(s.spoken for s in skills)}. You can say, use the skill {skills[0].spoken}."
 
     def show_skill(self, skill=None):
         """What a skill does, and what you want it to do differently."""
-        s = self.named(self.asked) or self.book.get(_given(skill) or "")
+        s = self.named(self.asked) or self.book.get(argument(skill) or "")
         if not s:
             return self.list_skills()
         return f"{s.spoken.capitalize()}: {s.short}" + (f" You asked for this: {' '.join(w.rstrip('.') + '.' for w in s.wishes)}" if s.wishes else "")
 
     def change_skill(self, skill=None, wish=None):
         """Something that a skill should do differently from now on. Saved after your yes."""
-        s = self.meant(self.asked) or self.book.get(_given(skill) or "")
+        s = self.meant(self.asked) or self.book.get(argument(skill) or "")
         if not s:
-            return f"Which skill do you mean: {_join(x.spoken for x in self.book.all())}?"
+            return f"Which skill do you mean: {joined(x.spoken for x in self.book.all())}?"
         if s.wishes and _DROP.match(self.asked):
             return self._drop_wish(s)
         if s.change and (tool := next((t for m in self.toolbox.modules if m is not self for t in m.tools if t.name == s.change), None)):
@@ -424,17 +425,17 @@ class Skills:
         own = self.asked
         for words in (r"[\s-]+".join(map(re.escape, s.spoken.split())),):
             own = re.sub(rf"^\W*(?:(?:in|for|with|when (?:you|using|doing)(?: use| do)?) )?(?:the |my |your )?(?:skill )?{words}(?: skill)?s?\b[\s,:]*(?:(?:should|must) )?", "", own, flags=re.I)
-        said, given = _content(self.asked), tidy_rule(_given(wish) or "")
-        if given and len(given) <= LONGEST_WISH and all(any(_same_word(w, h) for h in said) for w in _content(given)) and bool(_NOT.search(given)) == bool(_NOT.search(own)):
+        said, given = content_words(self.asked), tidy_rule(argument(wish) or "")
+        if given and len(given) <= LONGEST_WISH and all(any(same_word(w, h) for h in said) for w in content_words(given)) and bool(_NOT.search(given)) == bool(_NOT.search(own)):
             return given
         own = tidy_rule(own)
         return own if len(own) <= LONGEST_WISH else ""
 
     def _drop_wish(self, s):
-        words = [w for w in _content(self.asked) if w not in _WEAK and not any(_same_word(w, n) for n in _words(s.spoken))]
-        hits = [w for w in s.wishes if any(_same_word(a, b) for a in words for b in _content(w))] or (s.wishes if len(s.wishes) == 1 else [])
+        words = [w for w in content_words(self.asked) if w not in _WEAK and not any(same_word(w, n) for n in plain_words(s.spoken))]
+        hits = [w for w in s.wishes if any(same_word(a, b) for a in words for b in content_words(w))] or (s.wishes if len(s.wishes) == 1 else [])
         if len(hits) != 1:
-            return f"Which one should I remove from the skill {s.spoken}: {_join(w.rstrip('.') for w in s.wishes)}?"
+            return f"Which one should I remove from the skill {s.spoken}: {joined(w.rstrip('.') for w in s.wishes)}?"
         return self._ask(s, [w for w in s.wishes if w != hits[0]], f"Shall I remove this from the skill {s.spoken}? {hits[0]}", "Okay, I removed it. Say undo that to bring it back.")
 
     def _ask(self, s, wishes, question, done):
@@ -455,12 +456,12 @@ class Skills:
     def command(self, text, now=None):
         self.asked = text = text.replace("\u2019", "'")
         (waiting, self.waiting), (undone, self.undone) = (self.waiting, None), (self.undone, None)
-        if undone and _UNDO.match(text):
+        if undone and says_undo(text):
             return self._save(*undone, "Okay, I took that back.") if undone else None
         if waiting and datetime.now() < waiting[2]:
-            if _YES.match(text) and _YES_START.match(text):
+            if said_yes(text, _VERBS):
                 return self._go_ahead(waiting[1], now or datetime.now()) if waiting[0] == "calls" else self._save(*waiting[1])
-            if (no := _NO.match(text)) and not text[no.end():].strip(" .!"):
+            if said_no(text, verbs=_VERBS):
                 return "Okay, nothing has changed."
         if _LIST.match(text):
             return self.list_skills()
@@ -474,7 +475,7 @@ class Skills:
         words = r"[\s-]+".join(map(re.escape, s.spoken.split()))
         rest = re.sub(rf"\b(?:(?:please|can you|could you)\s+)?(?:us(?:e|ing)|run|start|do|apply|with|via|through|launch|execute|invoke|try)\s+(?:{_NAMED.format(words, words)})[\s,:]*(?:(?:and|to|for|on)\s+)?", " ", text, flags=re.I)
         rest = re.sub(r"\s+", " ", rest).strip(" ,.") if "\n" not in rest else rest.strip(" ,")
-        return rest if len(_content(rest)) else ""
+        return rest if len(content_words(rest)) else ""
 
     def drop_question(self):
         self.waiting = self.undone = None
@@ -492,7 +493,7 @@ class Skills:
         if self._wants_change(text):
             out |= {"add_behaviour_rule", "change_behaviour_rule", "remove_behaviour_rule", "emails_to_tasks"}
         for s in self._offered(text):
-            if len(_words(s.spoken)) > 1 and self._says_name(s, text):  # it runs these itself
+            if len(plain_words(s.spoken)) > 1 and self._says_name(s, text):  # it runs these itself
                 out |= {*s.first, *s.instead_of}
         return out
 

@@ -17,6 +17,9 @@ import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from dates import parse_due, spoken_day
+from phrases import (COMMON, FILLER, ORDINALS, POLITE, after_no, argument, content_words, counted, joined,
+                     plain_words, said_no, said_yes, same_word, says_undo)
 from toolbox import Tool, Unable
 
 STATUSES = {"todo": "to do", "in_progress": "in progress", "blocked": "blocked", "done": "done"}
@@ -41,57 +44,28 @@ _PRIORITY_WORDS = {
     "urgent": "high", "important": "high", "highest": "high", "top": "high", "critical": "high",
     "medium": "normal", "mid": "normal", "moderate": "normal", "regular": "normal", "default": "normal",
     "lowest": "low", "minor": "low"}
-# What small models put in an argument that wasn't mentioned. It counts as not given; taking a
-# project or due date off a task needs the separate 'clear' argument, so it can't happen by accident.
-_NOT_GIVEN = {"", "none", "null", "n/a", "na", "unknown", "unspecified", "not specified", "undefined", "any"}
-
-# Words that don't say which task is meant.
-_FILLER = frozenset("""a an the i i'm my me mine you your it its this that these those one ones of in on at to for
-    with from and or is are was be been called named titled about regarding please task tasks todo todos to-do item
-    items entry list have has need needs do did""".split())
 _LATEST = frozenset("it this that one last latest recent same just added".split())
 
 # Could this be about tasks? Broad on purpose: the model decides (see 'about').
-_TASK_TALK = re.compile(r"\b(?:tasks?|to-?dos?|to do list|(?:my|the|that|this) list|backlog|overdue|priorit\w+|"
+TASK_TALK = re.compile(r"\b(?:tasks?|to-?dos?|to do list|(?:my|the|that|this) list|backlog|overdue|priorit\w+|"
                         r"projects?|(?:have|need|got|left) to do|what should i (?:do|work on)|what(?:'s| is) (?:next|due|pending|left))\b", re.I)
-# Verbs that start many tasks: one of these alone doesn't make a sentence about a task.
-_COMMON = frozenset("""call make write send check work find look tell show open read talk take give create update help
-    review change prepare finish start plan think know want like good time today tomorrow week month about some
-    what when where which with from more this that""".split())
-_POLITE = r"^\s*(?:(?:please|hey|okay|ok|so|and|can you|could you|would you)[\s,]+)*"
 # Said just like this, there's nothing for the model to work out.
-_LIST_ALL = re.compile(_POLITE + r"(?:(?:what are|what's on|what is on|list|show(?: me)?|read(?: out)?|tell me) (?:all )?"
+_LIST_ALL = re.compile(POLITE + r"(?:(?:what are|what's on|what is on|list|show(?: me)?|read(?: out)?|tell me) (?:all )?"
                        r"my (?:open |pending )?(?:tasks|to-?dos|(?:to-?do|to do|task) list))(?: please)?[\s.?!]*$", re.I)
 # Otherwise 'forget ...' is about the assistant's memory.
-_FORGET_TASK = re.compile(_POLITE + r"forget (?:about )?(?:the |my )(?P<task>.+?) (?:task|to-?do)[\s.!]*$", re.I)
+_FORGET_TASK = re.compile(POLITE + r"forget (?:about )?(?:the |my )(?P<task>.+?) (?:task|to-?do)[\s.!]*$", re.I)
 _CHANGE = re.compile(r"\b(?:change|update|edit|modify|adjust|rename|move)\b", re.I)
-_UNDO = re.compile(_POLITE + r"(?:undo(?: (?:that|it))?|(?:bring|put) (?:that|it) back)(?:,? please)?[\s.!]*$", re.I)
-_YES = re.compile(r"^(?:(?:yes|yeah|yep|yup|sure|ok|okay|correct|right|exactly|please|go ahead|do|it|that|one|and|the|"
-                  r"complete|finish|remove|delete|change|thanks|thank you)\b[\s,.!]*)+$", re.I)
-_YES_START = re.compile(r"^(?:yes|yeah|yep|yup|sure|ok|okay|correct|right|exactly|please|go ahead|do)\b", re.I)
-_NO = re.compile(r"^(?:no|nope|nah|never ?mind|don't|do not|leave it|forget it)\b[\s,.!]*(?:thanks|thank you|leave it|"
-                 r"do it|do that)?[\s,.!]*", re.I)
-_ADVICE = re.compile(r"\b(?:how (?:can|do|should|could|would) (?:i|we)|should i|help me|advice|ideas?|suggest\w*|plan(?:ning)?)\b", re.I)
+_VERBS = ("complete", "finish", "remove", "delete", "change")   # what a question about a task offers to do
+_ABOUT = ("task",)
 _NO_GOAL = re.compile(r"\b(?:no|not|isn't|doesn't|none|nothing|without|unrelated)\b.*\b(?:goals?|objectives?)\b(?! ?(?:\d|one|two|three|four|five|six|"
                       r"seven|eight|nine|ten)\b)", re.I)
 _LINK_ANSWER = re.compile(r"^(?:no|nope|yes|yeah|actually|rather|it|its|it's|that|that's|for|to|towards?|goal|objective|g ?\d+)\b[^?]*$", re.I)
 _NOT_THAT = re.compile(r"^(?:no,? )?(?:it|that) (?:doesn't|does not|isn't|is not)(?: count| really| it)*[\s.!]*$", re.I)
 _COUNTS = re.compile(r"^(?:(?:yes|yeah|yep|sure|right),? )?(?:it|that|they) (?:does|do|counts?|is)(?: indeed)?[\s.!]*$", re.I)
-_ORDINALS = {"first": 0, "second": 1, "third": 2, "fourth": 3, "last": -1}
 
-_WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
-_MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
-_NUMBERS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
-            "eight": 8, "nine": 9, "ten": 10, "a couple of": 2, "couple of": 2, "a few": 3}
 
 
 # ================================================================ understanding the arguments
-
-def _given(value):
-    """An argument as clean text, or None if the model left it out or filled it with a placeholder."""
-    text = re.sub(r"\s+", " ", str(value)).strip() if value is not None else ""
-    return None if text.lower() in _NOT_GIVEN else text
-
 
 def _choice(value, allowed, synonyms):
     """'In progress' -> 'in_progress', 'urgent' -> 'high'. None if it's neither."""
@@ -102,121 +76,8 @@ def _choice(value, allowed, synonyms):
     return synonyms.get(text)
 
 
-def _words(text):
-    """The words that carry meaning, in lower case. (The ranges keep accents and Indian vowel signs,
-    which \\w leaves out, inside their word.)"""
-    words = re.split(r"[^\w'\u0300-\u036f\u0900-\u0dff]+", text.lower().replace("\u2019", "'"))
-    words = [re.sub(r"'s$", "", w.strip("'_")) for w in words]
-    return [w for w in words if w]
-
-
-def _content(text):
-    return [w for w in _words(text) if w not in _FILLER]
-
-
-def _stem(word):
-    """'eating' and 'eats' -> 'eat', 'groceries' -> 'grocery', 'planning' -> 'plan'."""
-    if len(word) > 4 and word.endswith("ies"):
-        return word[:-3] + "y"
-    for end in ("ing", "ed", "es", "s"):
-        base = word[:-len(end)]
-        if word.endswith(end) and len(base) >= 3 and not word.endswith("ss"):
-            if end in ("ing", "ed") and base[-1] == base[-2] and base[-1] not in "lsz":
-                base = base[:-1]
-            return base
-    return word
-
-
-def _same_word(a, b):
-    if a == b:
-        return True
-    a, b = _stem(a), _stem(b)
-    # 'write'/'writing' and 'invoice'/'invoices' differ only by the final e once the ending is off
-    return a == b or (min(len(a), len(b)) >= 3 and (a == b + "e" or b == a + "e"))
-
-
-def parse_due(text, today=None):
-    """The day meant by 'tomorrow', 'Friday', 'next week', 'in 3 days', 'December 28' or
-    '2026-12-28', worked out here because small models get dates wrong. None if it isn't a day.
-
-    A weekday is the next one to come. 'Next Friday' is the one in the following calendar week."""
-    today = today or date.today()
-    t = re.sub(r"[,.]", " ", text.lower())
-    t = re.sub(r"\s+", " ", re.sub(r"^\s*(?:(?:due|by|on|for|before|the|until)\s+)+", "", t)).strip()
-    if m := re.match(r"(\d{4})-(\d{1,2})-(\d{1,2})\b", t):
-        try:
-            return date(*map(int, m.groups()))
-        except ValueError:
-            return None
-    if re.search(r"\bday after tomorrow\b", t):
-        return today + timedelta(days=2)
-    if re.search(r"\btomorrow\b", t):
-        return today + timedelta(days=1)
-    if re.search(r"\byesterday\b", t):
-        return today - timedelta(days=1)
-    if re.search(r"\b(?:today|tonight|this (?:morning|afternoon|evening)|end of (?:the )?day)\b", t):
-        return today
-    number = r"(\d{1,3}|" + "|".join(sorted(_NUMBERS, key=len, reverse=True)) + ")"
-    if m := re.search(rf"\b(?:in|within) {number} (day|week|month)s?\b|\b{number} (day|week|month)s? from (?:now|today)\b", t):
-        n, unit = (m[1], m[2]) if m[1] else (m[3], m[4])
-        n = int(n) if n.isdigit() else _NUMBERS[n]
-        return _add_months(today, n) if unit == "month" else today + timedelta(days=n * (7 if unit == "week" else 1))
-    if m := re.search(r"\b(next )?(" + "|".join(_WEEKDAYS) + r")\b", t):
-        day = _WEEKDAYS.index(m[2])
-        if m[1]:
-            return today + timedelta(days=7 - today.weekday() + day)
-        return today + timedelta(days=(day - today.weekday()) % 7 or 7)
-    if re.search(r"\bnext week\b", t):  # its Monday
-        return today + timedelta(days=7 - today.weekday())
-    if re.search(r"\b(?:this week|end of (?:the )?week)\b", t):  # Friday, or Sunday once that's past
-        return today + timedelta(days=(4 if today.weekday() <= 4 else 6) - today.weekday())
-    if re.search(r"\bnext month\b", t):
-        return _add_months(today.replace(day=1), 1)
-    if re.search(r"\b(?:this month|end of (?:the )?month)\b", t):
-        return _add_months(today.replace(day=1), 1) - timedelta(days=1)
-    months = "(" + "|".join(_MONTHS) + r")[a-z]*"
-    m = re.search(rf"\b{months} (\d{{1,2}})(?:st|nd|rd|th)?\b(?: (\d{{4}}))?", t)
-    month, day, year = (m[1], m[2], m[3]) if m else (None, None, None)
-    if not m and (m := re.search(rf"\b(\d{{1,2}})(?:st|nd|rd|th)? (?:of )?{months}\b(?: (\d{{4}}))?", t)):
-        day, month, year = m[1], m[2], m[3]
-    if not m:
-        return None
-    try:
-        due = date(int(year or today.year), _MONTHS.index(month) + 1, int(day))
-        return due.replace(year=due.year + 1) if due < today and not year else due
-    except ValueError:
-        return None
-
-
-def _add_months(day, n):
-    month = day.month - 1 + n
-    year, month = day.year + month // 12, month % 12 + 1
-    last = (date(year + month // 12, month % 12 + 1, 1) - timedelta(days=1)).day
-    return date(year, month, min(day.day, last))
-
-
-def spoken_day(day, today=None):
-    """'today', 'tomorrow', 'Friday', and 'Monday, January 4' when it's a week or more away."""
-    today = today or date.today()
-    days = (day - today).days
-    if days in (-1, 0, 1):
-        return ("yesterday", "today", "tomorrow")[days + 1]
-    if 1 < days < 7:
-        return f"{day:%A}"
-    return f"{day:%A, %B} {day.day}" + (f", {day.year}" if day.year != today.year and abs(days) > 180 else "")
-
-
-def _due(task):
+def due_day_of(task):
     return date.fromisoformat(task["due"]) if task.get("due") else None
-
-
-def _join(items):
-    items = list(items)
-    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
-
-
-def _count(n, word="task"):
-    return f"{n} {word}{'' if n == 1 else 's'}"
 
 
 # ================================================================ the list on disk
@@ -256,7 +117,7 @@ class TaskStore:
         if task.get("priority") not in PRIORITIES:
             task["priority"] = "normal"
         try:
-            _due(task)
+            due_day_of(task)
         except (TypeError, ValueError):
             task["due"] = None
         return task
@@ -335,18 +196,18 @@ class Tasks:
     def _find(self, target, items, among):
         """The tasks in `among` that `target` could mean, as (tasks, True). If none fits, those that
         come close, and False."""
-        words = _content(target)
+        words = content_words(target)
         if not words or all(w in _LATEST for w in words):
             hits = [t for t in items if self.latest == (t["title"], t["project"])]
             return hits, bool(hits)
-        same = [t for t in among if _words(t["title"]) == _words(target)]
+        same = [t for t in among if plain_words(t["title"]) == plain_words(target)]
         if same:
             return same, True
 
         def score(task):
-            title, project = _content(task["title"]), _content(task["project"] or "")
-            in_title = [w for w in words if any(_same_word(w, v) for v in title)]
-            rest = [w for w in words if w not in in_title and not any(_same_word(w, v) for v in project)]
+            title, project = content_words(task["title"]), content_words(task["project"] or "")
+            in_title = [w for w in words if any(same_word(w, v) for v in title)]
+            rest = [w for w in words if w not in in_title and not any(same_word(w, v) for v in project)]
             return len(in_title), not rest
 
         scored = [(score(t), t) for t in among]
@@ -385,8 +246,8 @@ class Tasks:
         """The model gives one task even when what was said ('finish the call task') fits several.
         Adds the tasks that it fits just as well, so that you're asked."""
         def fits(task):
-            words = _content(task["title"]) + _content(task["project"] or "")
-            return {w for w in self._said() if any(_same_word(w, v) for v in words)}
+            words = content_words(task["title"]) + content_words(task["project"] or "")
+            return {w for w in self._said() if any(same_word(w, v) for v in words)}
         if len(found) != 1 or self.latest == (found[0]["title"], found[0]["project"]):
             return found
         reasons = fits(found[0])
@@ -395,14 +256,14 @@ class Tasks:
 
     def _said(self):
         """The words of what was said that could tell which task is meant."""
-        return _content(re.sub(r"\b(?:yes|yeah|yep|sure|okay|ok|please|go ahead|do)\b", " ", self.asked or "", flags=re.I))
+        return content_words(re.sub(r"\b(?:yes|yeah|yep|sure|okay|ok|please|go ahead|do)\b", " ", self.asked or "", flags=re.I))
 
     def _mentioned(self, task):
         """Does what was said fit the task the model picked? If not, it may have guessed."""
         words = self._said()
         if not words or self.latest == (task["title"], task["project"]):
             return True
-        return any(_same_word(w, v) for w in words for v in _content(task["title"]))
+        return any(same_word(w, v) for w in words for v in content_words(task["title"]))
 
     def _do(self, task, act):
         with self.store.lock:
@@ -418,23 +279,23 @@ class Tasks:
             return None
         hits, act, _ = waiting
         text = text.strip()
-        if m := _NO.match(text):
-            text = text[m.end():]
-            if not text:
-                return "Okay, I left it as it is."
-        if _YES.match(text) and _YES_START.match(text):
+        rest = "" if said_no(text, verbs=_VERBS, about=_ABOUT) else after_no(text)
+        if rest == "":
+            return "Okay, I left it as it is."
+        text = rest or text
+        if said_yes(text, _VERBS, _ABOUT):
             if len(hits) == 1:
                 return self._do(hits[0], act)
             self.waiting = waiting  # 'yes' doesn't say which
             return f"Which one: {'; '.join(self._name(t) for t in hits)}?"
-        words = [w for w in _words(text) if w not in _FILLER and not _YES.match(w)]
-        if not words or len(_words(text)) > 10:
+        words = [w for w in plain_words(text) if w not in FILLER | {"thanks", "thank"} and not said_yes(w, _VERBS)]
+        if not words or len(plain_words(text)) > 10:
             return None
-        if len(words) == 1 and words[0] in _ORDINALS:
-            n = _ORDINALS[words[0]]
+        if len(words) == 1 and words[0] in ORDINALS:
+            n = ORDINALS[words[0]]
             return self._do(hits[n], act) if n < len(hits) else None
         # every word must fit the title or the project: 'the bank one', 'the one in Website'
-        fits = [t for t in hits if all(any(_same_word(w, v) for v in _content(self._name(t))) for w in words)]
+        fits = [t for t in hits if all(any(same_word(w, v) for v in content_words(self._name(t))) for w in words)]
         return self._do(fits[0], act) if len(fits) == 1 else None
 
     @staticmethod
@@ -468,7 +329,7 @@ class Tasks:
         said = self.asked
         if not self._has_goals:
             return None
-        if not (goal := _given(goal)):  # the model tends to leave out that there is none
+        if not (goal := argument(goal)):  # the model tends to leave out that there is none
             return NO_GOAL if said and _NO_GOAL.search(said) else None
         if re.sub(r"[\s_-]+", " ", goal.lower()) in ("no goal", "not a goal"):
             return NO_GOAL if said is None or _NO_GOAL.search(said) else None
@@ -483,13 +344,13 @@ class Tasks:
         mine = [t for t in self.store.load() if t["goal"] in self.goals.under(id)]
         done = [t["title"] for t in mine if t["status"] == "done"]
         left = [t["title"] for t in mine if t["status"] != "done"]
-        said = [f"{_count(len(done), 'finished task')}: {'; '.join(done[-5:])}"] if done else []
-        said += [f"{_count(len(left), 'open task')}: {'; '.join(left[:5])}"] if left else []
+        said = [f"{counted(len(done), 'finished task')}: {'; '.join(done[-5:])}"] if done else []
+        said += [f"{counted(len(left), 'open task')}: {'; '.join(left[:5])}"] if left else []
         return ". ".join(said)
 
     def _suggest_goal(self, added):
         """Asks whether new tasks count towards the goal that they seem to fit. '' if they fit none."""
-        titles = _join(t["title"] for t in added)
+        titles = joined(t["title"] for t in added)
         project = added[0]["project"]
         id = self.goals.suggest(titles + (f" (project {project})" if project else ""))
         if not id:
@@ -503,16 +364,16 @@ class Tasks:
         if not linking or datetime.now() > linking[2] or len(text.split()) > 12:
             return None
         keys, id, _ = linking
-        no = _NO.match(text)
+        no = after_no(text)
         if _NO_GOAL.search(text):
             id = NO_GOAL
-        elif named := self.goals.mentioned(text) if re.search(r"\d|\bgoal\b", text) or no else []:
+        elif named := self.goals.mentioned(text) if re.search(r"\d|\bgoal\b", text) or no is not None else []:
             if _LINK_ANSWER.match(text) is None:
                 return None  # about a goal, but something else
             id = named[0]["id"]
-        elif no and not text[no.end():].strip(" .!") or _NOT_THAT.match(text):
+        elif no == "" or _NOT_THAT.match(text):
             return "Okay, I left it without a goal. If it counts towards another one, tell me which."
-        elif not (_YES.match(text) and _YES_START.match(text) or _COUNTS.match(text)):
+        elif not (said_yes(text, ("count", "count it")) or _COUNTS.match(text)):
             return None
         with self.store.lock:
             items = self.store.load()
@@ -521,21 +382,21 @@ class Tasks:
                 return "That task isn't on your list any more."
             for t in found:
                 t["goal"] = id
-            self._save(items, f"the goal of {_join(t['title'] for t in found)}")
+            self._save(items, f"the goal of {joined(t['title'] for t in found)}")
         return "Okay, it serves no goal." if id == NO_GOAL else f"Okay, it counts towards {self.goals.name(id)}."
 
     def _read(self, priority, status, due):
         """Checks these arguments. Returns (values, problem); with a problem, nothing may change."""
         out = {}
-        if priority := _given(priority):
+        if priority := argument(priority):
             out["priority"] = _choice(priority, PRIORITIES, _PRIORITY_WORDS)
             if not out["priority"]:
                 return {}, f"I didn't understand the priority {priority}. It can be high, normal or low."
-        if status := _given(status):
+        if status := argument(status):
             out["status"] = _choice(status, STATUSES, _STATUS_WORDS)
             if not out["status"]:
-                return {}, f"I didn't understand the status {status}. It can be {_join(STATUSES.values())}."
-        if due := _given(due):
+                return {}, f"I didn't understand the status {status}. It can be {joined(STATUSES.values())}."
+        if due := argument(due):
             day = parse_due(due, self.today())
             if not day:
                 return {}, f"I didn't understand the due date {due}. Try something like Friday, or January 5."
@@ -545,18 +406,18 @@ class Tasks:
     # ---- the commands
     def add_task(self, titles=None, project=None, priority=None, due=None, goal=None):
         titles = [titles] if isinstance(titles, str) else titles if isinstance(titles, list) else []
-        titles = [t for x in titles if (t := (_given(x) or "").strip(" ."))]
+        titles = [t for x in titles if (t := (argument(x) or "").strip(" ."))]
         if not titles:
             return "What should the task be?"
         values, problem = self._read(priority, None, due)
         if problem:
-            return problem + f" I haven't added {_join(titles)} yet."
+            return problem + f" I haven't added {joined(titles)} yet."
         with self.store.lock:
             items = self.store.load()
-            project = self._project(project, items) if (project := _given(project)) else None
+            project = self._project(project, items) if (project := argument(project)) else None
             goal, added, there = self._goal(goal), [], []
             for title in titles:
-                same = [t for t in items if t["status"] != "done" and _words(t["title"]) == _words(title)
+                same = [t for t in items if t["status"] != "done" and plain_words(t["title"]) == plain_words(title)
                         and project in (None, t["project"])]
                 if same:
                     there.append(same[0])
@@ -566,9 +427,9 @@ class Tasks:
                 items.append(task)
                 added.append(task)
             if added:
-                self._save(items, f"adding {_join(t['title'] for t in added)}")
+                self._save(items, f"adding {joined(t['title'] for t in added)}")
             self._touch((added or there)[-1])
-        said = f"Added {_join(t['title'] for t in added)}{self._details(added[0])}." if added else ""
+        said = f"Added {joined(t['title'] for t in added)}{self._details(added[0])}." if added else ""
         for t in there:
             said += f" {t['title']} is already on your list{self._details(t)}."
         if added and not goal and self._has_goals:
@@ -592,7 +453,7 @@ class Tasks:
             items = self.store.load()
             gone = [t for t in items if t["title"] in titles and t["status"] != "done"]
             if gone:
-                self._save([t for t in items if t not in gone], f"removing {_join(t['title'] for t in gone)}")
+                self._save([t for t in items if t not in gone], f"removing {joined(t['title'] for t in gone)}")
                 self.latest = None
             return [t["title"] for t in gone]
 
@@ -600,11 +461,11 @@ class Tasks:
         values, problem = self._read(priority, status, due)
         if problem:
             return problem + " I haven't changed anything."
-        if title := (_given(title) or "").strip(" ."):
+        if title := (argument(title) or "").strip(" ."):
             values["title"] = title
         if goal := self._goal(goal):
             values["goal"] = goal
-        project = _given(project)
+        project = argument(project)
         clear = [clear] if isinstance(clear, str) else clear if isinstance(clear, list) else []
         clear = {str(c).lower() for c in clear} & {"project", "due"}
         if self.asked and not (values or project or clear) and not _CHANGE.search(self.asked):
@@ -632,7 +493,7 @@ class Tasks:
             return f"Okay, {old['title']} {self._changes(found, changed)}." + (
                 self._as_evidence(found) if changed.get("status") == "done" else "")
 
-        return self._choose(_given(task), "change", [_OPEN, {"done"}], act)
+        return self._choose(argument(task), "change", [_OPEN, {"done"}], act)
 
     def _changes(self, task, changed):
         said = []
@@ -645,11 +506,11 @@ class Tasks:
         if "project" in changed:
             said.append(f"is now in {task['project']}" if task["project"] else "is no longer in a project")
         if "due" in changed:
-            said.append(f"is now due {spoken_day(_due(task), self.today())}" if task["due"]
+            said.append(f"is now due {spoken_day(due_day_of(task), self.today())}" if task["due"]
                         else "no longer has a due date")
         if "goal" in changed:
             said.append("serves no goal" if task["goal"] == NO_GOAL else f"counts towards {self.goals.name(task['goal'])}")
-        return _join(said)
+        return joined(said)
 
     def complete_task(self, task=None):
         def act(items, found):
@@ -660,9 +521,9 @@ class Tasks:
             self._save(items, f"completing {found['title']}")
             left = sum(t["status"] != "done" for t in items)
             return f"Nice, {found['title']} is done. " + (
-                f"{_count(left)} left." if left else "That was the last one.") + self._as_evidence(found)
+                f"{counted(left)} left." if left else "That was the last one.") + self._as_evidence(found)
 
-        return self._choose(_given(task), "mark as done", [_OPEN, {"done"}], act)
+        return self._choose(argument(task), "mark as done", [_OPEN, {"done"}], act)
 
     def remove_task(self, task=None):
         def act(items, found):
@@ -671,14 +532,14 @@ class Tasks:
             self.latest = None
             return f"Okay, I removed {found['title']}. Say undo that to bring it back."
 
-        return self._choose(_given(task), "remove", [_OPEN, {"done"}], act)
+        return self._choose(argument(task), "remove", [_OPEN, {"done"}], act)
 
     def list_tasks(self, project=None, priority=None, status=None, due=None, group_by=None, goal=None):
         today = self.today()
         items = self.store.load()
         about = []  # how the filter is said: 'high priority', 'in Website', 'due today'
-        status_text = (_given(status) or "").lower()
-        when = (_given(due) or "").lower()
+        status_text = (argument(status) or "").lower()
+        when = (argument(due) or "").lower()
         if status_text in ("open", "all", "remaining", "unfinished", "incomplete"):
             status = None
         values, problem = self._read(priority, status, None)
@@ -692,15 +553,15 @@ class Tasks:
         if "priority" in values:
             items = [t for t in items if t["priority"] == values["priority"]]
             kind = f"{values['priority']} priority " + kind
-        if project := _given(project):
+        if project := argument(project):
             known = {t["project"] for t in self.store.load() if t["project"]}
             project = self._project(project, self.store.load())
             if project not in known:
-                have = f" Your projects are {_join(sorted(known))}." if known else ""
+                have = f" Your projects are {joined(sorted(known))}." if known else ""
                 return f"You don't have any tasks in a project called {project}.{have}"
             items = [t for t in items if t["project"] == project]
             about.append(f"in {project}")
-        if self._has_goals and (wanted := _given(goal)):
+        if self._has_goals and (wanted := argument(goal)):
             if re.search(r"\b(?:un|not )linked\b|\bno[ _]goal\b|\bwithout\b", wanted, re.I):
                 items = [t for t in items if t["goal"] in (None, NO_GOAL)]
                 about.append("without a goal")
@@ -709,16 +570,16 @@ class Tasks:
                 about.append(f"for {self.goals.name(id)}")
         if when:
             if "overdue" in when or "late" in when.split():
-                items = [t for t in items if t["due"] and _due(t) < today and t["status"] != "done"]
+                items = [t for t in items if t["due"] and due_day_of(t) < today and t["status"] != "done"]
                 about.append("overdue")
             elif "week" in when and not re.search(r"\bin\b", when):
                 monday = today - timedelta(days=today.weekday()) + timedelta(days=7 if "next" in when else 0)
                 first = monday if "next" in when else date.min  # 'this week' includes what's overdue
-                items = [t for t in items if t["due"] and first <= _due(t) <= monday + timedelta(days=6)]
+                items = [t for t in items if t["due"] and first <= due_day_of(t) <= monday + timedelta(days=6)]
                 about.append("due next week" if "next" in when else "due this week")
             elif day := parse_due(when, today):
                 # 'what's due today' includes what's overdue
-                items = [t for t in items if t["due"] and (_due(t) == day or (day == today and _due(t) < day))]
+                items = [t for t in items if t["due"] and (due_day_of(t) == day or (day == today and due_day_of(t) < day))]
                 about.append(f"due {spoken_day(day, today)}")
             else:
                 return f"I didn't understand the due date {due}. Try today, this week or overdue."
@@ -728,9 +589,9 @@ class Tasks:
         items.sort(key=self._order)
         self.show(items)
         intro = f"You have {len(items)} {what.format('' if len(items) == 1 else 's')}"
-        group_by_said, group_by = group_by, _choice(_given(group_by) or "", GROUPINGS, {"due date": "due", "projects": "project",
+        group_by_said, group_by = group_by, _choice(argument(group_by) or "", GROUPINGS, {"due date": "due", "projects": "project",
                                                               "priorities": "priority", "statuses": "status"})
-        if self._has_goals and re.search(r"\b(?:goals?|objectives?)\b", _given(group_by_said) or "", re.I):
+        if self._has_goals and re.search(r"\b(?:goals?|objectives?)\b", argument(group_by_said) or "", re.I):
             group_by = "goal"
         read, left = items[:SPOKEN_TASKS], len(items) - SPOKEN_TASKS
         more = f" There {'is' if left == 1 else 'are'} {left} more." if left > 0 else ""
@@ -765,7 +626,7 @@ class Tasks:
         if task["status"] != "todo":
             parts.append(STATUSES[task["status"]])
         if task["due"]:
-            parts.append(f"due {spoken_day(_due(task), self.today())}")
+            parts.append(f"due {spoken_day(due_day_of(task), self.today())}")
         if self._has_goals and task["goal"] not in (None, NO_GOAL):
             parts.append(f"for {self.goals.name(task['goal'])}")
         return "".join(f", {p}" for p in parts)
@@ -778,9 +639,9 @@ class Tasks:
         if task["status"] in ("in_progress", "blocked") and group_by != "status":
             said.append(STATUSES[task["status"]])
         if task["due"] and task["status"] != "done":
-            late = _due(task) < self.today()
+            late = due_day_of(task) < self.today()
             if late or group_by != "due":
-                said.append(("was due " if late else "due ") + spoken_day(_due(task), self.today()))
+                said.append(("was due " if late else "due ") + spoken_day(due_day_of(task), self.today()))
         return ", ".join(said)
 
     def _group(self, task, by):
@@ -797,9 +658,9 @@ class Tasks:
             return (not id, int(id[1:]) if id else 0), f"For {self.goals.name(id)}" if id else "Without a goal"
         if not task["due"]:
             return ("9999", "No due date")
-        if _due(task) < self.today():
+        if due_day_of(task) < self.today():
             return ("", "Overdue")
-        day = spoken_day(_due(task), self.today())
+        day = spoken_day(due_day_of(task), self.today())
         return (task["due"], day[:1].upper() + day[1:])
 
     # ---- for the toolbox (toolbox.py says what each of these is for)
@@ -809,7 +670,7 @@ class Tasks:
             return answer
         if answer := self._answer(text):
             return answer
-        if fresh and _UNDO.match(text):
+        if fresh and says_undo(text):
             return self.undo_task_change()
         if _LIST_ALL.match(text):
             return self.list_tasks()
@@ -822,15 +683,15 @@ class Tasks:
         self.fresh = False
 
     def about(self, text):
-        if _TASK_TALK.search(text) or (self.store.can_undo and re.search(r"\bundo\b", text, re.I)):
+        if TASK_TALK.search(text) or (self.store.can_undo and re.search(r"\bundo\b", text, re.I)):
             return True
-        words = [w for w in _content(text) if len(w) > 2]
+        words = [w for w in content_words(text) if len(w) > 2]
         for t in self.store.load():
             if t["status"] != "done":
-                if any(v not in _COMMON and len(v) > 2 and v in words for v in _content(t["project"] or "")):
+                if any(v not in COMMON and len(v) > 2 and v in words for v in content_words(t["project"] or "")):
                     return True
-                hits = {v for v in _content(t["title"]) if len(v) > 2 and any(_same_word(w, v) for w in words)}
-                if hits - _COMMON or len(hits) > 1:
+                hits = {v for v in content_words(t["title"]) if len(v) > 2 and any(same_word(w, v) for w in words)}
+                if hits - COMMON or len(hits) > 1:
                     return True
         return False
 

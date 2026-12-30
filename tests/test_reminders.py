@@ -354,7 +354,7 @@ def test_yes(three, reply):
     assert pending(three) == [STRETCH, DENTIST]
 
 
-@pytest.mark.parametrize("reply", ["No", "No, thanks.", "Never mind", "Okay, thanks", "What's the weather like?",
+@pytest.mark.parametrize("reply", ["No", "No, thanks.", "Never mind", "Okay, thanks", "Don't cancel it.", "What's the weather like?",
                                    "Yes, but what's the weather like?"])
 def test_anything_else_is_not_a_yes(three, reply):
     three.command(CLOSEST, NOW)

@@ -29,8 +29,9 @@ import document
 from activity import Activity, short
 from document import Document
 from home import write_safely
-from memory import plain_words, same_word
+from memory import surely_same_word
 from ollama_client import Interrupted, context_room, ollama_json
+from phrases import plain_words
 from toolbox import Tool
 from wording import is_recital
 
@@ -687,7 +688,7 @@ class Talks:
         """How much of what this question is about came up in this talk, from 0 to 1."""
         asked = {w for w in plain_words(text) if w not in _SMALL_WORDS}
         there = set(plain_words(" ".join([self.so_far(), *(m["content"] for m in self.messages())])))
-        return sum(any(same_word(w, t) for t in there) for w in asked) / len(asked) if asked else 0.0
+        return sum(any(surely_same_word(w, t) for t in there) for w in asked) / len(asked) if asked else 0.0
 
     def only_here(self, text):
         """Is this about something on the page of this conversation, and on no other page? ("Let's get back to the tomatoes.")"""
@@ -695,7 +696,7 @@ class Talks:
 
         def on(talk):
             there = set(plain_words(f"{talk.name} {talk.doc.markdown() if talk.doc else ''}"))
-            return any(same_word(w, t) for w in asked for t in there)
+            return any(surely_same_word(w, t) for w in asked for t in there)
         return bool(self.talk is not None and on(self.talk)) and not any(on(t) for t in self.earlier())
 
     def _unasked(self, turn):

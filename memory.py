@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 
 from care import CARE_ITEM_SCHEMA, Care, care_instructions
 from ollama_client import Interrupted, ollama_chat, ollama_json
+from phrases import plain_words
 from recall import KIN, Likeness, NoteSearch, about_someone, relatives
 
 MAX_TOPICS_PER_TURN = 3       # memory files loaded for one question when the chat model has to pick them
@@ -104,14 +105,7 @@ FORGET_LEAD = re.compile(r"^\s*(?:everything|anything|all|what(?:ever)?|the\s+(?
                          r"memory|memories))\b[^.,;!?]*?\babout\s+", re.I)
 
 
-def plain_words(text):
-    """The words of a text in lower case, without punctuation or a possessive 's. (The ranges keep
-    accents and Indian vowel signs, which \\w leaves out, inside their word.)"""
-    words = re.split(r"[^\w'\u0300-\u036f\u0900-\u0dff]+", text.lower().replace("\u2019", "'"))
-    return [w for w in (re.sub(r"'s$", "", w.strip("'_")) for w in words) if w]
-
-
-def same_word(a, b):
+def surely_same_word(a, b):
     """The same word, allowing for simple endings: work/works, name/named, city/cities."""
     if a == b:
         return True
@@ -134,7 +128,7 @@ def forget_words(phrase):
 def note_matches(words, note):
     """True when every one of the words is in the note, as a whole word."""
     have = plain_words(fact_text(note))
-    return bool(words) and all(any(same_word(w, h) for h in have) for w in words)
+    return bool(words) and all(any(surely_same_word(w, h) for h in have) for w in words)
 
 
 # "my uncle's sleeping time": the kind of thing it is, which the note itself often doesn't say

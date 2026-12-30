@@ -24,12 +24,13 @@ import threading
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from dates import on_day, parse_due, spoken_day
 import outlook_mail
 from checkins import Topic
 from outlook_mail import MailError
+from phrases import argument, capital, content_words, counted, joined, plain_words, said_no, said_yes, same_word
 from skillbook import BOOK
 from store import JsonStore
-from tasks import _content, _count, _given, _join, _same_word, _words, parse_due, spoken_day
 from toolbox import Tool
 
 READ_AGAIN = timedelta(minutes=5)
@@ -59,8 +60,6 @@ _OPENS = re.compile(r"^\W*(?:(?:please|can you|could you|will you)\s+)*(?:open|p
 _WHICH = re.compile(r"\b(?:what|which|any|how many|list)\b(?: new)? (?:e-?mails?|mails?)\b", re.I)
 _OPEN_THAT = re.compile(r"^\W*(?:(?:yes|yeah|ok|okay|please|can you|could you)[\s,]+)*(?:open|show(?: me)?|pull up|bring up) "
                         r"(?:it|that|this|(?:the|that|this) (?:e-?mail|mail|message))(?: (?:again|in outlook|please))*[\s.!?]*$", re.I)
-_YES = re.compile(r"^\W*(?:yes|yeah|yep|sure|ok|okay|please|go ahead|open it|do it|yes please|i do|i will)(?:[\s,]+(?:please|do|open it|go ahead|thanks|thank you|i do|i will))*[\s.!]*$", re.I)
-_NO = re.compile(r"^\W*(?:no|nope|not (?:now|yet|today)|later|leave it|maybe later)(?:[\s,]+(?:thanks|thank you|not (?:now|yet|today)|leave it|later))*[\s.!]*$", re.I)
 _SETTLED = re.compile(r"\b(?:(?:already|they|he|she|have|has|i've|i) (?:\w+ )?(?:got|received|answered|replied|sent|told|called|done|sorted|solved|settled)|"
                       r"(?:it's|it is|that's|that is) (?:\w+ )?(?:done|sorted|solved|settled|over|fine|in)|no longer (?:need|waiting)|don'?t need (?:it|that)|"
                       r"(?:stop|quit) (?:waiting|asking|following)|forget (?:about )?(?:it|that))\b", re.I)
@@ -136,7 +135,7 @@ def quoted(quote, text):
 
 def due_day(words, text, sent):
     """The day meant by 'by Friday' in an email of that day. Only if it says so."""
-    words = _given(words)
+    words = argument(words)
     if not words or _plain(words) not in _plain(text):
         return None
     if re.search(r"\b(?:eod|cob|end of (?:the |business )?day|close of business|asap|right away|immediately)\b", words, re.I) and not re.search(
@@ -164,12 +163,12 @@ def working_days(day, n):
 
 def similar(a, b):
     """Are two titles about the same thing?"""
-    a, b = set(_content(a)), set(_content(b))
+    a, b = set(content_words(a)), set(content_words(b))
     if not a or not b:
         return False
     if len(b) < len(a):
         a, b = b, a
-    return sum(any(_same_word(x, y) for y in b) for x in a) >= max(1, round(0.6 * len(a)))
+    return sum(any(same_word(x, y) for y in b) for x in a) >= max(1, round(0.6 * len(a)))
 
 
 # ================================================================ what the model is asked
@@ -236,7 +235,7 @@ def find_actions(mail, name, ask_model):
     text, sent, out = f"{mail['subject']}\n{own}", date.fromisoformat(mail["at"][:10]), []
     for item in _items(ask_model(*ask_received(mail, name, own, older))):
         title = title_of(item["task"])
-        if item["who"] != name or not quoted(item["quote"], text) or _COURTESY.match(item["quote"].replace("\u2019", "'")) or len(_content(title)) < 2:
+        if item["who"] != name or not quoted(item["quote"], text) or _COURTESY.match(item["quote"].replace("\u2019", "'")) or len(content_words(title)) < 2:
             continue
         if mail["me"] == "copy" and name.lower() not in _plain(own).split():
             continue  # it's asked of the others
@@ -259,14 +258,14 @@ def find_sent(mail, name, ask_model):
     to = [person(t["name"], t["address"]) for t in mail["to"]]
     for item in _items(ask_model(*ask_sent(mail, name, own, older))):
         what, day = title_of(item["what"]), due_day(item["due"], own, sent)
-        if not quoted(item["quote"], own) or _COURTESY.match(item["quote"].replace("\u2019", "'")) or not _content(what) or item["kind"] == "neither":
+        if not quoted(item["quote"], own) or _COURTESY.match(item["quote"].replace("\u2019", "'")) or not content_words(what) or item["kind"] == "neither":
             continue
         if item["kind"] == "request":
-            said = _content(item["who"])
-            who = next((t for t in to if any(_same_word(w, v) for w in said for v in _content(t))), to[0] if to else "")
+            said = content_words(item["who"])
+            who = next((t for t in to if any(same_word(w, v) for w in said for v in content_words(t))), to[0] if to else "")
             if who and not any(similar(what, a["what"]) for a in asked):
                 asked.append({"what": what, "who": who, "due": day and day.isoformat()})
-        elif _AHEAD.search(item["quote"].replace("\u2019", "'")) and len(_content(what)) >= 2 and not any(similar(what, p["title"]) for p in promised):
+        elif _AHEAD.search(item["quote"].replace("\u2019", "'")) and len(content_words(what)) >= 2 and not any(similar(what, p["title"]) for p in promised):
             promised.append({"title": what, "due": day and day.isoformat()})
     return asked, promised
 
@@ -516,7 +515,7 @@ class Emails:
         there = [t["title"] for t in self._open_tasks()]
         for a in actions:
             # Said again in the same conversation: it's there already, or you took it off. Done once, it can be asked again.
-            if any(similar(a["title"], m) and m not in done for m in made) or any(_words(a["title"]) == _words(t) for t in there):
+            if any(similar(a["title"], m) and m not in done for m in made) or any(plain_words(a["title"]) == plain_words(t) for t in there):
                 continue
             self.tasks.add_from_email(a["title"], a["due"], key)
             made.append(a["title"])
@@ -646,8 +645,8 @@ class Emails:
     @staticmethod
     def _asks(w, today):
         if not w["key"]:
-            return f"{w['who']} owes you {w['what']}" + (f", from {w['source']}" if w.get("source") else "") + f", expected {_on(date.fromisoformat(w['by']), today)}."
-        return f"{_cap(_on(date.fromisoformat(w['at'][:10]), today))} you asked {w['who']} for {w['what']}, and I haven't seen an answer."
+            return f"{w['who']} owes you {w['what']}" + (f", from {w['source']}" if w.get("source") else "") + f", expected {on_day(date.fromisoformat(w['by']), today)}."
+        return f"{capital(on_day(date.fromisoformat(w['at'][:10]), today))} you asked {w['who']} for {w['what']}, and I haven't seen an answer."
 
     def new_tasks_line(self, data=None):
         """The tasks it made and hasn't told you about, or ''."""
@@ -657,12 +656,12 @@ class Emails:
             return ""
         said = [self._task_line(t, data) for t in new[:MOST_SAID]]
         more = f"; and {len(new) - MOST_SAID} more" if len(new) > MOST_SAID else ""
-        return f"I added {_count(len(new))} from your emails: {'; '.join(said)}{more}."
+        return f"I added {counted(len(new))} from your emails: {'; '.join(said)}{more}."
 
     def _task_line(self, t, data):
         m = data["mails"].get(t["email"])
         due = f", due {spoken_day(date.fromisoformat(t['due']), self.tasks.today())}" if t["due"] else ""
-        return t["title"] + due + (f", from {m['who']}" if m and m["box"] == "in" and not set(_content(m["who"])) & set(_content(t["title"])) else "")
+        return t["title"] + due + (f", from {m['who']}" if m and m["box"] == "in" and not set(content_words(m["who"])) & set(content_words(t["title"])) else "")
 
     def raised(self, topic, now=None):
         """It said this aloud."""
@@ -736,19 +735,19 @@ class Emails:
     def _best(self, items, words_of, wanted):
         """The items that fit the most of the wanted words, or [] when not one does."""
         def fits(item):
-            theirs = _content(words_of(item))
-            return sum(any(_same_word(w, t) for t in theirs) for w in wanted)
+            theirs = content_words(words_of(item))
+            return sum(any(same_word(w, t) for t in theirs) for w in wanted)
         best = max(map(fits, items), default=0)
         return [i for i in items if fits(i) == best] if best else []
 
     def _wanted(self, *given):
         """The words that say which email or follow-up is meant: from what the model filled in, if you said them."""
-        heard = _content(self.heard)
-        return [w for w in dict.fromkeys(_content(" ".join(_given(x) or "" for x in given))) if w not in _VAGUE and any(_same_word(w, h) for h in heard)]
+        heard = content_words(self.heard)
+        return [w for w in dict.fromkeys(content_words(" ".join(argument(x) or "" for x in given))) if w not in _VAGUE and any(same_word(w, h) for h in heard)]
 
     def open_email(self, which=None):
         data = self._load()
-        wanted = self._wanted(which) or [w for w in _content(self.heard) if w not in _VAGUE]
+        wanted = self._wanted(which) or [w for w in content_words(self.heard) if w not in _VAGUE]
         by_task = {}
         for t in self.tasks.store.load():
             by_task.setdefault(t.get("email"), []).append(t["title"])
@@ -778,7 +777,7 @@ class Emails:
         self.tasks.show(tasks)
         self.tasks.latest = (tasks[0]["title"], tasks[0]["project"]) if len(tasks) == 1 else self.tasks.latest
         more = f"; and {len(tasks) - MOST_SAID} more" if len(tasks) > MOST_SAID else ""
-        return f"You have {_count(len(tasks), 'open task')} from your emails: {'; '.join(self._task_line(t, data) for t in tasks[:MOST_SAID])}{more}." + self._state()
+        return f"You have {counted(len(tasks), 'open task')} from your emails: {'; '.join(self._task_line(t, data) for t in tasks[:MOST_SAID])}{more}." + self._state()
 
     def waiting_for(self, who=None):
         """What others still owe you an answer to."""
@@ -789,26 +788,26 @@ class Emails:
             if not hits and (back := self._best(data["answered"], lambda w: f"{w['who']} {w['what']}", wanted)):
                 w = back[-1]
                 self._latest = (w["key"], datetime.now())
-                return f"{w['who']} answered you about {w['what']} {_on(date.fromisoformat(w['on'][:10]), today)}."
+                return f"{w['who']} answered you about {w['what']} {on_day(date.fromisoformat(w['on'][:10]), today)}."
             if not hits:
-                return f"I don't see anything that you're waiting for from {_given(who)}." + self._state()
+                return f"I don't see anything that you're waiting for from {argument(who)}." + self._state()
             waiting = hits
         if not waiting:
             return "You're not waiting for an answer to any email that I've seen." + self._state()
 
         def line(w):
-            late = f", expected {_on(date.fromisoformat(w['by']), today)}" if w["by"] < today.isoformat() else ""
+            late = f", expected {on_day(date.fromisoformat(w['by']), today)}" if w["by"] < today.isoformat() else ""
             if not w["key"]:
                 return f"{w['who']}, for {w['what']}" + (f", from {w['source']}" if w.get("source") else "") + late
-            return f"{w['who']}, for {w['what']}, asked {_on(date.fromisoformat(w['at'][:10]), today)}{late}"
+            return f"{w['who']}, for {w['what']}, asked {on_day(date.fromisoformat(w['at'][:10]), today)}{late}"
         if len(waiting) == 1 and waiting[0]["key"]:
             self._latest = (waiting[0]["key"], datetime.now())
         more = f"; and {len(waiting) - MOST_SAID} more" if len(waiting) > MOST_SAID else ""
-        return f"You're waiting for {_count(len(waiting), 'answer')}: {'; '.join(map(line, waiting[:MOST_SAID]))}{more}." + self._state()
+        return f"You're waiting for {counted(len(waiting), 'answer')}: {'; '.join(map(line, waiting[:MOST_SAID]))}{more}." + self._state()
 
     def stop_waiting(self, what=None):
         """You got it in another way, or don't need it any more."""
-        waiting, wanted = self._load()["waiting"], self._wanted(what) or [w for w in _content(self.heard) if w not in _VAGUE]
+        waiting, wanted = self._load()["waiting"], self._wanted(what) or [w for w in content_words(self.heard) if w not in _VAGUE]
         hits = self._best(waiting, lambda w: f"{w['who']} {w['what']}", wanted)
         if not hits:
             return "I can't find that among the answers you're waiting for, so I haven't changed anything." if waiting else "You're not waiting for an answer to any email."
@@ -838,17 +837,17 @@ class Emails:
         if wanted:
             mails = self._best(mails, lambda m: f"{m['who']} {m['subject']}", wanted)
             if not mails:
-                return before + f"I don't see an email about or from {_given(who_or_what)} since I started looking at your emails."
+                return before + f"I don't see an email about or from {argument(who_or_what)} since I started looking at your emails."
         else:
             mails = [m for m in mails if m["at"][:10] == today.isoformat()]
             if not mails:
                 return before + "I haven't seen any emails to you today, apart from newsletters."
-        said = "; ".join(f"{m['subject']}, from {m['who']}{'' if m['at'][:10] == today.isoformat() else ' ' + _on(date.fromisoformat(m['at'][:10]), today)}"
+        said = "; ".join(f"{m['subject']}, from {m['who']}{'' if m['at'][:10] == today.isoformat() else ' ' + on_day(date.fromisoformat(m['at'][:10]), today)}"
                          for m in mails[:MOST_SAID])
         if len(mails) == 1:
             self._latest = (mails[0]["key"], datetime.now())
         more = f"; and {len(mails) - MOST_SAID} more" if len(mails) > MOST_SAID else ""
-        return before + (f"I found {_count(len(mails), 'email')}: " if wanted else f"You got {_count(len(mails), 'email')} today: ") + said + more + "."
+        return before + (f"I found {counted(len(mails), 'email')}: " if wanted else f"You got {counted(len(mails), 'email')} today: ") + said + more + "."
 
     def _read_now(self):
         """Reads what's new for a question. Returns what to say first when that didn't work."""
@@ -877,7 +876,7 @@ class Emails:
         self.try_after = datetime.min
         if self.queue:
             self.asked_for = datetime.now()
-            return f"There {'is' if len(self.queue) == 1 else 'are'} {_count(len(self.queue), 'new email')}. I'll tell you what they need from you once I've read them."
+            return f"There {'is' if len(self.queue) == 1 else 'are'} {counted(len(self.queue), 'new email')}. I'll tell you what they need from you once I've read them."
         if new := self.new_tasks_line():
             self._now_told()
             return new
@@ -902,7 +901,7 @@ class Emails:
         self.next_read, self.asked_for = datetime.now() + READ_AGAIN, None
         news = self._news(None)
         self.told()
-        return news + (f" {_count(len(self.queue), 'email')} still {'has' if len(self.queue) == 1 else 'have'} to be read." if self.queue else "")
+        return news + (f" {counted(len(self.queue), 'email')} still {'has' if len(self.queue) == 1 else 'have'} to be read." if self.queue else "")
 
     @property
     def for_skills(self):
@@ -914,13 +913,13 @@ class Emails:
         first = f"{self.now - FURTHEST_BACK:%Y-%m-%d %H:%M}"
         mails = sorted((m for m in data["mails"].values() if m["box"] == "in" and m["at"] >= first), key=lambda m: m["at"])
         read, left_out = [m for m in mails if not m["bulk"]], sum(m["bulk"] for m in mails)
-        still = f" I still have to read {_count(len(self.queue), 'email')}." if self.queue else ""
+        still = f" I still have to read {counted(len(self.queue), 'email')}." if self.queue else ""
         if not read:
             said = "I haven't read any emails to you from the last 7 days yet." if still else "I found no emails to you from the last 7 days to read"
-            return (said if still else said + (f", apart from {_count(left_out, 'newsletter or automatic message') if left_out == 1 else f'{left_out} newsletters and automatic messages'}." if left_out else ".")) + still
+            return (said if still else said + (f", apart from {counted(left_out, 'newsletter or automatic message') if left_out == 1 else f'{left_out} newsletters and automatic messages'}." if left_out else ".")) + still
         m = read[-1]
-        return (f"I've read {_count(len(read), 'email')} to you from the last 7 days, and found nothing in {'it' if len(read) == 1 else 'them'} that's still open for you. "
-                f"The latest is {m['subject']}, from {m['who']}, {_on(date.fromisoformat(m['at'][:10]), self.now.date())}. Meeting invitations aren't included.") + still
+        return (f"I've read {counted(len(read), 'email')} to you from the last 7 days, and found nothing in {'it' if len(read) == 1 else 'them'} that's still open for you. "
+                f"The latest is {m['subject']}, from {m['who']}, {on_day(date.fromisoformat(m['at'][:10]), self.now.date())}. Meeting invitations aren't included.") + still
 
     def _news(self, since):
         return self.new_tasks_line() or "I've read your new emails. None of them needs anything from you."
@@ -959,9 +958,9 @@ class Emails:
             key, id, _ = question
             if _SETTLED.search(text) and not _NOT_YET.search(re.sub(r"\bno longer\b|don'?t need", "", text, flags=re.I)):
                 return self._settle(id)
-            if _YES.match(text):
+            if said_yes(text, ("open it", "open")):
                 return self.open(key) + self.reminder(id) if key else self._settle(id)
-            if _NO.match(text):
+            if said_no(text, ("later",)):
                 return "Okay, I'll bring it up again in a few days if there's still no answer."
         if told and clock < told[1] and _NOT_A_TASK.match(text):
             if len(told[0]) == 1 or re.search(r"\b(?:them|those|both|all)\b", text, re.I):
@@ -974,7 +973,7 @@ class Emails:
 
     def _drop(self, titles):
         gone = self.tasks.drop_titles(titles)
-        return f"Okay, I removed {_join(gone)}." if gone else "That's not on your list any more."
+        return f"Okay, I removed {joined(gone)}." if gone else "That's not on your list any more."
 
     def _hear(self, text, now=None):
         self.heard, self.now = text.replace("\u2019", "'"), now or datetime.now()
@@ -988,9 +987,9 @@ class Emails:
             return False
         if _ABOUT.search(text):
             return True
-        words = _content(text)  # 'Priya sent the test results'
-        return any(any(_same_word(w, v) for w in words for v in _content(x["who"])) and any(
-            _same_word(w, v) for w in words for v in _content(x["what"]) if len(v) > 3) for x in self._load()["waiting"])
+        words = content_words(text)  # 'Priya sent the test results'
+        return any(any(same_word(w, v) for w in words for v in content_words(x["who"])) and any(
+            same_word(w, v) for w in words for v in content_words(x["what"]) if len(v) > 3) for x in self._load()["waiting"])
 
     def instead_of(self, text):
         """With emails, there are better functions than these."""
@@ -1028,15 +1027,6 @@ _VAGUE = frozenset("""email emails e-mail e-mails mail mails message messages in
     they he she who what which when where did does do is are was were has have had got get back sent send answer answered answers reply replied replies respond
     responded waiting wait wrote written new latest last today yesterday week still yet already anything something any please can could you your me see find
     there longer no not stop need up follow followed asked for tell again now hasn't haven't didn't task tasks action actions related belongs that's kapil""".split())
-
-
-def _cap(text):
-    return text[:1].upper() + text[1:]
-
-
-def _on(day, today):
-    said = spoken_day(day, today)
-    return said if said in ("today", "tomorrow", "yesterday") else f"on {said}"
 
 
 def main():

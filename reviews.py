@@ -13,8 +13,9 @@ import re
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from dates import spoken_day
+from phrases import counted, joined
 from store import JsonStore
-from tasks import _count, _join, spoken_day
 from toolbox import Tool
 
 FRIDAY_FROM_HOUR = 15   # when the review of the week is offered
@@ -81,7 +82,7 @@ class Reviews:
         late = [t for t in tasks if t["status"] != "done" and t["due"] and t["due"] < today.isoformat()
                 and self.goals.get(t["goal"] or "") and (t["title"], t["project"]) not in in_plan]
         if late:
-            said.append(f"{_join(t['title'] for t in late[:3])} {'is' if len(late) == 1 else 'are'} past the due date"
+            said.append(f"{joined(t['title'] for t in late[:3])} {'is' if len(late) == 1 else 'are'} past the due date"
                         + (f", and {len(late) - 3} more" if len(late) > 3 else "") + ".")
         if ahead := self._ahead(tasks, today):
             said.append(ahead)
@@ -128,9 +129,9 @@ class Reviews:
                     own.append(t["title"])
         if not moved:
             return f"I have nothing noted for your goals {name}. If you did something, tell me, and I'll log it."
-        parts = [f"for {self.goals.name(id)}, {_join(done[-2:])}" + (f", and {len(done) - 2} more" if len(done) > 2 else "")
+        parts = [f"for {self.goals.name(id)}, {joined(done[-2:])}" + (f", and {len(done) - 2} more" if len(done) > 2 else "")
                  for id, done in sorted(moved.items(), key=lambda m: -self.planner.weight(m[0]))[:3]]
-        return f"You moved {_count(len(moved), 'goal')} forward {name}: {'; '.join(parts)}."
+        return f"You moved {counted(len(moved), 'goal')} forward {name}: {'; '.join(parts)}."
 
     def _quiet(self, tasks, logged, since):
         """The goal with the highest weightage that nothing was done for in a while, or ''."""

@@ -7,7 +7,7 @@ words: a joke or a misheard sentence must not change its character. Nothing here
 import re
 from datetime import datetime, timedelta
 
-from tasks import _NO, _UNDO, _YES, _YES_START, _content, _count, _given, _join, _same_word
+from phrases import argument, content_words, counted, joined, said_no, said_yes, same_word, says_undo
 from toolbox import Tool
 
 MOST_RULES = 12       # a small model can't follow more, and each one goes along with every message
@@ -82,11 +82,11 @@ class Behaviour:
         waiting, self.waiting = self.waiting, None
         if not waiting or datetime.now() > waiting[3]:
             return None
-        if _YES.match(text) and _YES_START.match(text):
+        if said_yes(text, ("save", "change", "remove", "delete")):
             if waiting[0] != self.home.rules():
                 return "My rules have changed since then, so I left them as they are. Please tell me again."
             return self._write(waiting[1], waiting[2])
-        if (no := _NO.match(text)) and not text[no.end():].strip(" .!"):
+        if said_no(text, verbs=("save", "change", "remove", "delete")):
             return "Okay, I'll stay as I am."
         return None  # something else: the question is dropped, and nothing changes
 
@@ -104,12 +104,12 @@ class Behaviour:
     # ================================================================ what the model can call
     def _worded(self, rule):
         """The rule as the model worded it, if that's about what you said; otherwise your own words."""
-        rule, own = tidy_rule(_given(rule) or ""), tidy_rule(self.asked)
-        said = _content(self.asked)
+        rule, own = tidy_rule(argument(rule) or ""), tidy_rule(self.asked)
+        said = content_words(self.asked)
         if re.search(r"\bthe user\b", rule, re.I):  # in soul.md, you're "me"
             rule = own if len(own) <= LONGEST_RULE else re.sub(r"\bthe user\b", "me", re.sub(r"\bthe user's\b", "my", rule, flags=re.I), flags=re.I)
-        words = [w for w in _content(rule) if w not in _WEAK]
-        if rule and len(rule) <= LONGEST_RULE and words and all(any(_same_word(w, s) for s in said) for w in words) and (
+        words = [w for w in content_words(rule) if w not in _WEAK]
+        if rule and len(rule) <= LONGEST_RULE and words and all(any(same_word(w, s) for s in said) for w in words) and (
                 bool(_NEGATIVE.search(rule)) == bool(_NEGATIVE.search(own))):
             return rule
         return own if len(own) <= LONGEST_RULE else ""
@@ -139,8 +139,8 @@ class Behaviour:
         if name.match(rule):
             return next((i for i, r in enumerate(rules) if name.match(r)), None)
         if m := re.search(r"\b(?:instead of|rather than)\b(.*)", self.asked, re.I):
-            old = [w for w in _content(m[1]) if w not in _WEAK]
-            return next((i for i, r in enumerate(rules) if any(_same_word(w, v) for w in old for v in _content(r))), None)
+            old = [w for w in content_words(m[1]) if w not in _WEAK]
+            return next((i for i, r in enumerate(rules) if any(same_word(w, v) for w in old for v in content_words(r))), None)
         return None
 
     def _ask_change(self, rules, i, rule):
@@ -158,7 +158,7 @@ class Behaviour:
         rules = self.home.rules()
         if not rules:
             return "You haven't given me any rules. You could say, from now on, keep your answers short."
-        return f"You've given me {_count(len(rules), 'rule')}. " + " ".join(rules)
+        return f"You've given me {counted(len(rules), 'rule')}. " + " ".join(rules)
 
     @staticmethod
     def _index(number, rules):
@@ -172,15 +172,15 @@ class Behaviour:
     def _which(rules):
         if not rules:
             return "You haven't given me any rules, so there's none to drop."
-        return f"Which rule should I drop: {_join([r.rstrip('.') for r in rules])}?"
+        return f"Which rule should I drop: {joined([r.rstrip('.') for r in rules])}?"
 
     def _drop(self, text):
         """'Forget the rule about jokes', without the model."""
         rules = self.home.rules()
         if rules and _ALL.search(text):
-            return self._ask([], f"Shall I drop all {_count(len(rules), 'rule')}?", "Okay, I dropped them all. Say undo that to bring them back.")
-        words = [w for w in _content(text) if w not in _WEAK]
-        hits = [i for i, r in enumerate(rules) if any(_same_word(w, v) for w in words for v in _content(r))]
+            return self._ask([], f"Shall I drop all {counted(len(rules), 'rule')}?", "Okay, I dropped them all. Say undo that to bring them back.")
+        words = [w for w in content_words(text) if w not in _WEAK]
+        hits = [i for i, r in enumerate(rules) if any(same_word(w, v) for w in words for v in content_words(r))]
         if len(rules) == 1 and not hits:
             hits = [0]
         return self.remove_rule(hits[0] + 1) if len(hits) == 1 else self._which(rules)
@@ -190,7 +190,7 @@ class Behaviour:
         self.asked, (fresh, self.fresh) = text, (self.fresh, False)
         if answer := self._answer(text):
             return answer
-        if _UNDO_RULE.match(text) or fresh and _UNDO.match(text):
+        if _UNDO_RULE.match(text) or fresh and says_undo(text):
             return self.undo()
         if _LIST.match(text):
             return self.list_rules()

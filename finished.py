@@ -20,8 +20,10 @@ import re
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from dates import spoken_day
+from phrases import (ORDINALS, after_no, after_yes, asks_something, content_words, counted, joined, said_no,
+                     said_yes, same_word, says_undo)
 from store import JsonStore
-from tasks import _NO, _ORDINALS, _UNDO, _YES, _YES_START, _content, _count, _join, _same_word, spoken_day
 from toolbox import Tool
 from workfolder import Refused
 
@@ -58,7 +60,7 @@ _NEVER = re.compile(r"\b(?:never|stop|don'?t (?:ask|suggest|log|bring)|not mine|
 _ALL = re.compile(r"\b(?:all|both|everything|them|every one)\b", re.I)
 _EXCEPT = re.compile(r"\b(?:except|but not|without|not|apart from|leave out)\b", re.I)
 _RESULT = re.compile(r"^(?:the|they|it|he|she|we|i|my|our|it's|everyone|\w+ (?:approved|accepted|signed|liked|reviewed))\b", re.I)
-_QUESTION = re.compile(r"^(?:what|who|when|where|why|how|which|is|are|does|did|do|can|could|will|would)\b|\?\s*$", re.I)
+_VERBS = ("log", "add")   # what a question about a document offers to do
 
 
 def title_of(name):
@@ -202,12 +204,12 @@ class Finished:
 
     def _logged_as(self, w):
         """The evidence that's already there about this document, or None."""
-        title = _content(w.title)
+        title = content_words(w.title)
         for e in reversed(self.evidence.all()):
             if e["where"] and w.path.lower() in e["where"].lower():
                 return e
-            words = _content(e["what"])
-            hits = [v for v in title if any(_same_word(v, u) for u in words)]
+            words = content_words(e["what"])
+            hits = [v for v in title if any(same_word(v, u) for u in words)]
             if len(hits) >= 2 and len(hits) >= 0.6 * len(title) and abs((date.fromisoformat(e["date"]) - w.last.date()).days) <= LOOK_BACK:
                 return e
         return None
@@ -329,7 +331,7 @@ class Finished:
             entry, r = done[0]
             return "Okay, I've noted where the proof is." if r["proof_of"] else (
                 self.evidence._logged(entry).replace("logged finished the", "logged the", 1))
-        return f"I've logged {_join(r['title'] for _, r in done)}." if done else "That evidence is gone, so I haven't logged anything."
+        return f"I've logged {joined(r['title'] for _, r in done)}." if done else "That evidence is gone, so I haven't logged anything."
 
     def _undo(self):
         for id, only_proof, path in self.latest:
@@ -344,13 +346,13 @@ class Finished:
     def _named(self, text, items):
         """The documents that an answer names: 'only the first', 'just the runbook'."""
         low, out = text.lower(), []
-        for word, n in _ORDINALS.items():
+        for word, n in ORDINALS.items():
             if re.search(rf"\b{word}\b", low) and n < len(items):
                 out.append(items[n])
-        said = _content(text)
+        said = content_words(text)
         for r in items:
-            others = [w for o in items if o is not r for w in _content(o["title"])]
-            if any(_same_word(w, v) for w in _content(r["title"]) if not any(_same_word(w, o) for o in others) for v in said):
+            others = [w for o in items if o is not r for w in content_words(o["title"])]
+            if any(same_word(w, v) for w in content_words(r["title"]) if not any(same_word(w, o) for o in others) for v in said):
                 out.append(r)
         return [r for r in items if r in out]
 
@@ -362,26 +364,26 @@ class Finished:
         question, self.open = self.open, None
         if not question or datetime.now() > question["until"]:
             return None
-        items, yes, no = question["items"], _YES_START.match(text), _NO.match(text)
+        items, yes, no = question["items"], after_yes(text), after_no(text)
         goal = self.goals._id_in(text)
         goal = goal if goal and self.goals.get(goal) and not self.goals.get(goal).get("gone") else None
         if len(items) > 1:
             named = self._named(text, items)
-            if _QUESTION.search(text):
+            if asks_something(text):
                 return self._again(question)
             if named and _EXCEPT.search(text):
                 named = [r for r in items if r not in named]
-            elif not named and not no and (_ALL.search(text) or yes and _YES.match(text)):
+            elif not named and no is None and (_ALL.search(text) or said_yes(text, _VERBS)):
                 named = items
             if named and not _NOT_YET.search(text):
                 if goal and len(named) == 1:
                     named = [{**named[0], "goal": goal, "proof_of": None}]
                 return self._log(named)
-            if no and not text[no.end():].strip(" .!"):
+            if no == "" or said_no(text, verbs=_VERBS):
                 self._refuse(items, "no")
                 return "Okay, I won't log them, and I won't suggest them again."
             return self._again(question)
-        if _QUESTION.search(text):
+        if asks_something(text):
             return self._again(question)
         if _NOT_YET.search(text) and len(text.split()) <= 15:
             return self._later(items)
@@ -390,13 +392,13 @@ class Finished:
             return "Okay, I won't suggest it again."
         if goal and len(text.split()) <= 12 and not re.search(r"\bnot\b|n't\b", text):
             return self._log([{**items[0], "goal": goal, "proof_of": None}])
-        if no and not text[no.end():].strip(" .!"):
+        if no == "" or said_no(text, verbs=_VERBS):
             self._refuse(items, "no")
             return "Okay, I won't log it, and I won't suggest it again."
-        if yes and _YES.match(text):
+        if said_yes(text, _VERBS):
             return self._log(items)
-        if yes and not items[0]["proof_of"]:  # 'yes, the customer approved it'
-            rest = re.sub(r"^(?:(?:yes|yeah|yep|yup|sure|ok|okay|correct|right|exactly|please|go ahead|it is|it's finished|it's done|and)\b[\s,.!]*)+", "", text, flags=re.I)
+        if yes is not None and not items[0]["proof_of"]:  # 'yes, the customer approved it'
+            rest = re.sub(r"^it's (?:finished|done)\b[\s,.!]*(?:and\b\s*)?", "", yes, flags=re.I)
             if re.fullmatch(r"(?:it'?s |it is |that'?s )?(?:finished|done|complete|ready|final|log it)?(?:[,. ]+(?:please|log it|you can log it))*[\s.!]*", rest, re.I):
                 return self._log(items)
             if _RESULT.match(rest) and len(rest.split()) >= 3:
@@ -417,7 +419,7 @@ class Finished:
         if not question:
             return None
         items = question["items"]
-        if answer == "finished" and not _QUESTION.search(self.asked):
+        if answer == "finished" and not asks_something(self.asked):
             return self._log(items) if len(items) == 1 else None
         if answer == "not_finished":
             return self._later(items)
@@ -461,24 +463,24 @@ class Finished:
         for w in works[:most]:
             by_folder.setdefault(w.folder.split("/")[0] or "", []).append(w)
         more = len(works) - most
-        said = f"In your files, you worked on {_count(len(works), 'document')}"
+        said = f"In your files, you worked on {counted(len(works), 'document')}"
         if self.typed:
             lines = []
             for folder, own in by_folder.items():
-                lines += [f"**{folder or 'Not in a folder'}**\n", *(f"- {w.title} ({_count(effort(w), 'day')})" for w in own), ""]
-            return f"{said}:\n\n" + "\n".join(lines).rstrip() + (f"\n\nAnd {_count(more, 'other')}." if more > 0 else "")
-        parts = [(f"in {re.sub(r'[_-]+', ' ', folder)}, " if folder else "") + _join(w.title for w in own) for folder, own in by_folder.items()]
-        return f"{said}: {'; '.join(parts)}" + (f"; and {_count(more, 'other')}" if more > 0 else "") + "."
+                lines += [f"**{folder or 'Not in a folder'}**\n", *(f"- {w.title} ({counted(effort(w), 'day')})" for w in own), ""]
+            return f"{said}:\n\n" + "\n".join(lines).rstrip() + (f"\n\nAnd {counted(more, 'other')}." if more > 0 else "")
+        parts = [(f"in {re.sub(r'[_-]+', ' ', folder)}, " if folder else "") + joined(w.title for w in own) for folder, own in by_folder.items()]
+        return f"{said}: {'; '.join(parts)}" + (f"; and {counted(more, 'other')}" if more > 0 else "") + "."
 
     # ---- for the toolbox (toolbox.py says what each of these is for)
     def command(self, text, now=None):
         self.turn += 1
         self.asked, (fresh, self.fresh) = text, (self.fresh, False)
-        if fresh and self.latest and _UNDO.match(text):
+        if fresh and self.latest and says_undo(text):
             return self._undo()
         if _STOP.search(text):
             return self._switch(True)
-        if self._load().get("off") and _START.search(text) and not _QUESTION.search(text):
+        if self._load().get("off") and _START.search(text) and not asks_something(text):
             return self._switch(False)
         return self._answer(text)
 
@@ -503,7 +505,7 @@ class Finished:
         if not self.open:
             return ""
         return ("You just asked the user whether this is finished and should be logged as evidence: "
-                + _join(r["title"] for r in self.open["items"]) + ". If they answer that, call answer_about_document. If they talk about "
+                + joined(r["title"] for r in self.open["items"]) + ". If they answer that, call answer_about_document. If they talk about "
                 "something else, don't.")
 
     @property

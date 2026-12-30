@@ -19,7 +19,8 @@ from pathlib import Path
 
 from home import write_safely
 from meetings import AWAY, NOT_ANSWERED, TENTATIVE, UNSURE
-from tasks import NO_GOAL, _content, _same_word, _words
+from phrases import content_words, plain_words, same_word
+from tasks import NO_GOAL
 
 NOT_WORK = "Not work"      # what belongs to this 'project' is left out of every report
 ESTIMATE_STEP = 0.5        # hours: an estimate isn't more exact than this
@@ -80,8 +81,8 @@ class Work:
 
 def is_in(phrase, text):
     """Are all words of a name or title in this text?"""
-    words, there = _content(phrase) or _words(phrase), _words(re.sub(r"[_\W]+", " ", text))
-    return bool(words) and all(any(_same_word(w, t) for t in there) for w in words)
+    words, there = content_words(phrase) or plain_words(phrase), plain_words(re.sub(r"[_\W]+", " ", text))
+    return bool(words) and all(any(same_word(w, t) for t in there) for w in words)
 
 
 # ================================================================ your projects

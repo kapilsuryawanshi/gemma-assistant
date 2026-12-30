@@ -23,8 +23,10 @@ import shutil
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from dates import parse_due, spoken_day
 from goals import last_day, shorten
-from tasks import _NO, _UNDO, _YES, _YES_START, _content, _count, _given, _join, _same_word, _words, parse_due, spoken_day
+from phrases import (argument, asks_something, content_words, counted, joined, plain_words, said_no, said_yes,
+                     same_word, says_undo)
 from toolbox import Tool
 
 ANSWER_WITHIN = timedelta(minutes=10)  # how long a question about a plan stays open
@@ -41,7 +43,7 @@ _HOURS = re.compile(rf"\b{_N}( and a half)?\s*(?:-| to | or )?\s*(?:{_N}\s*)?(?:
 _PER = re.compile(r"\b(?:a|per|each|every) (day|week|month)\b|\b(daily|weekly|monthly)\b", re.I)
 _ALONE = re.compile(rf"^\W*(?:about |around |maybe |say |roughly |like )*{_N}\W*$", re.I)
 _MINUTES = re.compile(rf"\b{_N}\s*(?:minutes?|mins?)\b", re.I)
-_ORDINALS = {w: n for n, w in enumerate("first second third fourth fifth sixth seventh eighth ninth tenth".split(), 1)}
+_PLACES = {w: n for n, w in enumerate("first second third fourth fifth sixth seventh eighth ninth tenth".split(), 1)}
 
 _PLAN = re.compile(r"\b(?:re-?plan|re-?schedule|break(?:ing)? (?:\w+ ){0,6}(?:down|up|into)|work breakdown|milestones?|road ?map)\b|"
                    r"\bplan(?:s|ning|ned)?\b.*\b(?:goals?|objectives?|g ?\d+|until|deadline)\b|\b(?:goals?|objectives?|g ?\d+)\b.*\bplan(?:s|ned)?\b|"
@@ -51,7 +53,6 @@ _SAVE = re.compile(r"^\W*(?:(?:yes|okay|ok|please|now)[\s,]+)*(?:save|add|use|ac
 _ORDER = re.compile(r"\b(?:remind me|(?:to|on|from) (?:my|the) (?:\w+ )?(?:tasks?|list|to-?dos?)|tell me|show me|search|play)\b", re.I)
 _CANCEL = re.compile(r"^\W*(?:(?:no|okay|ok|actually|please)[\s,]+)*(?:cancel|stop|never ?mind|forget (?:it|the plan)|drop (?:it|the plan)|leave it)\b[\w\s]{0,12}[.!]*$", re.I)
 _NOTHING = re.compile(r"^\W*(?:(?:no|nope|nothing|none|not really|skip|not yet|that's all|just plan it|go ahead|you decide|else|special|i don't think so)\b[\s,.!]*)+$", re.I)
-_ELSE = re.compile(r"^(?:what|who|when|where|why|how|which|is|are|does|did|do|can|could|will|would)\b|\?\s*$", re.I)
 
 
 # ================================================================ time
@@ -122,11 +123,11 @@ def hours_a_week(text, alone=False):
 
 def spoken_hours(hours):
     hours = max(0.5, round(hours * 2) / 2) if hours < 10 else round(hours)
-    return _count(int(hours) if hours == int(hours) else hours, "hour")
+    return counted(int(hours) if hours == int(hours) else hours, "hour")
 
 
 def _key(title):
-    return " ".join(_words(title))
+    return " ".join(plain_words(title))
 
 
 # ================================================================ plans
@@ -196,7 +197,7 @@ class Planner:
         if not plan or not (left or done):
             return ""
         late = [t for t in left if t["due"] and t["due"] < self.today().isoformat()]
-        said = f"{len(done)} of {_count(len(left) + len(done), 'planned step')} done"
+        said = f"{len(done)} of {counted(len(left) + len(done), 'planned step')} done"
         if late:
             said += f", {len(late)} late"
         return said + (f", the last one is planned for {spoken_day(date.fromisoformat(left[-1]['due']), self.today())}"
@@ -207,7 +208,7 @@ class Planner:
         """Starts planning, and asks the first thing that isn't known."""
         if not self.goals.ready:
             return "I need your goals first. Paste them into goals dot M D, in my folder, and tell me to read my goals."
-        id = self.goals.find(self.asked) or (self.goals.find(_given(goal) or "") if self._said_goal(goal) else None)
+        id = self.goals.find(self.asked) or (self.goals.find(argument(goal) or "") if self._said_goal(goal) else None)
         if not id:
             if not re.search(r"\b(?:goals?|objectives?|appraisal|g ?\d+)\b", self.asked, re.I):
                 return None  # 'what's the plan for dinner?'
@@ -218,8 +219,8 @@ class Planner:
         return self._begin(id)
 
     def _said_goal(self, goal):
-        named = self.goals.get(self.goals.find(_given(goal) or "") or "")
-        return bool(named) and any(_same_word(w, v) for w in _content(self.asked) for v in _content(named["title"]))
+        named = self.goals.get(self.goals.find(argument(goal) or "") or "")
+        return bool(named) and any(same_word(w, v) for w in content_words(self.asked) for v in content_words(named["title"]))
 
     def _begin(self, id):
         plan = self.plans().get(self.goals.objective_of(id), {})
@@ -245,7 +246,7 @@ class Planner:
         if d["wishes"] is None:
             self._ask("wishes")
             if left := len(self.steps(d["goal"])):
-                return f"There {'is' if left == 1 else 'are'} {_count(left, 'open step')} in the plan already. What should be added? Say nothing, and I'll only set new dates."
+                return f"There {'is' if left == 1 else 'are'} {counted(left, 'open step')} in the plan already. What should be added? Say nothing, and I'll only set new dates."
             return "Is anything done already, or is there something that has to be in it? If not, just say no."
         return self._propose()
 
@@ -258,8 +259,7 @@ class Planner:
         question, self.open = self.open, None
         if datetime.now() > question["until"]:
             return None
-        what, yes, no = question["what"], _YES.match(text) and _YES_START.match(text), _NO.match(text)
-        no = bool(no) and not text[no.end():].strip(" .!")
+        what, yes, no = question["what"], said_yes(text, ("save", "move")), said_no(text, verbs=("save", "move"))
         if _CANCEL.match(text):
             self.draft = None
             return "Okay, I left the plan as it was."
@@ -271,7 +271,7 @@ class Planner:
         if what == "goal":
             id = self.goals.find(text)
             if not id and (m := re.match(r"^\W*(?:the )?(\w+)(?: one)?\W*$", text)):  # 'the second one', '2'
-                id = f"G{_ORDINALS.get(m[1].lower()) or _NUMBERS.get(m[1].lower()) or m[1]}"
+                id = f"G{_PLACES.get(m[1].lower()) or _NUMBERS.get(m[1].lower()) or m[1]}"
                 id = id if self.goals.get(id) else None
             return self._begin(id) if id else None
         if what == "due":
@@ -283,7 +283,7 @@ class Planner:
                 self.draft["weekly"] = weekly
                 return self._next()
         elif what == "wishes":
-            if not _ELSE.search(text) and not _ORDER.search(text):
+            if not asks_something(text) and not _ORDER.search(text):
                 self.draft["wishes"] = "" if _NOTHING.match(text) else text
                 return self._propose()
         elif what in ("save", "move"):
@@ -417,14 +417,14 @@ class Planner:
             return "There are no steps left in it. Tell me what to add."
         self._write_outline()
         total, end, deadline = sum(s["hours"] for s in steps), steps[-1]["due"], self._deadline(d["goal"], d)
-        said = [f"Here's a plan for {self.goals.name(d['goal'])}: {_count(len(steps), 'step')}, about {spoken_hours(total)}."]
+        said = [f"Here's a plan for {self.goals.name(d['goal'])}: {counted(len(steps), 'step')}, about {spoken_hours(total)}."]
         groups = {}
         for s in steps:
             groups.setdefault(s.get("milestone") or self.goals.name(s["goal"]), []).append(s)
         if self.typed:
             said.append("\n\n" + self._list(steps) + "\n\n")
         else:
-            said.append(" ".join(f"{shorten(name, 60)}, {_count(len(own), 'step')}, by {spoken_day(own[-1]['due'], today)}."
+            said.append(" ".join(f"{shorten(name, 60)}, {counted(len(own), 'step')}, by {spoken_day(own[-1]['due'], today)}."
                                  for name, own in list(groups.items())[:5]))
         if fits:
             others = sum(p["pace"] for id, p in self.plans().items() if id != self.goals.objective_of(d["goal"]) and self.steps(id))
@@ -447,11 +447,11 @@ class Planner:
     def _step(self, words):
         """The step of the proposal that's meant, or None."""
         words = re.sub(r"\s*\([\d.]+ hours?\)\W*$", "", words or "")  # as it's listed in context()
-        wanted = _content(words)
+        wanted = content_words(words)
         steps = self._lay_out()[0] if self.draft else []
         fits = [s for s in steps if _key(s["title"]) == _key(words)]
         if not fits and wanted:
-            fits = [s for s in steps if all(any(_same_word(w, v) for v in _content(s["title"])) for w in wanted)]
+            fits = [s for s in steps if all(any(same_word(w, v) for v in content_words(s["title"])) for w in wanted)]
         return fits[0] if len(fits) == 1 else None
 
     def remove_step(self, step=None):
@@ -469,14 +469,14 @@ class Planner:
         return "I'm not sure which step you mean, so I haven't changed anything. Say a few of its words."
 
     def add_step(self, step=None, hours=None):
-        title = (_given(step) or "").strip(" .")
+        title = (argument(step) or "").strip(" .")
         if not self.draft or not title:
             return None
         said = hours_in(self.asked)
         near = self._groups(self.draft["goal"])
-        words = _content(title)
-        best = max(near, key=lambda g: sum(any(_same_word(w, v) for v in _content(g["title"])) for w in words), default=None)
-        fits = best and any(_same_word(w, v) for w in words for v in _content(best["title"]))
+        words = content_words(title)
+        best = max(near, key=lambda g: sum(any(same_word(w, v) for v in content_words(g["title"])) for w in words), default=None)
+        fits = best and any(same_word(w, v) for w in words for v in content_words(best["title"]))
         self.draft["new"].append({"title": title, "hours": min(MOST_HOURS, max(1, round(said))) if said else 4,
                                   "goal": best["id"] if fits else self.draft["goal"], "milestone": best["title"] if fits else "Other steps"})
         return f"Okay, with {title}, {'' if said else 'I guess '}{spoken_hours(said or 4)}. " + self._summary()
@@ -532,7 +532,7 @@ class Planner:
         self.fresh = True
         self._write_outline()
         first = steps[0]
-        return (f"Great, {'I added ' + _count(len(new), 'step') + ' to your tasks' if new else 'the steps have new dates'}. "
+        return (f"Great, {'I added ' + counted(len(new), 'step') + ' to your tasks' if new else 'the steps have new dates'}. "
                 f"The first one is {first['title']}, by {spoken_day(first['due'], self.today())}.")
 
     # ================================================================ what slipped
@@ -555,7 +555,7 @@ class Planner:
                 if not plans:
                     return self.plan_goal(goal)
                 self._ask("which")
-                return f"Which plan shall I give new dates? There's one for {_join(self.goals.name(p) for p in plans)}."
+                return f"Which plan shall I give new dates? There's one for {joined(self.goals.name(p) for p in plans)}."
             id = (late or plans)[0]
         if not self.steps(id):
             return self._begin(id)
@@ -578,7 +578,7 @@ class Planner:
         id = max(slipped, key=self.weight)
         late, plan, today = slipped[id], self.plans()[id], self.today()
         summary = self.move(id, plan["weekly"])
-        said = f"In the plan for {self.goals.name(id)}, {_join(t['title'] for t in late[:3])} {'is' if len(late) == 1 else 'are'} late"
+        said = f"In the plan for {self.goals.name(id)}, {joined(t['title'] for t in late[:3])} {'is' if len(late) == 1 else 'are'} late"
         said += f", and {len(late) - 3} more. " if len(late) > 3 else ". "
         if self.open["what"] != "save":
             return said + summary  # the goal itself is overdue: it asks for a new date first
@@ -657,7 +657,7 @@ class Planner:
         self.asked = text
         self.turn += 1
         fresh, self.fresh = self.fresh, False
-        if fresh and _UNDO.match(text) and (undone := self.tasks.store.undo()):
+        if fresh and says_undo(text) and (undone := self.tasks.store.undo()):
             self._write_outline()
             return f"Okay, I took back {undone}."
         if answer := self._answer(text):
@@ -690,7 +690,7 @@ class Planner:
                     + "\n".join(f"- {s['title']} ({s['hours']} hours)" for s in self._lay_out()[0])
                     + "\nIf the user wants a change in it, call the function for that. If they talk about something else, don't.")
         elif plans := [p for p in self.plans() if self.goals.get(p)]:
-            out += f"\nThere's a plan for {_join(plans)}."
+            out += f"\nThere's a plan for {joined(plans)}."
         return out
 
     @property

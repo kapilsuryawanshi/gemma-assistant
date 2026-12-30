@@ -3,8 +3,10 @@
 import re
 from datetime import date, datetime
 
+from dates import parse_due, spoken_day
+from phrases import counted, joined
 from steps import Copy, Item, Wrong
-from tasks import _TASK_TALK, PRIORITIES, STATUSES, _count, _due, _join, parse_due, spoken_day
+from tasks import PRIORITIES, STATUSES, TASK_TALK, due_day_of
 
 SHOWN = 12               # changes shown before it asks to go ahead
 _CHANGES = re.compile(r"\b(?:add|put|mark|tick|check|move|remove|delete|clear|cancel|change|set|make|create|complete|finish(?:ed)?|close|done|push|postpone|reschedule|rename|give|start|reopen)\b", re.I)
@@ -49,7 +51,7 @@ All tasks are the user's own: they can't be given or sent to somebody else."""
         return None
 
     def wants(self, text):
-        return bool(_TASK_TALK.search(text) and _CHANGES.search(text) or _WHICH.search(text))
+        return bool(TASK_TALK.search(text) and _CHANGES.search(text) or _WHICH.search(text))
 
     @property
     def shown_at(self):
@@ -68,7 +70,7 @@ All tasks are the user's own: they can't be given or sent to somebody else."""
         there, items, new, gone = self.tasks.store.load(), [], [], []
         for t in sorted(there, key=self.tasks._order):
             mail = (t.get("email") and self.mail(t["email"])) or {}
-            item = Item("task", title=t["title"], name=t["title"], project=t["project"] or "", priority=t["priority"], status=t["status"], due=_due(t), created=_day(t["created"]),
+            item = Item("task", title=t["title"], name=t["title"], project=t["project"] or "", priority=t["priority"], status=t["status"], due=due_day_of(t), created=_day(t["created"]),
                         from_email=bool(t.get("email")), sender=mail.get("who") or "", subject=mail.get("subject") or "")
             item._task, item._was = t, dict(item._fields)
             items.append(item)
@@ -127,7 +129,7 @@ All tasks are the user's own: they can't be given or sent to somebody else."""
             for k, v in new.items():
                 said.append("mark as done" if (k, v) == ("status", "done") else f"set to {STATUSES[v]}" if k == "status" else f"make {v} priority" if k == "priority" else f"rename to {v}" if k == "title"
                             else (f"put in {v}" if v else "take out of its project") if k == "project" else f"make due {spoken_day(v, self.tasks.today())}" if v else "take off the due date")
-            out.setdefault(_join(said), []).append(i._task["title"])
+            out.setdefault(joined(said), []).append(i._task["title"])
         if copy.gone:
             out["remove"] = [i._task["title"] for i in copy.gone]
         if copy.new:
@@ -137,10 +139,10 @@ All tasks are the user's own: they can't be given or sent to somebody else."""
     def preview(self, copy, program):
         groups = self._groups(copy)
         if self.tasks.typed:
-            lines = [f"**{what[:1].upper() + what[1:]}** ({_count(len(titles))}):\n" + "\n".join(f"- {t}" for t in titles[:SHOWN]) + (f"\n- and {len(titles) - SHOWN} more" if len(titles) > SHOWN else "")
+            lines = [f"**{what[:1].upper() + what[1:]}** ({counted(len(titles))}):\n" + "\n".join(f"- {t}" for t in titles[:SHOWN]) + (f"\n- and {len(titles) - SHOWN} more" if len(titles) > SHOWN else "")
                      for what, titles in groups]
             return "This is what I'd do:\n\n" + "\n\n".join(lines)
-        return "I'd " + _join(f"{what} {_count(len(titles))}: {'; '.join(titles[:4])}{f' and {len(titles) - 4} more' if len(titles) > 4 else ''}" for what, titles in groups) + "."
+        return "I'd " + joined(f"{what} {counted(len(titles))}: {'; '.join(titles[:4])}{f' and {len(titles) - 4} more' if len(titles) > 4 else ''}" for what, titles in groups) + "."
 
     def carry_out(self, copy):
         """All of it is one step for undo, and finished tasks don't each ask if they're evidence for a goal."""
@@ -166,12 +168,12 @@ All tasks are the user's own: they can't be given or sent to somebody else."""
                 n += 1
             if not n:
                 return "Those tasks have changed in the meantime, so I left them as they are."
-            tasks._save(items, f"the change to {_count(n)}")
+            tasks._save(items, f"the change to {counted(n)}")
             if tasks.evidence:
                 tasks.evidence.tasks_changed(items)
         tasks.latest = None
         left = sum(t["status"] != "done" for t in items)
-        return (f"Done: {_count(n)} changed. {_count(left, 'open task') if left else 'No open tasks'} left." + (f" {_count(lost)} had changed in the meantime, so I left {'it' if lost == 1 else 'them'}." if lost else "")
+        return (f"Done: {counted(n)} changed. {counted(left, 'open task') if left else 'No open tasks'} left." + (f" {counted(lost)} had changed in the meantime, so I left {'it' if lost == 1 else 'them'}." if lost else "")
                 + " Say undo that to go back.")
 
 

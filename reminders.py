@@ -14,9 +14,10 @@ from datetime import datetime, time, timedelta
 
 import requests
 
+from dates import next_weekday
 from home import write_safely
-from activity import WEEKDAYS
 from ollama_client import ollama_json
+from phrases import ORDINALS, after_no, said_no, said_yes, same_word, stem
 from toolbox import Tool
 
 _ONES = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
@@ -80,12 +81,8 @@ SHIFT = re.compile(rf"\b((?:(?:by|for|back|up|forward)\s+)*)({DURATION})(\s+(?:l
 # What the model gets to decide about: anything cancel() and change() don't recognise. See toolbox.py.
 REMINDER_TALK = re.compile(r"\b(?:remind\w*|alarm|nudge|notify|alert me|ping me|wake me|let me forget)\b", re.I)
 # Answers to 'Should I cancel that one?'
-YES_WORDS = {"yes", "yeah", "yep", "yup", "sure", "ok", "okay", "correct", "right", "exactly", "absolutely",
-             "definitely", "please", "do", "go"}
-YES_FILLER = set("ahead and that it this the one reminder i would i'd like to want you can could thank thanks".split())
-NO = re.compile(r"^(?:no|nope|nah|never ?mind|don't(?: do (?:it|that))?|do not|leave (?:it|that)|forget it)\b\s*"
-                r"(?:thanks|thank you|please|leave it|it's fine|that's fine)?\s*")
-ORDINALS = {"first": 0, "second": 1, "third": 2, "fourth": 3, "fifth": 4, "last": -1}
+# Words of a yes, when the rest of the answer says which reminder is meant.
+YES_WORDS = set("yes yeah yep yup sure ok okay correct right exactly absolutely definitely please do go".split())
 ANSWER_WITHIN = timedelta(minutes=3)  # how long a question about a reminder stays open
 
 # A time of day: '3 pm', '4:30', 'at 4', "5 o'clock", 'noon'.
@@ -119,23 +116,10 @@ def reminder_words(text):
     return [w for w in re.findall(r"[\w':]+", plain(text)) if w not in REMINDER_FILLER]
 
 
-def stem(word):
-    """eat/eating, fruit/fruits, take/taking, city/cities: the part they share."""
-    for ending in ("ing", "ed", "es", "s"):
-        if word.endswith(ending) and len(word) - len(ending) >= 3:
-            word = word[:-len(ending)]
-            break
-    if len(word) > 3 and word.endswith("e"):
-        word = word[:-1]
-    if len(word) > 3 and word[-1] == word[-2]:
-        word = word[:-1]
-    return word[:-1] + "i" if len(word) > 3 and word.endswith("y") else word
-
-
 def similar_word(a, b):
     """'stretch' also matches 'stretching', and 'eat fruits' matches 'eating fruit'."""
     short, long = sorted((a, b), key=len)
-    return (stem(a) == stem(b) or
+    return (same_word(a, b) or
             (len(short) >= 4 and long.startswith(short) and len(long) - len(short) <= 3))
 
 
@@ -144,15 +128,6 @@ def heard_reminder(text):
     if re.search(r"\b(?:divi\w+|quotient|modulo|subtract\w*)\b", text, re.I):
         return text
     return re.sub(r"\bremainder(s?)\b", r"reminder\1", text, flags=re.I)
-
-
-def said_yes(text, also=()):
-    """Is this just a yes ('yeah, please go ahead and do that')? also: other words that mean it."""
-    words = set(plain(heard_reminder(text)).split())
-    yes = words & (YES_WORDS | set(also))
-    if words & {"thanks", "thank"}:
-        yes -= {"ok", "okay"}  # 'okay, thanks' ends the subject
-    return bool(yes) and words <= YES_WORDS | YES_FILLER | set(also)
 
 
 # The answer to "Hey Kapil?". Strict on purpose: in a meeting the microphone hears other talk, and
@@ -274,7 +249,7 @@ def day_of(word, today):
         return today
     if word == "tomorrow":
         return today + timedelta(days=1)
-    return today + timedelta(days=(WEEKDAYS.index(word) - today.weekday()) % 7 or 7)
+    return next_weekday(word, today)
 
 
 def reminder_time(r):
@@ -448,11 +423,13 @@ class Reminders:
         w, self.waiting = self.waiting, None
         if not w or now > w["until"]:
             return None
-        said = plain(text)
-        if m := NO.match(said):
-            said = said[m.end():]
-            if not said:
-                return "Okay, I left it as it is."
+        cancelling = w["verb"] == "cancel"
+        verbs = {"cancel", "delete", "remove"} if cancelling else {"change", "move", "update", "modify", w["verb"]}
+        text = heard_reminder(text)
+        rest = "" if said_no(text, verbs=verbs, about=("reminder",)) else after_no(text)
+        if rest == "":
+            return "Okay, I left it as it is."
+        said = plain(rest or text)
         if w["time_for"] or w["new"]:
             said = re.sub(r"^(?:(?:yes|yeah|okay|ok|please|make it|(?:change|move|set) it|to|for)\s+)+", "", said)
             if not is_time(said):
@@ -460,9 +437,7 @@ class Reminders:
             if w["new"]:
                 return self._new_at(w["new"], said, now)
             return self._set_time(w["time_for"], said, now)
-        cancelling = w["verb"] == "cancel"
-        verbs = {"cancel", "delete", "remove"} if cancelling else {"change", "move", "update", "modify", w["verb"]}
-        if said_yes(said, verbs):
+        if said_yes(rest or text, verbs, ("reminder",)):
             if len(w["hits"]) == 1:
                 return w["act"](w["hits"][0])
             self.waiting = w  # 'yes' doesn't say which

@@ -14,9 +14,10 @@ import threading
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
+from dates import MONTHS, WEEKDAY, WEEKDAYS, amount, end_of_month, last_weekday, on_day, parse_due, spoken_day
 import outlook
+from phrases import argument, capital, content_words, counted, joined, same_word
 from planning import hours_in
-from tasks import _content, _count, _given, _join, _same_word, parse_due, spoken_day
 from toolbox import Tool
 
 AHEAD_DAYS = 14                      # how far ahead it reads without being asked
@@ -68,13 +69,10 @@ _FOR_WORK = re.compile(r"\b(?:goals?|objectives?|focus\w*|deep work|tasks?|work 
 _HOUR = r"(\d{1,2})(?:[:.](\d\d))?\s*([ap]\.?\s?m\b\.?)?"
 _BETWEEN = re.compile(rf"\b(?:between|from)\s+{_HOUR}\s*(?:and|to|until|till|-)\s*{_HOUR}", re.I)
 _AT = re.compile(rf"\b(?:at|by|around)\s+(?:about\s+)?(?:{_HOUR}(?!\s*(?:%|percent|minutes?|hours?|days?))|(noon|midday))|\b(\d{{1,2}})(?:[:.](\d\d))?\s*([ap]\.?\s?m)\b", re.I)
-_MONTHS = "january february march april may june july august september october november december".split()
-_MONTH = re.compile(r"\b(?:in|for|during|of) (" + "|".join(_MONTHS) + r")\b(?! \d)|\b(this|next) month\b", re.I)
-_WEEKDAY = r"((?:mon|tues|wednes|thurs|fri|satur|sun)day)"
-_DAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+_MONTH = re.compile(r"\b(?:in|for|during|of) (" + "|".join(MONTHS) + r")\b(?! \d)|\b(this|next) month\b", re.I)
 
 # Words in a title that don't say what the meeting is about
-_VAGUE = frozenset("""meeting meetings call calls sync review reviews weekly biweekly daily monthly quarterly status team teams update updates
+VAGUE = frozenset("""meeting meetings call calls sync review reviews weekly biweekly daily monthly quarterly status team teams update updates
     catch catchup up discussion discuss session sessions project projects standup stand-up check check-in vs and with 1:1 1 one training design output
     architecture customer client planning plan demo workshop kickoff kick-off prep preparation prepare alignment internal external follow follow-up time new
     work working group call block hold focus lunch appointment appointments invitation office ooo monday tuesday wednesday thursday friday today
@@ -154,20 +152,10 @@ def length(minutes):
     """'45 minutes', '2 hours', '2 and a half hours'"""
     hours, rest = divmod(int(minutes), 60)
     if not hours:
-        return _count(rest, "minute")
+        return counted(rest, "minute")
     if rest == 30:
         return "an hour and a half" if hours == 1 else f"{hours} and a half hours"
-    return _count(hours, "hour") + (f" and {_count(rest, 'minute')}" if rest else "")
-
-
-def _on(day, today):
-    """The day in a sentence: 'today', 'on Friday'."""
-    said = spoken_day(day, today)
-    return said if said in ("today", "tomorrow", "yesterday") else f"on {said}"
-
-
-def _cap(text):
-    return text[:1].upper() + text[1:]
+    return counted(hours, "hour") + (f" and {counted(rest, 'minute')}" if rest else "")
 
 
 # ================================================================ which days and hours are meant
@@ -193,25 +181,25 @@ def period(text, today):
     if re.search(r"\b(?:this|the|my|rest of the) (?:\w+ )?week\b", t) and not re.search(r"\bin (?:a|the) week\b", t):
         return Period(today, monday + timedelta(days=6), "this week")
     if m := re.search(r"\b(?:next|coming|following) (\d{1,2}|two|three|four|five|six|seven|ten|few) days\b", t):
-        n = {"two": 2, "three": 3, "few": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "ten": 10}.get(m[1]) or int(m[1])
+        n = amount(m[1])
         return Period(today, today + timedelta(days=min(n, LONGEST_PERIOD)), f"in the next {n} days")
     if m := _MONTH.search(t):
-        month = _MONTHS.index(m[1]) + 1 if m[1] else today.month % 12 + 1 if m[2] == "next" else today.month
+        month = MONTHS.index(m[1]) + 1 if m[1] else today.month % 12 + 1 if m[2] == "next" else today.month
         year = today.year + (month < today.month)
-        last = (date(year, month, 28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
-        return Period(max(today, date(year, month, 1)), last, f"in {_cap(_MONTHS[month - 1])}" if m[1] else f"{m[2]} month")
+        last = end_of_month(date(year, month, 1))
+        return Period(max(today, date(year, month, 1)), last, f"in {capital(MONTHS[month - 1])}" if m[1] else f"{m[2]} month")
     day = None
-    if m := re.search(rf"\blast {_WEEKDAY}\b", t):
-        day = today - timedelta(days=(today.weekday() - _DAY_NAMES.index(m[1])) % 7 or 7)
-    elif m := re.search(rf"\bthis {_WEEKDAY}\b", t):
-        day = today + timedelta(days=(_DAY_NAMES.index(m[1]) - today.weekday()) % 7)
+    if m := re.search(rf"\blast {WEEKDAY}\b", t):
+        day = last_weekday(m[1], today)
+    elif m := re.search(rf"\bthis {WEEKDAY}\b", t):
+        day = today + timedelta(days=(WEEKDAYS.index(m[1]) - today.weekday()) % 7)
     elif not re.search(r"\b(?:tomorrow|today|\w+day)\b", t) and (m := re.search(r"\bon the (\d{1,2})(?:st|nd|rd|th)\b(?! of)", t)):
         for n in range(62):
             if (today + timedelta(days=n)).day == int(m[1]):
                 day = today + timedelta(days=n)
                 break
     day = day or parse_due(t, today)
-    return Period(day, day, _on(day, today)) if day else None
+    return Period(day, day, on_day(day, today)) if day else None
 
 
 def _hour(hour, minute, part, after=None):
@@ -357,7 +345,7 @@ class Meetings:
     def _period(self, day=None):
         """The days that are meant: from your own words, else from what the model made of them, else today."""
         today = self.now.date()
-        given = _given(day)
+        given = argument(day)
         found = period(self.heard, today) or (given and period(given, today))
         if not found:
             return Period(today, today, "today", False)
@@ -382,8 +370,8 @@ class Meetings:
 
     def show_meetings(self, day=None, about=None):
         p, today = self._period(day), self.now.date()
-        words = [w for w in _content(_given(about) or "") if any(_same_word(w, h) for h in _content(self.heard))]
-        if telling := [w for w in words if w not in _VAGUE]:
+        words = [w for w in content_words(argument(about) or "") if any(same_word(w, h) for h in content_words(self.heard))]
+        if telling := [w for w in words if w not in VAGUE]:
             words = telling  # 'the Contoso call' isn't every call
         else:  # 'the workshop', but not 'my meetings today'
             words = [w for w in words if w in _KINDS]
@@ -407,10 +395,10 @@ class Meetings:
 
     def _title_words(self, text=None):
         """The words you said that a title in the calendar has too: at least two of them, or one that's telling."""
-        said = _content(text or self.heard)
+        said = content_words(text or self.heard)
         for e in (self.known[3] if self.known else []):
-            hits = [w for w in dict.fromkeys(_content(e.title)) if any(_same_word(w, s) for s in said)]
-            if len(hits) >= 2 or hits and hits[0] not in _VAGUE:
+            hits = [w for w in dict.fromkeys(content_words(e.title)) if any(same_word(w, s) for s in said)]
+            if len(hits) >= 2 or hits and hits[0] not in VAGUE:
                 return hits
         return []
 
@@ -424,15 +412,15 @@ class Meetings:
             few = len(left) <= 2
             more = f", and {len(left) - MOST_SAID} more" if len(left) > MOST_SAID else ""
             there = "still have" if over else "have" if day >= self.now.date() else "had"
-            said.append(f"You {there} {_count(len(left), 'thing')} on your calendar {name}: "
-                        + (_join(self._entry(e, day, few) for e in left) if len(left) <= MOST_SAID and not any("," in self._entry(e, day, few) for e in left)
+            said.append(f"You {there} {counted(len(left), 'thing')} on your calendar {name}: "
+                        + (joined(self._entry(e, day, few) for e in left) if len(left) <= MOST_SAID and not any("," in self._entry(e, day, few) for e in left)
                            else "; ".join(self._entry(e, day, few) for e in left[:MOST_SAID])) + f"{more}.")
         elif over:
             said.append(f"There's nothing left on your calendar {name}. " + ("One entry is" if len(over) == 1 else f"{len(over)} entries are") + " over.")
         else:
             said.append(f"There's nothing {'with a time ' if whole else ''}on your calendar {name}.")
         if whole:
-            said.append(f"All day: {_join(e.title for e in whole)}.")
+            said.append(f"All day: {joined(e.title for e in whole)}.")
         return " ".join(said)
 
     def _days(self, events, p):
@@ -447,31 +435,31 @@ class Meetings:
                 left += len(here)
                 continue
             more = f" and {len(here) - 5} more" if len(here) > 5 else ""
-            said.append(f"{_cap(_on(day, today))}: " + (", ".join if more else _join)([f"{e.title} at {clock(e.start)}" for e in here[:5]]) + more + ".")
+            said.append(f"{capital(on_day(day, today))}: " + (", ".join if more else joined)([f"{e.title} at {clock(e.start)}" for e in here[:5]]) + more + ".")
         whole = list(dict.fromkeys(e.title for e in events if e.all_day))
         if left:
             said.append(f"After that there are {left} more.")
         if whole:
-            said.append(f"All day, on one or more days: {_join(whole[:4])}.")
+            said.append(f"All day, on one or more days: {joined(whole[:4])}.")
         return " ".join(said) or f"There's nothing on your calendar {p.name}."
 
     def _found(self, events, words, p):
         def fits(e):
-            return sum(any(_same_word(w, t) for t in _content(e.title)) for w in words)
+            return sum(any(same_word(w, t) for t in content_words(e.title)) for w in words)
         best = max(map(fits, events), default=0)
-        if best < len(words) and all(w in _VAGUE for w in words):
+        if best < len(words) and all(w in VAGUE for w in words):
             best = 0  # a design review isn't a budget review
         hits = [e for e in events if fits(e) == best and (e.end > self.now or p.last < self.now.date() or p.named)] if best else []
         if not hits:
-            said = ' '.join(w for w in re.findall(r"[^\s?.!,]+", self.heard) if any(_same_word(w.lower(), v) for v in words))
+            said = ' '.join(w for w in re.findall(r"[^\s?.!,]+", self.heard) if any(same_word(w.lower(), v) for v in words))
             return f"I can't find {said} on your calendar {p.name}."
         e, today = hits[0], self.now.date()
         when = "all day" if e.all_day else span(e.start, e.end)
         be = "was" if e.end <= self.now else "is"
-        said = f"{e.title} {be} {_on(e.start.date(), today)}, {when}" + (f", {e.place}" if e.place else "") + "."
+        said = f"{e.title} {be} {on_day(e.start.date(), today)}, {when}" + (f", {e.place}" if e.place else "") + "."
         others = [h for h in hits[1:] if h.title != e.title or h.start.date() != e.start.date()][:3]
         if others:
-            said += " There's also " + _join(f"{h.title} {_on(h.start.date(), today)}" + ("" if h.all_day else f" at {clock(h.start)}") for h in others) + "."
+            said += " There's also " + joined(f"{h.title} {on_day(h.start.date(), today)}" + ("" if h.all_day else f" at {clock(h.start)}") for h in others) + "."
         return said
 
     def next_meeting(self):
@@ -488,11 +476,11 @@ class Meetings:
         e = coming[0]
         same = [o for o in coming[1:] if o.start == e.start]
         minutes = -(-(e.start - self.now).total_seconds() // 60)
-        when = f"{_on(e.start.date(), today)} {span(e.start, e.end)}" + (f", in {length(minutes)}" if minutes < 600 else "")
+        when = f"{on_day(e.start.date(), today)} {span(e.start, e.end)}" + (f", in {length(minutes)}" if minutes < 600 else "")
         said.append(f"{'After that, ' if said else ''}{e.title} is {when}" + (f", {e.place}" if e.place else "") + "."
                     + (" You haven't answered the invitation." if e.answer == NOT_ANSWERED else ""))
         if same:
-            said.append(f"At the same time there's {_join(o.title for o in same)}.")
+            said.append(f"At the same time there's {joined(o.title for o in same)}.")
         return before + " ".join(said)
 
     def find_free_time(self, day=None, minutes=None):
@@ -507,7 +495,7 @@ class Meetings:
         day, name = p.first, p.name
         said, part = hours_said(self.heard), part_said(self.heard)
         away = [e.title for e in events if e.all_day and e.busy == AWAY]
-        after = f" You're marked as out of office that day: {_join(away)}." if away else ""
+        after = f" You're marked as out of office that day: {joined(away)}." if away else ""
         if said and said[1] is None:
             return before + self._at(events, datetime.combine(day, said[0]), name, asked) + after
         hours = PARTS[part] if part else self.hours
@@ -530,7 +518,7 @@ class Meetings:
         if slots == [(start, end)]:
             text = f"You're free {name} {span(start, end, 'from {} to {}')}."
         else:
-            text = f"You're free {name} {_join(span(*s) for s in slots)}."
+            text = f"You're free {name} {joined(span(*s) for s in slots)}."
             longest = max(slots, key=lambda s: s[1] - s[0])
             if len(slots) > 1:
                 text += f" The longest stretch is {length((longest[1] - longest[0]).total_seconds() // 60)}, from {clock(longest[0])}."
@@ -548,7 +536,7 @@ class Meetings:
         end, last = max(e.end for e in clash), None
         while last != end:  # what follows right after it counts too
             last, end = end, max([end, *(e.end for e in events if e.takes_time and e.start <= end)])
-        return (f"{'No, at' if asked else 'At'} {clock(at)} {name} you have {_join(self._entry(e, at.date()).split(', ')[0] for e in clash)}."
+        return (f"{'No, at' if asked else 'At'} {clock(at)} {name} you have {joined(self._entry(e, at.date()).split(', ')[0] for e in clash)}."
                 + (f" You're free again from {clock(end)}." if end.date() == at.date() else ""))
 
     def _free_days(self, events, p, shortest, asked):
@@ -573,15 +561,15 @@ class Meetings:
         today = self.now.date()
 
         def on(day):
-            said = _on(day, today)
+            said = on_day(day, today)
             return said.split(",")[0] if one_week else said
-        text = f"You're free all day {_join(map(on, whole))} {p.name}." if whole else ""
+        text = f"You're free all day {joined(map(on, whole))} {p.name}." if whole else ""
         if free:
             text += (f" {'Otherwise, your' if whole else 'Your'} longest free {'stretch' if len(free) == 1 else 'stretches'}{'' if whole else ' ' + p.name}: "
-                     + _join(f"{on(d)} {span(*s)}" for s, d in free) + ".")
+                     + joined(f"{on(d)} {span(*s)}" for s, d in free) + ".")
         text = (text.strip() or f"I can't find {length(shortest) + ' free' if asked else 'free time'} {p.name}.")
         if away:
-            text += f" You're marked as out of office {_join(map(on, away))}."
+            text += f" You're marked as out of office {joined(map(on, away))}."
         return text
 
     # ================================================================ settings
@@ -589,18 +577,18 @@ class Meetings:
         """Reads another calendar along with the main one, or stops doing so."""
         _, others = self._fetch(self.now.date(), self.now.date() + timedelta(days=AHEAD_DAYS), self.now, names=True)
         off = str(use).lower() in ("false", "no", "off", "0") or bool(re.search(r"\b(?:stop|don'?t|do not|no longer|remove|without|only|leave out|ignore|exclude)\b", self.heard, re.I))
-        said = [w for w in _content(self.heard) if w not in ("calendar", "calendars")]
+        said = [w for w in content_words(self.heard) if w not in ("calendar", "calendars")]
         among = self.also if off else others
-        hits = [c for c in among if (words := _content(c["name"])) and any(_same_word(w, s) for w in words for s in said)]
-        most = max((sum(any(_same_word(w, s) for w in _content(c["name"])) for s in said) for c in hits), default=0)
-        hits = [c for c in hits if sum(any(_same_word(w, s) for w in _content(c["name"])) for s in said) == most]
-        reading = f" I read your main calendar{' and ' + _join(c['name'] for c in self.also) if self.also else ' only'} now."
+        hits = [c for c in among if (words := content_words(c["name"])) and any(same_word(w, s) for w in words for s in said)]
+        most = max((sum(any(same_word(w, s) for w in content_words(c["name"])) for s in said) for c in hits), default=0)
+        hits = [c for c in hits if sum(any(same_word(w, s) for w in content_words(c["name"])) for s in said) == most]
+        reading = f" I read your main calendar{' and ' + joined(c['name'] for c in self.also) if self.also else ' only'} now."
         if len(hits) != 1:
             if len(hits) > 1:
-                return f"Which one do you mean: {_join(c['name'] for c in hits)}?"
+                return f"Which one do you mean: {joined(c['name'] for c in hits)}?"
             rest = [c["name"] for c in others if c["id"] not in {a["id"] for a in self.also}]
             return ("There are no other calendars in your Outlook." if not others else
-                    (f"The other calendars in your Outlook are {_join(rest)}." if rest else "") + reading).strip()
+                    (f"The other calendars in your Outlook are {joined(rest)}." if rest else "") + reading).strip()
         pick = hits[0]
         self.also = [c for c in self.also if c["id"] != pick["id"]] + ([] if off else [pick])
         self.known, self.next_read = None, datetime.min  # read it all again
@@ -698,10 +686,10 @@ class Meetings:
         now = now or datetime.now()
         e = events[0]
         minutes = -(-(e.start - now).total_seconds() // 60)
-        when = f"in {_count(int(minutes), 'minute')}, at {clock(e.start)}" if minutes >= 1 else "now"
+        when = f"in {counted(int(minutes), 'minute')}, at {clock(e.start)}" if minutes >= 1 else "now"
         if len(events) > 1:
-            return f"You have {len(events)} meetings that start {when}: {_join(o.title + (' ' + o.place if o.place else '') for o in events)}."
-        said = [f"{_cap(e.title)} starts {when}" + (f", {e.place}" if e.place else "") + "."]
+            return f"You have {len(events)} meetings that start {when}: {joined(o.title + (' ' + o.place if o.place else '') for o in events)}."
+        said = [f"{capital(e.title)} starts {when}" + (f", {e.place}" if e.place else "") + "."]
         if e.answer == NOT_ANSWERED:
             said.append("You haven't answered the invitation.")
         return " ".join(said + list(self.related(e.title)))
@@ -714,7 +702,7 @@ class Meetings:
         if not left:
             return ""
         first = [f"{e.title} at {clock(e.start)}" for e in left[:4] if e.start > now] or [f"{left[0].title} until {clock(left[0].end)}"]
-        said = f"On your calendar today: {_join(first)}" + (f", and {len(left) - 4} more" if len(left) > 4 else "") + "."
+        said = f"On your calendar today: {joined(first)}" + (f", and {len(left) - 4} more" if len(left) > 4 else "") + "."
         start, end = (datetime.combine(now.date(), time(h)) for h in self.hours)
         slots = free_slots(events, max(start, _soon(now)), end, 60)
         if slots:
@@ -825,13 +813,13 @@ def related_to(title, tasks, notes, today, say=lambda text: text):
     """What the open tasks and the notes have to do with a meeting: at most two sentences. tasks: as in the task
     list. notes: [(when, text)], the newest last. say(text) puts a note in the second person.
     One telling word in common is enough, but 'review' or 'design' alone isn't."""
-    words = [w for w in dict.fromkeys(_content(title)) if len(w) > 1 and not w.isdigit()]
+    words = [w for w in dict.fromkeys(content_words(title)) if len(w) > 1 and not w.isdigit()]
 
     def fits(text):
-        theirs = _content(text)
-        hits = [w for w in words if any(_same_word(w, t) for t in theirs)]
-        telling = [w for w in hits if w not in _VAGUE and len(w) > 2]
-        return bool(telling) and (len(telling) > 1 or len([w for w in words if w not in _VAGUE]) <= 2)
+        theirs = content_words(text)
+        hits = [w for w in words if any(same_word(w, t) for t in theirs)]
+        telling = [w for w in hits if w not in VAGUE and len(w) > 2]
+        return bool(telling) and (len(telling) > 1 or len([w for w in words if w not in VAGUE]) <= 2)
     out = []
     due = sorted((t for t in tasks if t["status"] != "done" and fits(f"{t['title']} {t['project'] or ''}")), key=lambda t: t["due"] or "9999")[:2]
     if due:
