@@ -49,6 +49,8 @@ class Item:
     actions: tuple = ()
     tick: Action = None   # the box in front of it, ticked when it's off
     tab: str = ""         # a click opens this tab
+    link: Action = None   # where it comes from, in a line of its own: a click opens it
+    buttons: tuple = ()   # what to decide about it, always in sight
     about: dict = None    # what it's made from, so that a change that doesn't show is noticed too: the actions need the newest
 
 
@@ -86,11 +88,12 @@ class Tracked:
     def __init__(self, app, now=datetime.now):
         """app: the Assistant, which has the features."""
         self.app, self.now = app, now
+        self.mails = None    # the emails that are known, once a page has asked for them
 
     def page(self, tab):
         """The sections of a tab. A part that can't be read says so, and the others are still there."""
-        out = []
-        for part in {"overview": (self._coming_up, self._counts), "tasks": (self._tasks, self._waiting_for, self._drafts, self._done),
+        out, self.mails = [], None
+        for part in {"overview": (self._coming_up, self._counts), "tasks": (self._suggested, self._tasks, self._waiting_for, self._drafts, self._done),
                      "reminders": (self._reminders,), "jobs": (self._jobs, self._always_on), "goals": (self._goals,),
                      "memory": (self._notes, self._care), "soul": (self._rules, self._soul)}[tab]:
             try:
@@ -133,8 +136,8 @@ class Tracked:
         now, lines = self.now(), []
         open_tasks = self._open_tasks()
         late = sum(1 for t in open_tasks if t["due"] and due_day_of(t) < now.date())
-        owed = len(self.app.emails.follow_ups()) if self.app.emails else 0
-        lines.append(("tasks", _joined(f"{len(open_tasks)} open", f"{late} overdue" if late else "", f"{owed} with others" if owed else ""), late))
+        owed, new = (len(self.app.emails.follow_ups()), len(self.app.emails.suggested())) if self.app.emails else (0, 0)
+        lines.append(("tasks", _joined(f"{len(open_tasks)} open", f"{late} overdue" if late else "", f"{new} suggested" if new else "", f"{owed} with others" if owed else ""), late))
         routines = self.app.routines.store.load()
         lines.append(("reminders", f"{len(self.app.reminders.pending()) + sum(map(is_reminder, routines))} set", 0))
         jobs = [r for r in routines if not is_reminder(r)]
@@ -152,6 +155,25 @@ class Tracked:
     def _open_tasks(self):
         return sorted((t for t in self.app.tasks.store.load() if t["status"] != "done"), key=self.app.tasks._order)
 
+    def _email(self, key):
+        """The email that something comes from, as a link that opens it in Outlook. None when there's none."""
+        if not key or not self.app.emails:
+            return None
+        if self.mails is None:
+            self.mails = self.app.emails.mails()
+        m = self.mails.get(key)
+        return m and Action(f"Email {'from' if m['box'] == 'in' else 'to'} {m['who']}: {m['subject']}", lambda: self.app.emails.open(key))
+
+    def _suggested(self):
+        """What it found in your emails, for you to accept or dismiss."""
+        emails, today, items = self.app.emails, self.now().date(), []
+        for s in emails.suggested() if emails else ():
+            due = date.fromisoformat(s["due"]) if s["due"] else None
+            items.append(Item(s["title"], "\n".join([*(f"\u2022 {p}" for p in s["points"]), *(["You wrote back already"] if s["replied"] else [])]), short_day(due, today) if due else "",
+                              late=bool(due and due < today), link=self._email(s["key"]), about=s,
+                              buttons=(Action("Accept", lambda s=s: emails.accept([s["key"]])), Action("Dismiss", lambda s=s: emails.dismiss([s["key"]])))))
+        return [Section("Suggested from your emails", items)] if items else []
+
     def _tasks(self):
         today, groups = self.now().date(), {"Overdue": [], "Today": [], "Next 7 days": [], "Later": [], "No due date": []}
         for t in self._open_tasks():
@@ -165,7 +187,7 @@ class Tracked:
         goal = self.app.goals.get(t["goal"]) if goals and t["goal"] not in (None, NO_GOAL) else None
         return Item(t["title"], capital(_joined(t["project"], f"{t['priority']} priority" if t["priority"] != "normal" else "",
                                         STATUSES[t["status"]] if t["status"] != "todo" else "", goal and f"{goal['id']} {shorten(goal['title'], 40)}")),
-                    short_day(due, today) if due and due != today else "", late=bool(due and due < today), about=t, tick=Action("Done", lambda: self._finish(t)),
+                    short_day(due, today) if due and due != today else "", late=bool(due and due < today), about=t, tick=Action("Done", lambda: self._finish(t)), link=self._email(t.get("email")),
                     actions=(Action("Change\u2026", fill=f"Change the task \u201c{t['title']}\u201d: "), Action("Remove", lambda: self._drop(t))))
 
     def _finish(self, task):
@@ -196,7 +218,7 @@ class Tracked:
                 return f"No longer waiting for {w['who']}: {w['what']}", back
             by = short_day(date.fromisoformat(w["by"]), self.now().date())
             items.append(Item(w["what"], _joined(w["who"], f"asked {spoken_day(date.fromisoformat(w['at'][:10]), self.now().date())}", w["source"]), by, late=w["by"] < today,
-                              actions=(*([Action("Open the email", lambda w=w: emails.open(w["email"]))] if w["email"] else []), Action("I have it", close))))
+                              link=self._email(w["email"]), actions=(Action("I have it", close),)))
         return [Section("Waiting for others", items)] if items else []
 
     def _drafts(self):
@@ -211,7 +233,7 @@ class Tracked:
         since = (today - timedelta(days=DONE_DAYS)).isoformat()
         done = sorted((t for t in self.app.tasks.store.load() if t["status"] == "done" and (t["done_on"] or "") > since), key=lambda t: t["done_on"], reverse=True)
         items = [Item(t["title"], t["project"] or "", short_day(date.fromisoformat(t["done_on"]), today), off=True,
-                      about=t, tick=Action("Not done", lambda t=t: self.app.tasks.reopen(t))) for t in done]
+                      link=self._email(t.get("email")), about=t, tick=Action("Not done", lambda t=t: self.app.tasks.reopen(t))) for t in done]
         return [Section("Finished in the last 7 days", items, folded=True)] if items else []
 
     # ================================================================ reminders and scheduled jobs
@@ -280,7 +302,7 @@ class Tracked:
             items.append(Item("Check-ins", quiet or "What matters today, and how it's going", "" if quiet or soon < now else f"After {clock(soon)}", off=bool(quiet)))
         if app.emails and app.emails.reads:
             state = "Off" if not app.emails.on else "Stopped" if app.emails.paused else ""
-            items.append(Item("Reading your emails", "Tasks and follow-ups from new ones", state, off=not app.emails.on, late=bool(app.emails.on and app.emails.paused)))
+            items.append(Item("Reading your emails", "Suggested tasks and follow-ups from new ones", state, off=not app.emails.on, late=bool(app.emails.on and app.emails.paused)))
         if app.meetings:
             read = app.meetings.known
             items.append(Item("Watching your calendar", "Briefings before meetings" if app.meetings.briefings else "Briefings are off",

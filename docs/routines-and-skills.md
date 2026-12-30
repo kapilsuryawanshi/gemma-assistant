@@ -33,7 +33,7 @@ Each routine gets a name, such as *morning review*. You can give it one yourself
 
 | Skill | What it does | Say |
 |---|---|---|
-| process emails | Reads new emails, makes tasks, says who still has to answer | *"Process my emails"* |
+| process emails | Reads new emails, suggests tasks, says who still has to answer | *"Process my emails"* |
 | reply drafts | Drafts replies and reminders | *"Use the reply drafts skill"* |
 | status report | Drafts your status report | *"Draft my status report"* |
 | focus check | Says what today went to, and the next step for a goal | *"Do a focus check"* |

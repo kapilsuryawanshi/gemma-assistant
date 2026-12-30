@@ -75,7 +75,7 @@ Click the **list icon** at the top of the bar, pick **Overview** in the tray men
 | Tab | What's in it |
 |---|---|
 | **Overview** | What's coming up in the next two days, and how much there is of the rest. Click a line to open its tab. |
-| **Tasks** | Your open tasks, and what you finished in the last 7 days |
+| **Tasks** | [Suggested tasks](emails.md#get-tasks-out-of-your-emails) to accept or dismiss, your open tasks with a link to the email they came from, what others owe you, and what you finished in the last 7 days |
 | **Reminders** | What it will remind you of, and when |
 | **Jobs** | Your routines, and what it always does in the background |
 | **Goals** | Your goals and how far they are |

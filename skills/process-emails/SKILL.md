@@ -5,7 +5,7 @@ first: process_emails, waiting_for
 instead_of: check_email, email_tasks
 answer: results
 ---
-Read all new emails to the end. Then say which tasks came out of them, and which answers from others are still missing.
+Read all new emails to the end. Then say which tasks they suggest, and which answers from others are still missing.
 
 The questions that the model gets about each email are in the other files:
 

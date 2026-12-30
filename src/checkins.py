@@ -409,7 +409,7 @@ class Checkins:
                 day = spoken_day(date.fromisoformat(t["due"]), today)
                 items.append(f"{t['title']}, for {self.goals.name(t['goal'])}, due {day}")
         said = [line] if self.meetings and (line := self.meetings.day_line(now)) else []
-        if self.emails and (new := self.emails.new_tasks_line()):
+        if self.emails and (new := self.emails.new_tasks_line(ask=False)):
             said.append(new)
         if chosen:
             said.append(f"You planned to start today with {joined(chosen)}." + (

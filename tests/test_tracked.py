@@ -124,6 +124,45 @@ def test_what_others_owe_you(app):
     assert app.emails.follow_ups() == before
 
 
+def an_email(app, key, *points, box="in", at="2026-12-30 09:15"):
+    """An email that the assistant knows, and what it asks for."""
+    mail = {"id": key, "store": "s", "mid": key, "box": box, "at": at, "subject": "RE: Kick-off", "conversation": key, "from": {"name": "Shah, Priya", "address": "p@example.org"},
+            "to": [{"name": "Tom Berg", "address": "t@example.org", "copy": False}], "who": "Priya Shah"}
+    key = app.emails._record(mail)
+    app.emails._suggest([{"title": p, "due": day(1)} for p in points], mail, key)
+    return key
+
+
+def test_suggested_tasks_are_accepted_or_dismissed(app):
+    opened = []
+    app.emails.show = lambda mail: opened.append(mail["id"])
+    an_email(app, "a", "send the price list", "book the room")
+    found = page(app, "tasks")
+    title, = found["Suggested from your emails"]
+    item = found["Suggested from your emails"][title]
+    assert list(found) == ["Suggested from your emails", "Tasks"] and item.detail == "\u2022 send the price list\n\u2022 book the room" and item.right == "Tomorrow"
+    assert item.link.label == "Email from Priya Shah: Kick-off" and "is open" in item.link.run() and opened == ["a"]
+    assert page(app, "overview")["What I keep track of"]["Tasks"].right == "0 open \u00b7 1 suggested"
+    accept, dismiss = item.buttons
+    _, back = accept.run()
+    found = page(app, "tasks")
+    assert "Suggested from your emails" not in found and found["Next 7 days"][title].link.label == "Email from Priya Shah: Kick-off"
+    back()
+    assert app.tasks.store.load() == [] and title in page(app, "tasks")["Suggested from your emails"]
+    _, back = dismiss.run()
+    assert list(page(app, "tasks")) == ["Tasks"]
+    back()
+    assert title in page(app, "tasks")["Suggested from your emails"]
+
+
+def test_a_task_links_to_its_email(app):
+    key = an_email(app, "s", box="sent")
+    add_tasks(app, ("one", None, {"email": key}), ("two", None, {}), ("three", None, {"email": "gone"}), ("four", None, {"email": key, "status": "done", "done_on": day(0)}))
+    found = page(app, "tasks")
+    assert [i.link and i.link.label for i in found["No due date"].values()] == ["Email to Tom Berg: Kick-off", None, None]
+    assert found["Finished in the last 7 days"]["four"].link
+
+
 def test_reminders(app):
     app.reminders.add(NOW + timedelta(hours=2), "call Tom")
     add_routine(app, name="take a break", activity="Remind me to take a break")

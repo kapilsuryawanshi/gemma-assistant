@@ -52,6 +52,8 @@ Example sentences on one page, to print or keep open. Say or type them your own 
 
 - *"Process my emails"*
 - *"What do my emails need from me?"*
+- *"Accept the suggested task about the test environment"*
+- *"Dismiss all suggested tasks"*
 - *"Sort my actions"*
 - *"Who hasn't answered me yet?"*
 - *"Show my drafts"*
