@@ -11,6 +11,7 @@ from datetime import date, datetime, timedelta
 import pytest
 
 import assistant
+import background
 import emails
 import outlook_mail
 from checkins import Checkins
@@ -576,16 +577,17 @@ def test_it_looks_at_them_when_it_is_quiet(a, e, monkeypatch):
     e.box.append(mail())
     e.fetch()
     e.model.received = [ESTIMATE]
-    monkeypatch.setattr(assistant, "ollama_json", lambda model, prompt, schema, cancel: e.model(prompt, schema))
+    monkeypatch.setattr(background, "ollama_json", lambda model, prompt, schema, cancel: e.model(prompt, schema))
+    worker = background.Background(a)
     a.last_activity = time.time()
-    a._look_at_emails()
+    worker.look_at_emails()
     assert not titles(e)
     e.asked_for = datetime.now()  # you're waiting for it: no long quiet first
     a.busy.set()
-    a._look_at_emails()
+    worker.look_at_emails()
     assert not titles(e)
     a.busy.clear()
-    a._look_at_emails()
+    worker.look_at_emails()
     assert titles(e) and e.checked
 
 

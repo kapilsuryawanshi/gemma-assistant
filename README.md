@@ -27,6 +27,7 @@ The files in `src`:
 | File | What it is |
 |---|---|
 | `assistant.py` | The assistant itself: starts everything, and decides what to say and when |
+| `background.py` | What it does at quiet moments: learning from what was said, the page of the conversation, emails, and a look now and then at your goals, notes and documents |
 | `reminders.py` | Reminders |
 | `home.py` | The `Assistant` folder: settings, `soul.md`, the memory files and the old journal |
 | `phrases.py` | What short answers mean (a yes, a no, an undo) and which words are the same, for all features |
