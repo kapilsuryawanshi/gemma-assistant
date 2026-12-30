@@ -316,3 +316,9 @@ def test_the_tool_only_chooses():
     assert isinstance(look.tools[0], Tool) and look.tools[0].run({}) is None and look.wanted
     look.command("something else")
     assert not look.wanted
+
+
+@pytest.mark.parametrize("said, left", [("Remind me why we moved the go-live", "why we moved the go-live"), ("Can you tell me again, who tests it?", "who tests it?"),
+                                        ("Tell me about the portal", "the portal"), ("Remind me", "Remind me"), ("Why did we tell me-too brands no?", "Why did we tell me-too brands no?")])
+def test_how_a_question_begins_is_not_looked_for(said, left):
+    assert knowledge._ASKING.sub("", said) == left

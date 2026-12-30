@@ -25,6 +25,7 @@ for _name in ("sounddevice", "piper", "pynput"):
 import assistant  # noqa: E402
 from filing import Found as FileFound  # noqa: E402
 from ollama_client import ollama_chat  # noqa: E402
+from wording import strip_context_echo  # noqa: E402
 
 TODAY = date.today()
 
@@ -93,6 +94,8 @@ ASKED = [
     ("Can we still offer the client a mobile app?", ["no mobile app"], "no|not"),
     ("How will we fill in the missing countries?", ["postal code"], "postal"),
     ("What happens to the old system after the go-live?", ["fallback"], "two weeks|fallback"),
+    ("Remind me why we postponed the go-live", ["no country code"], "country"),
+    ("Why was the go-live moved?", ["no country code"], "country"),
 ]
 UNKNOWN = ["Why did we fire the agency for the Globex campaign?", "What did we agree with Contoso about penalties?", "Who approved the security audit of the payroll system?"]
 OTHER = ["How do volcanoes work?", "What's the difference between a mutex and a semaphore?", "Who wrote War and Peace?", "What's a good recipe for lentil soup?", "I'm a bit tired today",
@@ -196,7 +199,7 @@ def answers(a, args):
         else:
             found = a._collected(q)
             topics = a.memory.select_topics(q)
-            reply = ollama_chat(args.answer, a.messages_for(q, topics, found=found), most=220)
+            reply = "".join(strip_context_echo([ollama_chat(args.answer, a.messages_for(q, topics, found=found), most=220)])).strip()
             sources = a._sources(found, topics, reply)
         ok = bool(re.search(says, reply, re.I))
         right += ok

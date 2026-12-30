@@ -44,7 +44,7 @@ WORD_BONUS = 0.3     # for a piece that has all the words of the question
 IN_TIME = 0.08       # for a piece from the days that the question names
 FOUND = 8            # pieces that fit the question itself
 JOINED = 6           # ... and pieces that belong to those, such as the reason for a decision
-BELONGS = 0.53       # how close these must be to what was found
+BELONGS = 0.50       # how close these must be to what was found
 SAME_NAME = 0.15     # what a name that they share counts for, such as the project's
 FROM_ONE = 5         # at most so many from one meeting or conversation
 FROM_ONE_MORE = 2    # ... and so many more of what belongs to it: what other sources say is worth more
@@ -283,6 +283,10 @@ class Found:
         return "Sources:\n" + "\n".join(f"- {ln[:1].upper() + ln[1:]}" for ln in lines[:MOST_SOURCES]) if lines else ""
 
 
+# how a question can begin: that says nothing about what to look for
+_ASKING = re.compile(r"^\W*(?:(?:can|could|would|will) you |please )*(?:remind|tell) me (?:again\b\s*)?(?:please\b\s*)?(?:about )?[,:]?\s*(?=\w+\W+\w)", re.I)
+
+
 class Knowledge:
     def __init__(self, folder, sources, search, note=print, days=lambda text: None, going_on=lambda: ""):
         """folder: where knowledge.npz goes. sources: a list of Source. search: recall.NoteSearch, which has the embedding model
@@ -385,6 +389,7 @@ class Knowledge:
         if not read:
             return None
         pieces = [p for p, _ in read]
+        said = _ASKING.sub("", said)
         questions = [said[:1500]]
         if before and LEANS_BACK.search(said):
             questions.append(before[-500:] + " " + said[:1500])
