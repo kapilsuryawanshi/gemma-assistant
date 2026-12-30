@@ -414,6 +414,16 @@ def test_the_quick_bar_answers_from_the_web_with_sources(jarvis):
     assert not jarvis.memory.select_topics.called
 
 
+def test_the_quick_bar_says_that_it_uses_the_internet(jarvis):
+    jarvis.presence.face.bar_open.is_set.return_value = True
+    bar(jarvis, "What's the weather in Pune?")
+    jarvis.calls = [("read_web_page", {"page": "https://weather.example/pune"})]
+    bar(jarvis, "Read https://weather.example/pune and tell me if it rains")
+    assert [c.args[0] for c in jarvis.presence.face.bar_status.call_args_list] == [
+        "Searching the web\u2026", "Searched the web. Working on it\u2026", "Reading the page\u2026", "Read the page. Working on it\u2026"]
+    assert not jarvis.speaker.say.called  # it's on the screen
+
+
 def test_the_quick_bar_opens_google(jarvis, net):
     jarvis.calls = [("google_in_browser", {"query": "tea"})]
     assert "in your browser" in bar(jarvis, "Google tea") and net.opened and not jarvis.sent

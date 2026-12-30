@@ -411,7 +411,7 @@ Some models, `gemma4:e2b` among them, can think silently before they answer. Tha
 | "Is thinking on?" | It tells you |
 
 - It's only for answers in conversation. Reminders, tasks, check-ins and memory work never wait for it, and neither does a "thank you".
-- While it does, the speech bubble, the quick bar and the console say **Thinking**. For any other request they say **Working on it**. In the quick bar that's under the assistant's name, right where the answer will come, and so is anything else it's busy with, such as *Searching the web* or *Reading part 1 of 2*. While the answer is being written or read out, it's just below the text.
+- While it does, the speech bubble, the quick bar and the console say **Thinking**. For any other request they say **Working on it**. In the quick bar that's under the assistant's name, right where the answer will come, and so is anything else it's busy with, such as *Searching the web* or *Reading part 1 of 2*. When it has what it needs from the internet, that stays in front while it works out the answer: *Searched the web. Working on it*, or *Read the page. Working on it*. While the answer is being written or read out, it's just below the text.
 - What it thinks isn't spoken, shown or saved. Tap Right Ctrl to stop it while it's thinking.
 - With `--timings`, the `[timing]` line ends with `thinking first`, so you can compare.
 
