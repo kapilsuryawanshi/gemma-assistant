@@ -167,6 +167,8 @@ from results import Results
 from reviews import Reviews
 from routines import REPEATS, REPORT_SCHEMA, Routines, is_reminder, report_messages, task_facts, tidy_report, watched
 from single import SingleInstance
+from skillbook import BOOK
+from skills import Skills
 from steps import Steps
 from suggest import confirms, suggestions
 from talks import EarlierTalks, Talks
@@ -416,6 +418,7 @@ class Assistant:
     steps = None     # what takes more than one function (see steps.py)
     sorter = None    # what to do with what others want from you (see triage.py)
     reports = None   # drafts of your timesheet and other reports (see reports.py)
+    skills = None    # ways to do a whole job, in plain text (see skills.py)
 
     def __init__(self, args):
         self.args = args
@@ -468,11 +471,16 @@ class Assistant:
         self.emails = Emails(self.home.emails_path, self.tasks, self.home.user_name, settings=saved.get("email"),
                              save=lambda s: self._save_setting("email", s), note=self.presence.note,
                              on_checked=lambda text: self.jobs.put(("proactive", "mail", text)),
-                             reads=sys.platform == "win32" and not args.no_email)
+                             reads=sys.platform == "win32" and not args.no_email,
+                             ask_model=lambda prompt, schema: ollama_json(args.model, prompt, schema, self._stops_skill()))
         self.sorter = Sorter(self.home.triage_path, self.tasks, self.emails, self.goals, self.home.user_name, lambda prompt, schema: ollama_json(args.model, prompt, schema),
                              room=self.meetings.room_today if self.meetings else None, copy=self._copy_draft)
+        BOOK.yours, BOOK.note = self.home.skills_folder, self.presence.note
+        self.skills = Skills(BOOK, self.toolbox, lambda prompt, schema: ollama_json(args.model, prompt, schema, self._stops_skill()),
+                             lambda prompt: ollama_chat(args.model, [{"role": "user", "content": prompt}], cancel=self._stops_skill(), most=800), self.home.user_name,
+                             self.presence.note, self._skill_status, self._skill_plan, self._copy_draft, self._skill_room)
         self.routines = Routines(self.home.routines_path, run=lambda i: self.jobs.put(("proactive", "routine", (i, True))),
-                                 calendar=bool(self.meetings))
+                                 calendar=bool(self.meetings), skills=self.skills)
         self.checkins = Checkins(self.home.checkins_path, self.tasks, self.reminders, self.memory.care,
                                  notes=self._notes_for_checkins,
                                  personalize=lambda text: personalize(text, self.home.user_name()),
@@ -511,7 +519,7 @@ class Assistant:
                                          self.finished, self.emails, doing=self.checkins.doing_on),
                                lambda prompt, schema: ollama_json(args.model, prompt, schema), copy=self._copy_draft, note=self.presence.note, on_start=self._report_started)
         self.earlier = EarlierTalks(self.convo, self.show_page) if self._paged() else None
-        for module in (self.earlier, self.debriefs, self.wrapup, self.reports, self.planner, self.sorter, self.emails, self.checkins, self.reviews, self.results, self.finished, self.evidence, self.goals, self.reminders, self.tasks, self.meetings, self.routines, self.behaviour, self.thinking, self.filing, self.steps, self.web):  # an answer to a check-in comes first
+        for module in (self.skills, self.earlier, self.debriefs, self.wrapup, self.reports, self.planner, self.sorter, self.emails, self.checkins, self.reviews, self.results, self.finished, self.evidence, self.goals, self.reminders, self.tasks, self.meetings, self.routines, self.behaviour, self.thinking, self.filing, self.steps, self.web):  # an answer to a check-in comes first
             if module:
                 self.toolbox.register(module)
         self.call_watch = Calls(self._not_calls)    # is another app using the microphone?
@@ -1003,12 +1011,18 @@ class Assistant:
 
     def _email_links(self, said):
         """What goes under an answer in the quick bar: drafts and reports to review, or links to the emails it's about. Or ''."""
-        return self.sorter and self.sorter.shown(said) or self.reports and self.reports.shown(said) or (self.emails.links(said) if self.emails else "")
+        return self.skills and self.skills.shown(said) or self.sorter and self.sorter.shown(said) or self.reports and self.reports.shown(said) or (self.emails.links(said) if self.emails else "")
 
     def _copy_draft(self, text):
-        """Puts a draft on the clipboard, if that's on. False when it isn't."""
+        """Puts a draft on the clipboard, if that's on. False when it isn't, or when you didn't ask for this now."""
+        if self.by_itself:
+            return False
         self.copy_reply(text)
         return self.copy_on
+
+    def on_bar_skills(self):
+        """The skills for the quick bar's plus menu: [(name, what it does)]. Read from the folders each time, so a new one is there at once."""
+        return [(s.name, s.short) for s in self.skills.book.all()] if self.skills else []
 
     def on_bar_email(self, key):
         """A link to an email was clicked in the quick bar (from the face window's thread)."""
@@ -1765,7 +1779,7 @@ class Assistant:
             face.bar_done(False)
             self.proactive(called[1], called[2])
             return
-        found = self._ordered_in_bar(req)
+        found = self._ordered_in_bar(req) if not req.get("skill") else None
         if not found and self._command_in_bar(req):
             return
         if not found:
@@ -1904,19 +1918,23 @@ class Assistant:
         text = (req.get("instruction") or "").strip()
         if text and req.get("context") and not req.get("images") and self.reports and self.reports.gives_layout(text):
             text = f"{text}\n{req['context']}"  # the attached text is what a report has to look like
-        elif not text or req.get("context") or req.get("images") or req.get("action"):
+        elif not req.get("skill") and (not text or req.get("context") or req.get("images") or req.get("action")):
             return False
         self.presence.set("thinking", "Working out what to do")
-        typed = [m for m in (self.goals, self.planner, self.filing, self.finished, self.reviews, self.wrapup, self.tasks, self.steps) if m]  # their answers may have a layout here
+        typed = [m for m in (self.goals, self.planner, self.filing, self.finished, self.reviews, self.wrapup, self.tasks, self.steps, self.skills) if m]  # their answers may have a layout here
         for m in typed:
             m.typed = True
         if self.filing:
             self.filing.attached = bool(req.get("files"))
         try:
-            answer = self._bar_command(text)
+            answer = self._skill_in_bar(req, text) if req.get("skill") else self._bar_command(text)
+        except Interrupted:
+            self.streamed = ""
+            self.presence.face.bar_done(True)
+            return True
         except Exception as e:
             self.presence.note(f"[quick bar] {e}")
-            answer = None  # then it's answered like any other request
+            answer = "Sorry, that skill didn't work just now. " + what_went_wrong(e, self.args.model) if req.get("skill") else None  # then it's answered like any other request
         finally:
             for m in typed:
                 m.typed = False
@@ -1927,8 +1945,45 @@ class Assistant:
             if self.filing and (found := self.filing.take()):  # a file was read: it's answered from that, like an attached one
                 req.update(instruction=found.question, context=found.text, source=found.source)
             return False
-        self._fixed_in_bar(text, answer)
+        self._fixed_in_bar(req.get("shown") or text, answer)
         return True
+
+    # ---------------------------------------------------------- skills (see skills.py)
+    def _skill_in_bar(self, req, text):
+        """The skill that was picked in the plus menu, for what's in the text box and the text that's attached."""
+        self.keep_quiet, self.offered = False, None
+        skill = self.skills.book.get(req["skill"])
+        if not skill:
+            return "That skill isn't there any more."
+        texts = req.get("files") or []
+        attached, source = joined_texts(texts) if texts else (req.get("context") or "", req.get("source") or "")
+        if req.get("images"):
+            self.presence.face.bar_warn("A skill can't look at pictures, so it does without them.")
+        self.toolbox.drop_questions()
+        answer = self.skills.use(skill, text, attached=attached, source=source)
+        return answer or "There's nothing to report."
+
+    def _stops_skill(self):
+        """What's set when you stop it: a scheduled job stops when you start talking."""
+        return self.talking if self.by_itself else self.ask_cancel if self.skills.typed else self.speaker.cancelled
+
+    def _skill_status(self, text):
+        self.presence.set("thinking", text)
+        if self.presence.face and self.skills.typed:
+            self.presence.face.bar_status(text + "\u2026")
+
+    def _skill_plan(self, text):
+        """The plan is made: shows it, before it's carried out."""
+        self.presence.note(text)
+        if self.skills.typed:
+            self.streamed = text
+            self.presence.face.bar_stream(text)
+        elif not self.by_itself:
+            self.speaker.say("I made a plan, and I'm carrying it out now.")
+
+    def _skill_room(self):
+        """How many characters may go into one question of a skill, next to its instructions and the answer."""
+        return max(3000, int(((context_room(self.args.model) or 4096) - 1700) * 3.5))
 
     def _bar_command(self, text):
         """Carries out a command from the quick bar. Returns what to say, or None if it isn't one."""
@@ -1965,7 +2020,7 @@ class Assistant:
         if len(text) >= 300 and not files:
             return None
         writing = WRITING.search(text) or THEN_ASKS.search(text)
-        about_goals = (self.reports, self.planner, self.reviews, self.results, self.finished, self.goals, self.thinking, self.sorter)
+        about_goals = (self.skills, self.reports, self.planner, self.reviews, self.results, self.finished, self.goals, self.thinking, self.sorter)
         modules = [m for m in self.toolbox.modules if m is not self.web and (
             files if m is self.filing and (writing or len(text) >= 300) else len(text) < 300 and (
             m in about_goals or not writing) and (m is not self.behaviour or LASTING.search(text)))]
@@ -2044,23 +2099,25 @@ class Assistant:
         """An answer in the quick bar that the model didn't write."""
         face = self.presence.face
         self.presence.note(f"You (quick bar): {text[:120]}")
-        about_talks = self._was_about_talks()
+        about_talks, read = self._was_about_talks(), answer
         if about_talks:  # "new conversation": it shows that one now, and this isn't part of it
             self.keep_quiet = True
             face.bar_said(answer)
             self._show_talks(reload=True)
         else:
             links = self._email_links(answer)
-            face.bar_stream(answer + (f"\n\n{links}" if links else ""))  # only to click on: not read aloud
+            there, self.streamed = self.streamed if answer.startswith(self.streamed) else "", ""  # the plan, which it showed before
+            face.bar_stream(answer[len(there):] + (f"\n\n{links}" if links else ""))  # only to click on: not read aloud
+            read = answer[len(there):]
             if not self.keep_quiet:
                 self._suggest(text, answer)
             face.bar_done(False)
         aloud = ReadAloud()
-        self._read(aloud.feed(answer) + aloud.finish())
+        self._read(aloud.feed(read) + aloud.finish())
         self._end_reading()
         self.presence.set("idle")
         if not self.keep_quiet:
-            self._bar_messages({"role": "user", "content": text}, {"role": "assistant", "content": answer}, talk=self.ask_talk, aside=True, sources=links)
+            self._bar_messages({"role": "user", "content": text}, {"role": "assistant", "content": answer}, talk=self.ask_talk, aside=read == answer, sources=links)
         self.keep_quiet = False
         self.ask_last = self.last_interaction = time.time()
         self.next_checkin = time.time() + self._checkin_gap()
@@ -2330,6 +2387,9 @@ class Assistant:
     thinking = None  # whether the model thinks before it answers (thinking.py)
     web = None  # searching the web and reading pages (web.py)
     filing = None  # the files in the folder you picked (filing.py)
+    not_heard = {}     # {the id of a scheduled job: what its skill did, that you still have to hear}
+    by_itself = False  # a scheduled job is running: it leaves your clipboard alone
+    streamed = ""     # what's in the quick bar already of the answer that it's working on (see _skill_plan)
     offered = None  # what you said, the reply that offered to do something, and when
 
     def _new_reminder(self, heard):
@@ -3088,6 +3148,24 @@ class Assistant:
                 *(for_prompt(c) for c in self.home.read_index()[0]), self.memory.notes_block(topics)]))
         return facts
 
+    def _skill_by_itself(self, routine, now):
+        """A scheduled job that uses a skill. Returns what to say, or None. What it did before you could hear about it isn't done again:
+        emails that it has gone through aren't new any more, and a plan takes minutes."""
+        if (before := self.not_heard.get(routine["id"])) and before[0] == (routine["skill"], routine["activity"]) and time.time() < before[1]:
+            self.skills.bring_back(before[3])
+            return before[2]
+        skill = self.skills.book.get(routine["skill"])
+        if not skill:
+            raise RuntimeError(f"there's no skill {routine['skill']} any more")
+        self.by_itself = True
+        try:
+            said = self.skills.use(skill, routine["activity"], now, only_if=routine["only_if"])
+        finally:
+            self.by_itself = False
+        if said:
+            self.not_heard = {**self.not_heard, routine["id"]: ((routine["skill"], routine["activity"]), time.time() + 12 * 3600, said, self.skills.state())}
+        return said
+
     def _run_routine(self, id, by_hand=False):
         """Does a routine: collects the facts, lets the model word them, and says it."""
         routine = self.routines.store.get(id)
@@ -3100,7 +3178,9 @@ class Assistant:
         try:
             there = watched(routine, self.tasks.store.load(), now.date())  # None: the model decides
             said, found = None, "nothing"
-            if there != []:
+            if routine.get("skill"):
+                said = self._skill_by_itself(routine, now)
+            elif there != []:
                 facts = {"tasks": task_facts(there, now.date())} if there else self._routine_facts(routine, now)
                 report = ollama_chat(self.args.model, report_messages(routine, facts, self.name, self.home.user_name(), now, self.home.rules()),
                                      schema=REPORT_SCHEMA, cancel=self.talking)
@@ -3123,8 +3203,9 @@ class Assistant:
             self.presence.set("idle")
             return False  # something you said, or a reminder, goes first
         if said and not by_hand and not self.may_start(asks, (id, False)):
-            return False  # it stays due, and looks at everything again next time
+            return False  # it stays due, and looks at everything again next time (but see _skill_by_itself)
         self.routines.finished(routine, said, now, by_hand)
+        self.not_heard = {k: v for k, v in self.not_heard.items() if k != id}
         if not said:
             self.presence.note(f"[routine] {name}: nothing to say ({found})")
             if by_hand:
@@ -3134,7 +3215,8 @@ class Assistant:
         self.say_fixed(said)
         prompt = f"({self.name} spoke up on its own: {name})"
         self._add_own(name, said)
-        self.offered = (prompt, said, time.time())  # a "yes" next may mean: do what you asked about
+        if not routine.get("skill"):  # (what a skill wants to change, it asks and remembers itself)
+            self.offered = (prompt, said, time.time())  # a "yes" next may mean: do what you asked about
         self.last_proactive = self.last_interaction = time.time()
         self.next_checkin = time.time() + self._checkin_gap()
         return not self.speaker.cancelled.is_set()

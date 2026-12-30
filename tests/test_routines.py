@@ -549,3 +549,21 @@ def test_a_waiting_check_in_follows_after_a_yes(app, monkeypatch, waiting, yes, 
     monkeypatch.setattr(assistant.time, "sleep", lambda _: setattr(app, "running", False))  # one round
     app._proactive_loop()
     assert [app.jobs.get()[1] for _ in range(app.jobs.qsize())] == (["checkin"] if comes else [])
+
+
+# ---------------------------------------------------------------- with a skill (skills.py)
+
+def test_a_skill_does_the_job_once_even_when_you_only_hear_it_later(app):
+    done = []
+    skill = types.SimpleNamespace(name="process-emails", spoken="process emails")
+    app.skills = types.SimpleNamespace(book=types.SimpleNamespace(get=lambda name: skill if name == "process-emails" else None), state=lambda: ("a question", len(done)),
+                                       use=lambda s, request, now, only_if: done.append((request, app.by_itself)) or "Two new tasks.", bring_back=lambda state: done.append(state), shown=lambda said: "")
+    app.routine(skill="process-emails", activity="Process the emails", uses=[])
+    app.yes = False
+    assert app._run_routine(1) is False and app.said == [] and done == [("Process the emails", True)]
+    app.hold_until, app.yes = 0, True
+    assert app._run_routine(1) is True and app.said == ["Two new tasks."]
+    assert done[1:] == [("a question", 1)] and app.not_heard == {} and app.by_itself is False and app.prompts == []
+    assert app.routines.store.get(1)["next"] > app.due_now
+    app.routine(skill="gone")
+    assert app._run_routine(1) is False and len(done) == 2

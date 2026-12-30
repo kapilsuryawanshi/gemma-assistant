@@ -5,6 +5,8 @@ The model works out from what you say what to do and when. The code here does th
 schedule (small models get dates wrong), refuses what the assistant has no way of doing, and says back
 what was really set up. At run time the code also collects the facts, and the model only words them.
 
+A routine can also use a skill (skills.py): 'draft my status report every Friday at 3'.
+
 A routine reads and speaks, and never changes anything by itself. If something should change, it asks,
 and your "yes" goes to the function that does it.
 
@@ -389,7 +391,7 @@ def is_reminder(routine):
 # ================================================================ the list on disk
 
 class RoutineStore:
-    """routines.json: a list of {id, name, activity, uses, only_if, schedule, active, created, next, last, said}."""
+    """routines.json: a list of {id, name, activity, uses, only_if, schedule, active, created, next, last, said, skill}."""
 
     def __init__(self, path):
         self.path = Path(path)
@@ -487,7 +489,7 @@ _WATCHED = {  # what 'tell me only if' can be about, where the code can tell for
 def watched(routine, items, today):
     """For a routine that only speaks up when there's something: the tasks it's about. None when it
     takes the model to tell."""
-    if not routine["only_if"] or routine["uses"] != ["tasks"] or re.search(
+    if not routine["only_if"] or routine.get("skill") or routine["uses"] != ["tasks"] or re.search(
             r"\b(?:soon|tomorrow|week|month|upcoming|late|stuck|waiting)\b", routine["activity"], re.I):
         return None
     tests = [test for words, test in _WATCHED.items() if re.search(words, routine["activity"], re.I)]
@@ -592,8 +594,9 @@ def _listed(value):
 class Routines:
     """The routine commands, and what's due. run(id) starts one right away."""
 
-    def __init__(self, path, run=None, calendar=False):
-        """calendar: can it read your calendar?"""
+    def __init__(self, path, run=None, calendar=False, skills=None):
+        """calendar: can it read your calendar? skills: skills.Skills, so that a routine can use one."""
+        self.skills = skills
         self.store = RoutineStore(path)
         self.sources = [s for s in SOURCES if calendar or s != "calendar"]
         self.outside = {k: v for k, v in _OUTSIDE.items() if not (calendar and k == "calendar")}
@@ -696,14 +699,18 @@ class Routines:
         if not activity:
             return "What should I do in that routine?"
         uses = self._uses(activity, said, looks_at)
-        if missing := self._missing(said, activity, needs, uses):
-            return missing
+        skill = self.skills and self.skills.meant(f"{said} {activity}")
+        if not skill and (missing := self._missing(said, activity, needs, uses)):
+            if not (skill := self.skills and self.skills.which(activity)):
+                return missing
         if re.search(r"\bremind me\b", said, re.I) and not re.search(r"\b(?:remind|ask|tell|say)\b", activity, re.I):
             activity = f"Remind the user: {activity}"  # it's them who takes the vitamins
         if len(listed) >= MOST_ROUTINES:
             return f"You already have {len(listed)} routines, which is the most I can keep. Remove one first."
         draft = {"name": self._name(name, activity), "activity": activity, "uses": uses,
-                 "only_if": _true(only_if_something) or bool(uses and _ONLY_IF.search(said))}
+                 "only_if": not skill and _true(only_if_something) or bool((uses or skill) and _ONLY_IF.search(said))}
+        if skill:  # that knows by itself what to look at
+            draft.update(uses=[], skill=skill.name)
         return self._set_up(draft, str(when or ""), said, now)
 
     def _missing(self, said, activity, needs=None, uses=()):
@@ -779,6 +786,8 @@ class Routines:
                  "last": None, "said": [], "reminder": bool(_REMIND_ME.search(said)) or is_reminder(draft)}
             self.store.save(items + [r])
         looks = f" I'll look at {_join(SOURCES[s] for s in r['uses'])}" if r["uses"] else ""
+        if r.get("skill"):
+            looks = f" I'll use the skill {r['skill'].replace('-', ' ')}"
         if r["only_if"]:
             looks = f"{looks}, and only speak up if there's something." if looks else " I'll only speak up if there's something."
         elif looks:
@@ -804,7 +813,8 @@ class Routines:
         said, now, _ = self.asked
         new_activity = re.sub(r"\s+", " ", str(new_activity or "")).strip()
         state = str(state or "").strip().lower()
-        if new_activity and (missing := self._missing(said, new_activity)):
+        skill = self.skills and (self.skills.named(said) or new_activity and self.skills.meant(new_activity))
+        if new_activity and not skill and (missing := self._missing(said, new_activity)):
             return missing.replace("I haven't set anything up", "I haven't changed anything")
 
         def act(r):
@@ -825,6 +835,11 @@ class Routines:
             if new_activity and new_activity.lower() != r["activity"].lower():
                 values.update(activity=new_activity, uses=self._uses(new_activity, said, r["uses"]), said=[])
                 done.append(f"now does this: {new_activity.rstrip('.')}")
+            if skill and skill.name != r.get("skill"):
+                values.update(skill=skill.name, uses=[])
+                done.append(f"now uses the skill {skill.spoken}")
+            elif new_activity and not skill and r.get("skill"):
+                values["skill"] = None
             if state in ("paused", "active") and (state == "active") != r["active"]:
                 values["active"] = state == "active"
                 done.append("is paused. Say resume when you want it back" if state == "paused" else "is on again")

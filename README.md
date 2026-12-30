@@ -73,6 +73,8 @@ The project is a handful of Python files plus whatever you download:
 | `behaviour.py` | How you've asked it to behave: the rules it adds to `soul.md` (keep it next to the others) |
 | `thinking.py` | Whether the model thinks before it answers (keep it next to the others) |
 | `routines.py` | Scheduled jobs: what it does regularly on its own (keep it next to the others) |
+| `skills.py`, `skillbook.py` | [Skills](#skills): choosing one, doing its job, and reading their files (keep them next to the others) |
+| `skills/` | The built-in skills, a folder for each (keep it next to the others) |
 | `requirements.txt` | Python dependencies |
 | `requirements-dev.txt`, `pytest.ini`, `tests/` | The automated tests (only needed if you change the code) |
 | `en_GB-alan-medium.onnx` (+ `.onnx.json`) | Piper voice, downloaded during setup |
@@ -477,7 +479,7 @@ You talk to it like you do to the face, and it answers in writing as well as out
   - press **Esc** to drop what you were saying.
 - **Right Ctrl and the wake word** send your words as soon as you're done. If you had typed something first, they're added to it and wait for **Enter**.
 - **Just say what you want,** for example "reply saying Thursday 2 pm works, Friday doesn't", "summarize this" or "fix the grammar".
-- **The + menu** at the left of the box attaches a file, part of the screen or the camera, and sets whether answers are read aloud.
+- **The + menu** at the left of the box attaches a file, part of the screen or the camera, lists your [skills](#skills), and sets whether answers are read aloud. A skill you pick shows as a card in the box, like a file, and does your next request.
 - **Esc** closes the bar.
 - **Paste a long text** (more than a few lines) and it becomes the text to work on. **Paste a picture** and it's attached.
 - **Attach files or pictures** (+ menu, or drag them from Explorer onto the bar): a [Word, PowerPoint or PDF file](#word-powerpoint-and-pdf-files), a text file (`.txt`, `.md`, `.csv`, `.eml`, …) or a picture. You can also copy files in Explorer and press **Ctrl+V** in the bar. Each one shows as a card in the text box, with a cross to take it off, and there can be up to 5 files and 4 pictures at once. Follow-ups can be about any of them. If something is wrong with a file, the bar says so under the box.
@@ -834,6 +836,45 @@ For most requests about files and tasks there's no ready-made function, and ther
 
 **How well it works** depends on the model. The small `gemma4:e2b` makes mistakes with unusual requests, so look at the list before you say yes. When it doesn't work out, say it in smaller steps. The console window shows the program.
 
+### Skills
+
+A function is something the assistant can do, such as reading your emails or adding a task. A skill is a text that says how to do a whole job with those functions. You can change it, or write your own, without touching the Python code.
+
+| Skill | What it does |
+|---|---|
+| **process emails** | Reads all new emails, makes tasks of what they ask, and says who still has to answer |
+| **reply drafts** | Drafts replies and reminders for you to review |
+| **status report** | Drafts your status report |
+| **plan** | Plans a bigger request first, such as a proposal, an analysis or a workshop, shows the plan, and carries it out step by step |
+
+**Use one:** ask for the job (*"process my emails"*), name it (*"use the plan skill to write a proposal for..."*), or pick it under **+ → Skills** in the quick bar, where every skill in the folders is listed. *"What skills do you have?"* lists them too, and a [routine](#routines-scheduled-jobs) can run one on a schedule.
+
+**Improve one by saying so:** *"In the plan skill, always end with the costs"* or *"when you process my emails, never make a task of a survey"*. It repeats the change and saves it after your yes, in `Assistant/skills/<name>/wishes.md`. *"Undo that"* takes it back. For the status report, this changes [its layout](#your-timesheet-and-status-report).
+
+**Improve one by editing it:** copy its folder from `skills` to `Assistant/skills` and edit the texts there. Yours goes before the built-in one, from the next use on. Keep the words in braces, such as `{email}`: the code fills them in. When one is missing, the built-in text is used and the console says so. To see whether your version is better, run its examples with both: `python tests/eval_skills.py mine process-emails`.
+
+**Add your own:** make a folder in `Assistant/skills` with a `SKILL.md`:
+
+```
+---
+name: client-brief
+description: Sums up what's going on with a client. Use when the user prepares for a client.
+first: list_tasks
+tools: find_emails, show_meetings
+answer: written
+---
+Name the open tasks for this client first, then the emails of this week, then the next meeting. At most five sentences.
+```
+
+- **description** decides when it's used, so say there what it's for, in the words you would use.
+- **first** are functions that always run, **tools** are ones that the model may choose from. Both can be left out. The names are in `ONLY_TELLS` and `MAY_PROPOSE` in `skills.py`.
+- **answer:** `written` lets the model word the answer from what was found, `results` gives what the functions say, and `plan` works like the plan skill.
+- Keep it short. A small model follows ten clear lines better than two pages.
+
+**What a skill can't do.** These limits are in the code, whatever a skill says: every other change needs your *yes*, nothing can delete files or send emails, and a name or number in a worded answer has to come from what was looked up. The functions are chosen before anything is read, so the text of an email or a file can't choose or change a skill.
+
+**The plan skill isn't better for everything.** In tests with three made-up requests, its texts were more concrete about difficult points and named the figures to check, but a direct answer was easier to read and sometimes more complete. It took about as long as a long direct answer, and up to three times as long as a short one. Use it when you want to see the plan first, or when something has to be looked up or changed along the way. Figures that aren't from you are listed at the end, so that you can check them.
+
 ### Your Outlook calendar
 
 On Windows it reads the calendar of **classic Outlook**, on your own computer. It only reads: it can't add, move, cancel or answer a meeting, and says so when you ask.
@@ -934,6 +975,7 @@ It tells you what it set up and when it runs first. If you gave no time, it pick
 - **Manage them:** *"What are my routines?"*, *"move the evening journal to 9 pm"*, *"pause the morning review"*, *"resume it"*, *"do the morning review now"*, *"remove the water break"* (it asks first).
 - **Schedules it knows:** every day, weekday, weekend or named days; every other Friday, every 3 days; the 1st, the last day or the first Monday of every month; every so many minutes or hours (15 minutes at least), all day or between two times. You can say *"starting Monday"*. It can't end one by itself on a given day.
 - **What it can look at:** your tasks, your reminders, your [Outlook calendar](#your-outlook-calendar) where it can read that, what came up in your conversations, and its memory notes. It has no access there to the internet, email, files or other apps, so for *"tell me the weather every morning"* it says it can't, and sets nothing up.
+- **It can use a skill:** *"process my emails every weekday at 8"*, *"draft my status report every Friday at 3"*, or *"every Monday at 9 use the client brief skill"*. It then does what that [skill](#skills) does, emails included, and tells you which skill it set up. A result that's too long to say is in the quick bar, and your clipboard is left alone.
 - **It never changes anything by itself.** If something should change, it asks (*"Shall I mark the invoice as done?"*), and your *"yes"* does it.
 - **It asks first**, like a [check-in](#check-ins): *"Hey Kapil?"*, and it goes on only after a yes. Otherwise it tries again 10 to 15 minutes later. It doesn't call you when there's nothing to say. A repeating reminder (*"remind me every day…"*) tries again after 2 minutes, like any other [reminder](#reminders), and is never skipped. A routine you start by hand doesn't ask.
 - **When it speaks:** one thing at a time. Reminders come first, then the daily greeting or welcome back, then routines, then check-ins. A routine waits until nobody has spoken for a minute, and a check-in waits its full time after a routine that spoke. Do-not-disturb and being away hold routines back. Quiet hours hold back only those without a set time, such as *"every hour"*.
@@ -1030,6 +1072,7 @@ Assistant/
   reviews.json          the day of the last weekly review
   goal-results.md       everything you did for your goals, for your appraisal form (made when you ask)
   reports/              the formats of your reports, projects.md with your projects and codes, and the drafts
+  skills/               your own skills, and your changes to the built-in ones
   reports.json          hours that you told, and how it reads the parts of your formats
   tasks.json            your task list
   debriefs.json         what you told after meetings: decisions, and which tasks and follow-ups came from them
@@ -1106,6 +1149,7 @@ python tests/eval_debrief.py                             # what it makes of meet
 python tests/eval_wrapup.py                              # the end of the workday, and changing the top three
 python tests/eval_triage.py                              # what it suggests for made-up actions (--voice: spoken decisions, --drafts: changing a draft)
 python tests/eval_emails.py                              # what it makes of emails, made-up ones (--voice: questions about them)
+python tests/eval_skills.py                              # skills: picking one, changing one, on a schedule (plan: next to a direct answer)
 python tests/eval_steps.py                               # requests that take several steps, with made-up files and tasks
 python tests/eval_filing.py                              # managing your folders, with made-up files
 python tests/eval_goals.py                               # goals: reading a form, correcting it, linking tasks, talking

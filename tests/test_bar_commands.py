@@ -171,3 +171,42 @@ def test_a_crash_while_saving_keeps_the_old_file(home, monkeypatch):
     with pytest.raises(OSError):
         r.add(datetime(2027, 1, 2, 9), "write")
     assert [x["what"] for x in json.loads(home.reminders_path.read_text(encoding="utf-8"))] == ["call"]
+
+
+# ================================================================ a skill from the plus menu
+
+@pytest.fixture
+def skilled(bar, tmp_path):
+    from skillbook import BUILT_IN, Skillbook
+    from skills import Skills
+    a = bar.app
+    a.asked = []
+
+    def ask(prompt, _schema):
+        a.asked.append(prompt)
+        return {"good": "It convinces.", "steps": [{"kind": "write", "title": "Offer", "what": "the offer"}, {"kind": "write", "title": "Costs", "what": "the costs"}]} if len(a.asked) == 1 else {"parts": []}
+    a.skills = Skills(Skillbook(BUILT_IN, tmp_path / "skills"), a.toolbox, ask, lambda p: a.asked.append(p) or "Some words.", lambda: "Kapil",
+                      on_status=a._skill_status, on_plan=a._skill_plan, copy=lambda _: False)
+    a.toolbox.register(a.skills)
+    return bar
+
+
+def test_a_picked_skill_does_the_request_with_what_is_attached(skilled):
+    said = skilled("a proposal for the migration", skill="plan", shown="a proposal for the migration (skill: plan)", context="All old text", source="Old.docx")
+    assert said.count("**Plan**") == 1 and said.index("**Plan**") < said.index("## Offer") < said.index("## Costs")
+    assert any("All old text" in p for p in skilled.app.asked) and "All old text" not in skilled.app.asked[0]
+    assert "(skill: plan)" in str(skilled.app.ask_history)
+
+
+def test_the_plus_menu_gets_the_skills_from_the_folders(skilled, tmp_path):
+    assert [n for n, _ in skilled.app.on_bar_skills()] == ["plan", "process-emails", "reply-drafts", "status-report"]
+    (tmp_path / "skills" / "brief").mkdir(parents=True)
+    (tmp_path / "skills" / "brief" / "SKILL.md").write_text("---\ndescription: Sums up a client.\n---\nBe brief.", encoding="utf-8")
+    assert ("brief", "Sums up a client.") in skilled.app.on_bar_skills()
+
+
+def test_a_skill_that_fails_or_is_gone_says_so(skilled, monkeypatch):
+    assert "isn't there any more" in skilled("x", skill="gone")
+    monkeypatch.setattr(skilled.app.skills, "ask_model", lambda *_: 1 / 0)
+    assert "didn't work just now" in skilled("a proposal for the migration", skill="plan")
+    assert skilled.app.skills.typed is False

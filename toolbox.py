@@ -17,6 +17,8 @@ and has these four things:
 
 and may have:
 
+    for_skills            functions that only a skill can use (see skills.py), as in tools
+
     instead_of(text)      names of other modules' functions to leave out for this sentence, because this
                           module has a better one ('remind me every day' isn't a reminder for once)
     drop_question()       forget a question that's still open, because another module took over
@@ -139,5 +141,5 @@ class Toolbox:
 
     def _took(self, module):
         for other in self.modules:
-            if other is not module and hasattr(other, "drop_question") and not (module and module is self.steps and other in module.changed):  # 'undo that' is about it
+            if other is not module and hasattr(other, "drop_question") and not (module and module is self.steps and other in module.changed) and other is not getattr(module, "kept", None):  # 'undo that' is about it
                 other.drop_question()

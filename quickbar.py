@@ -12,7 +12,8 @@ quickbar.py - the quick bar: a small panel next to the assistant's face, for wri
     Right Ctrl ...... hold it while you talk (or say the wake word): your words are sent when you're
                       done, unless something was in the box already. Then they wait for Enter too.
     Plus icon ....... a menu: attach files (documents, texts, pictures), capture part of the screen (drag over
-                      it), turn the camera on, and whether answers are read aloud.
+                      it), turn the camera on, use a skill (all that are found in the skills folders), and
+                      whether answers are read aloud. A picked skill is a card in the box, for one request.
     Camera .......... (needs opencv-python) a small preview appears, and while it's on, every
                       request you send takes a fresh picture of what it sees. Closing the bar
                       turns it off.
@@ -625,12 +626,18 @@ class Camera:
 
 # ================================================================ the bar
 
+def _spoken(name):
+    """'process-emails' -> 'Process emails'"""
+    name = name.replace("-", " ")
+    return name[:1].upper() + name[1:]
+
+
 class QuickBar(Formatted):
     """The window. Create it and call its methods only from the tkinter thread."""
 
     def __init__(self, root, anchor, on_submit, on_cancel=None, on_quiet=None, open_flag=None,
                  on_mic=None, camera=None, name="Assistant", settings_path=None, on_reads=None, reads=True, on_open=None,
-                 on_room=None, on_new=None, page_path=None, on_voice=None, mic_level=None, on_talk=None, on_email=None):
+                 on_room=None, on_new=None, page_path=None, on_voice=None, mic_level=None, on_talk=None, on_email=None, skills=None):
         self.root, self.anchor = root, anchor          # anchor: the face window it sits next to
         self.name = name                               # the assistant's name, for the labels
         self.camera = camera                           # a shared Camera, or None for no camera
@@ -659,6 +666,7 @@ class QuickBar(Formatted):
         self.open_flag = open_flag                     # threading.Event, set while the bar shows
         self.texts = []                # what's attached: see _add_text. "sent": it's in this conversation already
         self.kept = (None, ([], []))   # (a conversation, what was attached to it) as it was saved last
+        self.skills, self.skill = skills, None   # skills() gives [(name, what it does)]; the one picked for the next request
         self.problems = []             # with the files being attached (see _open_files)
         self.images = []               # [[label, base64, sent, a small one for its card]]
         self._just_sent = ([], [])     # the texts and pictures that the request now being answered sent for the first time
@@ -890,11 +898,23 @@ class QuickBar(Formatted):
         if self.camera is not None:
             menu.add_command(label="Turn camera off" if self._camera_live() else "Turn camera on",
                              command=self._camera_toggle)
+        if found := self.skills() if self.skills is not None else []:
+            menu.add_separator()
+            more, small = tk.Menu(menu, tearoff=0, relief="flat", bd=0, selectcolor=ACCENT, **look), tkfont.Font(font=self.font(10))
+            for name, what in found:
+                more.add_command(label=f"{_spoken(name)}  \u2013  {cut(what, small, round(420 * self.k))}", command=lambda s=(name, what): self._pick_skill(s))
+            menu.add_cascade(label="Skills", menu=more)
         if self.on_reads is not None:
             self.reads_var = tk.BooleanVar(self.win, self.reads)
             menu.add_separator()
             menu.add_checkbutton(label="Read answers aloud", variable=self.reads_var, command=self._toggle_reads)
         return menu
+
+    def _pick_skill(self, skill):
+        """The next request goes to this skill. None: to no skill after all."""
+        self.skill = skill
+        self._refresh_attachments()
+        self.input.focus_set()
 
     def _plus_pressed(self):
         if self.menu is not None:
@@ -1266,6 +1286,8 @@ class QuickBar(Formatted):
         for child in self.attach_box.winfo_children():
             child.destroy()
         cards = []
+        if self.skill:
+            cards.append(self._card("SKILL", _spoken(self.skill[0]), self.skill[1], lambda: self._pick_skill(None)))
         for t in self.texts:
             kind = os.path.splitext(t["name"])[1][1:].upper()[:4] if t["size"] is not None else ""
             detail = " \u00b7 ".join(filter(None, [t["size"], f"{len(t['text'].split()):,} words"]))
@@ -1497,10 +1519,14 @@ class QuickBar(Formatted):
         instruction = text or self.input.get("1.0", "end").strip()
         shown = instruction      # as you typed it, for the conversation log
         attached = bool(self.texts or self.images or self._camera_live())
-        if not (instruction or attached):
+        if text:
+            skill = None  # a suggestion that you clicked
+        else:
+            skill = self.skill
+        if not (instruction or attached or skill):
             self.warn("Select or paste the text to work on first, or say what you want.")
             return
-        if not instruction:
+        if not instruction and not skill:
             self.warn(f"Your attachments are still here. Type or say what {self.name} should do with them.")
             return
         # Earlier exchanges go with every request (the assistant keeps them), so attachments are
@@ -1513,7 +1539,10 @@ class QuickBar(Formatted):
         if frame is not None:
             images.append(frame)
             shown = (shown + " " if shown else "") + f"[camera {datetime.now():%H:%M:%S}]"
-        self._send({"action": None, "instruction": instruction, "context": context or None, "source": source or None,
+        if skill:
+            shown = f"{shown} (skill: {_spoken(skill[0]).lower()})".strip()
+            self.skill = None
+        self._send({"action": None, "skill": skill and skill[0], "shown": shown if skill else None, "instruction": instruction, "context": context or None, "source": source or None,
                     "files": self._texts(),
                     "images": images, "new": self.fresh, "voice": self.dictated and not text}, shown, sent=(new_texts, new_images))
         if problem:
@@ -1780,7 +1809,7 @@ class QuickBar(Formatted):
             self.stop()
         self.fresh = True
         if not keep_attachments:
-            self.texts, self.images = [], []
+            self.texts, self.images, self.skill = [], [], None
         for t in self.texts:
             t["sent"] = False
         for im in self.images:
