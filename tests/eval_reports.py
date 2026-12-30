@@ -72,7 +72,7 @@ SAY = [
     ("What did I get done today?", False, "what_i_did", None), ("Let's do my weekly review", False, "weekly_review", None), ("Create my goal results", False, "create_results", None),
     ("Remind me in two hours to hand in my timesheet", False, "add_reminder create_reminder set_reminder", None), ("Add finish the timesheet to my tasks", False, "add_task", None),
     ("How do I write a good status report?", False, "", None), ("What's a timesheet for?", False, "", None), ("The meeting took two hours and went nowhere", False, "", None),
-    ("What's the capital of Peru?", True, "", None), ("Add call the bank to my tasks", True, "add_task", None), ("What meetings do I have on Monday?", True, "show_meetings", None),
+    ("What's the capital of Peru?", True, "", None), ("Add call the bank to my tasks", True, "add_task", None), ("What meetings do I have on Monday?", True, "show_meetings command", None),
     ("I finished testing the rollback", True, "complete_task", None),
 ]
 # Parts of formats that aren't the standard ones: (heading, text, how, kinds that have to be in it, kinds that may be)
