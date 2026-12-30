@@ -223,7 +223,7 @@ def voice(model, part, of):
         box = Toolbox(lambda messages, tools: picked.extend(ollama_tools(model, messages, tools)) or [])
         for module in (e, Checkins(home.checkins_path, tasks), Reminders(home, model), tasks, Meetings(read=FakeOutlook(), note=lambda t: None)):
             box.register(module)
-        if not box.command(said, now):
+        if not box.command(said, now) or told is None:
             box.use_tools(said, now)
         got = picked[0][0] if picked else None
         if got == "find_emails" and emails._OPENS.search(said) or got == "check_email" and emails._WHICH.search(said):
