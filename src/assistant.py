@@ -106,10 +106,10 @@ Everything it knows lives in one folder (default: "Assistant" next to this scrip
     face.json            the face window's size, frame, keep-on-top and position
 
 Usage
-    python assistant.py
-    python assistant.py --name Jarvis --wake hey_jarvis
-    python assistant.py --checkin 30 --quiet 22-7
-    python assistant.py --stt whisper --voice en_US-amy-medium.onnx
+    python src/assistant.py
+    python src/assistant.py --name Jarvis --wake hey_jarvis
+    python src/assistant.py --checkin 30 --quiet 22-7
+    python src/assistant.py --stt whisper --voice en_US-amy-medium.onnx
 """
 
 import argparse
@@ -158,6 +158,7 @@ from ollama_client import (OLLAMA, CutOff, Interrupted, TooLong, all_on_graphics
                            last_answer, ollama_chat, ollama_json, ollama_tools, read_ahead, stream_chat, tokens,
                            what_went_wrong)
 from onscreen import THINKING, WORKING
+from paths import PROGRAM
 from phrases import after_no, said_no, said_yes
 from planning import Planner
 from presence import Presence
@@ -415,8 +416,7 @@ class Assistant:
 
     def __init__(self, args):
         self.args = args
-        script_dir = Path(__file__).resolve().parent
-        self.home = Home(args.home or default_home(script_dir), script_dir)
+        self.home = Home(args.home or default_home(PROGRAM), PROGRAM)
         self.name = self._resolve_name(args.name)
         self.dnd = False
         self.running = True
@@ -489,7 +489,7 @@ class Assistant:
         self.web = None if args.no_web else Web(args.searxng, note=self.presence.note, on_start=self._web_started,
                                                 write=lambda prompt, schema: ollama_json(args.tool_model or args.model, prompt, schema),
                                                 place=self._weather_place, keep_place=lambda place: self._save_setting("weather_place", place))
-        self.filing = Filing(saved.get("folders") or saved.get("folder"), (self.home.root, script_dir),  # ("folder": when there was only one)
+        self.filing = Filing(saved.get("folders") or saved.get("folder"), (self.home.root, PROGRAM),  # ("folder": when there was only one)
                              write=lambda prompt: ollama_chat(args.model, [{"role": "user", "content": prompt}], cancel=self._stops_filing()),
                              choose=lambda prompt, schema: ollama_json(args.model, prompt, schema, self._stops_filing()),
                              last_answer=self._last_answer, talk=self._talk_so_far, note=self.presence.note, on_start=self._filing_started,

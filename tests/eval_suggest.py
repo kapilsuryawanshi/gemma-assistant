@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import suggest  # noqa: E402
 
 WROTE = ("write", "make it")  # these ask for a text (WRITING in assistant.py)

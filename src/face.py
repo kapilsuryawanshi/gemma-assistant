@@ -58,7 +58,7 @@ The face remembers whether it's showing, its size, round/rectangle frame, keep-o
 across restarts, in face.json in the assistant's folder (delete that file to go back to the defaults).
 
 Run this file on its own for a demo that cycles through every mood:
-    python face.py
+    python src/face.py
 """
 
 import math
@@ -74,6 +74,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from onscreen import LIVE_SECONDS, THINKING, WORKING, WordByWord, work_area
+from paths import PROGRAM
 from store import JsonStore
 from streams import close_stream, open_stream
 
@@ -103,7 +104,7 @@ KEY = (255, 0, 255)      # "see-through" color painted outside the circle
 
 # where the face's size, frame, keep-on-top and position are kept between runs: the assistant's
 # folder (the assistant passes its own --home folder; this default matches the assistant's default)
-SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Assistant", "face.json")
+SETTINGS_FILE = PROGRAM / "Assistant" / "face.json"
 
 EYE_Y = 86
 EYE_GAP = 64             # distance from the center line to each eye's center

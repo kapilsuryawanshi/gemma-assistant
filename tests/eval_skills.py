@@ -113,7 +113,7 @@ def compare_plans(model):
 
 def examples(name, model):
     """Runs the examples of a skill twice, so that you can see whether your changes made it better."""
-    script, (file, *arguments) = Path(assistant.__file__).resolve().parent, EXAMPLES[name]
+    script, (file, *arguments) = assistant.PROGRAM, EXAMPLES[name]
     for title, yours in (("the built-in skill", None), ("with your changes", Home(default_home(script), script).skills_folder)):
         if yours and not (yours / name).is_dir():
             return print(f"You have no changes to {name}: there's no folder {yours / name}.")

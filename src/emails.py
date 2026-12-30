@@ -15,7 +15,7 @@ taken from it. The email itself isn't saved, only who it's from, its subject and
 Nothing in here needs the microphone, the voice or assistant.py. To see what it would make of your own emails of
 the last two days, without saving anything:
 
-    python emails.py
+    python src/emails.py
 """
 
 import hashlib

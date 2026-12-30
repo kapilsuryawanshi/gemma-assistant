@@ -147,6 +147,6 @@ class Calls:
         return self.app and spoken_name(self.app)
 
 
-if __name__ == "__main__":  # to see what it sees: python calls.py
+if __name__ == "__main__":  # to see what it sees: python src/calls.py
     print("Using the microphone, according to Windows:", noted() if winreg else "(only works on Windows)")
     print("Counts as a call:", Calls().now())

@@ -33,6 +33,6 @@ def test_an_error_does_not_freeze_the_window(tmp_path):
         tk.Tk().destroy()
     except tk.TclError as e:
         pytest.skip(str(e))
-    done = subprocess.run([sys.executable, "-c", PROGRAM, str(tmp_path / "face.json")], cwd=Path(__file__).resolve().parent.parent,
+    done = subprocess.run([sys.executable, "-c", PROGRAM, str(tmp_path / "face.json")], cwd=Path(__file__).resolve().parent.parent / "src",
                           capture_output=True, text=True, timeout=60)
     assert done.stdout.strip() == "2 False ['[face] RuntimeError: the tray icon is gone']", done.stderr
