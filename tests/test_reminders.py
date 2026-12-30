@@ -7,6 +7,8 @@ from datetime import datetime, timedelta
 import pytest
 
 import assistant
+import commands
+import ollama_client
 from fakes import FakeTalks
 from memory import REMINDER_NOTE
 from reminders import Reminders, parse_duration, similar_word
@@ -484,21 +486,11 @@ def reply_lines(monkeypatch, *messages):
     """Makes Ollama stream these messages. Returns the lines that were read."""
     read = []
 
-    class Reply:
-        status_code = 200
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_):
-            return False
-
-        def iter_lines(self):
-            for m in messages:
-                read.append(m)
-                yield json.dumps({"message": m, "done": m is messages[-1]}).encode()
-
-    monkeypatch.setattr(assistant.requests, "post", lambda *a, **k: Reply())
+    def answers(*_, **__):
+        for m in messages:
+            read.append(m)
+            yield {"message": m, "done": m is messages[-1]}
+    monkeypatch.setattr(ollama_client, "answers", answers)
     return read
 
 
@@ -543,7 +535,7 @@ def test_the_state_of_a_reminder_is_not_a_memory(fact, kept):
     ("Any idea why my reminder didn't go off?", False), ("I love my reminders", False),
 ])
 def test_asking_for_the_list(text, listed):
-    assert bool(assistant.LIST_REMINDERS.search(text)) is listed
+    assert bool(commands.LIST_REMINDERS.search(text)) is listed
 
 
 # ---------------------------------------------------------------- a clock time is worked out without the model

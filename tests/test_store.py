@@ -10,6 +10,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import assistant
+import commands
 import store
 from store import JsonStore, NotRead
 
@@ -179,7 +180,7 @@ def test_quiet_hours(text, hours):
     ("Add buy milk to my to-do list", True), ("Please mark the report as done", True),
     ("How do I make a good to-do list?", False), ("Write a mail: please add this to your tasks", False)])
 def test_what_the_model_may_not_answer_by_itself(text, claims):
-    assert assistant.claims_a_change(text) is claims
+    assert commands.claims_a_change(text) is claims
 
 
 def test_a_list(tmp_path):

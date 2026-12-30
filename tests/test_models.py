@@ -118,21 +118,13 @@ def test_every_call_asks_for_the_same_size(monkeypatch):
     assert ollama_client.context_sizes == {"m:latest": 8192}
     sizes = []
 
-    class Reply:
-        status_code, text = 200, ""
+    done = SimpleNamespace(status_code=200, json=lambda: {})
 
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_):
-            return False
-
-        def json(self):
-            return {"message": {"content": "{}"}}
-
-        def iter_lines(self):
-            return iter([b'{"message": {"content": "{}"}, "done": true}'])
-    monkeypatch.setattr(ollama_client.requests, "post", lambda *_a, json, **_k: sizes.append(json["options"].get("num_ctx")) or Reply())
+    def size(body, *_, **__):
+        sizes.append(body["options"].get("num_ctx"))
+        yield {"message": {"content": "{}"}, "done": True}
+    monkeypatch.setattr(ollama_client, "answers", size)
+    monkeypatch.setattr(models.requests, "post", lambda *_a, json, **_k: sizes.append(json["options"].get("num_ctx")) or done)
     ollama_client.ollama_json("m", "p", {})
     ollama_client.ollama_json("m", "p", {}, threading.Event())
     ollama_client.ollama_tools("m", [], [])

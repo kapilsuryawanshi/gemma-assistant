@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import assistant
+import commands
 from memory import Memory
 from routines import Routines
 from talks import Talks
@@ -75,11 +76,11 @@ def test_it_asks_when_it_is_not_sure(app, monkeypatch, answer, kept):
     say(app, answer)
     assert (NUTS in notes(app)) == kept
     app.handle_text = None
-    assert app._forget_answer("yes") is None  # it only waits for one answer
+    assert app.commands.forget_answer("yes") is None  # it only waits for one answer
 
 
 def test_nothing_like_it(app):
-    assert say(app, "Forget about my trip to Japan") == assistant.NOT_FOUND and len(notes(app)) == 3
+    assert say(app, "Forget about my trip to Japan") == commands.NOT_FOUND and len(notes(app)) == 3
 
 
 def test_what_is_forgotten_leaves_the_conversations(app):
@@ -98,7 +99,7 @@ def test_forgetting_in_the_bar(app):
     assert shown[0].startswith("Okay, I've forgotten 1 thing") and NAP not in notes(app)
     assert not app.convo.turns  # or the activity log would have it
     app.handle_ask({"instruction": "forget about my trip to Japan"})
-    assert shown[1] == assistant.NOT_FOUND
+    assert shown[1] == commands.NOT_FOUND
 
 
 @pytest.mark.parametrize("text", ["Do you remember my uncle's sleeping schedule?", "Do you remember my schedule for swimming?"])
@@ -143,7 +144,7 @@ def test_a_note_in_your_own_words_is_read_back(app):
     ("What are your memories about my uncle?", True), ("What do you know about my sister?", True), ("Do you remember my wife's birthday?", True),
     ("Do you remember my tasks?", False), ("What do you know about Kafka?", False), ("What's my uncle's sleep schedule?", False)])
 def test_which_questions_are_about_memory(text, memory):
-    assert assistant.asks_memory(text) == memory
+    assert commands.asks_memory(text) == memory
 
 
 @pytest.mark.parametrize("text, routine", [("What's my uncle's sleep schedule?", False), ("What's on my schedule?", True),

@@ -556,15 +556,13 @@ def bar(w, home, monkeypatch):
     a.home, a.name, a.args, a.presence = home, "Jarvis", types.SimpleNamespace(model="m", ask_tokens=9999), MagicMock()
     a.toolbox, a.reports, a.tasks = w.box, w.r, w.t
     a.reminders = Reminders(home, "m")
-    a.offered, a.checkins, a.keep_quiet, a.memory = None, None, False, MagicMock()
-    a._forget_answer, a._memory_command = lambda text: None, lambda text, sure=True: None
-    shown = []
-    a._fixed_in_bar = lambda text, answer: shown.append((answer, a._email_links(answer)))
+    a.offered, a.checkins, a.memory = None, None, MagicMock()
+    a.commands.memory_command = lambda text, sure: None
 
     def ask(text, *calls, **more):
-        shown.clear()
         w.calls = list(calls)
-        return shown if a._command_in_bar({"instruction": text, **more}) else []
+        done = a._command_in_bar({"instruction": text, **more})
+        return [(done.said, a._email_links(done.said))] if done else []
     return ask
 
 

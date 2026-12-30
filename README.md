@@ -32,6 +32,7 @@ The files in `src`:
 | `phrases.py` | What short answers mean (a yes, a no, an undo) and which words are the same, for all features |
 | `dates.py` | Which day is meant by 'tomorrow', 'last Friday' or 'December 28', and how a day is said, for all features |
 | `questions.py` | A question that it asked you, which stays open for a few minutes |
+| `commands.py` | What isn't answered in conversation: which reminder, task, file, search or note you ask for, by voice and typed |
 | `choosing.py` | Which features a request could be for, by its meaning. It only takes notes for now |
 | `store.py` | Saves what it keeps in files, so that a damaged or locked file is never overwritten |
 | `memory.py` | What it remembers about you: learning, finding, tidying and forgetting notes |

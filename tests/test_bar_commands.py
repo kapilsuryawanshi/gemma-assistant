@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import assistant
+import commands
 from behaviour import Behaviour
 from memory import Memory
 from reminders import Reminders
@@ -89,7 +90,7 @@ def test_selected_text_is_never_a_command(bar):
 
 @pytest.mark.parametrize("text", ["Add eggs to my list", "Please mark the report as done", "Take the plumber off my to-do list"])
 def test_what_was_not_done_is_not_confirmed(bar, text):
-    assert bar(text) == assistant.NOT_DONE  # the model called nothing
+    assert bar(text) == commands.NOT_DONE  # the model called nothing
 
 
 # ---------------------------------------------------------------- the history that goes along

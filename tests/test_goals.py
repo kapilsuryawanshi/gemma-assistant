@@ -415,8 +415,8 @@ def bar(g, calls=()):
 def test_goals_by_typing(g):
     a, written = bar(g)
     a.bar_reads = False  # (reading answers aloud: see test_reading.py)
-    assert a._command_in_bar({"instruction": "read my goals"}) and a._command_in_bar({"instruction": "yes"})
-    assert a._command_in_bar({"instruction": "show my goals"})
+    for text in ("read my goals", "yes", "show my goals"):
+        a._done_in_bar({"instruction": text}, a._command_in_bar({"instruction": text}))
     assert "saved 2 goals" in written[1] and "- **G1** Delivery excellence" in written[2]
     assert not a._command_in_bar({"instruction": "write a haiku"}) and not g.typed
     assert not a._command_in_bar({"instruction": "read my goals", "context": "some selected text"})

@@ -8,8 +8,9 @@ Nothing in here needs the window or assistant.py.
 """
 
 import re
+from types import SimpleNamespace
 
-from ollama_client import Interrupted, ollama_chat, read_ahead
+from ollama_client import ollama_chat
 from wording import ANSWERED, without_question
 
 COUNT = 3
@@ -89,12 +90,4 @@ def suggestions(model, question, answer, earlier="", stop=None, wrote=False):
     prompt = (CHANGES if wrote else PROMPT).format(count=COUNT, question=_cut(question, ASKED_CHARS), answer=_cut(answer, ANSWER_CHARS),
                            earlier=f"User, before that: {_cut(earlier, ASKED_CHARS // 2)}\n" if earlier else "")
     messages = [{"role": "user", "content": prompt}]
-
-    class Stop:
-        @staticmethod
-        def is_set():
-            return bool(stop and stop())
-    # First only read: that can be stopped at any moment, and a chat call not until its first word.
-    if Stop.is_set() or not read_ahead(model, messages, Stop.is_set):
-        raise Interrupted()
-    return tidy(ollama_chat(model, messages, schema=SCHEMA, cancel=Stop).get("messages"), question)
+    return tidy(ollama_chat(model, messages, schema=SCHEMA, cancel=SimpleNamespace(is_set=stop) if stop else None).get("messages"), question)

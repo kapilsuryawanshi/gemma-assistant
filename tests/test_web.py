@@ -385,8 +385,12 @@ def jarvis(net, home, monkeypatch):
     return a
 
 
+def ask_aloud(a, text):
+    a._say_done(text, a.commands.use_tools(text))
+
+
 def test_a_spoken_answer_from_the_web(jarvis):
-    assert jarvis._use_tools("What's the weather in Pune?")
+    ask_aloud(jarvis, "What's the weather in Pune?")
     said = [c.args[0] for c in jarvis.speaker.say.call_args_list]
     assert said == ["Let me look that up.", "It's sunny, says weather.example."]
     assert len(jarvis.sent) == 1 and "Text of https://weather.example/pune" in jarvis.sent[0][1]["content"]
@@ -398,7 +402,8 @@ def test_a_spoken_answer_from_the_web(jarvis):
 
 def test_a_tap_while_it_searches_stops_it(jarvis, net):
     net.engines = [lambda q, n: jarvis.speaker.cancelled.set() or RESULTS]
-    assert jarvis._use_tools("What's the weather in Pune?")
+    with pytest.raises(Interrupted):
+        ask_aloud(jarvis, "What's the weather in Pune?")
     assert not jarvis.sent and not jarvis.convo.add.called
 
 
@@ -444,7 +449,7 @@ def test_stop_in_the_quick_bar(jarvis, net):
 
 def test_without_the_internet_nothing_changes(jarvis):
     jarvis.web = None
-    assert jarvis._web_in_bar({"instruction": "search the web for tea"}) is None
+    assert jarvis.commands.search("search the web for tea", typed=True) is None
 
 
 # ---------------------------------------------------------------- searching by itself, and when told to
@@ -565,14 +570,13 @@ def test_an_ordinary_answer_is_just_said(talk, net):
 def test_the_quick_bar_searches_when_it_does_not_know(talk, net):
     talk.toolbox.modules = [net]
     talk.ask_message = lambda req, topics: {"role": "user", "content": req["instruction"]}
-    talk.text_system_prompt, talk._command_in_bar = lambda: "", lambda req: False
+    talk.text_system_prompt, talk._command_in_bar = lambda: "", lambda req: None
     shown = bar(talk, "I wonder what the Nifty news is")
     assert net.searched == ["nifty 50 today"] and shown.startswith("The answer.") and "live data" not in shown
 
 
 def test_the_quick_bar_keeps_notes_out_of_the_search(talk):
     talk._bar_messages({"role": "user", "content": "[Time: now | Notes: secret]\n\nHow is the Nifty?"}, {"role": "assistant", "content": "Fine."})
-    talk._command_in_bar = lambda req: False
     bar(talk, "Search the web")
     assert "How is the Nifty?" in talk.prompts[0] and "secret" not in talk.prompts[0]
 
@@ -590,4 +594,4 @@ def test_what_it_remembers_is_not_on_the_internet(talk, net):
     talk.memory.notes_about.return_value = None
     talk.handle_text("Do you remember who won the match we saw today?")
     assert not net.searched and "I don't have live data." in " ".join(said(talk))
-    assert not talk._for_the_web({"instruction": "Do you remember my wife's birthday?"})
+    assert not talk.commands.may_be_online("Do you remember my wife's birthday?")
