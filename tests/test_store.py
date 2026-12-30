@@ -180,3 +180,51 @@ def test_quiet_hours(text, hours):
     ("How do I make a good to-do list?", False), ("Write a mail: please add this to your tasks", False)])
 def test_what_the_model_may_not_answer_by_itself(text, claims):
     assert assistant.claims_a_change(text) is claims
+
+
+def test_a_list(tmp_path):
+    s = JsonStore(tmp_path / "a.json", note=lambda _: None, kind=list)
+    assert s.load() == []
+    s.save([1])
+    assert s.load() == [1]
+    s.path.write_text('{"n": 1}')
+    assert s.load() == [] and list(tmp_path.glob("a.unreadable-*.json"))
+
+
+def test_what_does_not_fit_is_kept(tmp_path):
+    s = JsonStore(tmp_path / "a.json", note=lambda _: None, fits=lambda data: "n" in data)
+    s.path.write_text('{"m": 1}')
+    assert s.load() == {} and list(tmp_path.glob("a.unreadable-*.json"))
+
+
+def test_remove(tmp_path, locked):
+    s = JsonStore(tmp_path / "new folder" / "a.json", note=lambda _: None)
+    s.save({"n": 1})
+    locked("a.json")
+    s.load()
+    with pytest.raises(NotRead):
+        s.remove()
+    locked.names.clear()
+    s.load()
+    s.remove()
+    s.remove()
+    assert s.load() == {} and not s.path.exists()
+
+
+def test_a_locked_list_of_tasks_or_reminders_loses_nothing(home, tmp_path, locked):
+    from datetime import datetime
+
+    from reminders import Reminders
+    from tasks import Tasks
+    tasks, reminders = Tasks(tmp_path / "tasks.json"), Reminders(home, "test-model")
+    tasks.add_task(["buy milk"])
+    reminders.add(datetime(2027, 1, 4, 9), "stretch")
+    locked("tasks.json")
+    locked("reminders.json")
+    assert [t["title"] for t in tasks.store.load()] == ["buy milk"] and len(reminders.pending()) == 1
+    with pytest.raises(NotRead):
+        tasks.add_task(["buy bread"])
+    with pytest.raises(NotRead):
+        reminders.add(datetime(2027, 1, 5, 9), "walk")
+    locked.names.clear()
+    assert len(tasks.store.load()) == 1 and len(reminders.pending()) == 1

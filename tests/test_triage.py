@@ -326,7 +326,7 @@ def test_a_reminder_when_you_ask_for_one(s):
 def test_opening_your_email_comes_with_a_reminder(s):
     id = owed(s)
     s.emails._change(lambda data: data["waiting"][0].update(key="k"))
-    s.emails.question = ("k", id, datetime.now() + timedelta(minutes=1))
+    s.emails.question = ("k", id)
     assert "I've drafted a reminder to Tom Berg." in s.emails.command("yes")
     assert s.copied
 

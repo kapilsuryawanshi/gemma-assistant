@@ -23,6 +23,7 @@ from pathlib import Path
 from dates import spoken_day
 from phrases import (ORDINALS, after_no, after_yes, asks_something, content_words, counted, joined, said_no,
                      said_yes, same_word, says_undo)
+from questions import OpenQuestion
 from store import JsonStore
 from toolbox import Tool
 from workfolder import Refused
@@ -123,6 +124,8 @@ def _extension(name):
 class Finished:
     typed = False   # the answer is shown in the quick bar, so it may have a layout
 
+    open = OpenQuestion(ANSWER_WITHIN)   # {items, turn}
+
     def __init__(self, path, filing, goals, evidence, ask_model=None, today=None):
         """filing: has changes(since, until) and text_of(change). ask_model(prompt, schema) returns parsed JSON."""
         self.path, self.filing, self.goals, self.evidence = Path(path), filing, goals, evidence
@@ -131,7 +134,6 @@ class Finished:
         self.lock = self.file.lock
         self.asked = ""
         self.turn = 0         # counts what you said, so that a question isn't dropped in the turn it's asked in
-        self.open = None      # the question that's open: {items, turn, until}
         self.latest = None    # what the last turn logged: [(evidence ID, was it only the proof, path)]
         self.fresh = False    # did the last turn log something? Then a bare 'undo that' is about it
 
@@ -299,7 +301,7 @@ class Finished:
         return self._question([r])
 
     def _question(self, items):
-        self.open = {"items": items, "turn": self.turn, "until": datetime.now() + ANSWER_WITHIN}
+        self.open = {"items": items, "turn": self.turn}
         if len(items) == 1:
             r = items[0]
             since = spoken_day(datetime.fromisoformat(r["last"]).date(), self.today())
@@ -362,7 +364,7 @@ class Finished:
 
     def _answer(self, text):
         question, self.open = self.open, None
-        if not question or datetime.now() > question["until"]:
+        if not question:
             return None
         items, yes, no = question["items"], after_yes(text), after_no(text)
         goal = self.goals._id_in(text)
@@ -495,17 +497,17 @@ class Finished:
 
     def drop_question(self):
         self.fresh = False
-        if self.open and self.open["turn"] != self.turn:  # one asked just now belongs to the answer
+        if (question := self.open) and question["turn"] != self.turn:  # one asked just now belongs to the answer
             self.open = None
 
     def about(self, text):
         return bool(self.goals.ready and (self.open and self.asked and text.startswith(self.asked) or _ASKS.search(text)))
 
     def context(self, text="", now=None):
-        if not self.open:
+        if not (question := self.open):
             return ""
         return ("You just asked the user whether this is finished and should be logged as evidence: "
-                + joined(r["title"] for r in self.open["items"]) + ". If they answer that, call answer_about_document. If they talk about "
+                + joined(r["title"] for r in question["items"]) + ". If they answer that, call answer_about_document. If they talk about "
                 "something else, don't.")
 
     @property

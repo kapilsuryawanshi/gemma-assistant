@@ -29,6 +29,7 @@ import outlook_mail
 from checkins import Topic
 from outlook_mail import MailError
 from phrases import argument, capital, content_words, counted, joined, plain_words, said_no, said_yes, same_word
+from questions import OpenQuestion
 from skillbook import BOOK
 from store import JsonStore
 from toolbox import Tool
@@ -292,6 +293,9 @@ def _items(answer):
 # ================================================================ the feature
 
 class Emails:
+    told_tasks = OpenQuestion(ANSWER_WITHIN)   # the titles of the tasks that it just told you about
+    question = OpenQuestion(ANSWER_WITHIN)   # (key of the email, id of the follow-up or None)
+
     def __init__(self, path, tasks, name=lambda: "the user", read=outlook_mail.read, show=outlook_mail.show, settings=None, save=None,
                  note=print, on_checked=None, again=outlook_mail.read_again, reads=True, ask_model=None):
         """tasks: tasks.Tasks. name() is yours. read and show: see outlook_mail.py. settings: {"on": bool, "paused": why it
@@ -315,8 +319,6 @@ class Emails:
         self.trouble = ""
         self.asked_for = None                # you asked it to check, at this time
         self.heard, self.now = "", None
-        self.question = None                 # (key of the email, id of the follow-up or None, until when)
-        self.told_tasks = None               # ([titles it just told you about], until when)
         self._latest = None                  # (key of the email talked about last, when)
         self.reminder = lambda id: ""        # triage.py sets this: drafts a reminder about a follow-up, and says so
 
@@ -668,7 +670,7 @@ class Emails:
         now = now or datetime.now()
         if topic.kind == "brief" or topic.kind == "mail" and "waiting:" not in topic.key:
             titles = self._now_told()
-            self.told_tasks = (titles, now + ANSWER_WITHIN) if titles and topic.kind == "mail" else None
+            self.told_tasks = titles if topic.kind == "mail" else None
         elif topic.kind == "mail":
             id = int(topic.key.rsplit(":", 1)[1])
 
@@ -679,7 +681,7 @@ class Emails:
                         return w["key"]
             key = self._change(change)
             if key is not None:
-                self.question = (key, id, now + ANSWER_WITHIN)
+                self.question = (key, id)
                 self._latest = (key, now) if key else self._latest
         elif topic.kind == "task" and topic.task:
             self._change(lambda data: (data.get("replied") or {}).pop(topic.task["title"], None))
@@ -927,7 +929,7 @@ class Emails:
     def told(self):
         """The new tasks were said aloud, after you asked."""
         titles = self._now_told()
-        self.told_tasks = (titles, datetime.now() + ANSWER_WITHIN) if titles else None
+        self.told_tasks = titles or None
 
     def emails_to_tasks(self, on=None):
         off = str(on).lower() in ("false", "no", "off", "0") or bool(_OFF.search(self.heard))
@@ -951,22 +953,22 @@ class Emails:
     # ================================================================ for the toolbox (toolbox.py says what each of these is for)
     def command(self, text, now=None):
         self._hear(text, now)
-        text, clock = self.heard, datetime.now()
+        text = self.heard
         question, self.question = self.question, None
         told, self.told_tasks = self.told_tasks, None
-        if question and clock < question[2]:
-            key, id, _ = question
+        if question:
+            key, id = question
             if _SETTLED.search(text) and not _NOT_YET.search(re.sub(r"\bno longer\b|don'?t need", "", text, flags=re.I)):
                 return self._settle(id)
             if said_yes(text, ("open it", "open")):
                 return self.open(key) + self.reminder(id) if key else self._settle(id)
             if said_no(text, ("later",)):
                 return "Okay, I'll bring it up again in a few days if there's still no answer."
-        if told and clock < told[1] and _NOT_A_TASK.match(text):
-            if len(told[0]) == 1 or re.search(r"\b(?:them|those|both|all)\b", text, re.I):
-                return self._drop(told[0])
+        if told and _NOT_A_TASK.match(text):
+            if len(told) == 1 or re.search(r"\b(?:them|those|both|all)\b", text, re.I):
+                return self._drop(told)
             self.told_tasks = told
-            return f"Which one should I remove: {'; '.join(told[0][:MOST_SAID])}?"
+            return f"Which one should I remove: {'; '.join(told[:MOST_SAID])}?"
         if _OPEN_THAT.match(text) and (key := self._latest_key()):
             return self.open(key)
         return None

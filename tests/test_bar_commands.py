@@ -152,13 +152,13 @@ def test_damaged_reminders_are_put_aside(home):
     r = Reminders(home, "m")
     assert r.pending() == []
     r.add(datetime(2027, 1, 1, 9), "call")
-    assert home.reminders_path.with_name("reminders.damaged.json").read_text(encoding="utf-8").startswith('[{"when"')
+    assert next(home.root.glob("reminders.unreadable-*.json")).read_text(encoding="utf-8").startswith('[{"when"')
 
 
 def test_a_crash_while_saving_keeps_the_old_file(home, monkeypatch):
     r = Reminders(home, "m")
     r.add(datetime(2027, 1, 1, 9), "call")
-    monkeypatch.setattr("home.os.replace", lambda *_: (_ for _ in ()).throw(OSError("power cut")))
+    monkeypatch.setattr("store.os.replace", lambda *_: (_ for _ in ()).throw(OSError("power cut")))
     with pytest.raises(OSError):
         r.add(datetime(2027, 1, 2, 9), "write")
     assert [x["what"] for x in json.loads(home.reminders_path.read_text(encoding="utf-8"))] == ["call"]

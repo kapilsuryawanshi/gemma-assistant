@@ -15,16 +15,14 @@ What's logged has to be made of words you said: the model only picks them out. N
 microphone, the voice or assistant.py.
 """
 
-import json
-import os
 import re
-import shutil
-import threading
 from datetime import date, datetime, timedelta
 from pathlib import Path, PurePath, PureWindowsPath
 
 from dates import past_day, spoken_day
 from phrases import argument, asks_something, content_words, counted, joined, said_no, said_yes, same_word, says_undo
+from questions import OpenQuestion
+from store import JsonStore
 from toolbox import Tool
 
 ANSWER_WITHIN = timedelta(minutes=3)  # how long a question about evidence stays open
@@ -50,14 +48,16 @@ def spoken_place(where):
 
 
 class Evidence:
+    open = OpenQuestion(ANSWER_WITHIN)   # {kind, entry or id, goals, turn}
+    expected = OpenQuestion(ANSWER_WITHIN)   # True after the check-in about today: what you say may be evidence
+
     def __init__(self, path, goals, tasks=None, today=None):
         self.path, self.goals, self.tasks = Path(path), goals, tasks
         self.today = today or date.today
-        self.lock = threading.RLock()
+        self.file = JsonStore(self.path, fits=lambda data: isinstance(data.get("evidence"), list))  # a year of evidence isn't lost by a typing mistake
+        self.lock = self.file.lock
         self.asked = ""       # what was said
         self.turn = 0         # counts what you said, so that a question isn't dropped in the turn it's asked in
-        self.open = None      # the question that's open: {kind, entry or id, goals, turn, until}
-        self.expected = None  # until when what you say may answer the check-in about today
         self.latest = None    # (ID, when) of the evidence logged or changed last
         self.fresh = False    # did the last turn log something? Then a bare 'undo that' is about it
         from_tasks = goals.progress
@@ -68,27 +68,13 @@ class Evidence:
     # ================================================================ evidence.json
     def _load(self):
         with self.lock:
-            try:
-                data = json.loads(self.path.read_text(encoding="utf-8"))
-                if not isinstance(data, dict) or not isinstance(data.get("evidence"), list):
-                    raise ValueError("not a list of evidence")
-            except FileNotFoundError:
-                data = {"next": 1, "evidence": []}
-            except ValueError as e:
-                # Keep what's there: a year of evidence must not be overwritten because of a typing mistake.
-                kept = self.path.with_name(f"evidence.unreadable-{datetime.now():%Y%m%d-%H%M%S}.json")
-                shutil.move(self.path, kept)
-                print(f"Couldn't read evidence.json ({e}). It's kept as {kept.name}.")
-                data = {"next": 1, "evidence": []}
+            data = {"next": 1, "evidence": [], **self.file.load()}
             empty = {"goals": [], "result": None, "where": None, "task": None, "date": self.today().isoformat()}
             data["evidence"] = [{**empty, **e} for e in data["evidence"] if isinstance(e, dict) and e.get("what") and e.get("id")]
             return data
 
     def _save(self, data):
-        with self.lock:
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
-            os.replace(tmp, self.path)
+        self.file.save(data)
 
     def all(self, goal=None):
         """The evidence, oldest first. goal: only what counts towards this goal or an item under it."""
@@ -158,7 +144,7 @@ class Evidence:
 
     # ================================================================ questions
     def _ask(self, kind, **about):
-        self.open = {"kind": kind, "turn": self.turn, "until": datetime.now() + ANSWER_WITHIN, **about}
+        self.open = {"kind": kind, "turn": self.turn, **about}
 
     def _names(self, ids):
         return joined(self.goals.name(i) for i in ids)
@@ -175,7 +161,7 @@ class Evidence:
 
     def expect(self):
         """The check-in asked what moved a goal forward today: what's said next may be evidence."""
-        self.expected = datetime.now() + ANSWER_WITHIN
+        self.expected = True
 
     def check_in(self):
         """The question for the end of the day."""
@@ -187,11 +173,9 @@ class Evidence:
     def _answer(self, text):
         """The answer to an open question, when it's clear without the model."""
         question = self.open
-        if question and (datetime.now() > question["until"]):
-            question = self.open = None
         expected, self.expected = self.expected, None
         if not question:
-            if expected and datetime.now() < expected:
+            if expected:
                 if _SKIP.match(text):
                     return "Okay, nothing to log then."
                 self.expected = expected  # until the model has looked at it
@@ -281,8 +265,8 @@ class Evidence:
     def _which(self, words=None):
         """The evidence that's meant: by its words, or the one logged last. None when it isn't clear."""
         items = self.all()
-        if self.open and self.open["kind"] == "details":
-            return next((e for e in items if e["id"] == self.open["id"]), None)
+        if (question := self.open) and question["kind"] == "details":
+            return next((e for e in items if e["id"] == question["id"]), None)
         wanted = [w for w in content_words(words or "") if w not in ("evidence", "last", "proof")]
         if wanted and self._said(words):
             fits = [e for e in items if all(any(same_word(w, v) for v in content_words(e["what"])) for w in wanted)]
@@ -357,17 +341,17 @@ class Evidence:
 
     def drop_question(self):
         self.fresh = False
-        if self.open and self.open["turn"] != self.turn:  # one asked just now belongs to the answer
+        if (question := self.open) and question["turn"] != self.turn:  # one asked just now belongs to the answer
             self.open = None
 
     def about(self, text):
         if not self.goals.ready:
             return False
-        waits = self.open and self.open["kind"] == "details" or self.expected
+        waits = (self.open or {}).get("kind") == "details" or self.expected
         return bool(waits and text.startswith(self.asked)) or bool(_TALK.search(text) or _LOG.search(text) or _DID.search(text))
 
     def context(self, text="", now=None):
-        if self.open and self.open["kind"] == "details" and (entry := self._which()):
+        if (self.open or {}).get("kind") == "details" and (entry := self._which()):
             return (f"The user just logged this as evidence for a goal: {entry['what']}. You asked what came of it and where the "
                     "proof is. If they answer that, call update_evidence with what they said. If they talk about something "
                     "else, don't.")
@@ -387,7 +371,7 @@ class Evidence:
                       self.update_evidence, {
                           "result": result, "where": where,
                           "evidence": ("string", "Which one: its words from the list, if they name one", False)})
-        if self.open and self.open["kind"] == "details":
+        if (self.open or {}).get("kind") == "details":
             return [update]
         return [
             Tool("log_evidence", "Record something the user says they have done or achieved. Not for a task on "

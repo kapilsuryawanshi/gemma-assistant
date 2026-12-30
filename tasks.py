@@ -8,11 +8,7 @@ happened, and when it isn't clear which task is meant, nothing changes and you'r
 Nothing in here needs the microphone, the voice, the model or assistant.py.
 """
 
-import json
-import os
 import re
-import shutil
-import threading
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -20,6 +16,8 @@ from pathlib import Path
 from dates import parse_due, spoken_day
 from phrases import (COMMON, FILLER, ORDINALS, POLITE, after_no, argument, content_words, counted, joined,
                      plain_words, said_no, said_yes, same_word, says_undo)
+from questions import OpenQuestion
+from store import JsonStore
 from toolbox import Tool, Unable
 
 STATUSES = {"todo": "to do", "in_progress": "in progress", "blocked": "blocked", "done": "done"}
@@ -88,24 +86,12 @@ class TaskStore:
 
     def __init__(self, path):
         self.path = Path(path)
-        self.lock = threading.RLock()
+        self.file = JsonStore(self.path, kind=list)
+        self.lock = self.file.lock
         self._undo = []  # (what was changed, the list before it)
 
     def load(self):
-        with self.lock:
-            try:
-                items = json.loads(self.path.read_text(encoding="utf-8"))
-                if not isinstance(items, list):
-                    raise ValueError("not a list")
-                return [self._complete(t) for t in items if isinstance(t, dict) and t.get("title")]
-            except FileNotFoundError:
-                return []
-            except ValueError as e:
-                # Keep what's there: the next change would otherwise overwrite it with a new list.
-                kept = self.path.with_name(f"{self.path.stem}.unreadable-{datetime.now():%Y%m%d-%H%M%S}.json")
-                shutil.move(self.path, kept)
-                print(f"Couldn't read {self.path.name} ({e}). It's kept as {kept.name}.")
-                return []
+        return [self._complete(t) for t in self.file.load() if isinstance(t, dict) and t.get("title")]
 
     @staticmethod
     def _complete(task):
@@ -126,7 +112,7 @@ class TaskStore:
         """Writes the list. `change` names what was done, for undo ('adding buy milk')."""
         with self.lock:
             before = self.load()
-            self._write(items)
+            self.file.save(items)
             self._undo = (self._undo + [(change, before)])[-UNDO_STEPS:]
 
     def undo(self):
@@ -135,7 +121,7 @@ class TaskStore:
             if not self._undo:
                 return None
             change, before = self._undo[-1]
-            self._write(before)
+            self.file.save(before)
             self._undo.pop()
             return change
 
@@ -143,7 +129,7 @@ class TaskStore:
         """Adds a task that nobody asked for just now (see emails.py). 'Undo that' is still about your own last change,
         and doesn't take this one away."""
         with self.lock:
-            self._write(self.load() + [task])
+            self.file.save(self.load() + [task])
             self._undo = [(change, before + [dict(task)]) for change, before in self._undo]
 
     def remove_quietly(self, fits):
@@ -151,17 +137,12 @@ class TaskStore:
         with self.lock:
             items = self.load()
             if any(fits(t) for t in items):
-                self._write([t for t in items if not fits(t)])
+                self.file.save([t for t in items if not fits(t)])
             self._undo = [(change, [t for t in before if not fits(t)]) for change, before in self._undo]
 
     @property
     def can_undo(self):
         return bool(self._undo)
-
-    def _write(self, items):
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(items, indent=1, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, self.path)
 
 
 # ================================================================ what the model can call
@@ -169,16 +150,17 @@ class TaskStore:
 class Tasks:
     """The task commands. Each one takes what the model filled in and returns the sentence to say."""
 
+    linking = OpenQuestion(ANSWER_WITHIN)   # (tasks, the goal it suggested) after 'does that count towards ...?'
+    waiting = OpenQuestion(ANSWER_WITHIN)   # (tasks, what to do with the chosen one) after 'which one?'
+
     def __init__(self, path, today=None, goals=None):
         self.store = TaskStore(path)
         self.goals = goals   # goals.Goals, or None: tasks work without goals too
         if goals:
             goals.progress = self._progress
         self.evidence = None  # evidence.Evidence sets this: finished tasks can be evidence for a goal
-        self.linking = None  # (tasks, the goal it suggested, until when) after 'does that count towards ...?'
         self.today = today or date.today
         self.latest = None   # (title, project) of the task talked about last, for 'that one'
-        self.waiting = None  # (tasks, what to do with the chosen one, until when) after 'which one?'
         self.asked = None    # what was said, while the model's choice is carried out
         self.fresh = False   # did the last turn change a task? Then a bare 'undo that' is about it
         self.shown = (0.0, [])   # when you last saw or heard a list of tasks, and which: [(title, project)], for 'mark these as done'
@@ -235,7 +217,7 @@ class Tasks:
             return Unable(f"I couldn't find a task like {target}, so I haven't changed anything.")
         if exact and len(hits) == 1 and self._mentioned(hits[0]):
             return self._do(hits[0], act)
-        self.waiting = (hits[:4], act, datetime.now() + ANSWER_WITHIN)
+        self.waiting = (hits[:4], act)
         named = [self._name(t) for t in hits[:4]]
         if len(hits) == 1:
             return f"Do you mean {named[0]}? I haven't changed anything yet."
@@ -275,9 +257,9 @@ class Tasks:
     def _answer(self, text):
         """The answer to 'which one?' or 'do you mean ...?', or None if this isn't one."""
         waiting, self.waiting = self.waiting, None
-        if not waiting or datetime.now() > waiting[2]:
+        if not waiting:
             return None
-        hits, act, _ = waiting
+        hits, act = waiting
         text = text.strip()
         rest = "" if said_no(text, verbs=_VERBS, about=_ABOUT) else after_no(text)
         if rest == "":
@@ -355,15 +337,15 @@ class Tasks:
         id = self.goals.suggest(titles + (f" (project {project})" if project else ""))
         if not id:
             return ""
-        self.linking = ([(t["title"], t["project"]) for t in added], id, datetime.now() + ANSWER_WITHIN)
+        self.linking = ([(t["title"], t["project"]) for t in added], id)
         return f" Does {'that' if len(added) == 1 else 'it all'} count towards {self.goals.name(id)}?"
 
     def _answer_goal(self, text):
         """The answer to 'does that count towards G2?', or None if this isn't one."""
         linking, self.linking = self.linking, None
-        if not linking or datetime.now() > linking[2] or len(text.split()) > 12:
+        if not linking or len(text.split()) > 12:
             return None
-        keys, id, _ = linking
+        keys, id = linking
         no = after_no(text)
         if _NO_GOAL.search(text):
             id = NO_GOAL

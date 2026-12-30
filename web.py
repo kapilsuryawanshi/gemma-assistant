@@ -38,6 +38,7 @@ import requests
 
 from ollama_client import Interrupted
 from phrases import argument, content_words, same_word
+from questions import OpenQuestion
 from routines import REPEATS
 from toolbox import Tool
 from wording import is_question
@@ -330,12 +331,13 @@ def engine_name(engine):
 # ================================================================ what the model can call
 
 class Web:
+    waiting = OpenQuestion(timedelta(minutes=2))   # ("place" or "subject", the search so far)
+
     def __init__(self, searxng="", note=print, on_start=lambda what: None, open_browser=webbrowser.open,
                  write=None, place=lambda: "", keep_place=lambda place: None):
         """write(prompt, schema): the model writes JSON, here the search words. place(): where you live, for the
         weather; keep_place: remembers it when it had to ask."""
         self.write, self.place, self.keep_place = write, place, keep_place
-        self.waiting = None       # what it asked: ("place" or "subject", the search so far, when)
         self.last_asked = ""      # what you said that led to the last search
         self.engines = ([searxng_search(searxng)] if searxng else []) + [tavily_search, ddgs_search, wikipedia_search]  # tried in this order
         self.note, self.on_start, self.open_browser = note, on_start, open_browser
@@ -406,7 +408,7 @@ class Web:
             if not (place := self.place()):
                 if not (_WEATHER.search(self.asked) or _FRESH.search(self.asked) or anywhere):
                     return None  # the model made that up: 'what's on for today?'
-                self.waiting = ("place", query, datetime.now())
+                self.waiting = ("place", query)
                 return "For which place?"
             query = f"{query} {place}"
         self.query, self.used, self.last_asked = query, datetime.now(), self.asked
@@ -474,7 +476,7 @@ class Web:
         self.answers = None
         if self.ordered(text):
             return True
-        if waiting and datetime.now() - waiting[2] < timedelta(minutes=2) and not _NEVER_MIND.search(text):
+        if waiting and not _NEVER_MIND.search(text):
             if len(text.split()) <= (6 if waiting[0] == "place" else 15) and not (_OWN.search(text) or is_question(text)):
                 self.answers = waiting
                 return True
@@ -544,7 +546,7 @@ class Web:
         else:
             query = text if answers else self._search_words(text, history)
         if not query:
-            self.waiting = ("subject", "", datetime.now())
+            self.waiting = ("subject", "")
             return "What should I search for?"
         return self.search_web(query, anywhere=True, question=f"{text}\n(What they want to know: {query})")
 

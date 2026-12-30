@@ -6,16 +6,16 @@ or assistant.py.
 """
 
 import difflib
-import json
-import os
 import re
 import threading
+import time
 from datetime import datetime, timedelta
 
 from care import CARE_ITEM_SCHEMA, Care, care_instructions
 from ollama_client import Interrupted, ollama_chat, ollama_json
 from phrases import plain_words
 from recall import KIN, Likeness, NoteSearch, about_someone, relatives
+from store import JsonStore
 
 MAX_TOPICS_PER_TURN = 3       # memory files loaded for one question when the chat model has to pick them
 NOTES_PER_TOPIC = 25          # ... and the newest notes from each
@@ -164,6 +164,7 @@ class Memory:
     def __init__(self, home, model, presence, name):
         self.home, self.model, self.presence = home, model, presence
         self.lock = threading.RLock()
+        self.forgotten = JsonStore(home.forgotten_path, note=lambda text: presence.note(f"[memory] {text}"), kind=list)
         self.recent_topics = {}  # the notes chosen last time, by topic (check-ins use them too)
         self.search = NoteSearch(self._searchable, lambda: self.model, presence)
         self.care = Care(home, Likeness(self.search))  # things to ask about later (a sick child, an exam)
@@ -696,22 +697,16 @@ class Memory:
         """The forget requests that can still be undone, oldest first."""
         cutoff = f"{datetime.now() - timedelta(days=FORGOTTEN_KEEP_DAYS):%Y-%m-%d %H:%M}"
         try:
-            data = json.loads(self.home.forgotten_path.read_text(encoding="utf-8"))
-            return [b for b in data if b["when"] >= cutoff and (b["notes"] or b.get("care"))]
-        except FileNotFoundError:
-            return []
-        except (ValueError, TypeError, KeyError) as e:
-            self.presence.note(f"[memory] ignoring {self.home.forgotten_path.name} ({e})")
+            return [b for b in self.forgotten.load() if b["when"] >= cutoff and (b["notes"] or b.get("care"))]
+        except (TypeError, KeyError) as e:
+            self.presence.note(f"[memory] ignoring {self.forgotten.path.name} ({e})")
             return []
 
     def _store_forgotten(self, batches):
-        path = self.home.forgotten_path
-        if not batches:
-            path.unlink(missing_ok=True)
-            return
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(batches, indent=1, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, path)
+        if batches:
+            self.forgotten.save(batches)
+        else:
+            self.forgotten.remove()
 
     def tidy(self, topic_file, cancel=None):
         """Merge notes that say the same thing and drop ones a newer note has replaced. Each kept
@@ -774,6 +769,9 @@ class Memory:
         with self.lock:
             if self.home.forgotten_path.exists():
                 self._store_forgotten(self._load_forgotten())  # the expired ones go for good
+            for old in self.home.root.glob("forgotten.unreadable-*.json"):
+                if time.time() - old.stat().st_mtime > FORGOTTEN_KEEP_DAYS * 86400:
+                    old.unlink()
             core, topics = self.home.read_index()
             kept = []
             for c in core:

@@ -19,6 +19,7 @@ from functools import lru_cache
 
 import filetext
 from phrases import COMMON, ORDINALS, argument, counted, joined, plain_words, said_no, said_yes, says_undo, stem
+from questions import OpenQuestion
 from routines import REPEATS
 from toolbox import Tool, Unable
 from web import passages
@@ -199,6 +200,8 @@ class Filing:
     attached = False         # there's something attached in the quick bar, so 'the document' is that
     typed = False            # the answer is shown in the quick bar, so it may have a layout
 
+    waiting = OpenQuestion(timedelta(seconds=ANSWER_SECONDS))   # (kind, what, how to go on)
+
     def __init__(self, folders=(), off_limits=(), write=None, choose=None, last_answer=lambda: "", talk=lambda: "",
                  note=lambda text: None, on_start=lambda what: None, history=None, watch=False):
         """write(prompt) returns a text by the model, choose(prompt, schema) fills in a form. last_answer(): what the assistant
@@ -210,7 +213,6 @@ class Filing:
         self.stopped = lambda: False
         self.asked = ""
         self.found = None            # a text to answer from (see take)
-        self.waiting = None          # (when, kind, what, how to go on): it asked you something
         self.at_hand = (0.0, [])     # the files that 'it' and 'the first one' are, and since when
         self.done = []               # what can be taken back: lists of ("move", from, to) or ("add", place, size, added)
         self.fresh = False           # did the last turn change something? Then a bare 'undo that' is about it
@@ -357,7 +359,7 @@ class Filing:
         if not hits:
             raise Refused(f"I can't find a {'folder' if only_folders else 'file'} called {said}.")
         if len(hits) > 1:
-            self.waiting = (time.time(), "which", hits, again)
+            self.waiting = ("which", hits, again)
             if len(hits) > SPOKEN:
                 raise Refused(f"There are {len(hits)} that fit {said}, such as {self._names(hits[:3])}. Which one do you mean?")
             raise Refused(f"Which one do you mean: {', '.join(map(self._name, hits[:-1]))} or {self._name(hits[-1])}?")
@@ -412,7 +414,7 @@ class Filing:
         if len(hits) > 1:
             if not again:
                 return min(hits, key=lambda e: e.place.count("/")).place, False
-            self.waiting = (time.time(), "which", hits, again)
+            self.waiting = ("which", hits, again)
             raise Refused(f"There {'is' if len(hits) == 1 else 'are'} {len(hits)} folders called {hits[0].name}: {', '.join(e.place for e in hits[:-1][:SPOKEN])} and {hits[-1].place}. Which one do you mean?")
         if hits:
             return hits[0].place, False
@@ -762,7 +764,7 @@ class Filing:
             rest = len(count) - len(most)
             said = (f"I'd sort {counted(len(moves), 'file')} into folders: " + joined([f"{n} in {f}" for f, n in most] + ([f"the rest in {counted(rest, 'other folder')}"] if rest else []))
                     + ". Shall I go ahead?")
-        self.waiting = (time.time(), "sort", moves, None)
+        self.waiting = ("sort", moves, None)
         return said
 
     def _by_topic(self, files, places):
@@ -1041,8 +1043,8 @@ class Filing:
         waiting, self.waiting, self.found = self.waiting, None, None
         if not self.folder:
             return None
-        if waiting and time.time() - waiting[0] < ANSWER_SECONDS:
-            _, kind, what, again = waiting
+        if waiting:
+            kind, what, again = waiting
             if said_no(text, ("cancel", "stop", "leave everything", "leave them all"), verbs=("move", "sort", "rename")):
                 return "Okay, I left everything as it was."
             if kind == "sort" and said_yes(text):

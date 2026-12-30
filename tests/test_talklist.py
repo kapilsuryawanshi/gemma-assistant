@@ -140,7 +140,7 @@ def test_the_list_can_be_hidden_and_stays_hidden(bar):
     assert bar.win.winfo_reqwidth() < wide and not bar.make().listed
     bar.sized, bar.cols = True, 60
     bar._save_size()
-    with open(bar.settings_path, encoding="utf-8") as fh:
+    with open(bar.file.path, encoding="utf-8") as fh:
         assert json.load(fh) == {"cols": 60, "lines": 18, "list": False}
     bar.toggle_list()
     assert bar.make().listed and bar.make().cols == 60

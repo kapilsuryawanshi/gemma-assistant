@@ -15,11 +15,8 @@ can be given new dates (replan), which the weekly review in reviews.py offers to
 Nothing in here needs the microphone, the voice or assistant.py.
 """
 
-import json
 import math
-import os
 import re
-import shutil
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -27,6 +24,8 @@ from dates import parse_due, spoken_day
 from goals import last_day, shorten
 from phrases import (argument, asks_something, content_words, counted, joined, plain_words, said_no, said_yes,
                      same_word, says_undo)
+from questions import OpenQuestion
+from store import JsonStore, write_safely
 from toolbox import Tool
 
 ANSWER_WITHIN = timedelta(minutes=10)  # how long a question about a plan stays open
@@ -133,9 +132,12 @@ def _key(title):
 # ================================================================ plans
 
 class Planner:
+    open = OpenQuestion(ANSWER_WITHIN)   # {what, turn, typed}. what: goal, due, hours, wishes, save, move (new dates for a plan that slipped), which (plan to move) or offer
+
     def __init__(self, path, goals, tasks, evidence=None, ask_model=None, today=None):
         """path: plans.json. ask_model(prompt, schema) returns parsed JSON."""
         self.path = Path(path)
+        self.file = JsonStore(self.path)
         self.outline_path = self.path.with_name("goal-plans.md")
         self.goals, self.tasks, self.evidence = goals, tasks, evidence
         self.ask_model = ask_model
@@ -143,8 +145,6 @@ class Planner:
         self.asked = ""
         self.typed = False   # asked in the quick bar? Then the steps are in the answer
         self.turn = 0        # counts what you said, so that a question isn't dropped in the turn it's asked in
-        self.open = None     # the question that's open: {what, until, turn, typed}. what: goal, due, hours, wishes,
-        #                      save, move (new dates for a plan that slipped), which (plan to move) or offer
         self.offered = None  # the goal of 'shall we plan it?'
         self.draft = None    # the plan being made
         self.draft_at = None
@@ -155,23 +155,7 @@ class Planner:
     # ---- plans.json: {objective ID: {weekly, pace, dues, made}}. dues: {goal ID: its new date}, for what isn't
     # due when goals.md says. The steps are in tasks.json, like all tasks.
     def plans(self):
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-            if not isinstance(data, dict):
-                raise ValueError("not an object")
-        except FileNotFoundError:
-            return {}
-        except ValueError as e:
-            kept = self.path.with_name(f"plans.unreadable-{datetime.now():%Y%m%d-%H%M%S}.json")
-            shutil.move(self.path, kept)
-            print(f"Couldn't read plans.json ({e}). It's kept as {kept.name}.")
-            return {}
-        return {id: {"dues": {}, "weekly": 2, "pace": 0, **p} for id, p in data.items() if isinstance(p, dict)}
-
-    def _store(self, plans):
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(plans, indent=1, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, self.path)
+        return {id: {"dues": {}, "weekly": 2, "pace": 0, **p} for id, p in self.file.load().items() if isinstance(p, dict)}
 
     def steps(self, id, done=False):
         """The planned tasks of a goal that are open, or those that are done; the first ones first."""
@@ -251,14 +235,12 @@ class Planner:
         return self._propose()
 
     def _ask(self, what):
-        self.open = {"what": what, "until": datetime.now() + ANSWER_WITHIN, "turn": self.turn, "typed": self.typed}
+        self.open = {"what": what, "turn": self.turn, "typed": self.typed}
 
     def _answer(self, text):
-        if not self.open or self.open["typed"] != self.typed:
+        if not (question := self.open) or question["typed"] != self.typed:
             return None  # what's typed doesn't answer what was asked aloud
-        question, self.open = self.open, None
-        if datetime.now() > question["until"]:
-            return None
+        self.open = None
         what, yes, no = question["what"], said_yes(text, ("save", "move")), said_no(text, verbs=("save", "move"))
         if _CANCEL.match(text):
             self.draft = None
@@ -527,7 +509,7 @@ class Planner:
         plans = self.plans()
         plans[self.goals.objective_of(d["goal"])] = {"weekly": d["weekly"], "dues": d["dues"], "pace": round(pace, 1),
                                                      "made": self.today().isoformat()}
-        self._store(plans)
+        self.file.save(plans)
         self.draft = self.open = None
         self.fresh = True
         self._write_outline()
@@ -627,10 +609,8 @@ class Planner:
 
     def _write_outline(self):
         try:
-            tmp = self.outline_path.with_suffix(".tmp")
-            tmp.write_text("# Plans for your goals\n\nThis file is written again each time a plan changes. The steps are in your task list, "
-                           "so change them there, by voice.\n\n" + self.outline(), encoding="utf-8")
-            os.replace(tmp, self.outline_path)
+            write_safely(self.outline_path, "# Plans for your goals\n\nThis file is written again each time a plan changes. The steps are in your task list, "
+                         "so change them there, by voice.\n\n" + self.outline())
         except OSError as e:  # open in another program: it's only for reading
             print(f"[plan] couldn't write {self.outline_path.name}: {e}")
 
@@ -669,11 +649,11 @@ class Planner:
         return None
 
     def drop_question(self):
-        if self.open and self.open["turn"] != self.turn:  # one asked just now belongs to the answer
+        if (question := self.open) and question["turn"] != self.turn:  # one asked just now belongs to the answer
             self.open = None  # the draft stays, for 'save the plan'
 
     def _proposing(self):
-        return bool(self.draft and self.open and self.open["what"] in ("save", "move") and self.open["typed"] == self.typed)
+        return bool(self.draft and (question := self.open) and question["what"] in ("save", "move") and question["typed"] == self.typed)
 
     def about(self, text):
         return self.goals.ready and (bool(_PLAN.search(text)) or self._proposing() and text.startswith(self.asked) and not _ORDER.search(text))

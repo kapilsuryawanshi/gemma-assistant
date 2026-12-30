@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
 from phrases import said_no, said_yes
+from questions import OpenQuestion
 from toolbox import COMPARES, ORDERS, SEVERAL, Tool
 
 MOST_STEPS = 20_000_000   # pieces of the program that are run, all rounds of its loops included
@@ -516,12 +517,13 @@ class Steps:
         carry_out(copy)     does it, as one step for undo, and says what was done
     """
 
+    waiting = OpenQuestion(timedelta(seconds=ANSWER_WITHIN))   # ([(kit, copy)], messages so far): what you have to agree to
+
     def __init__(self, write, note=lambda text: None, on_start=lambda what: None, stopped=lambda: False):
         self.write, self.note, self.on_start, self.stopped = write, note, on_start, stopped
         self.kits, self.typed = [], False
         self.asked = ""
         self.changed = []      # the modules that it just changed something in
-        self.waiting = None    # (until, [(kit, copy)], messages so far): what you have to agree to
 
     def about(self, text):
         if _HOW_TO.match(text):
@@ -548,9 +550,9 @@ class Steps:
 
     def command(self, text, now=None):
         (waiting, self.waiting), self.changed = (self.waiting, None), []
-        if not waiting or time.time() > waiting[0]:
+        if not waiting:
             return None
-        _, copies, before = waiting
+        copies, before = waiting
         if said_no(text, ("cancel", "stop", "stop it", "cancel it")):
             return "Okay, I left everything as it was."
         if said_yes(text):
@@ -612,7 +614,7 @@ class Steps:
             return ("I found nothing that has to change for that." + (f" This is how I understood it: {plan.meant}." if plan.meant else "")) if sure else None
         if not changed:
             return self._said(plan.said) if plan.said else "I found nothing that has to change for that." if sure else None
-        self.waiting = (time.time() + ANSWER_WITHIN, changed, [*before, {"role": "user", "content": request}, {"role": "assistant", "content": f"```python\n{plan.program}\n```"}])
+        self.waiting = (changed, [*before, {"role": "user", "content": request}, {"role": "assistant", "content": f"```python\n{plan.program}\n```"}])
         understood = f"\n\nHow I understood it: {plan.meant}." if self.typed and plan.meant else ""
         return ("\n\n" if self.typed else " ").join(k.preview(c, plan.program) for k, c in changed) + understood + ("\n\n" if self.typed else " ") + "Shall I go ahead?"
 

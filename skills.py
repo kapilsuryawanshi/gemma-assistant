@@ -22,6 +22,7 @@ from datetime import datetime, timedelta
 
 from behaviour import tidy_rule
 from phrases import argument, content_words, joined, plain_words, said_no, said_yes, same_word, says_undo
+from questions import OpenQuestion
 from results import Results
 from routines import REPEATS
 from skillbook import LONGEST_WISH, MOST_WISHES
@@ -62,6 +63,8 @@ up us user user's very want wanted wants was way we week well were what when whe
 
 
 class Skills:
+    waiting = OpenQuestion(ANSWER_WITHIN)   # ("calls" or "wishes", what you have to agree to)
+
     def __init__(self, book, toolbox, ask_model, write, name=lambda: "the user", note=print, on_status=lambda text: None, on_plan=lambda text: None, copy=lambda text: False,
                  room=lambda: ROOM):
         """book: skillbook.BOOK. ask_model(prompt, schema) returns parsed JSON, write(prompt) a text. on_status(text): what it's
@@ -70,7 +73,6 @@ class Skills:
         self.on_status, self.on_plan, self.copy, self.room = on_status, on_plan, copy, room
         self.typed = False       # in the quick bar: then an answer may be long
         self.asked = ""
-        self.waiting = None      # (kind, what, until when): "calls" or "wishes", what you have to agree to
         self.undone = None       # (name, the wishes before the last change), for 'undo that'
         self.kept = None         # the module whose question is still open after a job
         self._shown = ("", "")
@@ -221,7 +223,7 @@ class Skills:
         """The answer, with the question whether to make the changes that were chosen."""
         if not later:
             return answer or None
-        self.waiting, self.kept = ("calls", (later, request), datetime.now() + ANSWER_WITHIN), self
+        self.waiting, self.kept = ("calls", (later, request)), self
         if self.typed:
             return "\n\n".join(filter(None, [answer, "This would change something:\n" + "\n".join(f"- {self._call_said(c)}" for c in later) + "\n\nShall I go ahead?"]))
         return " ".join(filter(None, [answer, f"I would now {joined(self._call_said(c) for c in later)}. Shall I go ahead?"]))
@@ -373,8 +375,7 @@ class Skills:
         return self.waiting, self._shown, self.kept
 
     def bring_back(self, state):
-        waiting, self._shown, self.kept = state
-        self.waiting = waiting and (*waiting[:2], datetime.now() + ANSWER_WITHIN)
+        self.waiting, self._shown, self.kept = state
 
     # ================================================================ what the model can call
     def use_skill(self, skill=None):
@@ -439,7 +440,7 @@ class Skills:
         return self._ask(s, [w for w in s.wishes if w != hits[0]], f"Shall I remove this from the skill {s.spoken}? {hits[0]}", "Okay, I removed it. Say undo that to bring it back.")
 
     def _ask(self, s, wishes, question, done):
-        self.waiting = ("wishes", (s.name, wishes, done), datetime.now() + ANSWER_WITHIN)
+        self.waiting = ("wishes", (s.name, wishes, done))
         return question
 
     def _save(self, name, wishes, done):
@@ -458,7 +459,7 @@ class Skills:
         (waiting, self.waiting), (undone, self.undone) = (self.waiting, None), (self.undone, None)
         if undone and says_undo(text):
             return self._save(*undone, "Okay, I took that back.") if undone else None
-        if waiting and datetime.now() < waiting[2]:
+        if waiting:
             if said_yes(text, _VERBS):
                 return self._go_ahead(waiting[1], now or datetime.now()) if waiting[0] == "calls" else self._save(*waiting[1])
             if said_no(text, verbs=_VERBS):
