@@ -14,6 +14,8 @@ quickbar.py - the quick bar: a small panel next to the assistant's face, for wri
     Plus icon ....... a menu: attach files (documents, texts, pictures), capture part of the screen (drag over
                       it), turn the camera on, use a skill (all that are found in the skills folders), and
                       whether answers are read aloud. A picked skill is a card in the box, for one request.
+    List icon ....... at the top: an overview of what it keeps and does for you (tasks, reminders, scheduled jobs, goals,
+                      memory, soul), in the place of the conversation (overview.py). Esc goes back.
     Camera .......... (needs opencv-python) a small preview appears, and while it's on, every
                       request you send takes a fresh picture of what it sees. Closing the bar
                       turns it off.
@@ -108,6 +110,11 @@ MIC_HOLD = 0.35             # letting go of the mic sooner than this was a click
 def icon_list():
     """A panel with a list in its left part."""
     return [_rounded_rect(3, 4, 21, 20, 2.5), [(10, 4), (10, 20)], [(5.5, 8.5), (7.5, 8.5)], [(5.5, 12), (7.5, 12)]]
+
+
+def icon_overview():
+    """Three lines with a box in front of each."""
+    return [stroke for y in (6, 12, 18) for stroke in (_rounded_rect(3.5, y - 1.5, 6.5, y + 1.5, 0.8), [(10, y), (20.5, y)])]
 
 
 INPUT_MAX_LINES = 6         # the text box grows with what's in it up to this, then scrolls
@@ -630,7 +637,7 @@ class QuickBar(Formatted):
 
     def __init__(self, root, anchor, on_submit, on_talk, on_cancel=None, on_quiet=None, open_flag=None,
                  on_mic=None, camera=None, name="Assistant", settings_path=None, on_reads=None, reads=True, on_open=None,
-                 on_room=None, mic_level=None, on_email=None, skills=None):
+                 on_room=None, mic_level=None, on_email=None, skills=None, on_overview=None, on_track=None):
         self.root, self.anchor = root, anchor          # anchor: the face window it sits next to
         self.name = name                               # the assistant's name, for the labels
         self.camera = camera                           # a shared Camera, or None for no camera
@@ -644,6 +651,8 @@ class QuickBar(Formatted):
         self.file = JsonStore(settings_path, note=lambda text: None) if settings_path else None   # where the bar's size is remembered (None: not)
         self.on_open = on_open                         # called each time it opens
         self.on_email = on_email                       # called with the key of an email whose link was clicked
+        self.on_overview, self.on_track = on_overview, on_track   # on_overview(tab) asks what's in it, on_track(run) does something there
+        self.overview = None                           # what it keeps track of, in the place of the conversation (overview.py)
         self.page_path, self.page = None, None    # the page about the conversation, and its window (page.py)
         self.on_talk = on_talk                         # on_talk(action, id, value): you picked, renamed, ... a conversation
         self.talk_id, self.talk_name, self.movable = None, "", False   # the one that's selected (see conversations)
@@ -726,6 +735,10 @@ class QuickBar(Formatted):
         grip.pack(side="left", padx=(0, 6))
         self.list_button = IconButton(head, icon_list, "", self.toggle_list, self.font(9), scale=self.k, size=26)
         self.list_button.pack(side="left", padx=(0, 6))
+        self.overview_button = None
+        if self.on_overview is not None:
+            self.overview_button = IconButton(head, icon_overview, "", self.toggle_overview, self.font(9), scale=self.k, size=26)
+            self.overview_button.pack(side="left", padx=(0, 6))
         self.head = head
         self.title = tk.Label(head, text=f"Ask {self.name}", bg=BG, fg=TEXT, font=self.font(11, "bold"))
         self.title.pack(side="left")
@@ -801,7 +814,9 @@ class QuickBar(Formatted):
         # the conversation log (hidden until the first request); a scroll bar appears once it's long.
         # Like a chat panel, it sits at the top, above the attachments, the box and the buttons
         # (see _begin), so the newest answer is right above where you type.
-        self.res = tk.Frame(body, bg=BG)
+        self.main = tk.Frame(body, bg=BG)  # the overview covers what's in it (see open_overview)
+        self.main.pack(fill="both", expand=True)
+        self.res = tk.Frame(self.main, bg=BG)
         log_box = tk.Frame(self.res, bg=BG)
         tk.Frame(self.res, bg=BORDER, height=1).pack(side="bottom", fill="x", pady=(12, 4))  # divides it from the box
         log_box.pack(fill="both", expand=True, pady=(6, 0))  # (what comes under it is packed before it, from the bottom up)
@@ -835,6 +850,7 @@ class QuickBar(Formatted):
         self.rest = head.winfo_reqheight() + box.winfo_reqheight() + 56   # how high all but the log is (56: the space around them)
         self._fit_size()
         self._show_list()
+        self._light_overview()
         self.drops = self._accept_drops()
 
     # ------------------------------------------------------------ the text box
@@ -932,6 +948,8 @@ class QuickBar(Formatted):
         self.talk_id, self.talk_name, self.page_path, self.movable = state["current"], state["name"], state["page"], state["movable"]
         self.others = [(id, name) for id, name, _last, kind, *_ in state["list"] if id not in (None, self.talk_id) and not kind]
         self.side.show(state["list"], self.talk_id)
+        if other:
+            self.close_overview()
         if self.page is not None:
             self.page.follow(self.page_path)
         self._fit_name()
@@ -996,6 +1014,8 @@ class QuickBar(Formatted):
         self.busy, self.result, self.told = False, "", text
 
     def _talk_action(self, action, id=None, value=None):
+        if action == "show":  # you clicked the one that's selected already
+            return self.close_overview()
         if self.busy and action not in ("rename", "pin", "folder", "rename_folder", "search"):
             self.warn(f"{self.name} is still answering. Press Stop first, or wait a moment.")
             return None
@@ -1022,9 +1042,64 @@ class QuickBar(Formatted):
             self.side.pack_forget()
         self.list_button.set_look(fg=ACCENT if self.listed else SOFT, tip="Hide the conversations" if self.listed else "Show the conversations")
 
+    # ------------------------------------------------------------ what it keeps track of (overview.py)
+    def open_overview(self, tab=None):
+        """Shows the overview in the place of the conversation. The text box stays: what you send goes to the
+        conversation, which is there again then."""
+        if self.on_overview is None:
+            return
+        if self.overview is None:
+            from overview import Overview
+            self.overview = Overview(self.main, self.font, self.k, self.on_overview, self.on_track, self._fill)
+        if not self.shown:
+            self._show()
+        self.overview.place(x=0, y=0, relwidth=1, relheight=1)
+        self.overview.lift()
+        self.win.update_idletasks()
+        self.overview.open(tab)
+        self._light_overview()
+        self._fit_name()
+
+    def close_overview(self):
+        if self._in_overview():
+            self.overview.close()
+            self.overview.place_forget()
+            self._light_overview()
+            self._fit_name()
+
+    def toggle_overview(self):
+        self.close_overview() if self._in_overview() else self.open_overview()
+
+    def _in_overview(self):
+        return self.overview is not None and bool(self.overview.winfo_manager())
+
+    def _light_overview(self):
+        if self.overview_button is not None:
+            on = self._in_overview()
+            self.overview_button.set_look(fg=ACCENT if on else SOFT, tip="Back to the conversation" if on else "Tasks, reminders, jobs, goals, memory, soul")
+
+    def tracked(self, tab, sections):
+        """What's in a tab, for the overview."""
+        if self._in_overview():
+            self.overview.show(tab, sections)
+
+    def track_said(self, text, back=None):
+        """What came of something you did in the overview."""
+        if self._in_overview():
+            self.overview.said(text, back)
+
+    def _fill(self, text):
+        """Text for you to finish."""
+        self._set_input(text)
+        self._focus()
+
     def _fit_name(self):
         """The name of the conversation, as much of it as fits next to the rest of the top row."""
+        if self._in_overview():
+            self.title.configure(text="Overview")
+            return
         if not self.talk_name:
+            self.title.configure(text=f"Ask {self.name}")
             return
         self.head.update_idletasks()
         taken = sum(c.winfo_reqwidth() + 10 for c in self.head.pack_slaves() if c is not self.title)
@@ -1116,6 +1191,9 @@ class QuickBar(Formatted):
         if self.speaking_now:  # the first Esc stops the read-aloud; the next one closes the bar
             self._quiet()
             return "break"
+        if self._in_overview():  # back to the conversation
+            self.close_overview()
+            return "break"
         return self.close()
 
     def close(self, _event=None):
@@ -1127,6 +1205,7 @@ class QuickBar(Formatted):
         self._drop_dictation()
         self._camera_off()  # the camera light never stays on behind a closed bar
         self.side.clear_search()
+        self.close_overview()
         self.shown = False
         if self.open_flag is not None:
             self.open_flag.clear()
@@ -1693,6 +1772,7 @@ class QuickBar(Formatted):
         self._fit_name()
 
     def _new_pressed(self):
+        self.close_overview()
         self._talk_action("new")
         self._focus()
 
@@ -1708,6 +1788,7 @@ class QuickBar(Formatted):
         """A request went out: add it to the log; the answer is written in under it."""
         self.busy = True
         self.result = ""
+        self.close_overview()  # the answer comes in the conversation
         self.clear_note()
         self._drop_suggestions()
         self.move_link.pack_forget()

@@ -77,6 +77,10 @@ class Behaviour:
         self.fresh = True
         return done
 
+    def drop_rule(self, rule):
+        """Drops this one, which you pointed at (tracked.py). undo() brings it back."""
+        return self._write([r for r in self.home.rules() if r != rule], f"Okay, I dropped this rule: {rule}")
+
     def _answer(self, text):
         """The answer to 'shall I?', or None if this isn't one."""
         waiting, self.waiting = self.waiting, None

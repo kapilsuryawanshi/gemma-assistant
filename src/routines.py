@@ -336,7 +336,7 @@ def next_run(schedule, after):
     raise ValueError(f"never due: {schedule}")
 
 
-def _spoken_clock(clock):
+def spoken_clock(clock):
     if clock in ("12:00", "00:00"):
         return "noon" if clock == "12:00" else "midnight"
     h, m = map(int, clock.split(":"))
@@ -366,8 +366,8 @@ def spoken_schedule(s):
         said = "every hour" if n == 60 else f"every {n // 60} hours" if n % 60 == 0 else f"every {n} minutes"
         if len(s["days"]) < 7:
             said += ", " + _spoken_days(s["days"])
-        return said + (f", between {_spoken_clock(s['from'])} and {_spoken_clock(s['to'])}" if s["from"] else "")
-    at = " at " + joined(_spoken_clock(c) for c in s["times"])
+        return said + (f", between {spoken_clock(s['from'])} and {spoken_clock(s['to'])}" if s["from"] else "")
+    at = " at " + joined(spoken_clock(c) for c in s["times"])
     if s["kind"] == "days":
         return _spoken_days(s["days"]) + at
     if s["kind"] == "gap":
@@ -383,7 +383,7 @@ def spoken_schedule(s):
 
 
 def _spoken_moment(at, now):
-    return f"{spoken_day(at.date(), now.date())} at {_spoken_clock(f'{at:%H:%M}')}"
+    return f"{spoken_day(at.date(), now.date())} at {spoken_clock(f'{at:%H:%M}')}"
 
 
 def _too_late(schedule, due, now):
@@ -654,6 +654,11 @@ class Routines:
         """[(when, name, what was said)]: what routines already brought up today."""
         today = (now or datetime.now()).date()
         return [x for x in self._today if x[0].date() == today]
+
+    def switch(self, id, on, now=None):
+        """Pauses it, or resumes it from its next time on. None when it's gone (tracked.py)."""
+        r = self.store.get(id)
+        return r and self._move_on(r, now or datetime.now(), active=on)
 
     # ---- which routine is meant
     def _numbered(self, number):

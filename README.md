@@ -41,6 +41,8 @@ The files in `src`:
 | `recall.py` | Finds the notes a question needs, and which notes are about the same thing, by meaning, with a small embedding model |
 | `talks.py` | Your conversations, each kept as one page |
 | `talklist.py` | The list of conversations in the quick bar |
+| `overview.py` | The overview in the quick bar: tabs with everything it keeps and does for you |
+| `tracked.py` | What's in those tabs, and what you can do there |
 | `document.py` | Keeps such a page right: what the model may change and add |
 | `page.py` | The window that shows the page while you talk |
 | `formatted.py` | Bold, lists and headings, for the quick bar and that window |
@@ -493,7 +495,7 @@ You talk to it like you do to the face, and it answers in writing as well as out
 - **Right Ctrl and the wake word** send your words as soon as you're done. If you had typed something first, they're added to it and wait for **Enter**.
 - **Just say what you want,** for example "reply saying Thursday 2 pm works, Friday doesn't", "summarize this" or "fix the grammar".
 - **The + menu** at the left of the box attaches a file, part of the screen or the camera, lists your [skills](#skills), and sets whether answers are read aloud. A skill you pick shows as a card in the box, like a file, and does your next request.
-- **Esc** closes the bar.
+- **Esc** closes the bar. (In the [overview](#written-and-spoken-answers-the-quick-bar), it first goes back to the conversation.)
 - **Paste a long text** (more than a few lines) and it becomes the text to work on. **Paste a picture** and it's attached.
 - **Attach files or pictures** (+ menu, or drag them from Explorer onto the bar): a [Word, PowerPoint or PDF file](#word-powerpoint-and-pdf-files), a text file (`.txt`, `.md`, `.csv`, `.eml`, …) or a picture. You can also copy files in Explorer and press **Ctrl+V** in the bar. Each one shows as a card in the text box, with a cross to take it off, and there can be up to 5 files and 4 pictures at once. Follow-ups can be about any of them. If something is wrong with a file, the bar says so under the box.
 - **Capture part of the screen** (+ menu): the screen dims; drag over the part you want, and it's attached as a picture (main screen only).
@@ -515,6 +517,26 @@ You talk to it like you do to the face, and it answers in writing as well as out
 - **Asked in the wrong conversation?** Click **Move this question…** under the answer, or say *"move that to a new conversation"*. The question and its answer go to a new conversation or the one you pick, and what they added to the page here is taken off it again.
 - **Commands** such as reminders and tasks show in the log, but not on the page.
 - **Check-ins** have a conversation of their own, with everything the assistant brings up by itself. When it has asked you something and you answer within 3 minutes, the answer goes there. After that, the bar goes back to the conversation you were in.
+
+**The overview: everything it keeps and does for you**
+
+The list icon at the top of the bar shows an overview in the place of the conversation. You can also pick **Overview** in the tray menu, or say *"open the overview"*, *"open the jobs tab"* or *"let me look at your memory"*. **Esc** or the same icon brings the conversation back, and so does sending something: the text box stays where it is.
+
+| Tab | What's in it | What you can do there |
+|---|---|---|
+| **Overview** | What's coming up in the next two days (reminders, jobs, meetings), and how much there is of everything else | Click a line to open its tab |
+| **Tasks** | Your open tasks by due date, what others owe you, reply drafts you haven't sent, and what you finished in the last 7 days | Tick one off or open it again, change or remove it, open the email, copy a draft |
+| **Reminders** | The ones for once, and the repeating ones | Change or remove. A repeating one can also be paused or run now |
+| **Jobs** | Your [routines](#routines-scheduled-jobs) with their next time and what they said last, and what always runs: check-ins, reading your emails, your calendar and your folders | Pause, resume, run now, change, remove |
+| **Goals** | Each goal with its weightage, due date, tasks and evidence. Click one to unfold it | Tick off its tasks, open `goals.md` |
+| **Memory** | The facts that always go along, the notes by topic, and what it may ask you about | Forget a note, or have it stop asking. Open `memory.md` |
+| **Soul** | Your rules and the rest of `soul.md` | Drop a rule, open `soul.md` |
+
+- **Tick a task** with the circle in front of it. For the rest, point at an entry and click the three dots, or right-click it.
+- **Undo** appears at the bottom after you finish, remove or forget something. It works until you do something else there or leave the tab.
+- **Change…** puts the start of a sentence in the text box, such as *Change the task "Book the exam":*. Finish it in your own words and press **Enter**.
+- **Forget** removes that one note only, unlike *"forget about…"*, which also looks for others like it. You can still say *"undo that"* within 10 minutes.
+- It's read from the same files that the assistant uses, and refreshed every 3 seconds while it's showing. Nothing is kept twice.
 
 **The answer**
 
@@ -561,7 +583,7 @@ Attach one and ask, for example *"what are the risks and gaps in this proposal?"
   | Purple | Do not disturb |
 
   Left-click the icon to open or close the quick bar. Right-click it for the menu, in groups:
-  - **Ask Jarvis** (the quick bar)
+  - **Ask Jarvis** (the quick bar) and **Overview**
   - What it listens to and sees: **Listen for "Hey Jarvis"**, **Hands-free: listen for my reply after speaking**, **Send my screen when I talk**, **Do not disturb**
   - What you see of it: **Show face**, **Show what you both say (speech bubble)**, **Copy replies to the clipboard**
   - **Model** (see [Switching models](#switching-models)), **Context window** (see [The context window](#the-context-window)) and **Open Jarvis's folder**

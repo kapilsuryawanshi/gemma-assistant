@@ -331,6 +331,7 @@ class TalkList(tk.Frame):
             self.on_talk("select", id)
         elif id is not None:
             self.clear_search()
+            self.on_talk("show", id)
 
     # ---- the menu of one conversation
     def options(self, id):

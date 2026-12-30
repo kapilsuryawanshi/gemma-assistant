@@ -45,6 +45,7 @@ class Presence:
                          on_bar_reads=app.on_bar_reads, bar_reads=app.bar_reads, on_bar_room=app.on_bar_room,
                          on_bar_email=app.on_bar_email,
                          on_bar_skills=app.on_bar_skills,
+                         on_bar_overview=app.on_bar_overview, on_bar_track=app.on_bar_track,
                          on_bar_talk=app.on_bar_talk,
                          camera_index=app.args.camera,
                          settings_path=face_settings, name=name,
@@ -58,6 +59,8 @@ class Presence:
                 pystray.MenuItem("Open / close the quick bar", lambda: self.face and self.face.toggle_bar(),
                                  default=True, visible=False),
                 pystray.MenuItem(f"Ask {name}" + (f" ({key})" if key else ""), lambda: app.open_quickbar(),
+                                 visible=self.face is not None),
+                pystray.MenuItem("Overview: tasks, reminders, jobs, goals, memory", lambda: self.face.open_overview(),
                                  visible=self.face is not None),
                 line,  # what it listens to and gets to see
                 pystray.MenuItem(lambda _: f'Listen for "{app.wake.phrase}"' if app.wake else "Wake word",
