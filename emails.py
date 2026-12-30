@@ -575,13 +575,6 @@ class Emails:
             self._change(change)
 
     # ================================================================ for other parts of the assistant
-    def open_actions(self):
-        """The open tasks that came from emails: [{"title", "project", "due", "priority", "goal", "status", "email", "who", "subject", "at"}].
-        A task is known by its title and project. email: the key for open(), read_email() and links."""
-        mails = self._load()["mails"]
-        return [{**{k: t[k] for k in ("title", "project", "due", "priority", "goal", "status", "email")},
-                 **{k: mails.get(t["email"], {}).get(k, "") for k in ("who", "subject", "at")}} for t in self._open_tasks() if t.get("email")]
-
     def follow_ups(self):
         """What others owe you: [{"id", "who", "what", "at" (when you asked), "by" (when it's late), "email" (its key, or ""), "source"}]"""
         return [{**{k: w[k] for k in ("id", "who", "what", "at", "by")}, "email": w["key"], "source": w.get("source", "")} for w in self._load()["waiting"]]
@@ -605,14 +598,6 @@ class Emails:
     def close_follow_up(self, id):
         """You have it, or don't need it any more. Returns what to say."""
         return self._settle(id)
-
-    def read_email(self, key):
-        """An email read from Outlook again, as (its own text, the older text below it). Raises MailError. It's someone
-        else's text: never give it to a call in which the model can call functions."""
-        mail = self._load()["mails"].get(key)
-        if not mail:
-            raise MailError("gone")
-        return newest(self.again(mail)["text"])
 
     def mail(self, key):
         """What's known about an email: {"who", "subject", "box", ...}, or None."""

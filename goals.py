@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from tasks import _ADVICE, _NO, _YES, _YES_START, _content, _count, _given, _join, _same_word, parse_due
+from tasks import _ADVICE, _NO, _YES, _YES_START, _content, _count, _given, _join, _same_word
 from toolbox import Tool
 
 LINES_AT_ONCE = 25     # most lines the model sorts in one call
@@ -489,7 +489,7 @@ class Goals:
         # a year or period above the first goal is for all of them
         above = [p.text for p, _ in zip(found, iter(lambda i=iter(kinds): next(i, "objective"), "objective"))]
         period = max((d for t in above if (d := last_day(t, today)[0])), default=None)
-        goals, roles, unused, own = [], [], [], {}
+        goals, roles, unused = [], [], []
         last = None
         for p, kind in zip(found, kinds):
             if kind == "item" and not last and not p.tag:

@@ -157,7 +157,7 @@ class Checkins:
     # ================================================================ checkins.json
     def _load(self):
         data = self.file.load()
-        for key, kind in (("asked", dict), ("quiet", dict), ("mentions", dict), ("log", list), ("important", list),
+        for key, kind in (("asked", dict), ("quiet", dict), ("log", list), ("important", list),
                           ("answers", dict)):
             if not isinstance(data.get(key), kind):
                 data[key] = kind()
@@ -319,8 +319,6 @@ class Checkins:
 
     def _candidates(self, data, now):
         today, out = now.date(), []
-        for key, m in data["mentions"].items():
-            out.append(Topic("mention", f"mention:{key}", 95, m))
         if self.care and (care := self.care.pick(now)):
             out.append(Topic("care", f"care:{care['about']}", 72 if care.get("importance", 2) >= 3 else 50, "",
                              about=care["about"], care=care))
@@ -467,8 +465,6 @@ class Checkins:
             data["last_kind"] = topic.kind
             if topic.kind == "brief":
                 data["briefed"] = f"{now:%Y-%m-%d}"
-            if topic.kind == "mention":
-                data["mentions"].pop(topic.key.split(":", 1)[1], None)
             if topic.kind == "follow":
                 for entry in data["log"]:
                     if f"follow:{entry['at']}" == topic.key:
@@ -490,10 +486,6 @@ class Checkins:
             self.evidence.expect()
         if topic.task:  # 'yes, it's done' is about this one
             self.tasks.latest = (topic.task["title"], topic.task["project"])
-
-    def mention(self, key, text):
-        """Something to say, as it is, at the next check-in. The same key replaces what was there."""
-        self._change(lambda data: data["mentions"].update({key: text}))
 
     def doing_on(self, day):
         """What you said you were doing on a day."""
@@ -631,7 +623,7 @@ class Checkins:
         if self.heard and not _TODAY.search(self.heard):
             return None  # 'how do I focus better at work?'
         now = datetime.now()
-        data, today = self._load(), now.date()
+        data = self._load()
         brief = self._brief(data, now).text
         if brief.startswith("What's the main"):
             started = [t["title"] for t in self.tasks.store.load() if t["status"] == "in_progress"]

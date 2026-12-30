@@ -1347,8 +1347,8 @@ class Face:
                  on_ask=None, on_bar_quiet=None, on_bar_cancel=None, camera_index=0,
                  settings_path=SETTINGS_FILE, on_bar_mic=None, on_bar_open=None, name="Assistant",
                  ask_key_label="Ctrl+Alt+Space", hide_from_capture=False, on_visible=None,
-                 on_bar_reads=None, bar_reads=True, on_bar_room=None, on_bar_new=None, on_bar_talk=None,
-                 on_bar_voice=None, on_bar_email=None, on_bar_skills=None):
+                 on_bar_reads=None, bar_reads=True, on_bar_room=None, on_bar_talk=None,
+                 on_bar_email=None, on_bar_skills=None):
         self.model = FaceModel()
         self.on_error = on_error
         self.name = name                    # the assistant's name: window titles and menu labels
@@ -1372,9 +1372,7 @@ class Face:
         # the quick bar (only when the assistant passes on_ask): see quickbar.py
         self.on_ask, self.on_bar_quiet, self.on_bar_cancel = on_ask, on_bar_quiet, on_bar_cancel
         self.on_bar_reads, self.bar_reads = on_bar_reads, bar_reads  # in its plus menu: read answers aloud?
-        self.on_bar_new = on_bar_new        # its New button
-        self.on_bar_talk = on_bar_talk      # its list of conversations: (action, id, value). None: there's no list
-        self.on_bar_voice = on_bar_voice    # the bar shows your last spoken question and its answer
+        self.on_bar_talk = on_bar_talk      # its list of conversations: (action, id, value)
         self.on_bar_email = on_bar_email    # a link to an email was clicked
         self.on_bar_skills = on_bar_skills  # gives the skills for its plus menu: [(name, what it does)]
         self.on_bar_room = on_bar_room      # the bar asks how much of the context window is left
@@ -1498,10 +1496,6 @@ class Face:
     def bar_spoken(self, text):
         """Something you said with the bar open: it's sent (or put in the text box, if that's showing)."""
         self.cmds.put(("bar", "spoken", (text,)))
-
-    def bar_voice(self, question, answer):
-        """Your last spoken question and the answer to it: they're in the bar when you open it."""
-        self.cmds.put(("bar", "voice", (question, answer)))
 
     def bar_listening(self, on=True):
         """Right Ctrl is held with the bar open (on), or that recording was dropped (off)."""
@@ -1710,8 +1704,8 @@ class Face:
                                on_quiet=self.on_bar_quiet, open_flag=self.bar_open,
                                on_reads=self.on_bar_reads, reads=self.bar_reads,
                                on_mic=self.on_bar_mic, on_open=self.on_bar_open, camera=camera, name=self.name,
-                               on_new=self.on_bar_new, on_talk=self.on_bar_talk,
-                               on_room=self.on_bar_room, on_voice=self.on_bar_voice, on_email=self.on_bar_email, skills=self.on_bar_skills,
+                               on_talk=self.on_bar_talk,
+                               on_room=self.on_bar_room, on_email=self.on_bar_email, skills=self.on_bar_skills,
                                settings_path=size_file, mic_level=lambda: self.mic_rms)
             except Exception as e:
                 self.on_error(f"[face] quick bar unavailable: {e}")

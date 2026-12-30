@@ -2,15 +2,14 @@
 import queue
 import threading
 import types
-from datetime import datetime
 from unittest.mock import MagicMock
 
 import pytest
 
 import assistant
-from conversation import Conversation
 from memory import Memory
 from routines import Routines
+from talks import Talks
 from toolbox import Toolbox
 
 NAP = "[2026-12-28 22:00] Sam's uncle sleeps at 2 p.m. every day."
@@ -24,11 +23,11 @@ def app(home):
     a.home, a.name, a.args = home, "Jarvis", types.SimpleNamespace(model="m", ask_tokens=9999, checkin=30, timings=False, no_learn=True)
     a.presence, a.said = MagicMock(face=None), []
     a.speaker = types.SimpleNamespace(cancelled=threading.Event(), reset=lambda: None, wait=lambda: None, say=a.said.append)
-    a.memory, a.convo = Memory(home, "m", a.presence, "Jarvis"), Conversation(home, "m", a.presence, "Jarvis")
+    a.memory, a.convo = Memory(home, "m", a.presence, "Jarvis"), Talks(home, "m", a.presence, "Jarvis")
     home.write_topic("family.md", [NAP, SWIM])
     home.write_topic("health.md", [NUTS])
     home.write_index(["[2026-12-01 10:00] Name is Sam."], {"family.md": "Relatives.", "health.md": "Health."})
-    a.background, a.ask_history, a.asked = queue.Queue(), [], []
+    a.background, a.shown_talk, a.asked = queue.Queue(), None, []
     a._checkin_gap, a.copy_on, a.reminders = lambda: 60, False, MagicMock(pending=lambda: [])
     a.toolbox = Toolbox(lambda messages, tools: a.asked.append(messages) or [])
     a.toolbox.register(Routines(home.routines_path))
@@ -84,14 +83,10 @@ def test_nothing_like_it(app):
 
 
 def test_what_is_forgotten_leaves_the_conversations(app):
-    app.convo.summary = "Sam likes tea. Sam's uncle sleeps at 2 PM."
     app.convo.add("My uncle sleeps at 2 pm", "Sweet dreams to him.")
     app.convo.add("What's for lunch?", "Soup.")
-    app.ask_history = [{"role": "user", "content": "[Time: 1 | my uncle sleeps at 2 p.m.]\n\nShorter"}, {"role": "assistant", "content": "Ok."},
-                       {"role": "user", "content": "When does my uncle sleep?"}, {"role": "assistant", "content": "At 2."}]
     say(app, "Forget about my uncle's sleeping time")
-    assert [t["content"] for t in app.convo.turns] == ["What's for lunch?", "Soup."] and app.convo.summary == "Sam likes tea."
-    assert [m["content"] for m in app.ask_history] == ["Shorter", "Ok."]
+    assert [t["content"] for t in app.convo.turns] == ["What's for lunch?", "Soup."]
     job, about = app.background.get_nowait()
     assert job == "forget" and about("Sam: my uncle sleeps at 2") and not about("My uncle swims well")
 
@@ -101,7 +96,7 @@ def test_forgetting_in_the_bar(app):
     app.presence.face.bar_stream, app.ask_cancel, app.bar_reads = shown.append, threading.Event(), False
     app.handle_ask({"instruction": "forget about sleeping time of my uncle."})
     assert shown[0].startswith("Okay, I've forgotten 1 thing") and NAP not in notes(app)
-    assert not app.ask_history  # or the activity log would have it
+    assert not app.convo.turns  # or the activity log would have it
     app.handle_ask({"instruction": "forget about my trip to Japan"})
     assert shown[1] == assistant.NOT_FOUND
 
@@ -157,13 +152,3 @@ def test_a_schedule_of_somebody_else_is_no_routine(home, text, routine):
     assert Routines(home.routines_path).about(text) == routine
 
 
-def test_the_summary_starts_over_when_something_was_forgotten_meanwhile(app, monkeypatch):
-    for i in range(8):
-        app.convo.add(f"q{i}", f"a{i}")
-
-    def model(*_):
-        app.convo.forget(lambda text: text == "q0")
-        return {"summary": "with q0", "entries": []}
-    monkeypatch.setattr("conversation.ollama_json", model)
-    app.convo.compact()
-    assert app.convo.summary == "" and app.convo.turns[0]["content"] == "q1"

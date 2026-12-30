@@ -10,6 +10,7 @@ from datetime import date, datetime, timedelta
 import pytest
 
 import assistant
+from fakes import FakeTalks
 from routines import (BadSchedule, Routines, next_run, parse_schedule, report_messages, spoken_schedule,
                       task_facts, tidy_report, watched)
 
@@ -343,7 +344,8 @@ def app(home, monkeypatch):
     a.home, a.name = home, "Jarvis"
     a.args = types.SimpleNamespace(checkin=60, model="test-model", quiet="", no_proactive=False, no_learn=True)
     a.presence = types.SimpleNamespace(note=lambda *_: None, set=lambda *_: None, face=None)
-    a.convo = types.SimpleNamespace(add=lambda *turn: a.turns.append(turn))
+    a.convo = FakeTalks()
+    a.turns = a.convo.added
     a.speaker = types.SimpleNamespace(cancelled=threading.Event())
     a.jobs, a.talking, a.dnd = queue.Queue(), threading.Event(), False
     a.last_activity, a.greeted_on = time.time() - 300, datetime.now().date()
@@ -541,7 +543,7 @@ def test_a_waiting_check_in_follows_after_a_yes(app, monkeypatch, waiting, yes, 
     app.routines.store.save([])
     app.checkin_waiting, app.yes_until, app.last_activity = waiting, now + yes, now - quiet_for
     app.last_proactive = app.last_interaction = now - quiet_for  # the routine just spoke
-    app.next_checkin, app.ask_history, app.away, app.greeted_on = now + 2000, [], False, date.today()
+    app.next_checkin, app.away, app.greeted_on = now + 2000, False, date.today()
     app.busy, app.wake_listening, app.bar_is_open = threading.Event(), threading.Event(), lambda: False
     app.args.away, app.running = 10, True
     app.reminders_queued, app.reminders_called = set(), set()

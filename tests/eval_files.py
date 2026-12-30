@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from eval_personality import assistant, make  # noqa: E402  (also replaces the microphone and voice)
+from eval_personality import make  # noqa: E402  (also replaces the microphone and voice)
 
 from longtext import needs_text  # noqa: E402
 from models import DEFAULT_MODEL, set_context_size  # noqa: E402
@@ -73,7 +73,7 @@ def bar(folder, model):
     """The assistant with an empty quick bar."""
     a = make(folder, model, None)
     a.web = None
-    a.ask_cancel, a.ask_history, a.ask_talk, a.told_room, a.screen_on, a.bar_reads = threading.Event(), [], None, None, False, False
+    a.ask_cancel, a.ask_talk, a.shown_talk, a.told_room, a.screen_on, a.bar_reads = threading.Event(), None, None, None, False, False
     a.args.no_learn, a.args.ask_tokens, a.args.stt = True, 9999, "whisper"
     a.memory.select_topics.return_value = {}
     a.toolbox, a._think, a._suggest, a._screen_result = MagicMock(), lambda _: False, lambda *_: None, lambda *_: None

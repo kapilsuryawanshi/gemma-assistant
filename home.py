@@ -142,9 +142,6 @@ class Home:
     def load_settings(self):
         return self.settings.load()
 
-    def save_settings(self, data):
-        self.settings.save(data)
-
     def change_settings(self, **values):
         """Sets some of the settings. The others stay, also when another thread changes one at the same time."""
         self.settings.change(lambda data: data.update(values))

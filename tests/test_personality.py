@@ -6,6 +6,7 @@ from datetime import datetime
 import pytest
 
 import assistant
+from fakes import FakeTalks
 from home import DEFAULT_SOUL, MISSION, OLD_MISSION, RULES_HEADING
 from wording import OFFER, OPENINGS, is_question, is_serious, opening_line, without_offers
 
@@ -85,12 +86,12 @@ def app(home):
     a = object.__new__(assistant.Assistant)
     a.home, a.name, a.before, a.sent = home, "Jarvis", [], []
     a.args = types.SimpleNamespace(model="m")
-    a.convo = types.SimpleNamespace(messages=lambda: a.before, summary="", add=lambda *_: None)
+    a.convo = FakeTalks(lambda: a.before)
     a.memory = types.SimpleNamespace(notes_block=lambda _: "", core_block=lambda: "", recent_topics=[],
                                      care=types.SimpleNamespace(seeded=True, pick=lambda: None, mark_asked=lambda _: None,
                                                                 not_closed=list))
     a.goals, a.reminders = None, types.SimpleNamespace(pending=lambda: [], remove=lambda _: None)
-    a.presence = types.SimpleNamespace(note=lambda *_, **__: None)
+    a.presence = types.SimpleNamespace(face=None, note=lambda *_, **__: None)
     a.speaker = types.SimpleNamespace(cancelled=types.SimpleNamespace(is_set=lambda: False))
     a.last_day_notes = lambda: (None, [])
     a._checkin_gap = lambda: 60

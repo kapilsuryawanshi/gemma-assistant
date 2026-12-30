@@ -289,16 +289,15 @@ def test_the_greeting_gets_nothing_about_it(home):
     a = object.__new__(assistant.Assistant)
     a.home, a.name, a.sent, a.goals = home, "Jarvis", [], None
     a.args, a.screen_on = types.SimpleNamespace(model="m"), False
-    a.presence = types.SimpleNamespace(note=lambda *_, **__: None)
+    a.presence = types.SimpleNamespace(face=None, note=lambda *_, **__: None)
     a.speaker = types.SimpleNamespace(cancelled=types.SimpleNamespace(is_set=lambda: False))
     a.reminders = types.SimpleNamespace(pending=lambda: [])
     a.memory, a._checkin_gap = Memory(home, "m", a.presence, "Jarvis"), lambda: 60
     a.memory.care.likeness = Alike()
     a.memory.care.mark_seeded()
-    a.convo = assistant.Conversation(home, "m", a.presence, "Jarvis")
-    a.convo.summary = "The son had a fever. The wake word works."
-    a.convo.add("My son has a fever", "Poor him.")
-    a.convo.add("The deck is finished", "Well done.")
+    a.convo = assistant.Talks(home, "m", a.presence, "Jarvis")
+    a.convo.add("My son has a fever", "Poor him.", talk=a.convo.checkins())
+    a.convo.add("The deck is finished", "Well done.", talk=a.convo.checkins())
     a.memory.recent_topics = {"family.md": ["Son is sick.", "Plays chess."]}
     home.write_topic("family.md", ["Son is sick.", "Plays chess."])
     home.write_index(["Name is Kapil.", "Son is sick."], {"family.md": "Relatives."})
@@ -312,4 +311,4 @@ def test_the_greeting_gets_nothing_about_it(home):
     a.memory.care.close(SICK, create=True)
     a.proactive("morning", 0)
     assert not any(w in a.sent[1] for w in ("fever", "Son is sick", "was unwell"))
-    assert [w for w in ("wake word", "deck", "chess", "microphone") if w not in a.sent[1]] == []
+    assert [w for w in ("deck", "chess", "microphone") if w not in a.sent[1]] == []

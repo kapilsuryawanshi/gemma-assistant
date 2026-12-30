@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 import pytest
 
 import assistant
+from fakes import FakeTalks
 from memory import REMINDER_NOTE
 from reminders import Reminders, parse_duration, similar_word
 
@@ -271,8 +272,8 @@ def heard(home):
     said = []
     a.name, a.args = "Jarvis", types.SimpleNamespace(checkin=60)
     a.presence = types.SimpleNamespace(note=lambda *_: None, set=lambda *_: None, face=None)
-    a.convo = types.SimpleNamespace(add=lambda *_: None, forget=lambda _about: None)
-    a.background, a.ask_history = types.SimpleNamespace(put=lambda _job: None), []
+    a.convo = FakeTalks()
+    a.background = types.SimpleNamespace(put=lambda _job: None)
     a.memory = types.SimpleNamespace(
         forget=lambda what, notes=None: [what], stopped_asking=[], maybe=[], mentions=lambda *_: lambda _text: False)
     a.reminders = Reminders(home, "test-model")
@@ -485,8 +486,12 @@ def reply_lines(monkeypatch, *messages):
 
     class Reply:
         status_code = 200
-        __enter__ = lambda self: self
-        __exit__ = lambda self, *_: False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
 
         def iter_lines(self):
             for m in messages:

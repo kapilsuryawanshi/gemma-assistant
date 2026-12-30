@@ -417,7 +417,7 @@ def talk(model, ask):
         a.presence = MagicMock()
         a.goals = goals_in(folder, GOALS, None)
         a.memory = assistant.Memory(a.home, model, a.presence, a.name)
-        a.convo = assistant.Conversation(a.home, model, a.presence, a.name)
+        a.convo = assistant.Talks(a.home, model, a.presence, a.name)
         a.reminders = assistant.Reminders(a.home, model)
         for said, need, never in TALK:
             answer = "".join(assistant.strip_context_echo(assistant.stream_chat(model, a.messages_for(said, [], history=[]))))

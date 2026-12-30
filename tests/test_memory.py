@@ -37,7 +37,7 @@ def bot(tmp_path):
     b.home, b.presence, b.said = home, mock.MagicMock(face=None), []
     b.memory = assistant.Memory(home, "no-model", b.presence, "Gemma")
     b.toolbox = assistant.Toolbox(None)
-    b.convo, b.ask_history, b.background = assistant.Conversation(home, "no-model", b.presence, "Gemma"), [], mock.MagicMock()
+    b.convo, b.background = assistant.Talks(home, "no-model", b.presence, "Gemma"), mock.MagicMock()
     b._checkin_gap = lambda: 60
     b.say_fixed = lambda text, copy=False: b.said.append(text)
     return b

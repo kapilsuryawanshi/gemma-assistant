@@ -15,7 +15,8 @@ def bar(tmp_path, monkeypatch):
         pytest.skip("needs a screen")
     root.withdraw()
     monkeypatch.setattr(quickbar, "bring_to_front", lambda _win: None)
-    b = quickbar.QuickBar(root, root, on_submit=lambda _r: None, on_talk=lambda *a: b.did.append(a), page_path=tmp_path / "conversation.md")
+    b = quickbar.QuickBar(root, root, on_submit=lambda _r: None, on_talk=lambda *a: b.did.append(a))
+    b.page_path = tmp_path / "conversation.md"
     b.did = []
     b.open()
     yield b
@@ -55,15 +56,9 @@ def test_a_closed_window_stops_looking(bar):
 
 def test_only_pressing_new_starts_a_conversation(bar):
     bar.close()
-    bar.last_used = -99999
     bar.open()
     assert not bar.did
     bar._new_pressed()
     assert bar.did == [("new", None, None)]
 
 
-def test_no_link_without_pages(bar):
-    b = quickbar.QuickBar(bar.root, bar.root, on_submit=lambda _r: None)
-    assert not hasattr(b, "page_link")
-    b.show_page()
-    assert b.page is None

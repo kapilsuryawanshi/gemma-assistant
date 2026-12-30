@@ -19,7 +19,6 @@ from pathlib import Path
 
 from home import write_safely
 from meetings import AWAY, NOT_ANSWERED, TENTATIVE, UNSURE
-from outlook import OutlookError
 from tasks import NO_GOAL, _content, _same_word, _words
 
 NOT_WORK = "Not work"      # what belongs to this 'project' is left out of every report

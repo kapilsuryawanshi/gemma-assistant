@@ -6,6 +6,7 @@ import types
 import pytest
 
 import assistant
+from fakes import FakeTalks
 import ollama_client
 from ollama_client import CutOff, stream_chat
 
@@ -42,11 +43,11 @@ def app(home):
     a.hearing = None
     a.args = types.SimpleNamespace(model="m", stt="whisper", timings=False)
     a.home, a.name, a.wake, a.screen_on, a.told_room = home, "Jarvis", None, False, None
-    a.notes, a.said, a.turns, a.answers = [], [], [], []
+    a.notes, a.said, a.turns = [], [], []
     a.presence = types.SimpleNamespace(face=None, note=lambda text, end="\n": a.notes.append(text), set=lambda *_: None,
                                        react=lambda *_: None)
     a.speaker = types.SimpleNamespace(cancelled=threading.Event(), reset=lambda: None, wait=lambda: None, say=a.said.append)
-    a.convo = types.SimpleNamespace(messages=lambda: list(a.turns))
+    a.convo = FakeTalks(lambda: a.turns)
     a.models = types.SimpleNamespace(get=lambda _: None)
     a._bubble_begin = a._bubble_end = lambda: None
     a.busy, a.reading_ahead = threading.Event(), threading.Lock()
@@ -138,12 +139,12 @@ def bar_app(app, monkeypatch):
     shown, there = [], threading.Event()
     app.presence.face = types.SimpleNamespace(bar_room=lambda *answer: (shown.append(answer), there.set()))
     app.text_system_prompt = lambda: "x" * 3800  # 1,000 tokens
-    app.ask_history, app.room_asked = talk(4), 0
+    app.convo.messages, app.room_asked = lambda **_: talk(4), 0
     monkeypatch.setattr(assistant, "context_room", lambda _: 8192)
 
     def room(**bar):
         there.clear()
-        app.on_bar_room({"new": False, "spoken": [], "text": "", "pictures": 0, **bar})
+        app.on_bar_room({"text": "", "pictures": 0, **bar})
         assert there.wait(3)
         return shown[-1]
     app.room = room
@@ -152,8 +153,6 @@ def bar_app(app, monkeypatch):
 
 def test_the_bar_shows_what_the_next_request_leaves_free(bar_app):
     assert bar_app.room() == (8192 - 1400, 8192, False)
-    assert bar_app.room(new=True)[0] == 8192 - 1000  # New: the conversation is gone
-    assert bar_app.room(spoken=[("a" * 380, "b" * 380)])[0] == 8192 - 1600
     assert bar_app.room(text="t" * 3800)[0] == 8192 - 2400
     assert bar_app.room(pictures=1)[0] == 8192 - 1400 - assistant.PICTURE_ROOM
 

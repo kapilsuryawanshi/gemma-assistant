@@ -75,10 +75,12 @@ def test_outside_windows_it_is_never_a_call(monkeypatch):
 def busy(monkeypatch):
     """An assistant that would have everything to say. tick(idle): one round of its scheduler."""
     a = assistant.Assistant.__new__(assistant.Assistant)
-    flag = lambda: types.SimpleNamespace(is_set=lambda: False)
+
+    def flag():
+        return types.SimpleNamespace(is_set=lambda: False)
     a.args = types.SimpleNamespace(away=10, quiet="", no_proactive=False, checkin=45)
     a.busy, a.talking, a.wake_listening, a.jobs = flag(), flag(), flag(), queue.Queue()
-    a.ask_history, a.ask_end_queued, a.dnd, a.away, a.greeted_on = [], False, False, False, date.today()
+    a.dnd, a.away, a.greeted_on = False, False, date.today()
     a.last_activity = a.last_proactive = a.last_interaction = a.next_checkin = 0.0
     a.bar_is_open = lambda: False
     a.reminders_queued, a.reminders_called = set(), set()

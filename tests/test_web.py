@@ -371,7 +371,7 @@ def jarvis(net, home, monkeypatch):
     a.speaker.cancelled, a.talking, a.ask_cancel = threading.Event(), threading.Event(), threading.Event()
     a.speaker.reset = a.speaker.cancelled.clear
     a.presence.face.bar_open.is_set.return_value = False
-    a.convo.messages.return_value, a.answers, a.ask_history = [], [], []
+    a.convo.messages.return_value, a.convo.so_far.return_value, a.convo.handled, a.shown_talk = [], "", False, None
     a.convo.needs_compaction.return_value = False
     a.checkins = a.goals = None
     a.memory.core_block.return_value = ""
@@ -390,8 +390,9 @@ def test_a_spoken_answer_from_the_web(jarvis):
     said = [c.args[0] for c in jarvis.speaker.say.call_args_list]
     assert said == ["Let me look that up.", "It's sunny, says weather.example."]
     assert len(jarvis.sent) == 1 and "Text of https://weather.example/pune" in jarvis.sent[0][1]["content"]
-    jarvis.convo.add.assert_called_once_with("What's the weather in Pune?", "It's sunny, says weather.example.")
-    assert "https://weather.example/pune" in jarvis.answers[-1]
+    jarvis.convo.add.assert_called_once()
+    assert jarvis.convo.add.call_args.args == ("What's the weather in Pune?", "It's sunny, says weather.example.")
+    assert "https://weather.example/pune" in jarvis.convo.add.call_args.kwargs["sources"]
     jarvis.background.put.assert_called_once_with(("learn", "What's the weather in Pune?", "(answered from the internet)"))
 
 
@@ -409,8 +410,7 @@ def bar(a, text, **extra):
 def test_the_quick_bar_answers_from_the_web_with_sources(jarvis):
     shown = bar(jarvis, "What's the weather in Pune?")
     assert shown.startswith("It's sunny, says weather.example.\n\nSources:\n- Pune weather: https://weather.example/pune")
-    assert jarvis.ask_history == [{"role": "user", "content": "What's the weather in Pune?"},
-                                  {"role": "assistant", "content": "It's sunny, says weather.example."}]
+    assert jarvis.convo.add.call_args.args == ("What's the weather in Pune?", "It's sunny, says weather.example.")
     assert not jarvis.memory.select_topics.called
 
 
@@ -519,7 +519,7 @@ def test_going_on_about_the_last_search(net):
 def talk(jarvis, home, monkeypatch):
     """jarvis, for handle_text: the model picks no function, and says jarvis.reply."""
     a = jarvis
-    a.convo = assistant.Conversation(home, "m", a.presence, a.name)
+    a.convo = assistant.Talks(home, "m", a.presence, a.name)
     a.called, a.offered, a.calls, a.reply = None, None, [], ["I don't have ", "live data. ", "Sorry!"]
     a._checkin_gap, a.system_prompt = lambda: 60, lambda: ""
     a.messages_for = lambda text, *_, **__: [{"role": "user", "content": text}]
@@ -571,7 +571,7 @@ def test_the_quick_bar_searches_when_it_does_not_know(talk, net):
 
 
 def test_the_quick_bar_keeps_notes_out_of_the_search(talk):
-    talk.ask_history = [{"role": "user", "content": "[Time: now | Notes: secret]\n\nHow is the Nifty?"}, {"role": "assistant", "content": "Fine."}]
+    talk._bar_messages({"role": "user", "content": "[Time: now | Notes: secret]\n\nHow is the Nifty?"}, {"role": "assistant", "content": "Fine."})
     talk._command_in_bar = lambda req: False
     bar(talk, "Search the web")
     assert "How is the Nifty?" in talk.prompts[0] and "secret" not in talk.prompts[0]

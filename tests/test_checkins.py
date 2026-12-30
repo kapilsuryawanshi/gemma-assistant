@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta
 import pytest
 
 import assistant
+from fakes import FakeTalks
 import tasks
 from checkins import Checkins, note_day
 from care import Care
@@ -186,14 +187,6 @@ def test_a_scheduled_job_already_said_it(c):
     assert c.pick(NOW).kind == "doing"
 
 
-def test_a_mention_is_said_once(c):
-    c.mention("backup", "The backup failed.")
-    c.mention("backup", "The backup failed twice.")
-    assert raise_it(c).text == "The backup failed twice."
-    assert c.asked is None
-    assert c.pick(NOW).kind != "mention"
-
-
 def test_a_broken_file_starts_over(c):
     c.path.write_text('{"asked": 3, "log"', encoding="utf-8")
     assert c.pick(NOW)
@@ -211,7 +204,9 @@ def heard(home):
     a.home, a.next_checkin = home, 0
     a.presence = types.SimpleNamespace(note=lambda *_, **__: None, set=lambda *_: None, face=None)
     a.speaker = types.SimpleNamespace(cancelled=threading.Event())
-    a.convo = types.SimpleNamespace(add=lambda *turn: said.append(turn[1]), messages=lambda: [], needs_compaction=lambda: False, day=lambda day: [])
+    a.convo = FakeTalks()
+    a.convo.add = lambda _user, answer, **_: said.append(answer)
+    a.convo.add_own = lambda _kind, text, _sources: said.append(text)
     a.memory = types.SimpleNamespace(forgot_just_now=lambda: False, care=Care(home), recent_topics=[],
                                      select_topics=lambda *_, **__: [])
     a.reminders, a.tasks = assistant.Reminders(home, "test-model"), tasks.Tasks(home.tasks_path)

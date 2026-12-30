@@ -23,11 +23,10 @@ import re
 import threading
 import time
 import unicodedata
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import document
-from activity import Activity
-from conversation import MAX_HISTORY, Conversation, said_at
+from activity import Activity, short
 from document import Document
 from home import write_safely
 from memory import plain_words, same_word
@@ -35,6 +34,7 @@ from ollama_client import Interrupted, context_room, ollama_json
 from toolbox import Tool
 from wording import is_recital
 
+MAX_HISTORY = 24         # most messages sent at once, if the page falls behind
 KEEP = 6                 # the last messages stay word for word, or "make it shorter" is about nothing
 NOTE_AT = 4              # this many new messages are worked into the page at a quiet moment
 BEHIND_AT = 6            # with this many, it isn't put off until it's quiet: it's done as soon as the model is free
@@ -48,6 +48,7 @@ OFFERED = 15             # conversations to choose from by voice
 DELETED_DAYS = 30        # how long what you deleted is still there
 CHECKINS = "Check-ins"   # the conversation with what the assistant brings up by itself
 NEW = "New conversation"
+EARLIER = "Earlier conversations"  # the page made of the summary that older versions kept
 
 _CONTINUE = re.compile(r"\b(?:continue|carry on|go(?:ing)? on|pick(?:ing)? up|resume|re-?open|(?:go|get|going|getting|come|coming) back to|back to|"
                        r"where (?:we|were we|did we)|left off|(?:switch|change|go|open)\b.{0,40}\b(?:conversation|talk|chat)|"
@@ -70,6 +71,14 @@ _SMALL_WORDS = frozenset("""a an the and or of in on at to for with from by abou
     doing done tell know say said please""".split())
 _GOING_ON = frozenset("""let lets back continue carry pick resume reopen open left off switch change come coming want last previous earlier
     conversation conversations talk talks chat document more go work start okay ok""".split())
+
+
+def said_at(turn):
+    """When a message was said. Now, if it's from before the date was kept."""
+    try:
+        return datetime.strptime(f"{turn['date']} {turn['time'][-5:]}", "%Y-%m-%d %H:%M")
+    except (KeyError, ValueError):
+        return datetime.now()
 
 
 def _short(text, longest=48):
@@ -141,13 +150,13 @@ class Talk:
 PICTURE_WAS = "\n(A picture was attached here.)"
 
 
-class Talks(Conversation):
+class Talks:
     """All conversations, and which one is going on."""
 
     def __init__(self, home, model, presence, name, on_change=None):
         """on_change(): a page, a name or the conversation that's going on is different now."""
         self.home, self.model, self.presence, self.name = home, model, presence, name
-        self.on_change, self.listed, self.summary = on_change, [], ""
+        self.on_change, self.listed = on_change, []
         self.sent = 8000  # characters of the page that go to the model; the page itself can be longer
         self.try_at = 0.0
         self.handled = False  # what you said was about the conversations themselves (see EarlierTalks)
@@ -180,8 +189,8 @@ class Talks(Conversation):
             data = json.loads(self.home.conversation_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             data = {}
-        self.summary = data.get("summary", "")
         came = self._from_before(data)
+        self._from_summary(data.get("summary"))
         known = {t.file for t in self.all}
         for path in self.home.pages.glob("*.md"):
             if path.name not in known and (talk := self._from_page(path)):
@@ -217,6 +226,15 @@ class Talks(Conversation):
             self._write_page(talk)
             self._keep(talk)
         return found[-1] if found and (data.get("turns") or data.get("page")) else None
+
+    def _from_summary(self, summary):
+        """From before there were pages: the summary of all that was said becomes a page of its own, the oldest one."""
+        lines = [f"- {s}" for s in re.split(r"(?<=[.!?])\s+", summary or "") if s.strip()]
+        if lines:
+            when = min((min(t.started, t.last or t.started) for t in self.all), default=time.time()) - 1
+            talk = Talk(page="\n".join([f"# {EARLIER}", "", "## Summary", "", *lines, ""]), started=when, last=when)
+            self._write_page(talk)
+            self._keep(talk)
 
     def _from_page(self, path):
         """A page without messages, such as one from before, or one that you put there."""
@@ -263,7 +281,7 @@ class Talks(Conversation):
     def save(self):
         """Which conversation is going on."""
         with self.lock:
-            data = {"summary": self.summary, "current": self.talk.id, "back_to": self.back_to}
+            data = {"current": self.talk.id, "back_to": self.back_to}
             write_safely(self.home.conversation_path, json.dumps(data, indent=1, ensure_ascii=False))
 
     def _read_page(self, talk):
@@ -632,7 +650,9 @@ class Talks(Conversation):
 
     def messages(self, talk=None, pictures=False):
         """What the model gets word for word: the last few messages, and all that aren't on the page yet. The first
-        one stays the same until the page changes, so Ollama can reuse what it has read (see Conversation)."""
+        one stays the same until the page changes: with a window that slides forward each turn, Ollama would have to
+        read the whole conversation again before every answer. Replies that recited the background note are left
+        out, with the message each answered, so that the model doesn't copy that."""
         with self.lock:
             turns = [t for t in (self.talk if talk is None else talk).turns if not t.get("old")][-MAX_HISTORY:]
         out = []
@@ -643,6 +663,12 @@ class Talks(Conversation):
                 continue
             out.append({"role": t["role"], "content": t["content"], **({"images": t["images"]} if pictures and t.get("images") else {})})
         return out
+
+    def just_now(self, n=4, minutes=30):
+        """The last messages, if you're still talking: 'search for it' isn't about something from yesterday."""
+        if not self.turns or datetime.now() - said_at(self.turns[-1]) > timedelta(minutes=minutes):
+            return []
+        return self.messages()[-n:]
 
     def exchanges(self):
         """[(what you said, or "" if it spoke up by itself, the answer)] in this conversation, to look back at."""
@@ -672,14 +698,40 @@ class Talks(Conversation):
             return any(same_word(w, t) for w in asked for t in there)
         return bool(self.talk is not None and on(self.talk)) and not any(on(t) for t in self.earlier())
 
+    def _unasked(self, turn):
+        """Is this a note for something it said by itself, and not your words?"""
+        return turn["role"] == "user" and turn["content"].startswith(f"({self.name} spoke up on its own")
+
+    def log_words(self, id, name, said):
+        """What you asked, in the activity log, when there's no page to see what's new. said: [(when, words)]."""
+        days = {}
+        for when, words in said:
+            days.setdefault(when.date(), []).append((when, f'{self.home.user_name()} said: "{short(words, 160)}"'))
+        for some in days.values():
+            self.log(self.activity.add, some[0][0], some[-1][0], id, name, [ln for _, ln in some])
+
+    def log(self, change, *args):
+        """Changes the activity log: change is one of its methods. A file that can't be written stops nothing."""
+        try:
+            return change(*args)
+        except OSError as e:
+            self.presence.note(f"[activity] not written down: {e}")
+            return None
+
     def not_logged(self, day):
+        """What was said on a day (YYYY-MM-DD) and isn't in the activity log yet."""
         with self.lock:
             turns = [t for talk in self.all for t in talk.turns if t.get("date") == day and not t.get("noted")]
         return sorted(turns, key=said_at)
 
     def day(self, day):
-        """The conversations of a day, with the names they have now."""
-        return [{**e, "name": talk.name} if (talk := self.find(e["id"])) else e for e in super().day(day)]
+        """The conversations of a day (see activity.py), with the names they have now."""
+        try:
+            entries = self.activity.day(day)
+        except OSError as e:
+            self.presence.note(f"[activity] couldn't be read: {e}")
+            return []
+        return [{**e, "name": talk.name} if (talk := self.find(e["id"])) else e for e in entries]
 
     def forget(self, about):
         """Leaves out the exchanges that about(text) is true for, in all conversations, and the lines of the page of

@@ -7,6 +7,7 @@ from datetime import date
 import pytest
 
 import assistant
+from fakes import FakeTalks
 import tasks
 from toolbox import Toolbox
 
@@ -461,7 +462,7 @@ def heard(home):
     a, said = assistant.Assistant.__new__(assistant.Assistant), []
     a.presence = types.SimpleNamespace(note=lambda *_: None, set=lambda *_: None, face=None)
     a._checkin_gap = lambda: 0
-    a.convo = types.SimpleNamespace(add=lambda *_: None)
+    a.convo = FakeTalks()
     a.memory = types.SimpleNamespace(forgot_just_now=lambda: False)
     a.reminders = assistant.Reminders(home, "test-model")
     a.toolbox = Toolbox(lambda messages, schemas: hear.calls)

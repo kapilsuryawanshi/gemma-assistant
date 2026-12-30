@@ -135,7 +135,6 @@ from audio import (MIC_RATE, SENTENCE_END, PushToTalk, Speaker, WhisperSTT, beep
 from behaviour import Behaviour
 from calls import Calls
 from checkins import Checkins, Topic, note_day
-from conversation import COMPACT_CHUNK, Conversation
 from debrief import Debriefs
 from desktop import ask_for_folder, grab_screen_under_mouse, idle_seconds
 from emails import Emails
@@ -212,7 +211,6 @@ LEARN_AGAIN = 60     # seconds before what couldn't be learned is tried again ..
 LEARN_TRIES = 10     # ... each time a minute later, and how often in a row (about 45 minutes in all)
 IDLE_BEFORE_BACKGROUND = 20   # seconds of quiet before memory learning/summaries run
 PAST_CHARS_PER_TURN = 2500    # cap on what's loaded when you ask about a past day
-ASK_OVER_AFTER = 1800         # a quick-bar conversation left alone this long is over: what you asked is logged
 SUGGEST_AGAIN = 1.0           # seconds after a tap of Right Ctrl before it goes on with what you could ask next
 BAR_IN_USE = 300              # seconds after you last used the quick bar in which it doesn't speak up by itself
 ANSWER_SECONDS = 180          # what you say this soon after it asked you something goes with the check-ins
@@ -276,24 +274,7 @@ TEXT_RULES = (
     "in {name}'s voice, as {name}."
 )
 
-ASK_ACTIONS = {
-    "reply": ("Write a reply to the message below, as me, ready to send. Match its tone, formality "
-              "and language, and answer what it asks. Don't invent facts, dates or promises I "
-              "haven't given you; put a short [placeholder] where one is needed."),
-    "summarize": "Summarize the text below in a few short bullet points, most important first.",
-    "fix": ("Correct the spelling, grammar and punctuation of the text below. Keep my wording, "
-            "tone, language and line breaks otherwise. Return only the corrected text."),
-    "rewrite": ("Rewrite the text below so it reads clearly and concisely, keeping its meaning, "
-                "tone and language. Return only the rewritten text."),
-    "transcribe": ("Write out the text in the attached picture, or in the text below, exactly as "
-                   "written, as clean plain text in the same order. Don't add anything."),
-    "translate": ("Translate the text below into English, or into the language I ask for. "
-                  "Return only the translation."),
-}
-
-ASK_LABELS = {"reply": "Reply to this", "summarize": "Summarize", "fix": "Fix grammar",
-              "rewrite": "Rewrite", "transcribe": "Transcribe", "translate": "Translate"}
-ASK_KEEP = 20                 # at least this many messages (10 exchanges) of the quick bar's conversation go to the model
+LEFT_OUT_AT_ONCE = 6          # messages, when the context window is too small for all of them
 # Asked for in the quick bar, this is about a text, also when it mentions a task or a reminder
 WRITING = re.compile(r"(?:^\W*|[.,;:!?]\s*|\b(?:can|could|would|will) you (?:please )?|\bplease |\bhelp me (?:to )?)"
                      r"(?:write|draft|compose|rewrite|reword|rephrase|translate|proofread|summari[sz]e|shorten|correct|fix|reply|make it)\b",
@@ -462,8 +443,7 @@ class Assistant:
             self.speaker.on_speech = self._bubble_text
         self.transcribe = LongSpeech(WhisperSTT() if args.stt == "whisper" else transcribe_with_ollama)
         self.memory = Memory(self.home, args.model, self.presence, self.name)
-        self.convo = (Conversation(self.home, args.model, self.presence, self.name) if args.history == "summary" else
-                      Talks(self.home, args.model, self.presence, self.name, self._page_changed))
+        self.convo = Talks(self.home, args.model, self.presence, self.name, self._page_changed)
         self.reminders = Reminders(self.home, args.model)
         self.toolbox = Toolbox(lambda messages, tools: ollama_tools(args.tool_model or args.model, messages, tools))
         self.goals = Goals(self.home.goals_path, lambda prompt, schema: ollama_json(args.model, prompt, schema))
@@ -523,12 +503,12 @@ class Assistant:
         self.wrapup = self.checkins.wrapup = WrapUp(
             self.home.wrapup_path, self.tasks, self.goals, self.evidence, self.reviews, self.meetings, self.emails, self.sorter, self.debriefs,
             self.finished, doing=self.checkins.doing_on, ends=work_hours(args.work_hours)[1],
-            talked_about=lambda day: [e["name"] for e in self.convo.activity.day(day)] if self._paged() else [])
+            talked_about=lambda day: [e["name"] for e in self.convo.activity.day(day)])
         self.reports = Reports(self.home.reports_folder, self.home.reports_path,
                                WorkFacts(Projects(self.home.reports_folder / "projects.md"), self.tasks, self.evidence, self.goals, self.meetings, self.debriefs,
                                          self.finished, self.emails, doing=self.checkins.doing_on),
                                lambda prompt, schema: ollama_json(args.model, prompt, schema), copy=self._copy_draft, note=self.presence.note, on_start=self._report_started)
-        self.earlier = EarlierTalks(self.convo, self.show_page) if self._paged() else None
+        self.earlier = EarlierTalks(self.convo, self.show_page)
         for module in (self.skills, self.earlier, self.debriefs, self.wrapup, self.reports, self.planner, self.sorter, self.emails, self.checkins, self.reviews, self.results, self.finished, self.evidence, self.goals, self.reminders, self.tasks, self.meetings, self.routines, self.behaviour, self.thinking, self.filing, self.steps, self.web):  # an answer to a check-in comes first
             if module:
                 self.toolbox.register(module)
@@ -539,11 +519,8 @@ class Assistant:
         self.next_documents = time.time() + 120  # when to see if you finished a document
         self.next_scan = 0.0                   # when to see if the notes need looking through (check-ins)
 
-        self.ask_history = []                  # the quick bar's little conversation
         self.room_asked = 0                    # how often the bar asked for its room (only the last one is answered)
         self.ask_cancel = threading.Event()    # set = stop writing the quick-bar answer
-        self.ask_last = 0.0                    # when the quick bar's conversation was last used
-        self.ask_end_queued = False            # what you asked is about to be logged
         self.housekeeping_at = self._next_housekeeping()  # the weekly memory tidy (Sunday 00:00)
         self.jobs = queue.Queue()              # main work: speech, quick-bar requests, proactive events
         self.background = queue.Queue()        # memory learning and summarizing
@@ -674,13 +651,13 @@ class Assistant:
 
     def _asks_in_bar(self):
         """Does what you say go to the quick bar, which opens for it?"""
-        return self.bar_is_open() or self._paged() and self.presence.face is not None and self.presence.face.bar_ready.is_set()
+        return self.bar_is_open() or self.presence.face is not None and self.presence.face.bar_ready.is_set()
 
     def _open_for_voice(self):
         """You've started talking: opens the quick bar, so that you see which conversation this goes to, and your
-        words. Not in the old way of keeping the conversation, or without a window."""
+        words. Not without a window."""
         self.voice_shot, self.voice_opens = None, 0.0
-        if not self._paged() or not self._asks_in_bar():
+        if not self._asks_in_bar():
             return False
         self._choose_talk()
         self.voice_opens = now = time.time()
@@ -880,17 +857,10 @@ class Assistant:
         long = max(0, tokens(self.args.model, [{"role": "user", "content": said}]) - TURN_ROOM // 2)
         return self._that_fits(self.convo.messages(), system, TURN_ROOM + long + (PICTURE_ROOM if self.screen_on else 0))
 
-    def _bar_history(self, system, msg=None, conversation=None):
+    def _bar_history(self, system, msg=None):
         """The same for a request in the quick bar. msg: the new request, if it's there already."""
-        if self._paged():
-            conversation = self.convo.messages(pictures=True)
-        elif conversation is None:
-            conversation = self.ask_history
         size = 0 if msg is None else tokens(self.args.model, [msg]) + PICTURE_ROOM * len(msg.get("images") or ())
-        # Old messages are left out several at once: when one goes each time, the start is never the same, and
-        # Ollama has to read all of it again for each request.
-        old = max(0, len(conversation) - ASK_KEEP) // COMPACT_CHUNK * COMPACT_CHUNK
-        history = [{k: v for k, v in m.items() if k in ("role", "content", "images")} for m in conversation[old:] if not m.get("old")]
+        history = self.convo.messages(pictures=True)
         pictures = PICTURE_ROOM * sum(len(m.get("images") or ()) for m in history)
         return self._that_fits(history, system, max(TURN_ROOM, size) + pictures)
 
@@ -913,12 +883,11 @@ class Assistant:
     def _bar_uses(self, bar):
         """About how many tokens go along with the next request in the quick bar, before what you say."""
         system = self.text_system_prompt()
-        spoken = [{"role": role, "content": text} for said in bar["spoken"] for role, text in zip(("user", "assistant"), said)]
         text = bar["text"]
         if text and (room := self._too_long(text, system)):  # then only the notes about it go along
             text = text[:self._notes_size(room, system)]
         attached = {"role": "user", "content": text, "images": [None] * bar["pictures"]}
-        history = self._bar_history(system, attached, ([] if bar["new"] else self.ask_history) + spoken)
+        history = self._bar_history(system, attached)
         messages = [{"role": "system", "content": system}, *history, attached]
         return tokens(self.args.model, messages) + PICTURE_ROOM * sum(len(m.get("images") or ()) for m in messages)
 
@@ -965,8 +934,8 @@ class Assistant:
         if not missing:
             return
         text, source = joined_texts(missing)
-        before = self.convo.messages() if self._paged() else self.ask_history
-        last = [next((self._without_note(m["content"]) for m in reversed(before) if m["role"] == role), "") for role in ("user", "assistant")]
+        before = self.convo.messages()
+        last = [next((m["content"] for m in reversed(before) if m["role"] == role), "") for role in ("user", "assistant")]
         self.presence.set("thinking", "Working out what to do")
         try:
             again = needs_text(lambda prompt, schema: ollama_json(self.args.model, prompt, schema, self.ask_cancel),
@@ -980,14 +949,8 @@ class Assistant:
             req.update(context=text, source=source)
 
     # ---------------------------------------------------------- the conversation as a page (see talks.py)
-    def _paged(self):
-        return isinstance(getattr(self, "convo", None), Talks)
-
     def _bar_messages(self, question, answer, attached=False, talk=None, aside=False, shown=None, sources=""):
         """Keeps an exchange in the quick bar. See Talks.add for the rest."""
-        if not self._paged():
-            self.ask_history = self.ask_history + [question, answer]
-            return
         self.convo.add(self._without_note(question["content"]), answer["content"], talk=talk, aside=aside, attached=attached,
                        images=question.get("images"), shown=shown, sources=sources)
         self._show_talks()
@@ -1000,9 +963,7 @@ class Assistant:
     def _add(self, text, answer, aside=False, sources=""):
         """Keeps an exchange by voice, without the quick bar. aside: a command, which isn't for the page."""
         sources = sources or self._email_links(answer)
-        if not self._paged():
-            self.convo.add(text, answer)
-        elif not (aside and self._was_about_talks()):
+        if not (aside and self._was_about_talks()):
             self.convo.add(text, answer, aside=aside, sources=sources)
             self._show_talks(reload=True)
 
@@ -1010,9 +971,6 @@ class Assistant:
         """Keeps what it said by itself."""
         if self.debriefs and kind not in ("debrief", "reminder"):
             self.debriefs.drop_question()  # what you say next isn't about the meeting any more
-        if not self._paged():
-            self.convo.add(f"({self.name} spoke up on its own: {kind})", text)
-            return
         self.convo.add_own(kind, text, self._email_links(text))
         if "?" in text and kind != "reminder":
             self.awaiting = time.time()
@@ -1044,7 +1002,7 @@ class Assistant:
 
     def _was_about_talks(self):
         """Was that a command such as "new conversation"? Those aren't kept in a conversation."""
-        done = self._paged() and self.convo.handled
+        done = self.convo.handled
         if done:
             self.convo.handled = False
         return done
@@ -1060,7 +1018,7 @@ class Assistant:
         """Shows the conversations in the quick bar, and what was said in this one if that's another one than it
         shows, or with reload."""
         face = self.presence.face
-        if not face or not self._paged():
+        if not face:
             return
         talk = self.convo.talk
         same = talk is self.shown_talk
@@ -1075,8 +1033,6 @@ class Assistant:
         """You're about to say something. It goes to the conversation you used last, but the answer to something it
         asked you goes with the check-ins, and after that it goes back.
         starting=False: you've said it already."""
-        if not self._paged():
-            return
         now, asked = time.time(), self.called[0] if self.called else 0.0
         if max(self.awaiting, asked) > self.picked and now - max(self.awaiting, asked) < ANSWER_SECONDS:
             self.convo.answer_checkins()
@@ -1106,10 +1062,6 @@ class Assistant:
             self.presence.face.bar_warn(f"That didn't work: {e.strerror or e}")
         self._show_talks()
 
-    def on_bar_new(self):
-        """New was pressed in the quick bar (called from the face window's thread)."""
-        self._no_suggestions()
-
     def show_page(self):
         """Opens the page next to the quick bar. False if there's no window to do that in."""
         if self.presence.face:
@@ -1125,7 +1077,7 @@ class Assistant:
         kept = history
         while len(kept) > 2 and tokens(model, kept) > free:
             # several at once: then the start stays the same for a few turns, and Ollama can reuse it
-            kept = kept[min(COMPACT_CHUNK, len(kept) - 2):]
+            kept = kept[min(LEFT_OUT_AT_ONCE, len(kept) - 2):]
         if len(kept) < len(history) and self.told_room != (model, room):
             self.told_room = (model, room)
             self.presence.note(f"[context] the window ({room:,} tokens) is too small for the whole conversation, so the "
@@ -1372,10 +1324,6 @@ class Assistant:
         finally:
             self.reading_out = False
 
-    def on_bar_voice(self, question, answer):
-        """The quick bar shows your last spoken question (called from the face window's thread)."""
-        self._suggest(question, answer)
-
     def _no_suggestions(self):
         """The ones being written are no longer needed."""
         with self.suggest_lock:
@@ -1519,14 +1467,10 @@ class Assistant:
         """The texts that aren't about something you've closed (see care.py): it doesn't bring that up by itself."""
         return self.memory.care.not_closed(texts)
 
-    def _summary(self):
-        """The summary of the conversation, without what you've closed: it would keep asking about that."""
-        return " ".join(self._not_closed(self.convo.sentences())) if self.convo.summary and not self._paged() else ""
-
     def _page(self):
         """The page about this conversation, as the last part of the instructions: when it changes, Ollama
         only has to read again from there."""
-        if not self._paged() or not (page := self.convo.so_far(self._not_closed)):
+        if not (page := self.convo.so_far(self._not_closed)):
             return []
         return [PAGE_INTRO.format(name=self.home.user_name()) + "\n\n" + page]
 
@@ -1540,8 +1484,6 @@ class Assistant:
         parts = [self.home.soul(self.name), core]
         if self.goals and (index := self.goals.index(name)):
             parts.append(index)
-        if summary := self._summary():
-            parts.append(f"# Earlier in your ongoing conversation with {name}\n{summary}")
         parts.append(VOICE_RULES + (WEB_RULES if self.web else ""))
         parts.append(CARE_RULES.format(user=name))
         parts.append(f"A message may end with a bracketed background note from the app (the time, "
@@ -1674,7 +1616,7 @@ class Assistant:
         closed. The model picks what to talk about from what it's given, so it can't pick that."""
         system = self.system_prompt(on_its_own=True)
         history = []
-        said = self.convo.messages(self.convo.checkins()) if self._paged() else self._history(system)
+        said = self.convo.messages(self.convo.checkins())
         left = set(self._not_closed(m["content"] for m in said))
         for m in said:
             if m["role"] == "user" or not history or history[-1]["role"] != "user":
@@ -1703,7 +1645,7 @@ class Assistant:
 
     def text_system_prompt(self):
         """For the quick bar: who the assistant is and what it knows, but written answers and none
-        of the spoken conversation (the bar has its own little conversation)."""
+        of the rules for speaking."""
         name = self.home.user_name()
         return "\n\n".join([
             self.home.soul(self.name), self.memory.core_block(), *filter(None, [self.goals and self.goals.index(name)]),
@@ -1720,13 +1662,9 @@ class Assistant:
     def ask_message(self, req, topic_files=()):
         """Turn a quick-bar request into one user message (with pictures, if any), with the time,
         the memory notes it touches and the pending reminders in front."""
-        action = req.get("action")
         instruction = (req.get("instruction") or "").strip()
         context, images = req.get("context"), req.get("images") or []
         source = req.get("source") or "the clipboard"
-        if action and not context and not images and instruction and req.get("new"):
-            # e.g. 'Fix grammar' on text typed straight into the bar: what was typed is the text
-            context, instruction, source = instruction, "", "me"
         ctx = [f"Time: {datetime.now():%A %B %d, %I:%M %p}"]
         notes = self.memory.notes_block(topic_files)
         if notes:
@@ -1741,11 +1679,9 @@ class Assistant:
         if past := self.past_block(instruction):
             ctx.append(past)
         parts = ["[" + " | ".join(ctx) + "]"]
-        if action in ASK_ACTIONS:
-            parts.append(ASK_ACTIONS[action])
         if instruction:
-            parts.append(("What I want: " if action else "") + instruction + (self.goals.weigh(instruction) if self.goals else ""))
-        elif not action:
+            parts.append(instruction + (self.goals.weigh(instruction) if self.goals else ""))
+        else:
             parts.append("Help me with this.")
         if context:
             context = context.strip()
@@ -1772,13 +1708,7 @@ class Assistant:
         if face is None:
             return
         self.speaker.reset()
-        self.ask_talk = self.convo.talk if self._paged() else None  # it stays with this one, whatever you pick next
-        if req.get("new") and not self._paged():
-            self._end_ask_conversation()  # what you asked in the previous one is logged
-        for question, answer in () if self._paged() else req.get("spoken") or ():  # said out loud before, now in the bar's log
-            self.ask_history += [{"role": "user", "content": question, "spoken": True},
-                                 {"role": "assistant", "content": answer, "spoken": True}]
-        self.ask_last = time.time()
+        self.ask_talk = self.convo.talk  # it stays with this one, whatever you pick next
         called, self.called = self.called, None
         if called and time.time() - called[0] < CALL_ANSWER_SECONDS and answers_call(req.get("instruction") or "", self.address_names()):
             self._said_yes_to_call()
@@ -1804,7 +1734,7 @@ class Assistant:
         """Writes the answer into the quick bar. found: what the web says about it, if it was searched for."""
         face = self.presence.face
         # memory notes on the topics this request (and the conversation so far) touches
-        so_far = self.convo.messages() if self._paged() else self.ask_history
+        so_far = self.convo.messages()
         before = next((m["content"][-300:] for m in reversed(so_far) if m["role"] == "user"), "")
         about = " ".join(filter(None, [req.get("instruction"), (req.get("context") or "")[:2000]]))
         words = len((req.get("context") or "").split())
@@ -1823,14 +1753,13 @@ class Assistant:
                 self._bar_failed(e)
                 return
         msg = {"role": "user", "content": (req.get("instruction") or "").strip()} if found else self.ask_message(req, topics)
-        shown = req.get("instruction") or ASK_LABELS.get(req.get("action"), "help with this")
+        shown = req.get("instruction") or "help with this"
         extra = (f", {words} words of text" if words else "") + \
                 (f", {len(req['images'])} picture(s)" if req.get("images") else "")
         self.presence.note(f"You (quick bar): {shown[:120]}{extra}")
         self.last_interaction = time.time()
         self.next_checkin = time.time() + self._checkin_gap()
 
-        # The bar's own little conversation goes along (New resets it).
         sent = msg
         if not found and (shot := self._screen_result(self.voice_shot if req.get("voice") else None)):  # only with this question
             sent = {**msg, "content": msg["content"] + SCREENSHOT, "images": [*msg.get("images", ()), shot]}
@@ -1855,8 +1784,7 @@ class Assistant:
         may_search = not found and self._for_the_web(req)
         try:
             frags = strip_context_echo(stream_chat(self.args.model, messages, cancel=self.ask_cancel, think=think))
-            if not req.get("action"):
-                frags = self._to_the_point(frags, req.get("instruction") or "")
+            frags = self._to_the_point(frags, req.get("instruction") or "")
             if may_search:
                 start, frags = first_sentence(frags)
                 if self.web.needs_web(req["instruction"], start) and not self.ask_cancel.is_set():
@@ -1878,12 +1806,11 @@ class Assistant:
         if found and reply.strip() and not stopped:
             face.bar_stream("\n\n" + found.source_list())  # only to look at: not read aloud or copied
         if reply.strip() and not stopped:
-            self._suggest(req.get("instruction") or shown, reply, "" if req.get("new") and not self._paged() else before)
+            self._suggest(req.get("instruction") or shown, reply, before)
         face.bar_done(stopped)
         if not stopped:
             self._read(aloud.finish())
         if reply.strip():
-            # The bar's conversation.
             attached = bool(req.get("context") or req.get("images"))
             self._bar_messages(msg, {"role": "assistant", "content": reply.strip()}, attached, talk=self.ask_talk, shown=shown,
                                sources=found.source_list() if found and not stopped else "")
@@ -1892,12 +1819,6 @@ class Assistant:
             if req.get("voice") and not stopped and not attached and not self.args.no_learn:
                 # (what you type is only remembered when you ask for that; what a page says isn't about you)
                 self.background.put(("learn", shown, "(answered from the internet)" if found else reply))
-            self.ask_last = time.time()
-            # Pictures stay only on the newest message that has any: sending every one each turn is slow.
-            newest = max((i for i, m in enumerate(self.ask_history) if m.get("images")), default=None)
-            for i, m in enumerate(self.ask_history):
-                if i != newest and m.pop("images", None):
-                    m["content"] += "\n(A picture was attached here.)"
             face.bar_check_room()  # now, not only once it's been read out
         self._end_reading()
         self.presence.set("idle")
@@ -1925,7 +1846,7 @@ class Assistant:
         text = (req.get("instruction") or "").strip()
         if text and req.get("context") and not req.get("images") and self.reports and self.reports.gives_layout(text):
             text = f"{text}\n{req['context']}"  # the attached text is what a report has to look like
-        elif not req.get("skill") and (not text or req.get("context") or req.get("images") or req.get("action")):
+        elif not req.get("skill") and (not text or req.get("context") or req.get("images")):
             return False
         self.presence.set("thinking", "Working out what to do")
         typed = [m for m in (self.goals, self.planner, self.filing, self.finished, self.reviews, self.wrapup, self.tasks, self.steps, self.skills) if m]  # their answers may have a layout here
@@ -2049,14 +1970,11 @@ class Assistant:
             return False  # that's in the notes
         if self.filing and self.filing.meant(text):
             return False  # and that's in your files
-        return bool(self.web and text and len(text) <= 500 and not (req.get("context") or req.get("images") or req.get("action")))
+        return bool(self.web and text and len(text) <= 500 and not (req.get("context") or req.get("images")))
 
     def _bar_before(self):
-        """The last messages in the quick bar, without the app's bracketed notes about you."""
-        if self._paged():
-            return self.convo.messages()[-4:]
-        return [{"role": m["role"], "content": self._without_note(m["content"]) if m["role"] == "user" else m["content"]}
-                for m in self.ask_history[-4:]]
+        """The last messages of the conversation."""
+        return self.convo.messages()[-4:]
 
     def _ordered_in_bar(self, req):
         """The same as _web_in_bar, when it was told to search or this goes on about the last search."""
@@ -2126,17 +2044,8 @@ class Assistant:
         if not self.keep_quiet:
             self._bar_messages({"role": "user", "content": text}, {"role": "assistant", "content": answer}, talk=self.ask_talk, aside=read == answer, sources=links)
         self.keep_quiet = False
-        self.ask_last = self.last_interaction = time.time()
+        self.last_interaction = time.time()
         self.next_checkin = time.time() + self._checkin_gap()
-
-    def _end_ask_conversation(self):
-        """A quick-bar conversation is over (New, a long break, or quitting): what you asked
-        goes in the activity log. What was said out loud is left out: that's logged with the spoken
-        conversation. Called only from the main job thread."""
-        history, self.ask_history = self.ask_history, []
-        when = datetime.fromtimestamp(self.ask_last)
-        self.convo.log_words("bar", "Quick bar", [(when, self._without_note(m["content"])) for m in history
-                                                  if m["role"] == "user" and not m.get("spoken")])
 
     def messages_for(self, said, topic_files, history=None, screen=None, system=None, serious=False):
         system = system or self.system_prompt()
@@ -2247,7 +2156,6 @@ class Assistant:
         if reply and not self.speaker.cancelled.is_set():
             self.presence.react("happy")
         final = " ".join(spoken)  # what was actually said, in the second person
-        self.answers.append(final)
         if copy and final:
             self.copy_reply(final)
         return final
@@ -2277,7 +2185,6 @@ class Assistant:
         self.presence.set("idle")
         if not self.speaker.cancelled.is_set():
             self.presence.react("happy")
-        self.answers.append("\n\n".join(filter(None, [text, self._email_links(text)])))
         if copy:
             self.copy_reply(text)
 
@@ -2317,17 +2224,6 @@ class Assistant:
         about a past day, or as something newly learned."""
         about = self.memory.mentions(phrase, notes)
         self.convo.forget(about)
-        kept = []
-        for i in range(0, len(self.ask_history), 2):
-            pair = []
-            for m in self.ask_history[i:i + 2]:
-                note, end, said = m["content"].partition("]\n\n") if m["content"].startswith("[") else ("", "", m["content"])
-                if about(said):
-                    break
-                pair.append({**m, "content": said} if end and about(note) else m)  # (the note had it as background)
-            else:
-                kept += pair
-        self.ask_history = kept
         self.background.put(("forget", about))
 
     def _forget(self, phrase, ask=True, notes=None):
@@ -2448,7 +2344,7 @@ class Assistant:
     def _from_this_talk(self, text):
         """Is this a question about what you've been talking about ("when is Tomas away?")? Then the page has the
         answer, not the internet. If it doesn't after all, the model says so, and it's searched for (needs_web)."""
-        if not self._paged() or not is_question(text) or self.web.ordered(text) or self.web.goes_on(text):
+        if not is_question(text) or self.web.ordered(text) or self.web.goes_on(text):
             return False
         known = self.convo.came_up(text)
         if self.web.surely(text):  # something that changes: only what was, such as what the flights did cost
@@ -2528,12 +2424,12 @@ class Assistant:
 
     def _last_answer(self):
         """The last thing it answered, to save in a file."""
-        before = self.convo.messages() if self._paged() or not self.filing.typed else self.ask_history
+        before = self.convo.messages()
         return next((m["content"].strip() for m in reversed(before) if m["role"] == "assistant"), "")
 
     def _talk_so_far(self):
-        before = self.convo.messages() if self._paged() or not self.filing.typed else self.ask_history
-        return "\n".join(f"{'User' if m['role'] == 'user' else 'You'}: {self._without_note(m['content'])[:1500]}" for m in before[-6:])
+        before = self.convo.messages()
+        return "\n".join(f"{'User' if m['role'] == 'user' else 'You'}: {m['content'][:1500]}" for m in before[-6:])
 
     def _answer_from_files(self, found):
         """Says what a file says about what you asked."""
@@ -2581,7 +2477,6 @@ class Assistant:
                 self.say_fixed("I found something, but I couldn't put an answer together. Please ask me again.")
             return
         self.presence.note(f"[web] {found.source_list()}")
-        self.answers.append("\n\n" + found.source_list())  # for the quick bar, which shows this answer when it's opened
         self._add(text, reply, sources=found.source_list())
         if not self.args.no_learn:
             # what a page says isn't something to remember about you
@@ -2626,7 +2521,6 @@ class Assistant:
         if self.presence.face and OPEN_CHAT.search(text) and len(text.split()) <= 8:
             self.open_quickbar()
             self.say_fixed("Okay, it's open.")
-            self.answers.clear()  # the bar shows the answer before this one
             return True
         from_memory = asks_memory(text) and not (self.web and self.web.ordered(text))  # then it isn't on the internet
         recent = self.convo.just_now() if self.web else []
@@ -2744,20 +2638,11 @@ class Assistant:
             self.presence.face.bubble_heard(text, final=True)  # then "Working on it" until the reply starts
         elif self.presence.face:
             self.presence.face.bubble_unheard()  # (in case it was turned off while you talked)
-        self.answers = []
         try:
             return self.handle_text(text, screen)
         finally:
-            self._answer_to_bar(text, " ".join(filter(None, self.answers)))
             if self.presence.face:
                 self.presence.face.bubble_settled()  # done, also when there was nothing to say
-
-    def _answer_to_bar(self, text, answer):
-        """The quick bar shows your last spoken question and its answer when you open it. A 'thanks'
-        and its short reply don't take the place of the answer you were thanking for."""
-        thanks = SMALL_TALK.search(text) and "?" not in text and len(text.split()) <= 8 and len(answer) < 200
-        if answer and not thanks and self.presence.face and not self._paged():  # (else it's in the conversation)
-            self.presence.face.bar_voice(text, answer)
 
     def _seed_care(self):
         """The first greeting after updating: look through what came up in the last week and the last
@@ -3259,11 +3144,6 @@ class Assistant:
                     self.handle_ask(job[1])
                     # after a written answer, it doesn't listen for a spoken reply
                     spoke = bool(job[1].get("voice") and self.bar_reads and not self.speaker.cancelled.is_set())
-                elif job[0] == "ask_end":
-                    self.ask_end_queued = False
-                    if self.ask_history and time.time() - self.ask_last > ASK_OVER_AFTER:
-                        self._end_ask_conversation()
-                    spoke = False
                 elif job[0] == "model":
                     self.switch_model(job[1])
                     spoke = False
@@ -3326,7 +3206,6 @@ class Assistant:
         self.presence.set("idle")
         self.presence.note("Saving and closing...")
         self.running = False
-        self._end_ask_conversation()  # what you asked in an open quick-bar conversation is logged too
         self.bg_idle.clear()
         self.background.put(("flush",))
         self.wait_for_background(timeout=60)
@@ -3373,7 +3252,7 @@ class Assistant:
             return ((self.reading_out or not self.busy.is_set()) and not self.talking.is_set() and self.jobs.empty()
                     and not self.wake_listening.is_set() and not self.suggesting.is_set())
         try:
-            while self._paged() and self.convo.behind() and free():
+            while self.convo.behind() and free():
                 self.convo.compact(self.bg_cancel, catch_up=True)
                 self.read_due = True  # what goes along is different now
         except Interrupted:
@@ -3418,8 +3297,7 @@ class Assistant:
                 pass
             if again and (time.time() >= learn_at or not self.running):
                 pending, again = again + pending, []
-            if self._paged():
-                compact_due = compact_due or check("conversation", self.convo.needs_compaction)
+            compact_due = compact_due or check("conversation", self.convo.needs_compaction)
             if self._read_ahead_due():
                 check("read ahead", self._read_ahead)
             if self.emails and check("email", self.emails.due) and (not pending or self.emails.asked_for):
@@ -3542,10 +3420,6 @@ class Assistant:
                 call = self.on_a_call()
                 if not call:
                     self._queue_reminders(away=idle > self.args.away * 60)
-                if (self.ask_history and not self.ask_end_queued and not self.bar_is_open()
-                        and time.time() - self.ask_last > ASK_OVER_AFTER):
-                    self.ask_end_queued = True  # a quick-bar conversation left alone: it's over
-                    self.jobs.put(("ask_end",))
                 now = time.time()
                 if self.meetings:
                     self.meetings.keep_fresh()
@@ -3668,9 +3542,6 @@ def main():
                     help="Don't copy the selected text into the quick bar when the hotkey opens it")
     ap.add_argument("--ask-tokens", type=int, default=3500,
                     help="Warn in the quick bar when a request is longer than about this many tokens")
-    ap.add_argument("--history", choices=("document", "summary"), default="document",
-                    help="How it keeps the conversation: as a page that's kept up to date while you talk and put away "
-                         "after 10 quiet minutes (default), or as before, as one short summary that never ends")
     ap.add_argument("--camera", type=int, default=0,
                     help="Camera number for the quick bar (default 0; needs opencv-python)")
     ap.add_argument("--screen", action=argparse.BooleanOptionalAction, default=False,

@@ -1,13 +1,10 @@
 """Skills: how their files are read, which one is meant, what a job may do by itself, plans, wishes, and jobs on a schedule."""
 
-import json
 from datetime import datetime
 
 import pytest
 
 import emails
-import skillbook
-import skills
 from emails import Emails
 from outlook_mail import MailError
 from reminders import Reminders

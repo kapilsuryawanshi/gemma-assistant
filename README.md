@@ -25,7 +25,6 @@ The project is a handful of Python files plus whatever you download:
 | `document.py` | Keeps such a page right: what the model may change and add |
 | `page.py` | The window that shows the page while you talk |
 | `formatted.py` | Bold, lists and headings, for the quick bar and that window |
-| `conversation.py` | The conversation the way it was kept before (`--history summary`), and what both ways share |
 | `activity.py` | What was new in which conversation on each day, and which past days a question is about |
 | `audio.py` | Beeps, speech-to-text, the voice, and holding Right Ctrl to talk |
 | `longspeech.py` | Splitting long recordings for speech-to-text |
@@ -77,7 +76,7 @@ The project is a handful of Python files plus whatever you download:
 | `skills.py`, `skillbook.py` | [Skills](#skills): choosing one, doing its job, and reading their files (keep them next to the others) |
 | `skills/` | The built-in skills, a folder for each (keep it next to the others) |
 | `requirements.txt` | Python dependencies |
-| `requirements-dev.txt`, `pytest.ini`, `tests/` | The automated tests (only needed if you change the code) |
+| `requirements-dev.txt`, `pytest.ini`, `ruff.toml`, `tests/`, `.github/` | The automated tests and checks (only needed if you change the code) |
 | `en_GB-alan-medium.onnx` (+ `.onnx.json`) | Piper voice, downloaded during setup |
 | `Assistant/` | The assistant's memory and settings folder, created on first run |
 
@@ -298,7 +297,6 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 | `--ask-key KEYS` | `<ctrl>+<alt>+<space>` | Hotkey that opens the quick bar, written the way `pynput` writes keys (e.g. `<ctrl>+<alt>+g`). `none` turns it off. |
 | `--no-grab` | off | Don't copy the selected text into the quick bar when the hotkey opens it |
 | `--ask-tokens N` | `3500` | Show a warning in the quick bar when a request is longer than about this many tokens |
-| `--history document\|summary` | `document` | How it keeps the conversation: as [a page](#your-conversation-as-a-page), or as before, as one short summary that never ends |
 | `--camera N` | `0` | Which camera the quick bar uses, if you have more than one |
 | `--screen` | off | Send a screenshot of the screen under the mouse with what you say (see [It can see your screen](#it-can-see-your-screen-when-you-talk)) |
 | `--screen-debug` | off | Save each screenshot sent with a voice question as `last_screen.jpg` in the assistant's folder |
@@ -1026,7 +1024,7 @@ The model only knows what's sent along with each question. Sending everything th
 - **Lists stay as they were written:** a template, an outline or the slides of a presentation goes on the page as it was in the answer, with its sub-points. When you have one part refined (*"refine slide 5"*), the new version goes under slide 5 and takes the place of the old one, and a list about the same slides is added to those slides.
 - **How it's updated:** the model gets the page with a number for each line, and says which lines to change and what to add. A line about something you cancelled says so. All other lines stay exactly as they are, because a small model that rewrites a whole page loses facts on the way. When there are too many headings, the lines are put under fewer. The page itself can be about 14,000 characters long. The model gets at most about 1 character for each token of its context window (8,000 with 8k): when the page is longer, the examples and the deepest points of the lists are left out of what it gets, but they stay on the page. Only when that isn't enough, the longest section is shortened, and lines with a name or a number that would get lost stay.
 - **What you've closed** ("forget about the …") isn't sent along, even if it's still on the page.
-- **The way it was before,** one short summary that never ends, is still there: start with `--history summary`.
+- **From before there were pages:** the one summary that older versions kept is a conversation of its own, *Earlier conversations*, at the end of the list.
 
 Only your new message can carry a screenshot; earlier ones are never sent again. The page and the messages start at a fixed point until the page changes, so Ollama can reuse what it has read and answers start sooner.
 
@@ -1039,7 +1037,6 @@ A page is about its subject and changes in place, so it doesn't show when someth
 - **Asking about the past.** Ask *"what did we talk about yesterday?"*, *"what was I working on last week?"*, *"remind me what we decided on Monday"* or *"what did I say on December 20th?"*, out loud or in the quick bar. What came up on those days goes along with your question, with the names of the conversations, and the console shows `[activity] using …`. Messages that aren't on a page yet are included too. If nothing was written down for those days, it says so instead of guessing.
 - **Picking up where you left off:** the daily greeting asks how something from the last conversation is going, check-ins look at what names a day, and routines can look at it (see [Speaking up on its own](#speaking-up-on-its-own)).
 - **Your old journal** in `journal/` stays as it is, and is still read for the days it's about. Nothing is added to it.
-- With `--history summary` there are no pages, so it has what you asked instead.
 
 **What it understands:** yesterday, *N* days ago, last week (Monday to Sunday), this week, lately / recently / the past week, the other day / the last few days, a weekday (the most recent one), a date (*December 20*, *the 5th of Dec*), and today / this morning. The question has to be about the past (*did*, *was*, *talked*, *last*, *ago*, …), so *"reply saying Monday works"* doesn't load anything. At most about 2,500 characters go with one question; for a long stretch, that's less of each conversation.
 
@@ -1124,7 +1121,10 @@ pip install -r requirements-dev.txt
 Then, in the project folder:
 ```bash
 python -m pytest
+ruff check .
 ```
+
+The second one finds names that don't exist and things that aren't used, without running anything. GitHub runs both for each pull request, the tests on Windows and on Linux (`.github/workflows/tests.yml`).
 
 Tests listed as `xfailed` are known bugs: each describes what should happen, and starts failing the run once the bug is fixed, so that its marker gets removed.
 

@@ -99,8 +99,8 @@ def jarvis(folder, model):
     a.args.no_learn, a.args.checkin = True, 45
     a.convo = assistant.Talks(a.home, model, a.presence, a.name)
     a.convo.needs_compaction = lambda: False
-    a.answers, a.called, a.offered, a.background, a.talking = [], None, None, MagicMock(), threading.Event()
-    a.screen_on, a.told_room, a.ask_history = False, None, []
+    a.called, a.offered, a.background, a.talking = None, None, MagicMock(), threading.Event()
+    a.screen_on, a.told_room, a.shown_talk = False, None, None
     a.presence.face.bar_open.is_set.return_value = False
     a.memory.select_topics.return_value = {}
     a.memory.care.not_closed = list
@@ -147,7 +147,7 @@ def score(model, talks):
             if n in ON_PAGE:
                 a.convo.talk = Talk(page=PAGE, last=time.time())
             for said, wanted in talk:
-                a.searches.clear(), a.answers.clear()
+                a.searches.clear()
                 started = time.time()
                 a.handle_text(said)
                 ok = (wanted == "" or (not a.searches if wanted is None else
@@ -155,7 +155,7 @@ def score(model, talks):
                 if wanted != "":
                     good, total = good + ok, total + 1
                 print(f"{'    ' if wanted == '' else 'ok  ' if ok else 'MISS'} {n:2} {time.time() - started:5.1f}s  {said} -> "
-                      f"{a.searches or 'no search'}  {' '.join(a.answers)[:170]}", flush=True)
+                      f"{a.searches or 'no search'}  {(a.convo.messages() or [{'content': ''}])[-1]['content'][:170]}", flush=True)
     print(f"--- {good} of {total}", flush=True)
 
 

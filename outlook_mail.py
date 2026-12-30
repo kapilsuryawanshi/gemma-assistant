@@ -128,7 +128,7 @@ def _property(item, tag, otherwise=""):
         return otherwise
 
 
-def _guarded(told=[]):  # (one process, one reading: the list remembers that it was said)
+def _guarded(told=[]):  # noqa: B006  (one process, one reading: the list remembers that it was said)
     if not told:
         told.append(True)
         sys.stderr.write(ASKING + "\n")

@@ -110,7 +110,7 @@ def loop(home, monkeypatch):
     a = object.__new__(assistant.Assistant)
     a.home, a.presence, a.args = home, MagicMock(), types.SimpleNamespace(model="m", quiet="", no_proactive=False)
     a.background, a.running, a.bg_idle, a.bg_cancel = queue.Queue(), True, threading.Event(), threading.Event()
-    a._paged = a._read_ahead_due = lambda: False
+    a._read_ahead_due = lambda: False
     a.emails = a.sorter = a.checkins = a.finished = a.goals = None
     a.next_scan = a.next_goals = a.next_documents = 0.0
     a.housekeeping_at = time.time() + 9e9
