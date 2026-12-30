@@ -176,5 +176,10 @@ def counted(n, word="task"):
     return f"{n} {word}{'' if n == 1 else 's'}"
 
 
+def count_label(n):
+    """A number that fits on an icon."""
+    return str(n) if n < 10 else "9+"
+
+
 def capital(text):
     return text[:1].upper() + text[1:]

@@ -80,3 +80,10 @@ def test_after_the_wrap_up_it_waits_until_tomorrow(a):
     a.wrapup = MagicMock()
     a.wrapup.over.return_value, a.wrapup.due.return_value = True, False
     assert said(a) is None
+
+
+def test_the_icons_show_how_many_suggestions_wait_also_when_you_are_away(a):
+    a.emails, a.presence, a.idle = MagicMock(), MagicMock(), 6 * 60
+    a.emails.suggested.return_value = [1, 2]
+    a._look_around()
+    a.presence.set_waiting.assert_called_once_with(2)

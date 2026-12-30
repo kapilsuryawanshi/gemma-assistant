@@ -486,6 +486,22 @@ def test_what_you_say_to_the_suggestions(e, said, accepted, left):
     assert (len(titles(e)), len(e.suggested())) == (accepted, left)
 
 
+def test_undecided_ones_come_up_once_a_day(e, tmp_path):
+    two(e)
+    now = datetime.now()
+    assert not e.topics(now)
+    tomorrow = (now + timedelta(days=1)).replace(hour=10)
+    topic, = e.topics(tomorrow)
+    assert topic.text == "2 suggested tasks from your emails still wait for your decision: send Priya the cost estimate, due tomorrow; update the integration diagram, from Tom Berg. Shall I add them to your tasks?"
+    c = Checkins(tmp_path / "checkins.json", e.tasks, emails=e)
+    c.raised(topic, topic.text, tomorrow)
+    assert not e.topics(tomorrow) and e.topics(tomorrow + timedelta(days=1))
+    assert "stay" in e.command("Not now") and len(e.suggested()) == 2
+    c.raised(e.topics(tomorrow + timedelta(days=1))[0], "", tomorrow + timedelta(days=1))
+    e.command("Yes")
+    assert not e.suggested() and not e.topics(tomorrow + timedelta(days=2))
+
+
 def test_some_of_them_by_number_as_the_model_saw_them(e):
     two(e)
     said = "Only the first one"

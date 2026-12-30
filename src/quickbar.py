@@ -72,6 +72,7 @@ from bubble import BUBBLE_LINES, BUBBLE_WIDTH, Bubble
 from formatted import Formatted
 from longtext import joined_texts
 from onscreen import LIVE_SECONDS, WORKING, WordByWord, work_area
+from phrases import count_label, counted
 from store import JsonStore
 from talklist import TalkList, cut
 
@@ -465,7 +466,7 @@ class IconButton(tk.Canvas):
                          highlightthickness=0, bd=0, cursor="hand2")
         self.icon, self.command, self.k, self.size = icon, command, k, size
         self.fg, self.bg, self.hover_bg = SOFT, PANEL, CARD
-        self.hover = False
+        self.hover, self.count = False, 0
         self.tip = Tooltip(self, tip, font)
         self.bind("<Enter>", lambda _e: self._set_hover(True), add="+")
         self.bind("<Leave>", lambda _e: self._set_hover(False), add="+")
@@ -476,6 +477,11 @@ class IconButton(tk.Canvas):
         self.fg, self.bg, self.hover_bg = fg, bg, hover_bg
         if tip is not None:
             self.tip.set_text(tip)
+        self._draw()
+
+    def set_count(self, count):
+        """A small number in the corner: something waits for you there. 0: none."""
+        self.count = count
         self._draw()
 
     def _set_hover(self, on):
@@ -500,6 +506,10 @@ class IconButton(tk.Canvas):
         for pts in self.icon():
             flat = [v for x, y in pts for v in (ox + x * k, oy + y * k)]
             self.create_line(*flat, fill=self.fg, width=width, capstyle="round", joinstyle="round")
+        if self.count:
+            r = 6.5 * self.k
+            self.create_oval(w - 1 - 2 * r, 0, w - 1, 2 * r, fill=WARN, outline=PANEL, tags="count")
+            self.create_text(w - 1 - r, r, text=count_label(self.count), fill=BG, font=(self.tip.font[0], -round(9 * self.k), "bold"), tags="count")
 
 
 class SoundWave(tk.Canvas):
@@ -750,7 +760,7 @@ class QuickBar(Bubble, Formatted):
         grip.pack(side="left", padx=(0, 6))
         self.list_button = IconButton(head, icon_list, "", self.toggle_list, self.font(9), scale=self.k, size=26)
         self.list_button.pack(side="left", padx=(0, 6))
-        self.overview_button = None
+        self.overview_button, self.waiting = None, 0
         if self.on_overview is not None:
             self.overview_button = IconButton(head, icon_overview, "", self.toggle_overview, self.font(9), scale=self.k, size=26)
             self.overview_button.pack(side="left", padx=(0, 6))
@@ -1115,7 +1125,15 @@ class QuickBar(Bubble, Formatted):
     def _light_overview(self):
         if self.overview_button is not None:
             on = self._in_overview()
-            self.overview_button.set_look(fg=ACCENT if on else SOFT, tip="Back to the conversation" if on else "Tasks, reminders, jobs, goals, memory, soul")
+            self.overview_button.set_look(fg=ACCENT if on else SOFT, tip="Back to the conversation" if on else "Tasks, reminders, jobs, goals, memory, soul" + (
+                f"\n{counted(self.waiting, 'suggested task')} to accept or dismiss" if self.waiting else ""))
+
+    def set_waiting(self, count):
+        """How many suggested tasks wait for you: a number on the icon."""
+        self.waiting = count
+        if self.overview_button is not None:
+            self.overview_button.set_count(count)
+            self._light_overview()
 
     def tracked(self, tab, sections):
         """What's in a tab, for the overview."""
