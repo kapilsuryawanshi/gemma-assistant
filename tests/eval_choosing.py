@@ -227,6 +227,7 @@ def build():
     a.emails.reads = True
     a.earlier.talks.earlier = lambda *_: [MagicMock(started=time.time(), doc=MagicMock(sections=[]))]
     a.memory.search.ready = True
+    a.choosing.prepare()
     return a
 
 
