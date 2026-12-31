@@ -53,10 +53,12 @@ QUICK = "Quick chats"    # the one with what you asked in the speech bubble
 NEW = "New conversation"
 EARLIER = "Earlier conversations"  # the page made of the summary that older versions kept
 
+_BY_ITSELF = re.compile(r"\([^()\n]{1,60} spoke up on its own\b")  # (with any name: it may have had another one then)
+
 _CONTINUE = re.compile(r"\b(?:continue|carry on|go(?:ing)? on|pick(?:ing)? up|resume|re-?open|(?:go|get|going|getting|come|coming) back to|back to|"
                        r"where (?:we|were we|did we)|left off|(?:switch|change|go|open)\b.{0,40}\b(?:conversation|talk|chat)|"
                        r"earlier (?:talk|conversation|chat|document)|(?:last|previous) (?:talk|conversation|chat|document))\b", re.I)
-_PLEASE = r"^\W*(?:(?:please|can you|could you|let's|okay|ok|jarvis|now)\W+)*"
+_PLEASE = r"^\W*(?:(?:please|can you|could you|let's|okay|ok|gemma|jarvis|now)\W+)*"
 _SHOW = re.compile(_PLEASE + r"(?:open|show(?: me)?|let me see|display)\b.{0,20}\b"
                    r"(?:conversation|talk|chat)(?:'s)? (?:document|page|notes)\b", re.I)
 _THREAD = r"(?:conversation|chat|talk|thread)"
@@ -748,7 +750,7 @@ class Talks:
 
     def _unasked(self, turn):
         """Is this a note for something it said by itself, and not your words?"""
-        return turn["role"] == "user" and turn["content"].startswith(f"({self.name} spoke up on its own")
+        return turn["role"] == "user" and bool(_BY_ITSELF.match(turn["content"]))
 
     def log_words(self, id, name, said):
         """What you asked, in the activity log, when there's no page to see what's new. said: [(when, words)]."""

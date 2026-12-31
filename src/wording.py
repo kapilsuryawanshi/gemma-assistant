@@ -18,7 +18,7 @@ SERIOUS = re.compile(
     r"stress(?:ed|ful|ing)?|overwhelm\w+|burn(?:ed|t)?[ -]?out|exhausted|struggling|can't cope|failing|"
     r"ashamed|guilty|divorce\w*|break(?:ing)? up|broke up|laid off|layoffs?|fired|lost my|lose my|bad (?:news|day))\b", re.I)
 
-QUESTION = re.compile(r"^\W*(?:(?:hey|ok|okay|so|and|please|jarvis)\W+)*(?:who|what|when|where|which|why|how|is|are|"
+QUESTION = re.compile(r"^\W*(?:(?:hey|ok|okay|so|and|please|gemma|jarvis)\W+)*(?:who|what|when|where|which|why|how|is|are|"
                       r"was|were|do|does|did|can|could|will|would|should|explain|tell me|describe|compare|define|"
                       r"calculate|convert|translate|spell|list|give me|summari[sz]e|help me)\b", re.I)
 
@@ -232,8 +232,8 @@ class ReadAloud:
 
 
 def strip_address(text, names):
-    """Drop a greeting at the start of what was said: 'Hey Jarvis, what time is it?' ->
-    'what time is it?'. Only 'hey/hi/ok <name>' or '<name>,' counts, so 'Jarvis is a nice
+    """Drop a greeting at the start of what was said: 'Hey Gemma, what time is it?' ->
+    'what time is it?'. Only 'hey/hi/ok <name>' or '<name>,' counts, so 'Gemma is a nice
     name' is left alone. If nothing would be left, the text is returned unchanged."""
     for name in names:
         if not name:

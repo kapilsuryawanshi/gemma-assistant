@@ -1,6 +1,6 @@
 # User manual
 
-This manual shows how to use the assistant, one job at a time. It's called **Jarvis** here; yours may have [another name](settings.md#give-it-another-name).
+This manual shows how to use the assistant, one job at a time. It's called **Gemma** here; yours may have [another name](settings.md#give-it-another-name).
 
 To install it, follow [Deployment](../README.md#1-deployment) in the main README. That file is also the full reference: it has every option, every file and how things work inside.
 

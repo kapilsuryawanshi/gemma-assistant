@@ -7,9 +7,9 @@ Everything runs locally: Ollama (gemma4:e2b by default) for listening and thinki
 voice, openWakeWord for the wake word. It goes online only to search the web or read a page for you.
 
 The assistant's name
-  It's set with --name (e.g. --name Jarvis) and remembered in settings.json in its folder, so
+  It's set with --name (e.g. --name Friday) and remembered in settings.json in its folder, so
   you only pass it once; edit that file or pass --name again to change it. The name is used in
-  every window title, menu and label ("Ask Jarvis"), and in soul.md wherever it says {name}.
+  every window title, menu and label ("Ask Gemma"), and in soul.md wherever it says {name}.
 
 Controls
   Say the wake word ....... "Hey Jarvis", then what you want; a short pause ends it
@@ -109,7 +109,7 @@ Everything it knows lives in one folder (default: "Assistant" next to the src fo
 
 Usage
     python src/assistant.py
-    python src/assistant.py --name Jarvis --wake hey_jarvis
+    python src/assistant.py --name Friday --wake hey_jarvis
     python src/assistant.py --checkin 30 --quiet 22-7
     python src/assistant.py --stt whisper --voice en_US-amy-medium.onnx
 """
@@ -220,7 +220,9 @@ LIVE_WORDS_EVERY = 0.4        # seconds from one live transcription to the next 
                               # see), counted from its start; longer when one takes longer than this
 
 NO_MIC = "I can't hear you, because the microphone doesn't open. Please check that it's connected and that Windows allows it."
-DEFAULT_NAME = "Jarvis"       # the assistant's name until you pick one with --name
+DEFAULT_NAME = "Gemma"        # the assistant's name until you pick one with --name
+OLD_DEFAULT_NAME = "Jarvis"   # what it was before 2027
+SOUNDS_LIKE = {"gemma": ("Jemma",)}  # other ways that speech-to-text writes a name
 IDLE_BEFORE_BACKGROUND = 20   # seconds of quiet before memory learning/summaries run
 PAST_CHARS_PER_TURN = 2500    # cap on what's loaded when you ask about a past day
 SUGGEST_AGAIN = 1.0           # seconds after a tap of Right Ctrl before it goes on with what you could ask next
@@ -532,13 +534,16 @@ class Assistant:
 
     def _resolve_name(self, from_args):
         """The assistant's name: --name (which is then remembered), else settings.json, else
-        the default. settings.json is written on first run so the name is easy to find and edit."""
+        the default. settings.json is written on first run so the name is easy to find and edit.
+        The default used to be Jarvis, and was saved like any other name: that one becomes the new
+        default, once. If you pick Jarvis after that, it stays."""
         settings = self.home.load_settings()
         saved = str(settings.get("name") or "").strip()
-        name = (from_args or "").strip() or saved or DEFAULT_NAME
-        if name != saved:
+        kept = "" if saved == OLD_DEFAULT_NAME and not settings.get("new_default_name") else saved
+        name = (from_args or "").strip() or kept or DEFAULT_NAME
+        if name != saved or not settings.get("new_default_name"):
             try:
-                self.home.change_settings(name=name)
+                self.home.change_settings(name=name, new_default_name=True)
             except OSError as e:
                 print(f"Couldn't save the name to {self.home.settings_path}: {e}")
         return name
@@ -2262,7 +2267,7 @@ class Assistant:
             last = self.wake.phrase.split()[-1]
             if last.lower() != self.name.lower():
                 names.append(last)
-        return names
+        return names + [n for name in names for n in SOUNDS_LIKE.get(name.lower(), ())]
 
     answers = collections.deque(maxlen=20)  # what was said in reply to you (a new list each time)
     shown_talk = None   # the conversation that the quick bar shows
@@ -2483,7 +2488,7 @@ class Assistant:
             self.presence.react("confused")
             missed_tone()
             return False
-        text = strip_address(text, self.address_names())  # "Hey Jarvis, ..." -> "..."
+        text = strip_address(text, self.address_names())  # "Hey Gemma, ..." -> "..."
         if not self.in_bubble:
             self._choose_talk(starting=False)  # (it may have asked you something just before you started talking)
         while opens and not self.bar_is_open() and time.time() - opens < SCREEN_WAIT:

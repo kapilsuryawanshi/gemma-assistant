@@ -7,7 +7,7 @@ A voice assistant that runs on your own computer. Hold **Right Ctrl** in any app
 - **Piper** gives it a natural-sounding voice.
 - **openWakeWord** listens for the wake word, on the CPU, if you turn it on.
 
-The assistant's **name is a setting** (default **Jarvis**). It's used in every window title, menu and label ("Ask Jarvis", "Quit Jarvis"), and in its personality file. See [Choosing a name](#choosing-a-name).
+The assistant's **name is a setting** (default **Gemma**). It's used in every window title, menu and label ("Ask Gemma", "Quit Gemma"), and in its personality file. See [Choosing a name](#choosing-a-name).
 
 **New here?** The [user manual](docs/README.md) has a tutorial to start with, and shows how to use each part. This file is about installing it, and the full reference.
 
@@ -235,7 +235,7 @@ To use a different voice (for example the British male `en_GB-alan-medium`, the 
 
 ### Step 7 – Start the assistant
 
-**Windows:** double-click **`Start Assistant.bat`**. A black window flashes by, and then a tray icon shows what the assistant is doing. No window stays open. To quit, right-click the tray icon and choose **Quit Jarvis** (or whatever you named it).
+**Windows:** double-click **`Start Assistant.bat`**. A black window flashes by, and then a tray icon shows what the assistant is doing. No window stays open. To quit, right-click the tray icon and choose **Quit Gemma** (or whatever you named it).
 
 **Linux / macOS:**
 ```bash
@@ -258,14 +258,15 @@ Press **Ctrl+C** in the terminal to quit.
 python src/assistant.py --stt whisper --voice en_US-hfc_female-medium.onnx
 ```
 
-When you see `Jarvis is ready`, hold **Right Ctrl** and talk. (To say **"Hey Jarvis"** instead, turn on [the wake word](#the-wake-word) first.)
+When you see `Gemma is ready`, hold **Right Ctrl** and talk. (To say **"Hey Jarvis"** instead, turn on [the wake word](#the-wake-word) first.)
 
 ### Choosing a name
 
-The name is used in every title and label: the face window, "Ask Jarvis" in the quick bar and menus, the tray ("Open Jarvis's folder", "Quit Jarvis"), the log, and the personality.
+The name is used in every title and label: the face window, "Ask Gemma" in the quick bar and menus, the tray ("Open Gemma's folder", "Quit Gemma"), the log, and the personality.
 
 - **Set it once** with `--name`, for example `Start Assistant.bat --name Friday`. It's saved in `Assistant/settings.json`, so later starts use it without the option.
 - **Or edit** `Assistant/settings.json` directly: `{"name": "Friday"}`, then restart. If there's a typing mistake in it, nothing is lost: it goes on with the settings that it read or saved last (`settings.backup.json`), and keeps your version as `settings.unreadable-….json`.
+- **Coming from an earlier version?** The default used to be Jarvis. If yours still had that name, it becomes Gemma the first time you start this version. To keep the old one, start it once with `--name Jarvis`.
 - In `soul.md`, the personality file, `{name}` stands for the name, so you never need to change it there.
 
 The wake word is a separate setting, because each wake phrase needs its own trained model (see below). If the wake word is on and doesn't match the name, the assistant mentions it at startup.
@@ -291,7 +292,7 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 
 | Option | Default | What it does |
 |---|---|---|
-| `--name NAME` | `Jarvis` | The assistant's name, used in every title and label. Remembered in `settings.json`. |
+| `--name NAME` | `Gemma` | The assistant's name, used in every title and label. Remembered in `settings.json`. |
 | `--wake MODEL` | `hey_jarvis` | Wake word: an openWakeWord model name (`hey_jarvis`, `alexa`, `hey_mycroft`, …), the path to your own `.onnx` model, or `none` to do without it. It only listens once you [turn it on in the tray menu](#the-wake-word). |
 | `--wake-debug` | off | Listen for the wake word, and print the detector's score every second, to check that it hears you and to pick a threshold |
 | `--wake-threshold N` | `0.5` | How sure the detector must be (0–1). Raise it (e.g. `0.7`) for fewer false wake-ups, lower it if it misses you |
@@ -385,7 +386,7 @@ Other details:
 - Talk for as long as you like. Speech-to-text engines hear about 30 seconds at a time, so a longer recording is split between words, and the pieces are written out while you're still talking. (A recording stops by itself after an hour of holding the key, or after 5 minutes when it's hands-free.)
 - It starts speaking as soon as the first sentence is generated.
 - Replies are kept short and spoken naturally, without markdown, lists or links.
-- A leading "Hey Jarvis," or "Jarvis," is removed from what you said before it's answered, so commands like "Jarvis, remember that…" work.
+- A leading "Hey Gemma," or "Gemma," (or "Hey Jarvis," the wake word) is removed from what you said before it's answered, so commands like "Gemma, remember that…" work.
 
 ### Hands-free mode
 
@@ -485,7 +486,7 @@ This is **off by default**: the mic isn't listening for it. Right-click the tray
 
 Each phrase needs its own small model. Training one takes about an hour, once:
 
-1. Train it with openWakeWord's training tools. The original Colab notebook is outdated, so use a maintained one, such as the community "openwakeword-colab-2026" notebook or the `livekit-wakeword` tool. You type the phrase, and the tool generates synthetic voice samples, trains, and exports a small `.onnx` file.
+1. Train it with openWakeWord's training tools. The original Colab notebook is outdated, so use a maintained one, such as the community "openwakeword-colab-2026" notebook. (`livekit-wakeword` now makes models in a format of its own, which don't work here.) You type the phrase, and the tool generates synthetic voice samples, trains, and exports a small `.onnx` file.
 2. Put the file in the `wakewords` folder (or next to `src`), e.g. `hey_friday.onnx`.
 3. Start with `--wake hey_friday.onnx --name Friday`, or change `--wake` in the launcher.
 
@@ -501,7 +502,7 @@ You talk to it like you do to the face, and it answers in writing as well as out
 | **Ctrl+Alt+Space** in any app | Copies the text you have selected (an email in Outlook, a paragraph in a browser) and opens the [speech bubble](#seeing-what-you-both-say) with that text attached, ready to type in: *From Outlook: "Could we move the…" · 48 words*. Your clipboard is put back the way it was afterwards. **Press it again** in the bubble to go on in the bar. While the bar is open, that's used. |
 | **Left-click the tray icon** | Opens or closes the bar |
 | **Click the face** (when it's showing) | Opens or closes the bar. (Dragging still moves the face.) |
-| **Right-click the face** or the **tray icon** → *Ask Jarvis* | The same as Ctrl+Alt+Space, without the selected text |
+| **Right-click the face** or the **tray icon** → *Ask Gemma* | The same as Ctrl+Alt+Space, without the selected text |
 | **Say** *"open the chat"* | Opens the bar |
 
 **Using it**
@@ -602,13 +603,13 @@ Attach one and ask, for example *"what are the risks and gaps in this proposal?"
   | Purple | Do not disturb |
 
   Left-click the icon to open or close the quick bar. Right-click it for the menu, in groups:
-  - **Ask Jarvis** (the speech bubble, ready to type in) and **Overview**
+  - **Ask Gemma** (the speech bubble, ready to type in) and **Overview**
   - What it listens to and sees: **Listen for "Hey Jarvis"**, **Hands-free: listen for my reply after speaking**, **Send my screen when I talk**, **Do not disturb**
   - What you see of it: **Show face**, **Show what you both say (speech bubble)**, **Suggest what to ask next**, **Copy replies to the clipboard**
-  - **Model** (see [Switching models](#switching-models)), **Context window** (see [The context window](#the-context-window)), **Open Jarvis's folder** and **Open today's log**
-  - **Quit Jarvis**
+  - **Model** (see [Switching models](#switching-models)), **Context window** (see [The context window](#the-context-window)), **Open Gemma's folder** and **Open today's log**
+  - **Quit Gemma**
 - **Beeps** (Windows): when recording starts (Right Ctrl or the wake word) and stops, and when do-not-disturb or the wake word is toggled.
-- **Animated face:** hidden until you tick **Show face** in the tray menu; your choice is remembered. It's a small always-on-top round window (bottom-right) with two eyes and a dot of a mouth, like the screen on a desk robot. A faint ring around it takes on the mood color. Drag it to move it; click it to open or close the quick bar; right-click it for Ask Jarvis, Do something silly, Sounds, Random antics, Bigger, Smaller, Round frame (untick for a rectangle), Keep on top and Hide. Its size, frame shape, keep-on-top setting and position are remembered across restarts, in `face.json` in the assistant's folder (delete it to go back to the defaults). While it's hidden, the quick bar and the speech bubble open just above the taskbar. The quick bar needs the face window: with `--no-face` it isn't available.
+- **Animated face:** hidden until you tick **Show face** in the tray menu; your choice is remembered. It's a small always-on-top round window (bottom-right) with two eyes and a dot of a mouth, like the screen on a desk robot. A faint ring around it takes on the mood color. Drag it to move it; click it to open or close the quick bar; right-click it for Ask Gemma, Do something silly, Sounds, Random antics, Bigger, Smaller, Round frame (untick for a rectangle), Keep on top and Hide. Its size, frame shape, keep-on-top setting and position are remembered across restarts, in `face.json` in the assistant's folder (delete it to go back to the defaults). While it's hidden, the quick bar and the speech bubble open just above the taskbar. The quick bar needs the face window: with `--no-face` it isn't available.
 
   | The assistant is… | The face |
   |---|---|
@@ -1147,7 +1148,7 @@ A page is about its subject and changes in place, so it doesn't show when someth
 
 ```
 Assistant/
-  settings.json         the assistant's name ({"name": "Jarvis"}), the speech bubble and clipboard
+  settings.json         the assistant's name ({"name": "Gemma"}), the speech bubble and clipboard
                         choices ("wake_word", "hands_free", "speech_bubble", "suggest_prompts", "copy_reply", "read_quick_bar"), the model you picked ("model"), its context window ("context"), "thinking", the calendars it reads ("calendar"), whether it reads your emails ("email"), whether it asks after meetings ("debrief"), the folders it may manage ("folders")
                         and when memory was last tidied
                         ("not_a_call": apps that use the microphone without it being a call)

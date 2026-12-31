@@ -46,9 +46,10 @@ def _moved(old, new):
 
 
 def about_it(text, user, name):
-    """A line that says what is so, and not who said it ("Jarvis suggested that X" becomes "X"). "" for one that
+    """A line that says what is so, and not who said it ("Gemma suggested that X" becomes "X"). "" for one that
     only says that something was asked. The model is told to write it like that, and forgets it now and then."""
-    text = re.sub(rf"(?<!hey )\b{re.escape(name)}\b", AI, text, flags=re.I)
+    # (not in "Hey Gemma", and not when it's a language model with that name: "Gemma 4", "the Gemma models")
+    text = re.sub(rf"(?<!hey )(?<!google )(?<!google's )\b{re.escape(name)}\b(?![\s-]*\d|\s+(?:language )?models?\b)", AI, text, flags=re.I)
     label = m[0] if (m := LABEL.match(text)) else ""
     who = rf"(?:the )?(?:{re.escape(user)}|user|{AI}|assistant)"
     said = text[len(label):]

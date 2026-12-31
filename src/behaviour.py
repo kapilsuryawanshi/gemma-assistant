@@ -19,7 +19,7 @@ _REMINDING = r"remind|reminders?|tasks?|routines?|goals?|every (?:day|morning|ev
 _ABOUT_YOU = re.compile(r"\bfrom now on\b|\b(?:with|to|call|calling|at|asking|telling|teas(?:e|ing)) me\b|\bbehav\w+|"
                         r"\b(?:i want|i need|i'd like|i would like|i'd prefer|i prefer|i'd rather) (?:it if )?you\b|"
                         r"\b(?:be|sound|act) (?:a (?:bit|little) |much |even )?(?:more|less|nicer|funnier|kinder|brief\w*|direct|short\w*|serious|honest|polite|formal|casual)\b|"
-                        r"^\W*(?:(?:please|jarvis|also|and|oh|ok|okay|hey|so|no)\W+)*(?:stop|don't|do not|never|always|no more|quit|speak|talk|answer|keep)\b|"
+                        r"^\W*(?:(?:please|gemma|jarvis|also|and|oh|ok|okay|hey|so|no)\W+)*(?:stop|don't|do not|never|always|no more|quit|speak|talk|answer|keep)\b|"
                         r"\b(?:your|the|that|my|this) rules?\b|"
                         r"\b(?:stop|fewer|less|no more|enough|more) (?:with )?(?:the |your |making )?(?:jok\w+|sarcas\w+|humou?r|teasing)", re.I)
 _RULE_TALK = re.compile(r"\brules?\b|\bhow (?:have|did) i ask(?:ed)? you to (?:behave|be|talk)\b|\basked you to (?:change|behave)\b", re.I)
@@ -33,11 +33,11 @@ _UNDO_RULE = re.compile(r"^\W*(?:please )?undo (?:the |that |my )?(?:last )?(?:r
 _REMEMBER = re.compile(r"^\W*(?:please )?remember (?P<rule>(?:to|not to|that you should(?:n't| not)?) .*\b(?:your (?:answers?|replies|jokes?|tone)|"
                        r"with me|(?:call|calling|talk to|speak to|tease|teasing) me)\b.*)$", re.I)
 # What's in front of the rule itself: "can you please, from now on, ..."
-_LEAD = re.compile(r"^(?:\W+|(?:hey|ok|okay|so|well|and|also|but|then|please|jarvis|remember|always remember)\b|from now on|in (?:the )?future|"
+_LEAD = re.compile(r"^(?:\W+|(?:hey|ok|okay|so|well|and|also|but|then|please|gemma|jarvis|remember|always remember)\b|from now on|in (?:the )?future|"
                    r"(?:can|could|will|would) you(?: please)?\b|i(?:'d| would) (?:like|prefer|love) (?:it if )?you(?: to)?\b|"
                    r"i (?:want|need) you to\b|i(?:'d| would) rather you\b|you (?:should|must|need to|have to)\b|that you should\b|to (?=\w)|"
                    r"(?:make|add|save|set) (?:it |this |that )?(?:as )?(?:a )?(?:new )?rule(?: that| to|:)?)\s*", re.I)
-_TAIL = re.compile(r"(?:[\s,.!?]+|,? (?:from now on|in (?:the )?future|please|okay|ok|thanks|thank you|jarvis))$", re.I)
+_TAIL = re.compile(r"(?:[\s,.!?]+|,? (?:from now on|in (?:the )?future|please|okay|ok|thanks|thank you)|,\s*(?:gemma|jarvis))$", re.I)
 # Common words that say nothing about whether a rule is what you asked for
 _WEAK = {"me", "my", "i", "you", "your", "be", "more", "less", "with", "when", "always", "never", "use", "give", "keep",
          "user", "respond", "reply", "replies", "answer", "answers", "avoid", "stop", "don't", "not", "from", "now", "on", "speak", "talk"}
