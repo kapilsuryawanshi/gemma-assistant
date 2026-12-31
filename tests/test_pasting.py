@@ -68,6 +68,7 @@ def test_it_lands_at_the_cursor_and_the_clipboard_is_as_it_was(win):
 def test_it_takes_the_place_of_selected_text(win):
     win.box.insert("1.0", "old words")
     win.box.tag_add("sel", "1.0", "1.3")
+    win.box.mark_set("insert", "1.3")  # where it is when you select something yourself
     meanwhile(win, lambda: pasting.paste("new", win.handle))
     assert text_in(win) == "new words"
 
