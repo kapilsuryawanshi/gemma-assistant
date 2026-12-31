@@ -12,7 +12,7 @@ import re
 
 from toolbox import Tool
 
-_LEAD = r"^\W*(?:(?:please|hey|ok|okay|so|now|and|can you|could you|would you|will you|jarvis)\W+)*"
+_LEAD = r"^\W*(?:(?:please|hey|ok|okay|so|now|and|can you|could you|would you|will you|gemma|jarvis)\W+)*"
 _NOUN = r"(?:(?:your|the) )?(?:thinking|reasoning)(?: mode)?"
 _TAIL = r"(?: (?:please|now|again|from now on|for now))*[\s.!?]*$"
 _ON = re.compile(rf"{_LEAD}(?:(?:turn|switch) (?:on {_NOUN}|{_NOUN} (?:back )?on)|(?:enable|activate) {_NOUN}|{_NOUN} on){_TAIL}", re.I)

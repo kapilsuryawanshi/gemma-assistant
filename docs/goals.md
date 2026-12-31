@@ -4,7 +4,7 @@ This is what the assistant is for: helping you reach your goals, such as the obj
 
 ## Set up your goals
 
-1. Right-click the tray icon, choose **Open Jarvis's folder**, and open `goals.md`.
+1. Right-click the tray icon, choose **Open Gemma's folder**, and open `goals.md`.
 2. Paste your goals under **My goals**, as they are: objectives, weightage, sub-items, measures, due dates. A list, plain lines or a table from Excel all work. If they're all for the same period, write that at the top, such as *January to December 2027*.
 3. Describe your role under **My role and responsibilities**. It uses that when you ask whether to take something on.
 4. Save, and say *"read my goals"*.

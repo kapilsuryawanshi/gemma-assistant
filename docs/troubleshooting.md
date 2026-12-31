@@ -58,6 +58,6 @@ Start the Ollama app, or run `ollama serve`.
 
 ## Start it again
 
-Right-click the tray icon, choose **Quit Jarvis**, and start it again. If it hangs, end its Python process in Task Manager. Nothing that was saved is lost.
+Right-click the tray icon, choose **Quit Gemma**, and start it again. If it hangs, end its Python process in Task Manager. Nothing that was saved is lost.
 
 More is under [Troubleshooting](../README.md#troubleshooting) in the main README.

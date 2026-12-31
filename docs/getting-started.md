@@ -7,7 +7,7 @@ In about 20 minutes you'll have talked to the assistant, set a reminder, made a 
 - **Windows:** double-click `Start Assistant.bat`. A minimized window opens, and an icon appears in the tray, next to the clock. If you don't see the icon, click the small arrow there.
 - **Linux or macOS:** run `./start_assistant.sh`.
 
-It's ready when the window says `Jarvis is ready`. The first answer can take a while, because the model is still being loaded.
+It's ready when the window says `Gemma is ready`. The first answer can take a while, because the model is still being loaded.
 
 ## 2. Say something
 
@@ -53,7 +53,7 @@ It tells you each time exactly what it did. If it isn't sure which task you mean
 
 ## 6. Tell it who you are
 
-1. Right-click the tray icon and choose **Open Jarvis's folder**.
+1. Right-click the tray icon and choose **Open Gemma's folder**.
 2. Open `memory.md`. Under **## Core** is a line with a name. Change it to yours, and save.
 3. Say *"Remember that I work as an architect in Pune"*, with your own job and place.
 4. Ask *"What do you know about me?"*

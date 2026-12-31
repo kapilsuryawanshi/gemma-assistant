@@ -58,7 +58,7 @@ Forgotten notes stay in `forgotten.json` for at least 30 days, so that you can g
 
 ## Correct it by hand
 
-Right-click the tray icon and choose **Open Jarvis's folder**.
+Right-click the tray icon and choose **Open Gemma's folder**.
 
 - `memory.md` has the most important facts. The first eight always go along with your question, so keep your name, place and job at the top.
 - `memories` has one file per subject. Change or delete a line there, and keep the date at the start of it.

@@ -6,7 +6,7 @@ Most settings are in the tray menu: right-click the tray icon. Others are option
 
 | Item | What it does |
 |---|---|
-| **Ask Jarvis** | Opens the [speech bubble](talking.md#go-on-in-the-speech-bubble), ready to type in |
+| **Ask Gemma** | Opens the [speech bubble](talking.md#go-on-in-the-speech-bubble), ready to type in |
 | **Overview** | [Everything it keeps and does for you](quick-bar.md#see-everything-it-keeps-and-does-for-you) |
 | **Listen for "Hey Jarvis"** | [The wake word](talking.md#use-the-wake-word) |
 | **Hands-free: listen for my reply after speaking** | [Answer without a key](talking.md#have-a-conversation-without-keys) |
@@ -19,8 +19,8 @@ Most settings are in the tray menu: right-click the tray icon. Others are option
 | **Model** | [Another model](#pick-another-model) |
 | **Context window** | [How much it can read at once](#give-the-model-more-room) |
 | **Folders I can manage** | [The folders it may work in](files.md#give-it-a-folder) |
-| **Open Jarvis's folder** | Its memory, goals, reports and settings |
-| **Quit Jarvis** | Stops it |
+| **Open Gemma's folder** | Its memory, goals, reports and settings |
+| **Quit Gemma** | Stops it |
 
 ## Pick another model
 
@@ -55,7 +55,7 @@ Start it once with the name:
 "Start Assistant.bat" --name Friday
 ```
 
-It remembers that. The wake word stays "Hey Jarvis" unless you change that too.
+It remembers that. The wake word is separate: it's still "Hey Jarvis", also while the assistant is called Gemma, because each wake word needs [its own small model](../README.md#your-own-wake-word-eg-hey-gemma-or-hey-friday).
 
 ## Set when it may speak up
 
