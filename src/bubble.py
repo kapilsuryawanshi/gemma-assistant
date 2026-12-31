@@ -1,7 +1,7 @@
 """The speech bubble: the quick bar (quickbar.py) in a small shape, for a quick exchange.
 
-    It opens when the assistant speaks up by itself (a check-in, a reminder, ...), when you hold Right Ctrl or say the
-    wake word, and with Ctrl+Alt+Space, ready to type. What it says is typed out in step with its voice, and you answer right there: the text box is
+    It opens when the assistant speaks up by itself (a check-in, a reminder, ...), when you hold Right Ctrl,
+    and with Ctrl+Alt+Space, ready to type. What it says is typed out in step with its voice, and you answer right there: the text box is
     the quick bar's own, with the plus menu and the mic.
     It never goes away by itself. The cross in the corner (or Esc) closes it, and the arrows next to that open the
     same exchange in the quick bar.

@@ -10,7 +10,7 @@ quickbar.py - the quick bar: a small panel next to the assistant's face, for wri
     Mic icon ........ click it (or hold it) and talk: your words appear in the box one by one. The
                       square stops, and they wait there to be edited; Enter sends them. The arrow,
                       or Enter while you talk, stops and sends in one go.
-    Right Ctrl ...... hold it while you talk (or say the wake word): your words are sent when you're
+    Right Ctrl ...... hold it while you talk: your words are sent when you're
                       done, unless something was in the box already. Then they wait for Enter too.
     Plus icon ....... a menu: attach files (documents, texts, pictures), capture part of the screen (drag over
                       it), turn the camera on, use a skill (all that are found in the skills folders), and
@@ -36,8 +36,8 @@ those. Document, at the top, shows that page (page.py).
 On the left is the list of conversations (talklist.py), which the icon next to the grip hides and shows.
 Ctrl+F searches them.
 What you say goes to the one that's selected, with its name at the top, until you pick another one or press
-New. "Move this question", under the last answer, puts it in another conversation. Holding Right Ctrl or
-saying the wake word opens it as a small speech bubble (bubble.py), without taking the keyboard from the app you're in.
+New. "Move this question", under the last answer, puts it in another conversation. Holding
+Right Ctrl opens it as a small speech bubble (bubble.py), without taking the keyboard from the app you're in.
 Attachments are sent once and then stay in the conversation; an attached text is sent again
 when a question needs it and it isn't in the messages that go along any more. Remove one with its x.
 Answers are read aloud while they're written; the plus menu turns that off (and on again), and it's
@@ -1741,7 +1741,7 @@ class QuickBar(Bubble, Formatted):
 
     def spoken(self, text):
         """What you said with the bar open, added to what you'd typed. With the mic icon it waits in the box
-        to be edited, unless you chose to send it (self.then). With Right Ctrl or the wake word it's sent,
+        to be edited, unless you chose to send it (self.then). With Right Ctrl it's sent,
         unless you'd typed something. While an answer is still being written it can't be sent, so it waits."""
         if not self.shown:
             self._show()

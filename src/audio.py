@@ -1,5 +1,5 @@
 """Sound in and out: the beeps, speech-to-text, the Piper voice, holding Right Ctrl to talk, and
-listening for a reply without holding anything. The wake word has its own file, wakeword.py.
+listening for a reply without holding anything.
 
 Nothing in here needs assistant.py.
 """
@@ -37,7 +37,7 @@ MAX_REPLY_SECONDS = 5 * 60    # hands-free, which a pause normally ends
 PLAY_PIECE = 0.05             # seconds of voice handed over at a time: how fast it can stop
 MIN_HOLD = 0.3                # shorter Right Ctrl presses count as taps
 DOUBLE_TAP = 0.6              # two taps within this many seconds = do not disturb
-SILENCE_TO_STOP = 1.5         # pause that ends a hands-free reply (follow-up or after the wake word)
+SILENCE_TO_STOP = 1.5         # pause that ends a hands-free reply (a follow-up)
 FOLLOWUP_MAX_THRESHOLD = 1500 # mic level above this always counts as speech in a hands-free reply
 
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
@@ -305,7 +305,7 @@ def capture_speech(read, seconds, abort, level_cb=None, frames=None):
     read(n) returns (n int16 samples, overflow flag), like sounddevice's InputStream.read.
     Returns the speech, or None if nobody started talking within `seconds` or abort was set.
     frames: an empty list to record into, so the caller can read along (for the live words).
-    Used for hands-free replies after the assistant speaks, and after the wake word."""
+    Used for hands-free replies after the assistant speaks."""
     block = int(MIC_RATE * BLOCK_MS / 1000)
     frames = [] if frames is None else frames
     started, quiet = False, 0

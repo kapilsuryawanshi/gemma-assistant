@@ -79,7 +79,7 @@ def busy(monkeypatch):
     def flag():
         return types.SimpleNamespace(is_set=lambda: False)
     a.args = types.SimpleNamespace(away=10, quiet="", no_proactive=False, checkin=45)
-    a.busy, a.talking, a.wake_listening, a.jobs = flag(), flag(), flag(), queue.Queue()
+    a.busy, a.talking, a.jobs = flag(), flag(), queue.Queue()
     a.dnd, a.away, a.greeted_on = False, False, date.today()
     a.last_activity = a.last_proactive = a.last_interaction = a.next_checkin = 0.0
     a.bar_is_open = lambda: False

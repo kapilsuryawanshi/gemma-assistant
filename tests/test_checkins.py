@@ -399,7 +399,7 @@ def test_what_counts_as_a_yes(text, yes):
 def called(heard, monkeypatch):
     """call(answer): a check-in that calls the name first, and what's heard then (None: silence)."""
     del heard.has_a_moment
-    heard.spoken, heard.wake, heard.offered = [], None, None
+    heard.spoken, heard.offered = [], None
     heard.say_fixed = lambda text, copy=False, call=False: heard.spoken.append(text)
     heard.home.user_name = lambda: "Kapil"
     heard.abort_followup, heard.talking = threading.Event(), threading.Event()

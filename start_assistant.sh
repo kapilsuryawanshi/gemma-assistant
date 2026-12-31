@@ -5,9 +5,9 @@
 #   ./start_assistant.sh                      # same defaults as the .bat file
 #   ./start_assistant.sh --name Friday        # pick a name (remembered for next time)
 #   ./start_assistant.sh --checkin 30 --quiet 22-7
-#   ./start_assistant.sh --wake none          # later options override the defaults below
+#   ./start_assistant.sh --stt ollama         # later options override the defaults below
 #
-# Say "Hey Jarvis" or hold Right Ctrl to talk. Press Ctrl+C in this terminal to quit.
+# Hold Right Ctrl to talk. Press Ctrl+C in this terminal to quit.
 
 set -euo pipefail
 
@@ -66,4 +66,4 @@ if ! ollama list | awk '{print $1}' | grep -qx "embeddinggemma:latest"; then
     ollama pull embeddinggemma || echo "That didn't work; the assistant will be a little slower." >&2
 fi
 
-exec "$PYTHON" src/assistant.py --timings --stt whisper --voice "$VOICE" --wake hey_jarvis "$@"
+exec "$PYTHON" src/assistant.py --timings --stt whisper --voice "$VOICE" "$@"

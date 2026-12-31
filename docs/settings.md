@@ -8,7 +8,6 @@ Most settings are in the tray menu: right-click the tray icon. Others are option
 |---|---|
 | **Ask Gemma** | Opens the [speech bubble](talking.md#go-on-in-the-speech-bubble), ready to type in |
 | **Overview** | [Everything it keeps and does for you](quick-bar.md#see-everything-it-keeps-and-does-for-you) |
-| **Listen for "Hey Jarvis"** | [The wake word](talking.md#use-the-wake-word) |
 | **Hands-free: listen for my reply after speaking** | [Answer without a key](talking.md#have-a-conversation-without-keys) |
 | **Send my screen when I talk** | [Lets it see your screen](talking.md#let-it-see-your-screen), until you quit |
 | **Do not disturb** | [Keeps it quiet](talking.md#keep-it-quiet), until you quit |
@@ -56,7 +55,7 @@ Start it once with the name:
 "Start Assistant.bat" --name Friday
 ```
 
-It remembers that. The wake word is separate: it's still "Hey Jarvis", also while the assistant is called Gemma, because each wake word needs [its own small model](../README.md#your-own-wake-word-eg-hey-gemma-or-hey-friday).
+It remembers that.
 
 ## Set when it may speak up
 

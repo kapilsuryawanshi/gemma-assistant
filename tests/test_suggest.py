@@ -48,7 +48,7 @@ def app(monkeypatch, suggest):
     a = object.__new__(assistant.Assistant)
     a.args, a.running, a.jobs, a.presence = types.SimpleNamespace(model="m"), True, assistant.queue.Queue(), MagicMock()
     a.reading_ahead, a.suggest_lock, a.suggest_count, a.read_due = threading.Lock(), threading.Lock(), 0, False
-    a.suggesting, a.talking, a.wake_listening = threading.Event(), threading.Event(), threading.Event()
+    a.suggesting, a.talking = threading.Event(), threading.Event()
     a.go, a.seen, a.suggest_on, a.saved = threading.Event(), [], True, {}
     a._save_setting = a.saved.__setitem__
 

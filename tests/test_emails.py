@@ -682,7 +682,7 @@ def a(home, e):
     a.presence, a.jobs, a.checkins = types.SimpleNamespace(note=lambda *_: None), queue.Queue(), None
     a.speaker = types.SimpleNamespace(cancelled=threading.Event())
     a.running, a.last_activity, a.read_due = True, 0.0, False
-    a.busy, a.talking, a.wake_listening, a.bg_cancel, a.bg_idle = (threading.Event() for _ in range(5))
+    a.busy, a.talking, a.bg_cancel, a.bg_idle = (threading.Event() for _ in range(4))
     a.say_fixed = lambda text, copy=False: a.said.append(text)
     a._add_own = lambda kind, text: None
     return a

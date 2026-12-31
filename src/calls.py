@@ -18,7 +18,7 @@ except ImportError:
 
 NOTES = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
 AFTER_CALL = 60  # seconds the microphone must be free: switching headsets, or a next call, isn't the end
-# The assistant itself, which has the microphone open for the wake word. By name, because the same Python can
+# The assistant itself, which has the microphone open while it listens to you. By name, because the same Python can
 # have more than one path (a virtual environment, a link). A Python from the Store has a package's name.
 OWN = ("python.exe", "pythonw.exe", "pythonsoftwarefoundation.python.")
 NAMES = {"ms-teams": "Teams", "msteams": "Teams", "msedge": "Edge", "chrome": "Chrome", "cpthost": "Zoom"}

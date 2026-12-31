@@ -21,9 +21,9 @@ def test_a_new_one_is_called_gemma(home):
 
 
 def test_the_old_default_becomes_gemma_once(home):
-    home.change_settings(name="Jarvis", wake_word=True)
+    home.change_settings(name="Jarvis", hands_free=True)
     assert named(home) == "Gemma"
-    assert home.load_settings()["name"] == "Gemma" and home.load_settings()["wake_word"]
+    assert home.load_settings()["name"] == "Gemma" and home.load_settings()["hands_free"]
     home.change_settings(name="Jarvis")  # you want the old name back
     assert named(home) == "Jarvis"
 
@@ -37,11 +37,10 @@ def test_a_name_that_you_picked_stays(home):
 @pytest.mark.parametrize("said, left", [
     ("Hey Gemma, what's due today?", "what's due today?"), ("Gemma, remind me at 5", "remind me at 5"),
     ("Hey Jemma, what's due today?", "what's due today?"),  # speech-to-text can write it like that
-    ("Hey Jarvis, what's due today?", "what's due today?"),  # the wake word is still this one
     ("Gemma 4 is a language model", "Gemma 4 is a language model"), ("Hey Emma, are you there?", "Hey Emma, are you there?")])
 def test_calling_it_by_its_name(said, left):
     a = object.__new__(assistant.Assistant)
-    a.name, a.wake = "Gemma", SimpleNamespace(phrase="Hey Jarvis")
+    a.name = "Gemma"
     assert strip_address(said, a.address_names()) == left
 
 

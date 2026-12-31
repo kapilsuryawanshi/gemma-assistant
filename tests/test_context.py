@@ -30,7 +30,7 @@ def app(home):
     a = object.__new__(assistant.Assistant)
     a.hearing = None
     a.args = types.SimpleNamespace(model="m", stt="whisper", timings=False)
-    a.home, a.name, a.wake, a.screen_on, a.told_room = home, "Jarvis", None, False, None
+    a.home, a.name, a.screen_on, a.told_room = home, "Jarvis", False, None
     a.notes, a.said, a.turns = [], [], []
     a.presence = types.SimpleNamespace(face=None, note=lambda text, end="\n": a.notes.append(text), set=lambda *_: None,
                                        react=lambda *_: None)
