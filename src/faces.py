@@ -36,12 +36,14 @@ class Eyes:
 
 
 class Abstract:
-    """A face without eyes. paint() draws it around (0, 0), on a field from -90 to 90."""
+    """A face without eyes. paint() draws it around (0, 0), on a field from -90 to 90.
+    small: it's the tray icon, some 16 pixels wide on the screen, so its lines have to be thick and its moves large."""
     name = title = ""
     alive = False
     FIELD = 180
 
-    def __init__(self):
+    def __init__(self, small=False):
+        self.small = small
         self.shares = {state: float(state == "idle") for state in SPEED}
         self.phase = self.voice = 0.0
         self.last_t = None
@@ -54,7 +56,7 @@ class Abstract:
             self.shares[name] += ((name == state) - self.shares[name]) * (1 - math.exp(-5 * dt))
         self.phase += dt * sum(SPEED[name] * share for name, share in self.shares.items())
         self.voice += (voice - self.voice) * (1 - math.exp(-25 * dt))
-        image = Image.new("RGB", (width, height))
+        image = Image.new("RGBA" if self.small else "RGB", (width, height))  # (the tray icon is see-through around it)
         self.paint(image, min(image.size) / self.FIELD, Moment(t, self.phase, **self.shares, voice=self.voice, mic=mic))
         return image
 
@@ -80,8 +82,16 @@ class Abstract:
             outer.append((x + dx, y + dy))
             inner.append((x - dx, y - dy))
         mask = Image.new("L", (image.width * 2, image.height * 2))
-        ImageDraw.Draw(mask).polygon([*outer, outer[0], inner[0], *reversed(inner)], fill=round(255 * opacity))
-        image.paste(color, (0, 0), mask.reduce(2))
+        draw, fill = ImageDraw.Draw(mask), round(255 * opacity)
+        draw.polygon([*outer, outer[0], inner[0], *reversed(inner)], fill=fill)
+        draw.line([outer[0], inner[0]], fill=fill, width=3)  # (where it closes there's a hairline left)
+        mask = mask.reduce(2)
+        if image.mode == "RGBA":
+            layer = Image.new("RGBA", image.size, color)
+            layer.putalpha(mask)
+            image.alpha_composite(layer)
+        else:
+            image.paste(color, (0, 0), mask)
 
 
 class WaveRing(Abstract):
@@ -92,17 +102,18 @@ class WaveRing(Abstract):
 
     def paint(self, image, scale, now):
         sin, phase = math.sin, now.phase
+        swing, width = (1.6, 13) if self.small else (1, 3.5)
         loud = 0.25 + 0.75 * now.voice    # it ripples a little between words too
         for k, color in enumerate(self.COLORS):
             turn = phase * (-1 if k % 2 else 1)  # the middle line goes the other way round
 
             def radius(a):
-                return (55 + (now.idle + now.dnd) * 2 * sin(3 * a + turn + k)
+                return 55 + swing * ((now.idle + now.dnd) * 2 * sin(3 * a + turn + k)
                         + now.listening * (4 + 5 * now.mic) * sin(5 * a + turn + k * 2)
                         + now.thinking * 8 * sin(3 * a + turn + k * 2.1)
                         + now.speaking * loud * (9 * sin(6 * a + turn + k * 2) + 5 * sin(9 * a - phase * 2 + k)))
 
-            self.loop(image, scale, radius, mix(color, self.PURPLE, now.dnd), 0.8 - 0.45 * now.dnd, 3.5)
+            self.loop(image, scale, radius, mix(color, self.PURPLE, now.dnd), 0.8 - 0.45 * now.dnd, width)
 
 
 FACES = {face.name: face for face in (Eyes, WaveRing)}  # in the order of the menu; the first is the default

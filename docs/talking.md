@@ -91,6 +91,6 @@ There's also an animated face. Tick **Show face** in the tray menu if you'd like
 Under **Face** in the tray menu, choose which one it is:
 
 - **Eyes and mouth** has moods: it gets bored, dozes off and sneezes.
-- **Wave ring** is abstract and makes no sounds. It only shows what the assistant is doing.
+- **Wave ring** is abstract and makes no sounds. It only shows what the assistant is doing. The tray icon becomes a small ring too, instead of the colored dot, and moves while the assistant is busy. For the ring in the tray alone, untick **Show face** afterwards.
 
 ![The wave ring when idle, listening, thinking, talking and in do not disturb](images/wave-ring.png)

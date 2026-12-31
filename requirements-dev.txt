@@ -7,5 +7,6 @@ requests>=2.31
 pypdfium2>=4.30
 tkinterdnd2>=0.4
 Pillow>=10.0
+pystray>=0.19.5; sys_platform == "win32"
 trafilatura>=2.0
 ruff>=0.17            # finds mistakes without running anything:  ruff check .

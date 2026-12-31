@@ -67,6 +67,7 @@ The files in `src`:
 | `streams.py` | Opens and closes the microphone and the speakers safely |
 | `face.py` | The animated face window |
 | `faces.py` | The faces you can choose from, and how to add one |
+| `trayicon.py` | Lets the tray icon move |
 | `quickbar.py` | The quick bar, the chat panel for written answers |
 | `bubble.py` | The speech bubble: the quick bar in a small shape, for a quick exchange |
 | `dictation.py` | Dictating into any app: the key, and cleaning up what you said |
@@ -613,7 +614,7 @@ Attach one and ask, for example *"what are the risks and gaps in this proposal?"
 
   It uses `tkinter`, which comes with the python.org installer on Windows (keep "tcl/tk and IDLE" ticked). Run `python src/face.py` on its own for a demo of every mood. Timings and colors are at the top of `face.py`.
 
-  **Another face:** choose **Wave ring** under **Face** in the tray menu: three soft lines that overlap in a ring. They drift slowly when it's idle, ripple with your voice, swing wide while it works, ripple with its own voice, and turn a dim purple in do not disturb. It has no antics or sounds, so those are greyed out in its right-click menu. The table above is about **Eyes and mouth**. To add a face of your own, see the top of `faces.py`; `python src/face.py wave` shows the demo for one.
+  **Another face:** choose **Wave ring** under **Face** in the tray menu: three soft lines that overlap in a ring. They drift slowly when it's idle, ripple with your voice, swing wide while it works, ripple with its own voice, and turn a dim purple in do not disturb. It has no antics or sounds, so those are greyed out in its right-click menu. The tray icon becomes a small version of it, which moves while it listens, works or speaks and stands still otherwise; the colors in the table under **Tray icon** are for the dot you see with **Eyes and mouth**. The table above is about that face too. To add a face of your own, see the top of `faces.py`; `python src/face.py wave` shows the demo for one.
 
 ### Speaking up on its own
 

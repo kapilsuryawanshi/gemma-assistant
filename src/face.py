@@ -451,6 +451,13 @@ class FaceModel:
         """Which face it draws: a name from faces.FACES."""
         self.style = FACES[known(name)]
         self.abstract = None if self.style.alive else self.style()
+        self.icon = None if self.style.alive else self.style(small=True)  # the same, for the tray
+
+    def tray_picture(self, state, size, t=None):
+        """What the tray icon shows now, or None if this face has nothing for it."""
+        icon = self.icon
+        t = time.monotonic() if t is None else t
+        return icon.render(t, state, self._voice_level(t), self.mic, size, size) if icon else None
 
     # ------------------------------------------------------------ inputs (any thread)
     def set_state(self, state, now=None):
@@ -565,8 +572,9 @@ class FaceModel:
 
     def _voice_level(self, t):
         """How loud the assistant's voice is at time t (0..1)."""
-        if self.audio:
-            start, hop, env = self.audio
+        audio = self.audio  # (another thread may take it away)
+        if audio:
+            start, hop, env = audio
             i = int((t - start) / hop)
             if 0 <= i < len(env):
                 return max(env[i], env[i + 1] if i + 1 < len(env) else 0.0)
@@ -1113,6 +1121,10 @@ class Face:
     def picked(self):
         """The name of the face it has now (see faces.FACES)."""
         return self.model.style.name
+
+    def tray_picture(self, state, size):
+        """The face in miniature, for the tray icon (None: this face has none)."""
+        return self.model.tray_picture(state, size)
 
     def pick(self, name):
         """Change to another face, and show it."""

@@ -18,6 +18,7 @@ from wording import key_name, pretty_key
 try:
     import pystray
     from PIL import Image, ImageDraw, ImageFont
+    from trayicon import TrayIcon
 except ImportError:
     pystray = None
 
@@ -26,6 +27,10 @@ try:
     from faces import FACES
 except ImportError:
     Face = None
+
+
+ICON_RATE = 10       # pictures a second, for a tray icon that moves
+ICON_SETTLES = 1.5   # seconds it goes on moving after it's done
 
 
 class Presence:
@@ -41,6 +46,9 @@ class Presence:
         self.label, self.t0 = None, 0.0
         self.state = "idle"
         self.icon = None
+        self.icon_lock = threading.Lock()   # one change of the icon at a time
+        self.moving = threading.Event()     # set while the icon moves
+        self.changed = 0.0                  # when the state last changed
         self.waiting = 0    # suggested tasks that wait for your decision
         name = app.name
         key = pretty_key(app.args.ask_key)
@@ -53,7 +61,7 @@ class Presence:
                          on_bar_talk=app.on_bar_talk,
                          camera_index=app.args.camera,
                          settings_path=face_settings, name=name,
-                         ask_key_label=key, on_ask_menu=app.open_to_ask, on_visible=self.refresh_menu,
+                         ask_key_label=key, on_ask_menu=app.open_to_ask, on_visible=self._face_changed,
                          hide_from_capture=app.args.screen) if (face and Face is not None) else None
         threading.Thread(target=self._spin, daemon=True).start()
         if pystray is not None:
@@ -99,8 +107,37 @@ class Presence:
                 line,
                 pystray.MenuItem(f"Quit {name}", lambda: app.quit()),
             )
-            self.icon = pystray.Icon("assistant", self._image("idle"), name, menu)
+            self.icon = TrayIcon("assistant", self._image("idle"), name, menu)
             self.icon.run_detached()
+            if self.face:
+                threading.Thread(target=self._animate, daemon=True).start()
+
+    def _face_changed(self):
+        """The face was shown, hidden or changed for another."""
+        self.refresh_menu()
+        self._update_icon()
+
+    def _shown(self):
+        """The state that the icon and the face show."""
+        return "dnd" if (self.app.dnd and self.state == "idle") else self.state
+
+    def _animate(self):
+        """Moves the tray icon while it's busy, if the face has a small version. It stands still otherwise."""
+        while True:
+            self.moving.wait()
+            time.sleep(1 / ICON_RATE)
+            if self._shown() in ("idle", "dnd") and time.monotonic() - self.changed > ICON_SETTLES:
+                self.moving.clear()
+            try:
+                with self.icon_lock:
+                    picture = self._small_face(self._shown())
+                    if picture:
+                        self.icon.icon = picture
+                    else:
+                        self.moving.clear()
+            except Exception as e:  # (the icon is gone, for example: it isn't worth more than a line in the log)
+                self.moving.clear()
+                self.note(f"[tray] {type(e).__name__}: {e}")
 
     def _face_items(self):
         """The faces it can have. Picking one also shows it."""
@@ -150,10 +187,20 @@ class Presence:
             except Exception:
                 pass
 
+    def _small_face(self, state):
+        picture = self.face.tray_picture(state, 64) if self.face else None
+        return self._with_count(picture) if picture else None
+
     def _image(self, state):
+        small = self._small_face(state)
+        if small:
+            return small
         img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        ImageDraw.Draw(img).ellipse((6, 6, 58, 58), fill=self.COLORS[state] + (255,))
+        return self._with_count(img)
+
+    def _with_count(self, img):
         draw = ImageDraw.Draw(img)
-        draw.ellipse((6, 6, 58, 58), fill=self.COLORS[state] + (255,))
         if self.waiting:  # a count in the corner, large enough to read at 16 pixels
             draw.ellipse((22, 22, 63, 63), fill=(255, 200, 100, 255), outline=(16, 19, 26, 255), width=3)
             try:
@@ -185,11 +232,14 @@ class Presence:
         self._update_icon()
 
     def _update_icon(self):
-        shown = "dnd" if (self.app.dnd and self.state == "idle") else self.state
+        shown = self._shown()
         if self.face:
             self.face.set_state(shown)
         if self.icon:
-            self.icon.icon = self._image(shown)
+            with self.icon_lock:
+                self.icon.icon = self._image(shown)
+            self.changed = time.monotonic()
+            self.moving.set()
             self.icon.title = f"{self.app.name} - " + (
                 "do not disturb" if shown == "dnd" else
                 "working" if shown == "thinking" and self.label != THINKING else
