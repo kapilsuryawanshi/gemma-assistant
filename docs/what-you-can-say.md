@@ -13,6 +13,7 @@ Example sentences on one page, to print or keep open. Say or type them your own 
 | end your day | *"Let's wrap up my day"* |
 | take back the last change | *"Undo that"* |
 | write in another app | Hold **right Alt** and [dictate](dictation.md) |
+| listen to a text in any app | Select it and press **right Shift** twice ([more](reading-aloud.md)) |
 | be left alone | Double-tap **Right Ctrl** |
 
 [Check-ins and the wrap-up](check-ins.md)

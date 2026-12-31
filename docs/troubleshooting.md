@@ -17,6 +17,12 @@ There is a file for each day, kept for a week. It has what you both said in it, 
 - An app that runs as administrator doesn't take text from the assistant. Choose **Copy my last dictation** in the tray menu and press **Ctrl+V** there.
 - If it takes too long, [a smaller model](settings.md#pick-another-model) is faster but corrects less.
 
+## It doesn't read my selected text
+
+- Press the **right** Shift key twice, quickly, with no other key in between. Check that **Read selected text aloud** is ticked in the tray menu.
+- If it says to select some text first, press **Ctrl+C** and paste it somewhere. If that gives you nothing, the app or page doesn't let you copy, or it's a picture of text.
+- It can't get text from an app that runs as administrator.
+
 ## It understood me wrong
 
 - Say *"undo that"* right away.

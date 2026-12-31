@@ -1240,7 +1240,7 @@ class Face:
         self.cmds.put(("capture", on))
 
     def pill(self, what, text=""):
-        """The small window while you dictate into another app (see Pill.show)."""
+        """The small window while you dictate into another app, or have a text read (see Pill.show)."""
         self.cmds.put(("pill", "show", (what, text)))
 
     # the speech bubble (bubble.py), for what it says by itself: safe from any thread

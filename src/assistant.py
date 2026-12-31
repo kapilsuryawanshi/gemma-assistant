@@ -38,6 +38,7 @@ It can see your screen when you talk (off unless you turn it on)
 Written answers: the quick bar (quickbar.py)
   Click the tray icon ..... opens or closes it; so does clicking the face
   hold Right Alt (any app)  dictate into the app you're in: cleaned up and pasted at your cursor (dictation.py)
+  right Shift twice (any app)  reads the selected text aloud; twice again stops it (readaloud.py)
   Ctrl+Alt+Space (any app)  opens the speech bubble to type in, with your selected text. Press it again for the quick bar
   Type in its text box (Enter sends), or click its mic icon and talk: stop to edit your words
   first, or send them right away. Holding Right Ctrl while you talk sends them. Its plus icon attaches a file, part of the screen
@@ -147,6 +148,7 @@ from dates import days_asked, spoken_day
 from debrief import Debriefs
 import pasting
 from dictation import Dictation
+from readaloud import SelectionReader
 from desktop import ask_for_folder, grab_screen_under_mouse, idle_seconds
 from emails import Emails
 from evidence import Evidence
@@ -199,11 +201,6 @@ from workfacts import Projects, WorkFacts
 from wrapup import WrapUp
 from wording import (GREETING_WORDS, PART_PHRASE, WANTS_QUESTIONS, ReadAloud, ago, clean_for_speech, is_question, is_serious, opening_line,
                      part_of_day, personalize, strip_address, strip_context_echo, without_offers)
-
-try:
-    from quickbar import grab_selection  # copies the selected text for the quick bar
-except ImportError:
-    grab_selection = None
 
 try:
     from quickbar import set_clipboard_text  # puts the latest reply on the clipboard (Windows)
@@ -528,7 +525,9 @@ class Assistant:
                 self.presence.note(f"[quick bar] can't use --ask-key {args.ask_key!r}: {e}")
         if pasting.WORKS and args.dictate_key != "none":
             self.dictation = Dictation(self, args.dictate_key, args.mic, on=bool(saved.get("dictation", True)))
-            self.presence.refresh_menu()
+        if pasting.WORKS and args.read_key != "none":
+            self.reader = SelectionReader(self, args.read_key, on=bool(saved.get("read_selected", True)))
+        self.presence.refresh_menu()
         self.models.watch()
         threading.Thread(target=self.memory.prepare, daemon=True).start()
 
@@ -1169,6 +1168,14 @@ class Assistant:
         self.presence.note(f"[dictation] {'ON' if self.dictation.on else 'OFF'}")
         self.presence.refresh_menu()
 
+    def toggle_reader(self):
+        self.reader.on = not self.reader.on
+        if not self.reader.on and self.reader.now:
+            self.reader.stop()
+        self._save_setting("read_selected", self.reader.on)
+        self.presence.note(f"[reading] {'ON' if self.reader.on else 'OFF'}")
+        self.presence.refresh_menu()
+
     def toggle_hands_free(self):
         self.hands_free = not self.hands_free
         if not self.hands_free:
@@ -1249,9 +1256,9 @@ class Assistant:
         if face is None:
             return
         text = source = None
-        if grab and grab_selection is not None and not self.args.no_grab:
+        if grab and not self.args.no_grab:
             try:
-                text, source = grab_selection(own_title=self.name)
+                text, source = pasting.grab_selection(own_title=self.name)
             except Exception as e:
                 self.presence.note(f"[quick bar] couldn't copy the selection: {e}")
         face.open_to_ask(text, source, self.bubble_on)
@@ -2273,6 +2280,7 @@ class Assistant:
     finished = None  # documents you finished, as evidence (finished.py)
     behaviour = None  # how you asked it to behave (behaviour.py)
     dictation = None  # the key to dictate into other apps with (dictation.py)
+    reader = None  # the key that has selected text read aloud (readaloud.py)
     checkins = None  # what it asks you about on its own (checkins.py)
     routines = None  # the scheduled jobs, if there are any
     thinking = None  # whether the model thinks before it answers (thinking.py)
@@ -2952,6 +2960,9 @@ class Assistant:
                 elif job[0] == "trouble":
                     self.say_trouble(job[1])
                     spoke = False
+                elif job[0] == "read":
+                    self.reader.read(job[1])
+                    spoke = False
                 elif job[0] == "speech":
                     spoke = self.handle_speech(job[1])
                 else:
@@ -3140,8 +3151,8 @@ def quiet_hours(text):
     return tuple(out)
 
 
-def dictate_key(name):
-    """For --dictate-key: a key that there is, and that isn't in use already."""
+def free_key(name):
+    """For --dictate-key and --read-key: a key that there is, and that isn't in use already."""
     name = name.strip().strip("<>").lower()
     if name != "none" and (name == "ctrl_r" or not hasattr(keyboard.Key, name)):
         raise argparse.ArgumentTypeError(f"{name!r} can't be used. Use a name such as alt_r, menu, pause, f9 or none")
@@ -3186,9 +3197,12 @@ def main():
     # Not Ctrl+Space: Word and Outlook use it to clear the formatting of the selected text.
     ap.add_argument("--ask-key", default="<ctrl>+<alt>+<space>",
                     help="Hotkey that opens the speech bubble to type in, in pynput form (default <ctrl>+<alt>+<space>; 'none' = off)")
-    ap.add_argument("--dictate-key", default="alt_r", type=dictate_key,
+    ap.add_argument("--dictate-key", default="alt_r", type=free_key,
                     help="Key to hold to dictate into the app you're in, by its name in pynput, such as alt_r (default, the right Alt "
                          "key), menu, pause or f9; 'none' = off. Windows only")
+    ap.add_argument("--read-key", default="shift_r", type=free_key,
+                    help="Key to press twice to have the selected text read aloud, by its name in pynput, such as shift_r (default, the "
+                         "right Shift key), pause or f8; 'none' = off. Windows only")
     ap.add_argument("--no-grab", action="store_true",
                     help="Don't copy the selected text into the speech bubble when the hotkey opens it")
     ap.add_argument("--ask-tokens", type=int, default=3500,

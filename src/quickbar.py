@@ -145,7 +145,6 @@ if os.name == "nt":
     _user32.SetClipboardData.restype = wintypes.HANDLE
     _user32.GetClipboardSequenceNumber.restype = wintypes.DWORD
     _user32.GetForegroundWindow.restype = wintypes.HWND
-    _user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     _user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
     _user32.GetWindowThreadProcessId.restype = wintypes.DWORD
     _user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
@@ -208,57 +207,6 @@ def set_clipboard_text(text):
             _kernel32.GlobalFree(handle)  # on success Windows owns the memory
     finally:
         _user32.CloseClipboard()
-
-
-def foreground_title():
-    if os.name != "nt":
-        return ""
-    buf = ctypes.create_unicode_buffer(300)
-    _user32.GetWindowTextW(_user32.GetForegroundWindow(), buf, 300)
-    return buf.value
-
-
-def _wait_for_keys_up(timeout=1.0):
-    """Wait until Alt, Shift and Space are let go, so our Ctrl+C isn't read as Ctrl+Alt+C."""
-    end = time.time() + timeout
-    while time.time() < end:
-        if not any(_user32.GetAsyncKeyState(vk) & 0x8000 for vk in (0x12, 0x10, 0x20)):
-            return
-        time.sleep(0.02)
-
-
-def grab_selection(wait=0.6, own_title=None):
-    """Copy whatever is selected in the window in front, then put the clipboard back.
-
-    Returns (text or None, that window's title). Called from a normal thread, never the
-    tkinter one. Only text is put back: if the clipboard held a picture, it's replaced.
-    own_title: the assistant's name; its own windows (titles starting with it) are skipped.
-    """
-    if os.name != "nt":
-        return None, None
-    title = foreground_title()
-    if own_title and title.startswith(own_title):  # the face or the bar is in front: nothing to grab
-        return None, None
-    from pynput.keyboard import Controller, Key
-    _wait_for_keys_up()
-    time.sleep(0.05)
-    before = _user32.GetClipboardSequenceNumber()
-    old = clipboard_text()
-    kb = Controller()
-    with kb.pressed(Key.ctrl):
-        kb.press("c")
-        kb.release("c")
-    end = time.time() + wait
-    while time.time() < end and _user32.GetClipboardSequenceNumber() == before:
-        time.sleep(0.02)
-    if _user32.GetClipboardSequenceNumber() == before:
-        return None, title  # nothing was selected, and the clipboard wasn't touched
-    time.sleep(0.08)  # some apps put several formats on the clipboard one after another
-    text = clipboard_text()
-    if old is not None:
-        set_clipboard_text(old)
-    text = (text or "").strip()
-    return (text or None), title
 
 
 def show_quietly(win):

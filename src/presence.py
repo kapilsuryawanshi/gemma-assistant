@@ -84,6 +84,8 @@ class Presence:
                                  checked=lambda _: bool(app.dictation and app.dictation.on), visible=lambda _: app.dictation is not None),
                 pystray.MenuItem("Copy my last dictation", lambda: app.dictation.copy_last(),
                                  visible=lambda _: bool(app.dictation and app.dictation.last)),
+                pystray.MenuItem(lambda _: f"Read selected text aloud (press {app.reader.key if app.reader else ''} twice)", lambda: app.toggle_reader(),
+                                 checked=lambda _: bool(app.reader and app.reader.on), visible=lambda _: app.reader is not None),
                 line,  # what you see of it
                 pystray.MenuItem("Show face", lambda: self.face.toggle(),
                                  checked=lambda _: bool(self.face and self.face.visible),
