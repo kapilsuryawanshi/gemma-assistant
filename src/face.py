@@ -29,7 +29,7 @@ The speech bubble (bubble.py) and the quick bar (quickbar.py) are one window in 
 passes calls to.
 
 That's the first face. The tray menu ("Face") has others, which are abstract: they show the same states, without the
-antics and the sounds. They're in faces.py, which also says how to add one.
+antics and the sounds, and without a background (glass.py). They're in faces.py, which also says how to add one.
 
 Right-click > "Do something silly" plays any of these on demand. Right-click > "Sounds" mutes
 it, and "Random antics" stops the surprise sneezes, hiccups and snorts. Sounds only ever play
@@ -844,9 +844,11 @@ class FaceModel:
     def render(self, t=None, scale=1.0, round_frame=False, key=KEY):
         """One frame. With round_frame, a circle on a `key`-colored square (the key gets made
         see-through by the window, so only the circle shows on screen)."""
-        if self.abstract:
-            layer = self._render_abstract(t, *self.frame_size(scale, round_frame))
-            return self._cut_round(layer, key) if round_frame else layer
+        if self.abstract:  # (always round)
+            picture = self.see_through(t, scale)
+            layer = Image.new("RGB", picture.size, self.style.GROUND)
+            layer.paste(picture, (0, 0), picture)
+            return self._cut_round(layer, key)
         if not round_frame:
             return self._render_face(t, scale)
         face = self._render_face(t, scale * ROUND_FIT)
@@ -860,12 +862,13 @@ class FaceModel:
         ImageDraw.Draw(layer).ellipse((w // 2, w // 2, D - 1 - w // 2, D - 1 - w // 2), outline=ring, width=w)
         return self._cut_round(layer, key)
 
-    def _render_abstract(self, t, width, height):
+    def see_through(self, t=None, scale=1.0):
+        """One frame of an abstract face, as RGBA: only the face itself, without anything behind it."""
         t = time.monotonic() if t is None else t
         with self.lock:
             state, voice, mic = self.state, self._voice_level(t), self.mic
             self.mic *= 0.92
-        return self.abstract.render(t, state, voice, mic, width, height)
+        return self.abstract.render(t, state, voice, mic, *self.frame_size(scale))
 
     def _cut_round(self, layer, key):
         out = Image.new("RGB", layer.size, key)
@@ -1290,7 +1293,7 @@ class Face:
         except tk.TclError:  # no see-through support here: corners just stay black
             key = BG
         bg_hex = "#%02x%02x%02x" % key
-        root.configure(bg=bg_hex)
+        root.configure(bg=bg_hex, cursor="fleur")
         dpi = root.winfo_fpixels("1i") / 96.0
         dpi_k = max(1.0, dpi)
         state = {"scale": self.scale * dpi_k, "photo": None, "drag": (0, 0), "pos": (0, 0)}
@@ -1298,7 +1301,7 @@ class Face:
         round_var = tk.BooleanVar(value=self.round_frame)
         sounds_var = tk.BooleanVar(value=self.sounds_on)
         antics_var = tk.BooleanVar(value=self.model.antics)
-        label = tk.Label(root, bg=bg_hex, bd=0, highlightthickness=0, cursor="fleur")
+        label = tk.Label(root, bg=bg_hex, bd=0, highlightthickness=0)
         label.pack()
 
         def remember():
@@ -1323,8 +1326,28 @@ class Face:
                 pass
             return 0, 0, root.winfo_screenwidth(), root.winfo_screenheight()
 
+        glass = None  # shows the abstract faces without a background, where Windows can
+        if os.name == "nt":
+            try:
+                from glass import Glass
+                glass = Glass()
+            except Exception as e:
+                self.on_error(f"[face] no transparency: {e}")
+
+        def draw():
+            nonlocal glass
+            if glass is not None and self.model.abstract:
+                try:
+                    glass.show(int(root.wm_frame(), 16), self.model.see_through(scale=state["scale"]))
+                    return
+                except OSError as e:
+                    self.on_error(f"[face] Windows can't show it without a background: {e}")
+                    glass = None
+                    root.attributes("-transparentcolor", key_hex)
+            state["photo"].paste(self.model.render(scale=state["scale"], round_frame=round_var.get(), key=key))
+
         def place(first=False):
-            w, h = FaceModel.frame_size(state["scale"], round_var.get())
+            w, h = FaceModel.frame_size(state["scale"], round_var.get() or bool(self.model.abstract))
             if first:
                 x = root.winfo_screenwidth() - w - 24
                 y = root.winfo_screenheight() - h - int(72 * dpi)
@@ -1450,14 +1473,18 @@ class Face:
         menu.add_command(label="Hide face (show it again from the tray)", command=self.hide)
 
         def open_menu(e):
-            for item in ("Do something silly", "Sounds", "Random antics"):  # an abstract face has none of those
+            for item in ("Do something silly", "Sounds", "Random antics", "Round frame"):  # not for an abstract face
                 menu.entryconfigure(item, state="normal" if self.model.style.alive else "disabled")
             menu.tk_popup(e.x_root, e.y_root)
 
-        label.bind("<ButtonPress-1>", start_drag)
-        label.bind("<B1-Motion>", drag)
-        label.bind("<ButtonRelease-1>", release)
-        label.bind("<Button-3>", open_menu)
+        def on(event, action):
+            # for the window as a whole: the label in it gets no mouse while glass.py shows the picture
+            root.bind(event, lambda e: action(e) if e.widget in (root, label) else None)
+
+        on("<ButtonPress-1>", start_drag)
+        on("<B1-Motion>", drag)
+        on("<ButtonRelease-1>", release)
+        on("<Button-3>", open_menu)
         place(first=True)
 
         def hide_from_capture(on):
@@ -1526,6 +1553,9 @@ class Face:
                     continue
                 if isinstance(cmd, tuple) and cmd[0] == "face":
                     self.model.pick(cmd[1])
+                    if glass is not None and self.model.style.alive:
+                        glass.stop(int(root.wm_frame(), 16), KEY)
+                    place()
                     self.sounds.stop()
                     cmd = "show"
                 if isinstance(cmd, tuple) and cmd[0] == "folder":
@@ -1574,8 +1604,7 @@ class Face:
                 if self.model.style.alive:
                     track_pointer()
                 try:
-                    state["photo"].paste(self.model.render(scale=state["scale"],
-                                                          round_frame=round_var.get(), key=key))
+                    draw()
                 except Exception as e:  # never let a drawing glitch kill the window
                     self.on_error(f"[face] {e}")
             # sounds only while idle: never over your voice, the assistant's, or do not disturb
