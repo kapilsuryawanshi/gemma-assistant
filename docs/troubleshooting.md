@@ -12,6 +12,13 @@ The minimized window that opens with the assistant shows what it's doing and wha
 
 Check that **Listen for "Hey Jarvis"** is ticked in the tray menu. If it is, start with `--wake-debug` and watch the score while you say it. Lower the limit if the score stays below 0.5, for example `--wake-threshold 0.35`. If it wakes up without being called, raise it.
 
+## Dictation doesn't type anything
+
+- Hold **right Alt**, not the left one, and check that **Dictate into any app** is ticked in the tray menu.
+- Close other dictation tools that use the same key.
+- An app that runs as administrator doesn't take text from the assistant. Choose **Copy my last dictation** in the tray menu and press **Ctrl+V** there.
+- If it takes too long, [a smaller model](settings.md#pick-another-model) is faster but corrects less.
+
 ## It understood me wrong
 
 - Say *"undo that"* right away.

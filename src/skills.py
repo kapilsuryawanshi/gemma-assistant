@@ -167,6 +167,8 @@ class Skills:
         now, self.kept, self.waiting = now or datetime.now(), None, None
         request = request.strip() or f"Use the skill {skill.spoken}"
         self.note(f"[skills] using {skill.name}")
+        if not skill.does_something:
+            return f"That one works by itself: {skill.short[:1].lower()}{skill.short[1:]}"
         if skill.answer == "plan":
             return self._planned(skill, request, now, attached, source)
         self.on_status(f"Using the skill {skill.spoken}")

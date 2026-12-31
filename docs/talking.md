@@ -9,6 +9,7 @@ Hold **Right Ctrl** in any app, speak, and let go. You can talk for as long as y
 | Hold **Right Ctrl**, speak, let go | It answers, written and spoken |
 | Tap **Right Ctrl** | The voice stops |
 | Double-tap **Right Ctrl** | Do not disturb goes on or off |
+| Hold **right Alt**, speak, let go | It [types what you said](dictation.md) in the app you're in |
 | Right Ctrl with another key, such as C | Nothing: your normal shortcuts still work |
 
 ## Go on in the speech bubble

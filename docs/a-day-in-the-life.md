@@ -88,6 +88,7 @@ Tom's test environment takes longer than expected. Arjun tells Jarvis *"I'm help
 He double-taps **Right Ctrl** for *Do not disturb*, so only reminders can interrupt him. Jarvis still helps when he asks:
 
 - **A paragraph that's too long.** He selects it in Word, presses **Ctrl+Alt+Space** and types *"make this shorter"* in the [speech bubble](talking.md#go-on-in-the-speech-bubble). The answer is on his clipboard, ready to paste.
+- **A long email.** He clicks in the empty email, holds **right Alt** and says what he wants to write. It's [typed for him](dictation.md), without the "um" and with the mistakes corrected.
 - **A supplier's proposal.** He opens the [quick bar](quick-bar.md), attaches the document with the **+** and asks *"What are the risks and gaps in this proposal?"* He knows what to look at before he reads all of it.
 - **A detail in an old document.** *"Which files mention the firewall?"*
 

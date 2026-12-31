@@ -14,6 +14,7 @@ To install it, follow [Deployment](../README.md#1-deployment) in the main README
 | I want to… | Read |
 |---|---|
 | talk to it, stop it, or keep it quiet | [Talking to it](talking.md) |
+| write in any app by talking | [Dictate into any app](dictation.md) |
 | type, attach files and pictures, use the camera, find an earlier conversation | [The quick bar](quick-bar.md) |
 | see everything it keeps and does for me in one place | [The overview](quick-bar.md#see-everything-it-keeps-and-does-for-you) |
 | be reminded, and keep a to-do list | [Reminders and tasks](reminders-and-tasks.md) |

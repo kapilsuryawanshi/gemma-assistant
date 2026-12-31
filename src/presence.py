@@ -12,7 +12,7 @@ import time
 from models import CONTEXT_CHOICES, context_label, context_size, label, missing, same_model
 from onscreen import THINKING
 from phrases import count_label, counted
-from wording import pretty_key
+from wording import key_name, pretty_key
 
 try:
     import pystray
@@ -74,6 +74,10 @@ class Presence:
                 pystray.MenuItem("Send my screen when I talk", lambda: app.toggle_screen(),
                                  checked=lambda _: app.screen_on),
                 pystray.MenuItem("Do not disturb", lambda: app.toggle_dnd(), checked=lambda _: app.dnd),
+                pystray.MenuItem(lambda _: f"Dictate into any app (hold {key_name(app.args.dictate_key)})", lambda: app.toggle_dictation(),
+                                 checked=lambda _: bool(app.dictation and app.dictation.on), visible=lambda _: app.dictation is not None),
+                pystray.MenuItem("Copy my last dictation", lambda: app.dictation.copy_last(),
+                                 visible=lambda _: bool(app.dictation and app.dictation.last)),
                 line,  # what you see of it
                 pystray.MenuItem("Show face", lambda: self.face.toggle(),
                                  checked=lambda _: bool(self.face and self.face.visible),

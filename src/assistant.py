@@ -39,6 +39,7 @@ It can see your screen when you talk (off unless you turn it on)
 
 Written answers: the quick bar (quickbar.py)
   Click the tray icon ..... opens or closes it; so does clicking the face
+  hold Right Alt (any app)  dictate into the app you're in: cleaned up and pasted at your cursor (dictation.py)
   Ctrl+Alt+Space (any app)  opens the speech bubble to type in, with your selected text. Press it again for the quick bar
   Type in its text box (Enter sends), or click its mic icon and talk: stop to edit your words
   first, or send them right away. Holding Right Ctrl while you talk sends them. Its plus icon attaches a file, part of the screen
@@ -144,6 +145,8 @@ from choosing import Choosing
 from commands import ANSWER_SECONDS, NOT_SEARCHED, WRITING, Commands, Done, asks_memory
 from dates import days_asked, spoken_day
 from debrief import Debriefs
+import pasting
+from dictation import Dictation
 from desktop import ask_for_folder, grab_screen_under_mouse, idle_seconds
 from emails import Emails
 from evidence import Evidence
@@ -525,6 +528,9 @@ class Assistant:
                 hotkeys.start()
             except ValueError as e:
                 self.presence.note(f"[quick bar] can't use --ask-key {args.ask_key!r}: {e}")
+        if pasting.WORKS and args.dictate_key != "none":
+            self.dictation = Dictation(self, args.dictate_key, args.mic, on=bool(saved.get("dictation", True)))
+            self.presence.refresh_menu()
         self._start_wake_word()
         self.models.watch()
         threading.Thread(target=self.memory.prepare, daemon=True).start()
@@ -961,7 +967,7 @@ class Assistant:
 
     def on_bar_skills(self):
         """The skills for the quick bar's plus menu: [(name, what it does)]. Read from the folders each time, so a new one is there at once."""
-        return [(s.name, s.short) for s in self.skills.book.all()] if self.skills else []
+        return [(s.name, s.short) for s in self.skills.book.all() if s.does_something] if self.skills else []
 
     def open_overview(self, tab=None):
         """Opens the quick bar with the overview of what it keeps track of. False if there's no window to do that in."""
@@ -1151,6 +1157,7 @@ class Assistant:
         """Is this an idle moment with something new to read ahead: after an answer or background work, or
         since the quick bar opened or closed? Then nothing is left to read when you start talking."""
         return (self.running and (self.read_due or self.read_bar != self._asks_in_bar()) and self.jobs.empty()
+                and not self._dictating()
                 and not self.suggesting.is_set()
                 and not self.busy.is_set() and not self.talking.is_set() and not self.wake_listening.is_set())
 
@@ -1209,6 +1216,12 @@ class Assistant:
             self.presence.face.bubble_hide()
         self._save_setting("speech_bubble", self.bubble_on)
         self.presence.note(f"[speech bubble] {'ON' if self.bubble_on else 'OFF'}")
+        self.presence.refresh_menu()
+
+    def toggle_dictation(self):
+        self.dictation.on = not self.dictation.on
+        self._save_setting("dictation", self.dictation.on)
+        self.presence.note(f"[dictation] {'ON' if self.dictation.on else 'OFF'}")
         self.presence.refresh_menu()
 
     def toggle_hands_free(self):
@@ -1408,7 +1421,7 @@ class Assistant:
             return count != self.suggest_count or not self.running or not self.jobs.empty()
 
         def talks():
-            return self.talking.is_set() or self.wake_listening.is_set()
+            return self.talking.is_set() or self.wake_listening.is_set() or self._dictating()
 
         def stop():
             return gone_on() or talks()
@@ -1456,7 +1469,15 @@ class Assistant:
     # ---------------------------------------------------------- your words, while you talk
     def _showing_words(self):
         """Are your words being shown while you talk, right now?"""
-        return self.hearing is not None and self.bar_is_open()
+        return self.hearing is not None and (self.bar_is_open() or self._into_app())
+
+    def _dictating(self):
+        """Is something being dictated into another app, or written there?"""
+        return bool(self.dictation and self.dictation.busy)
+
+    def _into_app(self):
+        """Is what's being recorded now for another app, and not for the assistant?"""
+        return bool(self.dictation and self.hearing is self.dictation.frames)
 
     def show_words(self, frames, at_once=True):
         """You're being recorded into frames: show your words while you talk, in the text box of the quick
@@ -1468,7 +1489,9 @@ class Assistant:
 
     def _show_heard(self, text):
         face = self.presence.face
-        if self.bar_is_open():
+        if self._into_app():
+            self.dictation.show("words", text)
+        elif self.bar_is_open():
             face.bar_listening(True)
             face.bar_partial(text)
 
@@ -1480,7 +1503,7 @@ class Assistant:
         while self.hearing is frames and self.running:
             # at least a short break: if you're done talking, the final transcription can start then
             time.sleep(max(LIVE_WORDS_EVERY / 4, began + LIVE_WORDS_EVERY - time.monotonic()))
-            transcribe = self.transcribe.live if self.bar_is_open() else self.transcribe.prepare
+            transcribe = self.transcribe.live if self._showing_words() else self.transcribe.prepare
             audio = joined(frames)
             if (self.hearing is not frames or audio is None or len(audio) < MIC_RATE * 0.5
                     or len(audio) - shown < MIC_RATE * 0.3):
@@ -2291,6 +2314,7 @@ class Assistant:
     results = None  # the results file about them (results.py)
     finished = None  # documents you finished, as evidence (finished.py)
     behaviour = None  # how you asked it to behave (behaviour.py)
+    dictation = None  # the key to dictate into other apps with (dictation.py)
     checkins = None  # what it asks you about on its own (checkins.py)
     routines = None  # the scheduled jobs, if there are any
     thinking = None  # whether the model thinks before it answers (thinking.py)
@@ -3045,7 +3069,7 @@ class Assistant:
         out, or right after it. It stops as soon as the model is needed."""
         def free():
             return ((self.reading_out or not self.busy.is_set()) and not self.talking.is_set() and self.jobs.empty()
-                    and not self.wake_listening.is_set() and not self.suggesting.is_set())
+                    and not self.wake_listening.is_set() and not self.suggesting.is_set() and not self._dictating())
         try:
             while self.convo.behind() and free():
                 self.convo.compact(self.bg_cancel, catch_up=True)
@@ -3123,7 +3147,8 @@ class Assistant:
 
     def _in_use(self):
         """Are you talking to it, or is it busy with something for you?"""
-        return self.busy.is_set() or self.talking.is_set() or self.wake_listening.is_set() or not self.jobs.empty()
+        return (self.busy.is_set() or self.talking.is_set() or self.wake_listening.is_set() or not self.jobs.empty()
+                or self._dictating())
 
     def _checkin_due(self, idle, now):
         quiet = now - self.last_activity
@@ -3162,6 +3187,14 @@ def quiet_hours(text):
             return None
         out.append(hour * 60 + minute)
     return tuple(out)
+
+
+def dictate_key(name):
+    """For --dictate-key: a key that there is, and that isn't in use already."""
+    name = name.strip().strip("<>").lower()
+    if name != "none" and (name == "ctrl_r" or not hasattr(keyboard.Key, name)):
+        raise argparse.ArgumentTypeError(f"{name!r} can't be used. Use a name such as alt_r, menu, pause, f9 or none")
+    return name
 
 
 def main():
@@ -3211,6 +3244,9 @@ def main():
     # Not Ctrl+Space: Word and Outlook use it to clear the formatting of the selected text.
     ap.add_argument("--ask-key", default="<ctrl>+<alt>+<space>",
                     help="Hotkey that opens the speech bubble to type in, in pynput form (default <ctrl>+<alt>+<space>; 'none' = off)")
+    ap.add_argument("--dictate-key", default="alt_r", type=dictate_key,
+                    help="Key to hold to dictate into the app you're in, by its name in pynput, such as alt_r (default, the right Alt "
+                         "key), menu, pause or f9; 'none' = off. Windows only")
     ap.add_argument("--no-grab", action="store_true",
                     help="Don't copy the selected text into the speech bubble when the hotkey opens it")
     ap.add_argument("--ask-tokens", type=int, default=3500,
