@@ -399,7 +399,7 @@ Hold **right Alt**, talk, and let go. What you said is written down, cleaned up 
 - **Cleaning up:** it corrects punctuation, spelling and grammar, leaves out "um" and repeated words, keeps only the last version when you correct yourself, and makes lists and the lines of an email. It doesn't answer what you dictate: a question stays a question.
 - **A check on the model:** if the result has too many words that you didn't say, or most of yours are missing, the text is pasted as it was heard. The same goes for when Ollama doesn't answer. Three words or fewer are never sent to the model.
 - **While you talk,** your words show in a small window at the bottom of the screen. It never takes the keyboard.
-- **The wait** after letting go grows with what you said, because the model writes all of it again. The console shows how long hearing and cleaning up took, but not the text.
+- **The wait** after letting go grows with what you said, because the model writes all of it again. The log file of the day (in `logs`) says how long hearing and cleaning up took, but not the text.
 - **Your clipboard** is used for a moment and then put back: text, pictures and files. The dictation stays out of the clipboard history (Win+V).
 - **If you go to another window** before it's done, nothing is pasted. The text is on the clipboard then. **Copy my last dictation** in the tray menu brings back the last one until you quit.
 - **Private:** all of it happens on your computer. A dictation isn't remembered, and isn't part of a conversation.
