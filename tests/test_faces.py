@@ -10,7 +10,7 @@ import pytest
 
 import face
 import presence
-from faces import FACES, SPEED
+from faces import FACES, STATES
 
 LOUD = np.full(22050 * 4, 9000, dtype=np.int16)
 
@@ -38,9 +38,23 @@ def outer_edge(picture):
 @pytest.mark.parametrize("name", FACES)
 @pytest.mark.parametrize("round_frame", [True, False])
 def test_every_face_shows_every_state_differently_and_fits_the_window(name, round_frame):
-    pictures = [frames(name, state, round_frame=round_frame) for state in SPEED]
+    pictures = [frames(name, state, round_frame=round_frame) for state in STATES]
     assert {p.size for p in pictures} == {face.FaceModel.frame_size(0.5, round_frame)}
-    assert len({p.tobytes() for p in pictures}) == len(SPEED)
+    assert len({p.tobytes() for p in pictures}) == len(STATES)
+
+
+def test_the_particle_sphere_scatters_with_the_voice_and_the_microphone():
+    assert outer_edge(frames("sphere", "speaking", LOUD)) > outer_edge(frames("sphere", "speaking")) + 5
+    assert outer_edge(frames("sphere", "listening", mic=2500)) > outer_edge(frames("sphere", "listening")) + 2
+
+
+@pytest.mark.parametrize("name", [name for name, look in FACES.items() if not look.alive])
+def test_an_abstract_face_has_a_small_one_for_the_tray_that_is_see_through_around_it(name):
+    model = face.FaceModel()
+    model.pick(name)
+    pictures = [model.tray_picture("thinking", 64, t / 10) for t in range(5)]
+    assert all(p.mode == "RGBA" and p.size == (64, 64) and p.getpixel((0, 0))[3] == 0 for p in pictures)
+    assert len({p.tobytes() for p in pictures}) == 5
 
 
 def test_the_wave_ring_ripples_with_the_voice_and_the_microphone():
@@ -62,7 +76,7 @@ def test_the_tray_menu_lists_the_faces(monkeypatch):
     p, picked = object.__new__(presence.Presence), []
     p.face = SimpleNamespace(picked="wave", pick=picked.append)
     items = p._face_items()
-    assert [(i.text, i.checked(i)) for i in items] == [("Eyes and mouth", False), ("Wave ring", True)]
+    assert [(i.text, i.checked(i)) for i in items] == [("Eyes and mouth", False), ("Wave ring", True), ("Particle sphere", False)]
     items[0].action()
     assert picked == ["eyes"]
 
