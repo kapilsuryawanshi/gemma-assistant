@@ -38,7 +38,7 @@ class Look:
 class Background:
     def __init__(self, app):
         self.app = app
-        self.pending = []        # exchanges to learn from: [(what you said, the answer)]
+        self.pending = []        # exchanges to learn from: [(what you said, the answer, the id of the conversation)]
         self.again = []          # the ones that couldn't be learned, because the model didn't answer
         self.learn_at = 0.0      # when to try those again
         self.tries = 0           # how often that happened in a row
@@ -104,7 +104,7 @@ class Background:
             pass
         else:
             if job[0] == "learn":
-                self.pending.append((job[1], job[2]))
+                self.pending.append((job[1], job[2], self.app.convo.talk.id))
             elif job[0] == "compact":
                 self.compact_due = True
             elif job[0] == "results":
@@ -192,7 +192,7 @@ class Background:
         app = self.app
         batch, self.pending = self.pending[:LEARN_AT_ONCE], self.pending[LEARN_AT_ONCE:]
         try:
-            saved = app.memory.learn_from(batch, self.cancel())
+            saved = app.memory.learn_from([p[:2] for p in batch], self.cancel(), self.conversation({p[2] for p in batch}))
         except Interrupted:
             self.pending = batch + self.pending
             raise
@@ -205,6 +205,10 @@ class Background:
         self.tries = 0
         if saved:
             app.presence.note("[memory] + " + " | ".join(saved))
+
+    def conversation(self, ids):
+        """The name of the conversation, when all of it is from one that has a name by now, and not only your first words."""
+        return next((t.title or not t.kind and t.doc.title or "" for t in self.app.convo.all if t.id in ids), "") if len(ids) == 1 else ""
 
     def draft_results(self):
         self.results = False

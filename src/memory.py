@@ -9,12 +9,14 @@ import difflib
 import re
 import threading
 import time
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
 from care import CARE_ITEM_SCHEMA, Care, care_instructions
+from dates import MONTHS, WEEKDAYS
 from ollama_client import Interrupted, ollama_chat, ollama_json
 from phrases import plain_words
-from recall import KIN, Likeness, NoteSearch, about_someone, relatives
+from recall import KIN, Likeness, NoteSearch, about_someone, relatives, words
 from store import JsonStore
 
 MAX_TOPICS_PER_TURN = 3       # memory files loaded for one question when the chat model has to pick them
@@ -43,16 +45,47 @@ def norm(fact):
 
 
 # Every memory note is stored with when it was noted: "- [2026-12-23 01:02] Has a sister named Priya."
-# (Notes without a date, from older versions or added by hand, still work.)
-STAMP = re.compile(r"^\[(\d{4}-\d{2}-\d{2})(?: (\d{2}:\d{2}))?\]\s*")
+# (Notes without a date, from older versions or added by hand, still work.) What kind of note it is and where it's from go behind
+# the date, when that's known: "- [2026-12-23 01:02 | plan, open | from Trip to Lisbon] Flies to Lisbon on May 4."
+STAMP = re.compile(r"^\[(\d{4}-\d{2}-\d{2})(?: (\d{2}:\d{2}))?((?:\s*\|[^|\]]*)*)\]\s*")
+KINDS = ("fact", "preference", "plan", "promise")   # a fact is just a note: that isn't written down
+_WHEN = words(" ".join([*WEEKDAYS, *MONTHS]) + " today tomorrow morning afternoon evening week month year")
+OPEN, DONE, CONFIRMED = "open", "done", "confirmed"  # a plan or promise is open until it's done. What you said twice is confirmed
+LONGEST_SOURCE = 60
+
+
+@dataclass(frozen=True)
+class Details:
+    """What's known about a note, next to its words and its date. Each can be ''."""
+    kind: str = ""
+    status: str = ""
+    source: str = ""     # the conversation that it's from
+
+    def __str__(self):
+        source = re.sub(r"[\[\]|\s]+", " ", self.source).strip()[:LONGEST_SOURCE].strip()
+        return "".join(f" | {part}" for part in (", ".join(filter(None, [self.kind, self.status])), source and f"from {source}") if part)
+
+
+def details(line):
+    """The Details of a note, also when you changed it by hand."""
+    m, kind, status, source = STAMP.match(line), "", "", ""
+    for part in (m[3].split("|") if m else ()):
+        part = part.strip()
+        if part.startswith("from "):
+            source = part[5:].strip()
+            continue
+        for word in re.findall(r"\w+", part.lower()):
+            kind = word if word in KINDS[1:] else kind
+            status = word if word in (OPEN, DONE, CONFIRMED) else status
+    return Details(kind, status, source)
 
 
 def stamp_now():
     return f"{datetime.now():%Y-%m-%d %H:%M}"
 
 
-def stamped(text, when=None):
-    return f"[{when or stamp_now()}] {text}"
+def stamped(text, when=None, about=Details()):
+    return f"[{when or stamp_now()}{about}] {text}"
 
 
 def split_fact(line):
@@ -69,9 +102,17 @@ def fact_text(line):
 
 
 def for_prompt(line):
-    """A note as the model sees it: '(noted 2026-12-23) Has a sister named Priya.'"""
-    when, text = split_fact(line)
-    return f"(noted {when[:10]}) {text}" if when else text
+    """A note as the model sees it: '(noted 2026-12-23) Has a sister named Priya.' With 'plan, done' it knows not to bring it up as
+    something to come, and with the conversation it can say where it knows it from."""
+    (when, text), more = split_fact(line), details(line)
+    plan = f", {more.kind}, {more.status or OPEN}" if more.kind in ("plan", "promise") else ""
+    source = f" in \u201c{more.source}\u201d" if more.source else ""
+    return f"(noted {when[:10]}{source}{plan}) {text}" if when else text
+
+
+def is_done(line):
+    """Is it about a plan or a promise that's over?"""
+    return details(line).status == DONE
 
 
 def similar(a, b):
@@ -289,7 +330,7 @@ class Memory:
 
     # ---- saving
     @staticmethod
-    def _merge(lines, fact, replaces, stamp):
+    def _merge(lines, fact, replaces, stamp, about=Details()):
         """Add a note (dated) to a list of notes. Returns (new list, what happened):
         'new'; 'updated' (it replaced an outdated note, which is removed); 'confirmed' (an old note
         says the same thing: that note gets today's date instead of a copy); or None (nothing to do)."""
@@ -298,18 +339,22 @@ class Memory:
             scores = [similar(fact_text(ln), replaces) for ln in out]
             best = max(range(len(out)), key=scores.__getitem__, default=None)
             if best is not None and scores[best] >= 0.85:
-                out.pop(best)
+                old = details(out.pop(best))
                 dropped = True
+                if about.status == DONE and old.kind:
+                    about = replace(about, kind=old.kind)   # (what's over is still that plan, or that promise)
         for i, ln in enumerate(out):
             if same_note(fact, fact_text(ln)):
                 out.pop(i)
-                out.append(stamped(fact_text(ln), stamp))  # confirmed again: newer date, at the end
+                was = details(ln)
+                status = about.status if DONE in (was.status, about.status) else was.status if was.status == OPEN else CONFIRMED
+                out.append(stamped(fact_text(ln), stamp, Details(was.kind or about.kind, status, was.source or about.source)))  # confirmed again: newer date, at the end
                 return out, ("updated" if dropped else "confirmed")
-        out.append(stamped(fact, stamp))
+        out.append(stamped(fact, stamp, about))
         return out, ("updated" if dropped else "new")
 
-    def save(self, items, cancel=None, tidy=True):
-        """items: list of dicts {fact, topic, topic_description, core, replaces}. Every note is
+    def save(self, items, cancel=None, tidy=True, source=""):
+        """items: list of dicts {fact, topic, topic_description, core, replaces, kind}. source: the conversation. Every note is
         stored with the date and time it was noted. A note that's already there (even reworded a
         little) isn't added twice; its date is refreshed. 'replaces' names an outdated note to
         remove. Returns the notes that are new or updated."""
@@ -317,21 +362,26 @@ class Memory:
         with self.lock:
             core, topics = self.home.read_index()
             touched = set()
+            before = {fact_text(f) for t in topics for f in self.home.topic_facts(t)}
             for it in items:
                 fact = str(it.get("fact", "")).strip().lstrip("-• ").strip()
                 if len(fact) < 4:
                     continue
                 replaces = str(it.get("replaces") or "").strip()
                 replaces = re.sub(r"^[-\s]*\([^)]*\)\s*", "", replaces)  # without a copied "(topic, date)"
+                kind = str(it.get("kind") or "")
+                about = Details("plan", DONE, source) if kind == DONE else Details(kind if kind in KINDS[1:] else "", OPEN if kind in ("plan", "promise") else "", source)
                 if it.get("core"):
-                    core, what = self._merge(core, fact, replaces, stamp)
+                    core, what = self._merge(core, fact, replaces, stamp, about)
                     if what in ("new", "updated"):
                         saved.append(fact)
                     continue
                 if any(same_note(fact, fact_text(c)) for c in core):
                     continue  # already a core fact
                 topic_file = slugify(str(it.get("topic") or "general")) + ".md"
-                facts, what = self._merge(self.home.topic_facts(topic_file), fact, replaces, stamp)
+                if about.status == DONE and fact not in before:
+                    about = replace(about, kind=self._close(fact, topics) or about.kind)
+                facts, what = self._merge(self.home.topic_facts(topic_file), fact, replaces, stamp, about)
                 self.home.write_topic(topic_file, facts)
                 if topic_file not in topics:
                     desc = str(it.get("topic_description") or "").strip() or \
@@ -346,10 +396,30 @@ class Memory:
                 self.tidy(t, cancel)
         return saved
 
+    def _close(self, fact, topics):
+        """Takes out the open plan or promise that this says is over, when it's clear which one that is, by a name and
+        another word that both have: a small model often
+        doesn't name it, and it can be under another topic. Returns its kind, or None."""
+        def subject(text):  # without who and when: 'in May' or your own name doesn't make it the same plan
+            return {_stem(w) for w in words(text) if not w[0].isdigit()} - {_stem(w) for w in [*words(self.home.user_name()), *_WHEN]}
+        said, found = subject(fact), []
+        for t in topics:
+            for f in self.home.topic_facts(t):
+                both = subject(fact_text(f)) & said
+                if details(f).status == OPEN and fact_text(f) != fact and len(both) >= 2 and {_stem(w) for w in _key_words(fact_text(f))} & both:
+                    found.append((len(both), t, f))
+        found.sort(key=lambda x: -x[0])
+        if not found or len(found) > 1 and found[0][0] == found[1][0]:
+            return None
+        _, topic, old = found[0]
+        rest = [f for f in self.home.topic_facts(topic) if f != old]
+        self.home.write_topic(topic, rest)
+        return details(old).kind
+
     def _fact_schema(self, care=False):
         schema = {"type": "object", "required": ["facts"], "properties": {"facts": {"type": "array", "items": {
-            "type": "object", "required": ["fact", "topic", "core"],
-            "properties": {"fact": {"type": "string"}, "topic": {"type": "string"},
+            "type": "object", "required": ["fact", "kind", "topic", "core"],
+            "properties": {"fact": {"type": "string"}, "kind": {"type": "string", "enum": [*KINDS, DONE]}, "topic": {"type": "string"},
                            "topic_description": {"type": "string"}, "core": {"type": "boolean"},
                            "replaces": {"type": "string"}}}}}}
         if care:  # also: things to follow up on
@@ -360,9 +430,11 @@ class Memory:
     def _known_block(self, leave_out=None):
         """What's already known, newest first, so the learner doesn't note anything twice."""
         core, topics = self.home.read_index()
+        def kind(line):
+            return f", {more.kind} {more.status or OPEN}" if (more := details(line)).kind in ("plan", "promise") else ""
         notes = [(split_fact(c)[0], "core", fact_text(c)) for c in core]
         for t in topics:
-            notes += [(split_fact(f)[0], t[:-3], fact_text(f)) for f in self.home.topic_facts(t) if fact_text(f) != leave_out]
+            notes += [(split_fact(f)[0], t[:-3] + kind(f), fact_text(f)) for f in self.home.topic_facts(t) if fact_text(f) != leave_out]
         notes.sort(key=lambda n: n[0], reverse=True)  # undated (older) notes last
         out, used = [], 0
         for when, topic, text in notes:
@@ -380,7 +452,9 @@ class Memory:
             f"{intro}\n\nWhat you already know about the user (topic, date noted):\n"
             f"{self._known_block(leave_out)}\n\nExisting topics:\n{listing}\n\n"
             "For each fact give: 'fact' as a short third-person sentence without the word 'user' "
-            "(e.g. 'Has a sister named Priya.'); 'topic' as one existing topic name when it fits, "
+            "(e.g. 'Has a sister named Priya.'); 'kind' as 'preference' for what they like or how they want "
+            "things, 'plan' for something they are going to do, 'promise' for what they promised somebody, 'done' "
+            "for a plan or promise that is finished or cancelled now, otherwise 'fact'; 'topic' as one existing topic name when it fits, "
             "otherwise a new short lowercase topic name like 'health', 'travel', 'hobbies'; "
             "'topic_description' as one line describing a NEW topic's contents (empty for existing); "
             "'core' true only for a few fundamental identity facts (name, where they live, "
@@ -390,8 +464,8 @@ class Memory:
             "known, even in other words."
         )
 
-    def learn_from(self, exchanges, cancel=None):
-        """exchanges: list of (user_text, reply). One model call for the whole batch. Returns what was saved,
+    def learn_from(self, exchanges, cancel=None, source=""):
+        """exchanges: list of (user_text, reply). source: the name of the conversation, if it has one. One model call for the whole batch. Returns what was saved,
         or None when that didn't work, so that it can be tried again."""
         convo = "\n".join(f"User: {u}\nAssistant: {a}" for u, a in exchanges)
         intro = (
@@ -410,7 +484,7 @@ class Memory:
             self._learn_care(out, [u for u, _ in exchanges], cancel)
             # reminders are kept in reminders.json; a note about one is soon wrong
             facts = [f for f in out.get("facts", []) if not REMINDER_NOTE.search(str(f.get("fact", "")))]
-            return self.save(facts[:8], cancel)
+            return self.save(facts[:8], cancel, source=source)
         except Interrupted:
             raise
         except Exception as e:
@@ -651,6 +725,20 @@ class Memory:
             self._take_out(gone, files, topics)
         return [g["note"] for g in gone]
 
+    def forget_source(self, about):
+        """The name of a conversation about what was forgotten goes from the notes that came from there."""
+        with self.lock:
+            core, topics = self.home.read_index()
+            for t in (None, *topics):
+                facts = core if t is None else self.home.topic_facts(t)
+                new = [stamped(fact_text(f), split_fact(f)[0], replace(details(f), source="")) if details(f).source and about(details(f).source) else f for f in facts]
+                if new == facts:
+                    continue
+                if t is None:
+                    self.home.write_index(new, topics)
+                else:
+                    self.home.write_topic(t, new)
+
     def _take_out(self, gone, files, topics):
         """Writes the notes without these. gone: as they're kept in forgotten.json. files: {topic file, or None for the
         core facts: its notes}."""
@@ -759,14 +847,15 @@ class Memory:
         merged = []
         for n in out.get("notes", []):
             text = str(n.get("text", "")).strip().lstrip("-• ").strip()
-            dates = [split_fact(facts[i - 1])[0] for i in n.get("from", []) if 1 <= i <= len(facts)]
+            came = [facts[i - 1] for i in n.get("from", []) if 1 <= i <= len(facts)]
+            newest = max(came, key=lambda f: split_fact(f)[0], default="")
             if text:
-                merged.append((max(dates, default=""), text))  # '' = no date known (an older note)
+                merged.append((split_fact(newest)[0], text, details(newest)))  # '' = no date known (an older note)
         # Safety: a model that returns nothing, or throws most notes away, is ignored.
         if not merged or len(merged) > len(facts) or len(merged) < len(facts) // 3:
             return False
         merged.sort(key=lambda n: n[0])  # oldest first, as in the file
-        new = [stamped(text, when) if when else text for when, text in merged]
+        new = [stamped(text, when, about) if when else text for when, text, about in merged]
         if [fact_text(f) for f in new] == [fact_text(f) for f in facts]:
             return False  # nothing to merge
         with self.lock:

@@ -358,6 +358,7 @@ class Commands:
         about a past day, or as something newly learned."""
         about = self.app.memory.mentions(phrase, notes)
         self.app.convo.forget(about)
+        self.app.memory.forget_source(about)
         self.app.choosing.forget(about)
         if self.app.knowledge:
             self.app.knowledge.forget(about, phrase)
