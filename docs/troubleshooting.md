@@ -1,6 +1,8 @@
 # When something goes wrong
 
-The minimized window that opens with the assistant shows what it's doing and what went wrong. Look there first.
+Right-click the tray icon and choose **Open today's log**. It shows what the assistant did and what went wrong. Look there first. If there is no tray icon, open the newest file in the `logs` folder in the project folder.
+
+There is a file for each day, kept for a week. It has what you both said in it, so read it through before you share it.
 
 ## It doesn't hear me
 
@@ -10,7 +12,7 @@ The minimized window that opens with the assistant shows what it's doing and wha
 
 ## "Hey Jarvis" doesn't work
 
-Check that **Listen for "Hey Jarvis"** is ticked in the tray menu. If it is, start with `--wake-debug` and watch the score while you say it. Lower the limit if the score stays below 0.5, for example `--wake-threshold 0.35`. If it wakes up without being called, raise it.
+Check that **Listen for "Hey Jarvis"** is ticked in the tray menu. If it is, quit the assistant, run `python src/assistant.py --stt whisper --wake-debug` in the project folder and watch the score while you say it. Lower the limit if the score stays below 0.5, for example `--wake-threshold 0.35`. If it wakes up without being called, raise it.
 
 ## Dictation doesn't type anything
 

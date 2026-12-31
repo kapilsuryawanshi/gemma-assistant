@@ -11,5 +11,5 @@ def test_what_is_next_to_src():
 
 
 def test_the_launchers_start_a_file_that_is_there():
-    assert "python src\\assistant.py " in (PROGRAM / "Start Assistant.bat").read_text(encoding="utf-8")
+    assert "pythonw src\\start.py " in (PROGRAM / "Start Assistant.bat").read_text(encoding="utf-8")
     assert " src/assistant.py " in (PROGRAM / "start_assistant.sh").read_text(encoding="utf-8")
