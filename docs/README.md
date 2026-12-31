@@ -7,7 +7,7 @@ To install it, follow [Deployment](../README.md#1-deployment) in the main README
 ## Start here
 
 1. [Getting started](getting-started.md): a tutorial of about 20 minutes. You talk to it, set a reminder, make tasks and teach it something about you.
-2. [A workday with the assistant](a-workday.md): a tutorial that follows one day, from the first greeting to the wrap-up, so you see how the parts work together.
+2. [A day in the life with your assistant](a-day-in-the-life.md): the story of a solution architect and one working day, with what the assistant takes care of and what that brings.
 
 ## How to…
 
