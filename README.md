@@ -68,6 +68,9 @@ The files in `src`:
 | `face.py` | The animated face window |
 | `quickbar.py` | The quick bar, the chat panel for written answers |
 | `bubble.py` | The speech bubble: the quick bar in a small shape, for a quick exchange |
+| `dictation.py` | Dictating into any app: the key, and cleaning up what you said |
+| `pasting.py` | Puts a text where your cursor is, and the clipboard back as it was |
+| `pill.py` | The small window that shows your words while you dictate |
 | `tasks.py` | The task list |
 | `goals.py` | Your goals: reads `goals.md`, gives each goal an ID, and knows which one is meant |
 | `finished.py` | Documents you finished, suggested as evidence, and what you worked on in a week |
@@ -319,6 +322,7 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 | `--no-ready-beep` | off | In [hands-free mode](#hands-free-mode), don't chime when it's finished and listening for your reply |
 | `--no-face` | off | Don't show the animated face window |
 | `--face-size N` | `1.0` | Starting size of the face window (e.g. `1.5`). Once you resize it with Bigger / Smaller, the remembered size wins; delete `Assistant/face.json` to use this again. |
+| `--dictate-key KEY` | `alt_r` | The key to hold to [dictate into any app](#dictating-into-any-app), by its name in `pynput` (e.g. `menu`, `pause` or `f9`). `none` turns it off. |
 | `--ask-key KEYS` | `<ctrl>+<alt>+<space>` | Hotkey that opens the speech bubble to type in, written the way `pynput` writes keys (e.g. `<ctrl>+<alt>+g`). `none` turns it off. |
 | `--no-grab` | off | Don't copy the selected text into the speech bubble when the hotkey opens it |
 | `--ask-tokens N` | `3500` | Show a warning in the quick bar when a request is longer than about this many tokens |
@@ -378,6 +382,7 @@ The assistant was written for Windows. On other systems it runs, but with some l
 | **Say "Hey Jarvis"**, then your request (off by default, see [The wake word](#the-wake-word)) | The face perks up, you hear the high beep, and it records what you say until you pause (about 1.5 seconds). You can say it in one breath ("Hey Jarvis, what's on my reminders?") or wait for the beep. If you say nothing within about 5 seconds, it goes back to listening for the wake word. |
 | **Hold Right Ctrl**, speak, release | It transcribes what you said, thinks, and replies out loud. There's no waiting for silence. Releasing the key sends it. |
 | **Tap Right Ctrl** | Stops it mid-sentence |
+| **Hold right Alt**, speak, release | Types for you in the app you're in. See [Dictating into any app](#dictating-into-any-app). |
 | **Double-tap Right Ctrl** | Turns do-not-disturb on or off (no check-ins, routines or welcome-backs; reminders still fire) |
 | **Right Ctrl + another key** (e.g. Ctrl+C) | Ignored, so normal shortcuts don't trigger it |
 | **Just answer after it speaks** (hands-free mode, off by default) | The mic stays open for about 6 seconds after it finishes, so you can reply without a key or the wake word. A pause of about 1.5 seconds ends your reply. See [Hands-free mode](#hands-free-mode). |
@@ -387,6 +392,21 @@ Other details:
 - It starts speaking as soon as the first sentence is generated.
 - Replies are kept short and spoken naturally, without markdown, lists or links.
 - A leading "Hey Gemma," or "Gemma," (or "Hey Jarvis," the wake word) is removed from what you said before it's answered, so commands like "Gemma, remember that…" work.
+
+### Dictating into any app
+
+Hold **right Alt**, talk, and let go. What you said is written down, cleaned up by the model and pasted at your cursor, in whichever app you're in. (Windows only)
+
+- **Cleaning up:** it corrects punctuation, spelling and grammar, leaves out "um" and repeated words, keeps only the last version when you correct yourself, and makes lists and the lines of an email. It doesn't answer what you dictate: a question stays a question.
+- **A check on the model:** if the result has too many words that you didn't say, or most of yours are missing, the text is pasted as it was heard. The same goes for when Ollama doesn't answer. Three words or fewer are never sent to the model.
+- **While you talk,** your words show in a small window at the bottom of the screen. It never takes the keyboard.
+- **The wait** after letting go grows with what you said, because the model writes all of it again. The log file of the day (in `logs`) says how long hearing and cleaning up took, but not the text.
+- **Your clipboard** is used for a moment and then put back: text, pictures and files. The dictation stays out of the clipboard history (Win+V).
+- **If you go to another window** before it's done, nothing is pasted. The text is on the clipboard then. **Copy my last dictation** in the tray menu brings back the last one until you quit.
+- **Private:** all of it happens on your computer. A dictation isn't remembered, and isn't part of a conversation.
+- **Right Alt with another key** still works as always, also on keyboards where it's AltGr. A tap goes to the app you're in. Another key: `--dictate-key f9`. To turn it off, untick **Dictate into any app** in the tray menu.
+- **Change how it writes:** *"In the dictation skill, always use British spelling"*, or edit your own copy of `skills/dictation/clean.md` (see [Skills](#skills)).
+- **Where it doesn't work:** in apps that run as administrator, because Windows keeps keys from other programs out of those.
 
 ### Hands-free mode
 
@@ -916,6 +936,8 @@ A function is something the assistant can do, such as reading your emails or add
 | **status report** | Drafts your status report |
 | **focus check** | Says what today went to, and what the [next step for a goal](#a-nudge-back-to-your-goals) is |
 | **plan** | Plans a bigger request first, such as a proposal, an analysis or a workshop, shows the plan, and carries it out step by step |
+
+The folder **dictation** is a different kind: it isn't a job to ask for, but how [dictated text](#dictating-into-any-app) is cleaned up. You can improve it in the same ways.
 
 **Use one:** ask for the job (*"process my emails"*), name it (*"use the plan skill to write a proposal for..."*), or pick it under **+ → Skills** in the quick bar, where every skill in the folders is listed. *"What skills do you have?"* lists them too, and a [routine](#routines-scheduled-jobs) can run one on a schedule.
 

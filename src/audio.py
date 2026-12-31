@@ -198,11 +198,20 @@ class Speaker:
         self.q.join()
 
 
-class PushToTalk:
-    """Global Right Ctrl handling: hold = talk, tap = stop speaking, double-tap = do not disturb."""
+NOT_A_KEY = 0xE8              # what pasting.no_menu() presses, so that Alt doesn't open a menu
 
-    def __init__(self, app, mic=None):
-        self.app, self.mic = app, mic
+
+class PushToTalk:
+    """Global handling of a key to talk with, Right Ctrl: hold = talk, tap = stop speaking, double-tap = do not disturb.
+    The key to dictate with works the same way, with a Dictation as its app.
+
+    keys: the names that pynput may give this key. on(): is it in use now?"""
+
+    def __init__(self, app, mic=None, keys=("ctrl_r",), on=lambda: True):
+        self.app, self.mic, self.on = app, mic, on
+        self.keys = [getattr(keyboard.Key, k) for k in keys if hasattr(keyboard.Key, k)]
+        # AltGr comes from Windows as left Ctrl with right Alt
+        self.with_it = [keyboard.Key.ctrl_l] if "alt_gr" in keys else []
         self.events = queue.Queue()
         self.down = False
         self.combo = False
@@ -216,15 +225,15 @@ class PushToTalk:
 
     # The keyboard hook must return fast, so it only records what happened.
     def _on_press(self, key):
-        if key == keyboard.Key.ctrl_r:
-            if not self.down:  # ignore auto-repeat while held
+        if key in self.keys:
+            if not self.down and self.on():  # ignore auto-repeat while held
                 self.down, self.combo, self.t_down = True, False, time.time()
                 self.events.put("down")
-        elif self.down:
+        elif self.down and key not in self.with_it and getattr(key, "vk", None) != NOT_A_KEY:
             self.combo = True  # Right Ctrl is part of a shortcut like Ctrl+C: ignore it
 
     def _on_release(self, key):
-        if key == keyboard.Key.ctrl_r and self.down:
+        if key in self.keys and self.down:
             self.down = False
             self.events.put(("up", time.time() - self.t_down, self.combo))
 

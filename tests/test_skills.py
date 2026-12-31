@@ -84,7 +84,7 @@ def test_the_head_of_a_skill_for_claude_is_understood():
 
 def test_all_built_in_skills_are_complete_and_only_use_functions_that_exist():
     book = Skillbook()
-    assert {s.name for s in book.all()} == {"focus-check", "plan", "process-emails", "reply-drafts", "status-report"}
+    assert {s.name for s in book.all()} == {"dictation", "focus-check", "plan", "process-emails", "reply-drafts", "status-report"}
     for s in book.all():
         assert s.description.endswith(".") and set(s.first + s.tools) <= ONLY_TELLS
 
@@ -320,3 +320,12 @@ def test_processing_reads_to_the_end_before_it_answers(home):
 
 def test_the_standard_status_report_comes_from_the_skill():
     assert [s.heading for s in read_format((BUILT_IN / "status-report" / "layout.md").read_text(encoding="utf-8")).sections][:2] == ["Summary", "Done"]
+
+
+def test_how_dictation_works_can_be_changed_but_it_is_no_job_to_ask_for(w):
+    assert not w.book.get("dictation").does_something and w.book.get("process-emails").does_something
+    assert "works by itself" in w("Use the dictation skill")
+    change = ("change_skill", {"skill": "dictation", "wish": "Always use British spelling."})
+    assert "Shall I add this to the skill dictation?" in w("In the dictation skill, always use British spelling", change)
+    w("yes")
+    assert "British spelling" in w.book.fill("dictation", "clean.md")

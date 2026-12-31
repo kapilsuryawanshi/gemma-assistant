@@ -59,6 +59,11 @@ class Skill:
         return self.name.replace("-", " ")
 
     @property
+    def does_something(self):
+        """Can you use it? If not, it's only how something that works by itself does its job, which you can still change."""
+        return bool(self.first or self.tools or self.answer != "results")
+
+    @property
     def short(self):
         """What it does, without when to use it."""
         return re.split(r"(?<=[.])\s", self.description, maxsplit=1)[0]
