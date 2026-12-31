@@ -6,4 +6,4 @@ rem Only one runs at a time: starting it again opens the chat of the running one
 rem The name is remembered in Assistant\settings.json; add --name YourName once to change it.
 
 cd /d "%~dp0"
-start "" pythonw src\start.py --timings --stt whisper --voice en_GB-alan-medium.onnx --wake hey_jarvis %*
+start "" pythonw src\start.py --timings --stt whisper --voice en_US-hfc_female-medium.onnx --wake hey_jarvis %*
