@@ -1186,6 +1186,10 @@ class Face:
         """Leave the face out of screenshots (on), or let it be captured again (off)."""
         self.cmds.put(("capture", on))
 
+    def pill(self, what, text=""):
+        """The small window while you dictate into another app (see Pill.show)."""
+        self.cmds.put(("pill", "show", (what, text)))
+
     # the speech bubble (bubble.py), for what it says by itself: safe from any thread
     def bubble_begin(self, call=False):
         """It's going to say something. call: it only calls your name."""
@@ -1358,6 +1362,13 @@ class Face:
             else:
                 self.bar_ready.set()
 
+        pill = None
+        try:
+            from pill import Pill
+            pill = Pill(root)
+        except Exception as e:
+            self.on_error(f"[face] no window for dictation: {e}")
+
         def release(_e):
             state["held"] = False
             if not state.get("moved"):
@@ -1468,10 +1479,11 @@ class Face:
                     except tk.TclError as e:
                         self.on_error(f"[face] couldn't copy to the clipboard: {e}")
                     continue
-                if isinstance(cmd, tuple):  # ("bar", method, args)
-                    if bar is not None:
+                if isinstance(cmd, tuple):  # ("bar" or "pill", method, args)
+                    window = pill if cmd[0] == "pill" else bar
+                    if window is not None:
                         try:
-                            getattr(bar, cmd[1])(*cmd[2])
+                            getattr(window, cmd[1])(*cmd[2])
                         except Exception as e:
                             self.on_error(f"[{cmd[0]}] {e}")
                     continue

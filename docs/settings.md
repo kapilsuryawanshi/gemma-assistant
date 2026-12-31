@@ -10,6 +10,8 @@ Most settings are in the tray menu: right-click the tray icon. Others are option
 | **Overview** | [Everything it keeps and does for you](quick-bar.md#see-everything-it-keeps-and-does-for-you) |
 | **Hands-free: listen for my reply after speaking** | [Answer without a key](talking.md#have-a-conversation-without-keys) |
 | **Send my screen when I talk** | [Lets it see your screen](talking.md#let-it-see-your-screen), until you quit |
+| **Dictate into any app (hold right Alt)** | [Typing by voice in other apps](dictation.md) |
+| **Copy my last dictation** | Puts it on the clipboard. It's there once you've dictated something. |
 | **Do not disturb** | [Keeps it quiet](talking.md#keep-it-quiet), until you quit |
 | **Show face** | An animated face on your screen |
 | **Show what you both say (speech bubble)** | [The speech bubble](talking.md#go-on-in-the-speech-bubble). Without it, holding Right Ctrl or pressing Ctrl+Alt+Space opens the quick bar. |
@@ -74,6 +76,7 @@ To use an option each time, make a shortcut to `Start Assistant.bat` and add the
 
 | To stop… | Do this |
 |---|---|
+| dictating with right Alt | Untick **Dictate into any app** in the tray menu. For another key, start with `--dictate-key f9` |
 | the internet | Start with `--no-web` |
 | reading your calendar | Start with `--no-calendar` |
 | reading your emails | *"Stop making tasks from my emails"*, or start with `--no-email` |

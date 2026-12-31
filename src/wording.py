@@ -308,6 +308,12 @@ def ago(stamp, now=None):
     return "yesterday" if days == 1 else f"{days} days ago"
 
 
+def key_name(key):
+    """'alt_r' -> 'right Alt', as pynput calls one key and as you do."""
+    name, _, side = key.partition("_")
+    return {"r": "right ", "l": "left "}.get(side, "") + (name.capitalize() if side in ("", "r", "l") else key.replace("_", " ").capitalize())
+
+
 def pretty_key(spec):
     """'<ctrl>+<alt>+<space>' -> 'Ctrl+Alt+Space' (for menu labels). '' for 'none'."""
     if not spec or spec.lower() == "none":

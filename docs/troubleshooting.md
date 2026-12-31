@@ -10,6 +10,13 @@ There is a file for each day, kept for a week. It has what you both said in it, 
 2. In Windows, open **Settings > Privacy & security > Microphone** and let desktop apps use it.
 3. If it listens to the wrong microphone, run `python src/assistant.py --list-mics` in the project folder, and start the assistant with `--mic` and the number of the right one.
 
+## Dictation doesn't type anything
+
+- Hold **right Alt**, not the left one, and check that **Dictate into any app** is ticked in the tray menu.
+- Close other dictation tools that use the same key.
+- An app that runs as administrator doesn't take text from the assistant. Choose **Copy my last dictation** in the tray menu and press **Ctrl+V** there.
+- If it takes too long, [a smaller model](settings.md#pick-another-model) is faster but corrects less.
+
 ## It understood me wrong
 
 - Say *"undo that"* right away.
