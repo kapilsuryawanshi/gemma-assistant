@@ -478,7 +478,7 @@ This is **off by default**: the mic isn't listening for it. Right-click the tray
 
 Each phrase needs its own small model. Training one takes about an hour, once:
 
-1. Train it with openWakeWord's training tools. The original Colab notebook is outdated, so use a maintained one, such as the community "openwakeword-colab-2026" notebook or the `livekit-wakeword` tool. You type the phrase, and the tool generates synthetic voice samples, trains, and exports a small `.onnx` file.
+1. Train it with openWakeWord's training tools. The original Colab notebook is outdated, so use a maintained one, such as the community "openwakeword-colab-2026" notebook. (`livekit-wakeword` now makes models in a format of its own, which don't work here.) You type the phrase, and the tool generates synthetic voice samples, trains, and exports a small `.onnx` file.
 2. Put the file in the `wakewords` folder (or next to `src`), e.g. `hey_friday.onnx`.
 3. Start with `--wake hey_friday.onnx --name Friday`, or change `--wake` in the launcher.
 
