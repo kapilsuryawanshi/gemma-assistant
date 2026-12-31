@@ -270,6 +270,8 @@ class Overview(tk.Frame):
         if action.fill:
             self.fill(action.fill)
         else:
+            if action.wait:
+                self._say(action.wait)
             self.act(action.run)
 
     def said(self, text, back=None):

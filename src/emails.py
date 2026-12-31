@@ -816,11 +816,13 @@ class Emails:
         if not mail:
             return outlook_mail.WHY["gone"]
         try:
-            self.show(mail)
+            now = self.show(mail)
         except MailError as e:
             if e.detail:
                 self.note(f"[email] {e.why}: {e.detail}")
             return str(e)
+        if now and any(now[k] != mail.get(k) for k in ("id", "store")):  # you've filed it: the next time it's found at once
+            self._change(lambda data: data["mails"].get(key, {}).update(now))
         self._latest = (key, datetime.now())
         return f"The email {'from' if mail['box'] == 'in' else 'to'} {mail['who']} is open in Outlook."
 

@@ -563,6 +563,15 @@ def test_opening_by_what_it_is_about(e):
     assert "can't find" in ask(e, "Open the email about the zebra", "open_email", which="zebra")
 
 
+def test_it_remembers_where_a_filed_email_is_now(e):
+    e.model.received = [ESTIMATE]
+    arrives(e, mail())
+    key = e.suggested()[0]["key"]
+    e.show = lambda m: {"id": "filed", "store": "archive"}
+    assert "is open in Outlook" in e.open(key)
+    assert (e.mail(key)["id"], e.mail(key)["store"], e.mail(key)["subject"]) == ("filed", "archive", "Northwind plan")
+
+
 def test_an_email_that_is_gone(e):
     e.model.received = [ESTIMATE]
     arrives(e, mail())
@@ -852,6 +861,34 @@ def test_outlook_saying_no_is_not_a_broken_email():
     with pytest.raises(ComError) as error:
         outlook_mail.answer(READ, app)
     assert outlook_mail.outlook._why(error.value) == "denied"
+
+
+def test_showing_puts_the_window_in_front(monkeypatch):
+    item, front = Item("there", at(6)), []
+    window = item.GetInspector = types.SimpleNamespace(Activate=lambda: None, Caption="Plan - Message", WindowState=outlook_mail.MINIMIZED)
+    item.Parent = types.SimpleNamespace(StoreID="s")
+    monkeypatch.setattr(outlook_mail, "to_front", front.append)
+    app = fake_outlook([item])
+    assert outlook_mail.answer({"do": "show", "id": "there", "store": "s", "mid": ""}, app) == {"mails": [{"id": "there", "store": "s"}], "more": False}
+    assert front == ["Plan - Message"] and window.WindowState == outlook_mail.NORMAL
+    monkeypatch.setattr(outlook_mail, "to_front", lambda title: 1 / 0)  # it's still open then
+    assert outlook_mail.answer({"do": "show", "id": "there", "store": "s", "mid": ""}, app)["mails"]
+
+
+@pytest.mark.skipif(outlook_mail.sys.platform != "win32", reason="needs Windows")
+def test_a_window_comes_to_the_front_on_windows():
+    tk = pytest.importorskip("tkinter")
+    root = tk.Tk()
+    root.title("An email for the test")
+    other = tk.Toplevel(root)
+    root.update()
+    other.focus_force()
+    root.update()
+    try:
+        assert outlook_mail.to_front("No such window", "TkTopLevel") is False
+        assert outlook_mail.to_front("An email for the test", "TkTopLevel")
+    finally:
+        root.destroy()
 
 
 def test_showing_one_that_moved():

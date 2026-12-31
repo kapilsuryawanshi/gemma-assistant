@@ -36,6 +36,7 @@ MOST_PROOF = 5        # pieces of evidence shown under a goal
 class Action:
     label: str
     run: Callable = field(default=None, compare=False)
+    wait: str = ""      # what to show meanwhile, when it can take a while
     fill: str = ""      # instead of doing something: this goes in the text box, for you to finish
 
 
@@ -162,7 +163,7 @@ class Tracked:
         if self.mails is None:
             self.mails = self.app.emails.mails()
         m = self.mails.get(key)
-        return m and Action(f"Email {'from' if m['box'] == 'in' else 'to'} {m['who']}: {m['subject']}", lambda: self.app.emails.open(key))
+        return m and Action(f"Email {'from' if m['box'] == 'in' else 'to'} {m['who']}: {m['subject']}", lambda: self.app.emails.open(key), wait="Opening the email in Outlook\u2026 If you've moved it, finding it can take up to a minute.")
 
     def _suggested(self):
         """What it found in your emails, for you to accept or dismiss."""

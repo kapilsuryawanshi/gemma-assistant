@@ -17,6 +17,7 @@ Two things about emails that the calendar doesn't have:
                       New emails are looked for in all your folders, because you may have filed them already.
 """
 
+import ctypes
 import json
 import re
 import subprocess
@@ -31,6 +32,7 @@ MOST_LOOKED_AT = 2000    # in one folder
 MOST_READ = 40           # emails in one reading; the rest comes with the next one
 MOST_TEXT = 12000        # characters of one email
 INBOX, SENT = 6, 5       # olFolderInbox, olFolderSentMail
+MINIMIZED, NORMAL = 1, 2 # olMinimized, olNormalWindow
 MAIL_ITEMS = 0           # olMailItem: what a mail folder holds
 PROPERTY = "http://schemas.microsoft.com/mapi/proptag/"
 MESSAGE_ID, HEADERS, TO_ME, CC_ME = "0x1035001F", "0x007D001F", "0x0057000B", "0x0058000B"
@@ -78,13 +80,12 @@ def read(since, known=None, back=None, seconds=SECONDS, most=MOST_READ):
 
 
 def show(mail, seconds=SECONDS):
-    """Opens an email in Outlook. mail: {"id", "store", "mid"} as they were read."""
+    """Opens an email in Outlook. mail: {"id", "store", "mid"} as they were read. Returns {"id", "store"}: where it is now."""
     try:  # you've just asked for it, so Outlook's window may come to the front
-        import ctypes
         ctypes.windll.user32.AllowSetForegroundWindow(-1)
     except Exception:
         pass
-    _ask({"do": "show", **{k: mail.get(k) or "" for k in ("id", "store", "mid")}}, seconds)
+    return _ask({"do": "show", **{k: mail.get(k) or "" for k in ("id", "store", "mid")}}, seconds)["mails"][0]
 
 
 def read_again(mail, seconds=SECONDS):
@@ -296,10 +297,41 @@ def show_mail(session, request):
     item = _find(session, request)
     item.Display()
     try:
-        item.GetInspector.Activate()  # in front of the other windows, where Windows allows that
+        window = item.GetInspector
+        if window.WindowState == MINIMIZED:
+            window.WindowState = NORMAL
+        window.Activate()
+        to_front(str(window.Caption))
+    except Exception as e:
+        sys.stderr.write(f"the email is open, but not in front: {type(e).__name__}: {e}\n")
+    try:
+        place = {"id": str(item.EntryID), "store": str(item.Parent.StoreID)}
     except Exception:
-        pass
-    return {"mails": [], "more": False}
+        place = {k: request[k] for k in ("id", "store")}  # it's open, and that's what counts
+    return {"mails": [place], "more": False}
+
+
+def to_front(title, kind="rctrl_renwnd32"):
+    """Puts the window with this title in front; one of Outlook's, unless kind says otherwise. Clicking the sidebar doesn't make the assistant the app in front, and
+    Windows only lets that one hand over its place. So this borrows the input of the app that has it, for a moment."""
+    user, kernel = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+    user.FindWindowW.argtypes, user.FindWindowW.restype = [ctypes.c_wchar_p, ctypes.c_wchar_p], ctypes.c_void_p
+    user.GetForegroundWindow.restype = ctypes.c_void_p
+    user.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    user.BringWindowToTop.argtypes = user.SetForegroundWindow.argtypes = [ctypes.c_void_p]
+    window = user.FindWindowW(kind, title)
+    if not window:
+        return False
+    front = user.GetForegroundWindow()
+    thread, me = user.GetWindowThreadProcessId(front, None) if front else 0, kernel.GetCurrentThreadId()
+    attached = bool(thread and thread != me and user.AttachThreadInput(me, thread, True))
+    try:
+        user.BringWindowToTop(window)
+        user.SetForegroundWindow(window)
+    finally:
+        if attached:
+            user.AttachThreadInput(me, thread, False)
+    return user.GetForegroundWindow() == window
 
 
 def _look_for(session, store, mid):
