@@ -65,7 +65,6 @@ You don't have to tell it everything this way. It also picks up lasting facts fr
 The assistant also speaks up by itself: a greeting in the morning, and a check-in about every 45 minutes. It always calls your name first and only goes on when you say yes.
 
 - Want quiet for now? **Double-tap Right Ctrl**. The tray icon turns purple. Reminders still come. Double-tap again to turn it off.
-- Want it to listen for "Hey Jarvis"? Right-click the tray icon and tick **Listen for "Hey Jarvis"**.
 
 ## 8. Give it more room
 

@@ -1,11 +1,10 @@
 # A local voice assistant
 
-A voice assistant that runs on your own computer. Hold **Right Ctrl** in any app (or turn on the wake word and say **"Hey Jarvis"**), speak, and it answers out loud. For text work and longer back-and-forth (reply to an email, summarize, fix grammar, work through a problem) there's also a **quick bar**: a chat panel next to the face, with pictures and the camera. The model and your voice stay on your computer; it only goes online to [search the web or read a page](#the-internet), when you ask for that or when your question needs it:
+A voice assistant that runs on your own computer. Hold **Right Ctrl** in any app, speak, and it answers out loud. For text work and longer back-and-forth (reply to an email, summarize, fix grammar, work through a problem) there's also a **quick bar**: a chat panel next to the face, with pictures and the camera. The model and your voice stay on your computer; it only goes online to [search the web or read a page](#the-internet), when you ask for that or when your question needs it:
 
 - **Ollama** runs the `gemma4:e2b` model, which does the thinking and can also transcribe your speech.
 - **Whisper** (via `faster-whisper`) can transcribe your speech instead.
 - **Piper** gives it a natural-sounding voice.
-- **openWakeWord** listens for the wake word, on the CPU, if you turn it on.
 
 The assistant's **name is a setting** (default **Gemma**). It's used in every window title, menu and label ("Ask Gemma", "Quit Gemma"), and in its personality file. See [Choosing a name](#choosing-a-name).
 
@@ -54,7 +53,6 @@ The files in `src`:
 | `activity.py` | What was new in which conversation on each day |
 | `audio.py` | Beeps, speech-to-text, the voice, and holding Right Ctrl to talk |
 | `longspeech.py` | Splitting long recordings for speech-to-text |
-| `wakeword.py` | The wake word |
 | `desktop.py` | How long you've been away from the keyboard, and screenshots |
 | `presence.py` | The status line in a terminal, and the tray icon |
 | `ollama_client.py` | Calls to the language model |
@@ -204,7 +202,6 @@ What `requirements.txt` installs:
 | `sounddevice` | Recording from the mic and playing the voice |
 | `piper-tts` | Piper text-to-speech (version 1.5 or newer) |
 | `pynput` | The global Right Ctrl push-to-talk key |
-| `openwakeword` | The "Hey Jarvis" wake word (optional; `--wake none` turns it off) |
 | `faster-whisper` | Whisper speech-to-text (`--stt whisper`) |
 | `pystray`, `Pillow` | Tray icon (optional; but without it, you can only quit in Task Manager, unless you start it in a terminal) |
 | `opencv-python` | The camera in the quick bar (optional) |
@@ -231,10 +228,9 @@ This voice needs Piper 1.5 or newer, according to its model card. If you install
 
 To use a different voice (for example the British male `en_GB-alan-medium`, the earlier default), download it the same way and start with `--voice en_GB-alan-medium.onnx`.
 
-### Step 6 – Whisper and wake word models (automatic)
+### Step 6 – Whisper model (automatic)
 
-- With `--stt whisper`, which both launchers use, `faster-whisper` downloads the `base.en` model (about 150 MB) from Hugging Face the first time it runs. It runs on the CPU, which leaves the GPU free for the language model.
-- Unless you start with `--wake none`, the assistant downloads three small model files (about 2 MB in all) into a **`wakewords`** folder next to `src` the first time: `hey_jarvis_v0.1.onnx`, `melspectrogram.onnx` and `embedding_model.onnx`. After that it works offline. (openWakeWord 0.6 no longer includes these files itself; they come from its v0.5.1 release on GitHub.) If the download is blocked, download those three files from the **Assets** list of openWakeWord's v0.5.1 release on GitHub (<https://github.com/dscripka/openWakeWord/releases>) and save them in the `wakewords` folder.
+With `--stt whisper`, which both launchers use, `faster-whisper` downloads the `base.en` model (about 150 MB) from Hugging Face the first time it runs. It runs on the CPU, which leaves the GPU free for the language model.
 
 ### Step 7 – Start the assistant
 
@@ -261,7 +257,7 @@ Press **Ctrl+C** in the terminal to quit.
 python src/assistant.py --stt whisper --voice en_US-hfc_female-medium.onnx
 ```
 
-When you see `Gemma is ready`, hold **Right Ctrl** and talk. (To say **"Hey Jarvis"** instead, turn on [the wake word](#the-wake-word) first.)
+When you see `Gemma is ready`, hold **Right Ctrl** and talk.
 
 ### Choosing a name
 
@@ -272,20 +268,18 @@ The name is used in every title and label: the face window, "Ask Gemma" in the q
 - **Coming from an earlier version?** The default used to be Jarvis. If yours still had that name, it becomes Gemma the first time you start this version. To keep the old one, start it once with `--name Jarvis`.
 - In `soul.md`, the personality file, `{name}` stands for the name, so you never need to change it there.
 
-The wake word is a separate setting, because each wake phrase needs its own trained model (see below). If the wake word is on and doesn't match the name, the assistant mentions it at startup.
-
 ### Startup options
 
 Both launchers start the assistant with these defaults:
 ```
---timings --stt whisper --voice en_US-hfc_female-medium.onnx --wake hey_jarvis
+--timings --stt whisper --voice en_US-hfc_female-medium.onnx
 ```
 Any options you add after the launcher name are passed through to the assistant. If you repeat an option, the last one wins, so the defaults can be overridden:
 
 ```bat
 Start Assistant.bat --name Friday
 Start Assistant.bat --checkin 30 --quiet 22-7
-Start Assistant.bat --wake none
+Start Assistant.bat --stt ollama
 ```
 ```bash
 ./start_assistant.sh --no-proactive --mic 2
@@ -296,9 +290,6 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 | Option | Default | What it does |
 |---|---|---|
 | `--name NAME` | `Gemma` | The assistant's name, used in every title and label. Remembered in `settings.json`. |
-| `--wake MODEL` | `hey_jarvis` | Wake word: an openWakeWord model name (`hey_jarvis`, `alexa`, `hey_mycroft`, …), the path to your own `.onnx` model, or `none` to do without it. It only listens once you [turn it on in the tray menu](#the-wake-word). |
-| `--wake-debug` | off | Listen for the wake word, and print the detector's score every second, to check that it hears you and to pick a threshold |
-| `--wake-threshold N` | `0.5` | How sure the detector must be (0–1). Raise it (e.g. `0.7`) for fewer false wake-ups, lower it if it misses you |
 | `--model NAME` | the one picked in the tray menu last time, else `gemma4:e2b` | Which Ollama model to start with |
 | `--tool-model NAME` | same as `--model` | Another Ollama model for picking which function to call (see [Adding functions](#adding-functions)) |
 | `--voice PATH` | `en_US-hfc_female-medium.onnx` | Path to the Piper `.onnx` voice |
@@ -350,11 +341,6 @@ To follow it live, quit the assistant and run `python src/assistant.py` with you
 - **Voice file not found**: the `.onnx` and `.onnx.json` files must be in the project folder, or you must pass a full path with `--voice`.
 - **"The assistant that's already running doesn't answer"**: it hangs. Quit it from the tray icon, or end its Python process in Task Manager, and start again.
 - **The first reply is slow**: Ollama loads the model into memory on first use. After that it stays loaded (`keep_alive: -1`).
-- **Is the wake word on?** It's off until you tick **Listen for "Hey Jarvis"** in the tray menu. Then look for `[wake] ready: say "Hey Jarvis"` in the log, where it starts. If you see `[wake] WAKE WORD OFF: …` instead, the rest of that line says why.
-- **"openWakeWord isn't installed"**: run `pip install openwakeword` (in the same Python or venv the launcher uses), or start with `--wake none`. Right Ctrl works either way.
-- **"couldn't download …"**: download the file named in the message from openWakeWord's v0.5.1 release on GitHub and save it in the `wakewords` folder.
-- **The wake word fires by itself** (TV, music, meetings): raise `--wake-threshold` to `0.6`–`0.75`, or untick **Listen for "Hey Jarvis"** in the tray menu for a while.
-- **The wake word doesn't react**: start it in a terminal with `--wake-debug` (`python src/assistant.py --stt whisper --wake-debug`) and watch the scores while you say "Hey Jarvis". If they stay near `0.00`, it isn't hearing you: check `--mic` (see `--list-mics`). If they rise but stay under 0.5, lower `--wake-threshold` to the level you see (e.g. `0.35`). The log prints `[wake] heard "Hey Jarvis" (0.87)` whenever it fires.
 - **The quick bar or the speech bubble doesn't take your typing**: click inside its text box once. Windows sometimes refuses to move keyboard focus away from the app you were in.
 - **The hotkey does nothing**: another app may already use Ctrl+Alt+Space. Pick another one with `--ask-key`.
 
@@ -365,7 +351,7 @@ The assistant was written for Windows. On other systems it runs, but with some l
 - **Away detection doesn't work.** Idle time is read through a Windows API, so "welcome back" greetings won't happen. Daily greetings, check-ins and reminders still work.
 - **No beeps.** These come from `winsound`, which is Windows-only.
 - **Tray menu:** the "Open … folder" and "Open today's log" items won't work.
-- **Wayland (Linux):** global key capture through `pynput` may not work. Use an X11 session. (The wake word doesn't need key capture.)
+- **Wayland (Linux):** global key capture through `pynput` may not work. Use an X11 session. The mic icon in the quick bar works without it.
 - **Quick bar:** it opens and works, but the hotkey doesn't copy your selection (paste the text in instead), and Capture area may not work.
 - **Speech bubble and clipboard:** the bubble works but may take the focus for a moment when it appears, and replies are copied through the face window (so with `--no-face` they aren't copied).
 - **Screenshots with voice questions:** the whole main screen is taken rather than the one under the mouse, and the face is blacked out of it. On Wayland, screen capture may not work at all; leave it off if you see `[screen] couldn't take a screenshot`.
@@ -379,19 +365,18 @@ The assistant was written for Windows. On other systems it runs, but with some l
 
 | Action | Result |
 |---|---|
-| **Say "Hey Jarvis"**, then your request (off by default, see [The wake word](#the-wake-word)) | The face perks up, you hear the high beep, and it records what you say until you pause (about 1.5 seconds). You can say it in one breath ("Hey Jarvis, what's on my reminders?") or wait for the beep. If you say nothing within about 5 seconds, it goes back to listening for the wake word. |
 | **Hold Right Ctrl**, speak, release | It transcribes what you said, thinks, and replies out loud. There's no waiting for silence. Releasing the key sends it. |
 | **Tap Right Ctrl** | Stops it mid-sentence |
 | **Hold right Alt**, speak, release | Types for you in the app you're in. See [Dictating into any app](#dictating-into-any-app). |
 | **Double-tap Right Ctrl** | Turns do-not-disturb on or off (no check-ins, routines or welcome-backs; reminders still fire) |
 | **Right Ctrl + another key** (e.g. Ctrl+C) | Ignored, so normal shortcuts don't trigger it |
-| **Just answer after it speaks** (hands-free mode, off by default) | The mic stays open for about 6 seconds after it finishes, so you can reply without a key or the wake word. A pause of about 1.5 seconds ends your reply. See [Hands-free mode](#hands-free-mode). |
+| **Just answer after it speaks** (hands-free mode, off by default) | The mic stays open for about 6 seconds after it finishes, so you can reply without a key. A pause of about 1.5 seconds ends your reply. See [Hands-free mode](#hands-free-mode). |
 
 Other details:
 - Talk for as long as you like. Speech-to-text engines hear about 30 seconds at a time, so a longer recording is split between words, and the pieces are written out while you're still talking. (A recording stops by itself after an hour of holding the key, or after 5 minutes when it's hands-free.)
 - It starts speaking as soon as the first sentence is generated.
 - Replies are kept short and spoken naturally, without markdown, lists or links.
-- A leading "Hey Gemma," or "Gemma," (or "Hey Jarvis," the wake word) is removed from what you said before it's answered, so commands like "Gemma, remember that…" work.
+- A leading "Hey Gemma," or "Gemma," is removed from what you said before it's answered, so commands like "Gemma, remember that…" work.
 
 ### Dictating into any app
 
@@ -410,17 +395,16 @@ Hold **right Alt**, talk, and let go. What you said is written down, cleaned up 
 
 ### Hands-free mode
 
-This is **off by default**: when the assistant has finished speaking, the mic stays closed, and you answer with Right Ctrl (or the wake word, if it's on).
+This is **off by default**: when the assistant has finished speaking, the mic stays closed, and you answer with Right Ctrl.
 
 - **Turning it on:** right-click the tray icon and tick **Hands-free: listen for my reply after speaking**. It then chimes when it's done and listens for about 6 seconds, after each answer. Untick it to turn it off again, also while it's listening. Your choice is remembered in `settings.json`.
-- **The wake word has its own switch**, **Listen for "Hey Jarvis"**, in the same menu.
 - **"Hey Kapil?" still listens for your yes** in either mode, because it's asking whether it may go on. See [It asks first](#speaking-up-on-its-own).
 
 ### Seeing what you both say
 
 - **The speech bubble** opens at the bottom right of the screen, just above the taskbar (or next to the face, while that's showing):
   - when the assistant speaks up by itself: a check-in, a reminder, a greeting, a routine. It types out the words in step with the voice.
-  - when you hold Right Ctrl or say the wake word. Your words show in its text box as they're understood, are sent when you're done, and the answer comes right under them.
+  - when you hold Right Ctrl. Your words show in its text box as they're understood, are sent when you're done, and the answer comes right under them.
   - when you press Ctrl+Alt+Space in any app: then it's ready to type in, and text you had selected is attached.
 - **Answer right there:** it has the same text box as the quick bar, with the plus menu (files, screen, camera, skills) and the mic. Type and press Enter, click the mic, or hold Right Ctrl. You can go on for as long as you like without opening the quick bar.
 - **It stays until you close it**, with the cross in the corner or Esc. That also stops the voice. If you say nothing after holding Right Ctrl, it closes again by itself. A tap of Right Ctrl only stops the voice; the whole text is still there to read.
@@ -479,7 +463,7 @@ Some models, `gemma4:e2b` among them, can think silently before they answer. Tha
 
 This is **off by default**. Tick **Send my screen when I talk** in the tray menu to turn it on until you quit, or start with `--screen` to have it on from the start.
 
-While it's on, whenever you talk to the face (wake word, Right Ctrl, or answering it hands-free), a screenshot goes along with what you said. That way *"what does this error mean?"*, *"summarize this page"* or *"which of these should I pick?"* just work.
+While it's on, whenever you talk to the face (with Right Ctrl, or by answering it hands-free), a screenshot goes along with what you said. That way *"what does this error mean?"*, *"summarize this page"* or *"which of these should I pick?"* just work.
 
 - **Which screen:** the monitor your **mouse pointer** is on, so with several monitors it's the one you're working on. Mixed scaling (e.g. a 150% laptop screen next to a 100% monitor) is handled.
 - **No face in it:** Windows is asked to leave the face window out of screen captures, so the picture shows whatever is behind it. This needs Windows 10 version 2004 or newer. On older systems the face's spot is blacked out instead, and the log says so.
@@ -491,25 +475,6 @@ While it's on, whenever you talk to the face (wake word, Right Ctrl, or answerin
 
 > **Side effect:** while this is on, the face is also left out of screen sharing (Teams, Zoom), recordings and the Snipping Tool. You still see it on your screen. To show the face in a screen share, untick **Send my screen when I talk** first.
 
-### The wake word
-
-This is **off by default**: the mic isn't listening for it. Right-click the tray icon and tick **Listen for "Hey Jarvis"** to turn it on, and untick it to turn it off. Your choice is remembered in `settings.json`.
-
-- **What it listens for:** `hey_jarvis` by default, one of openWakeWord's ready-made models. Others that come ready-made include `alexa` and `hey_mycroft` (`--wake alexa`).
-- **When it listens:** only while the assistant is idle. It stops while you hold Right Ctrl and while it's thinking or speaking, so it can't wake itself up, and the mic is free for the hands-free reply after it speaks. It keeps listening in do-not-disturb mode, because it's you calling it.
-- **Doing without it:** with `--wake none` it isn't loaded at all, and it isn't in the tray menu.
-- **Where it runs:** on the CPU. It uses a few percent of one core and never touches the GPU, so the language model keeps the whole card.
-- **Privacy:** the audio is checked on your computer, 80 ms at a time, and nothing is kept until the wake word is heard.
-- **The speech bubble:** the wake word opens it, the same as holding Right Ctrl.
-
-#### Your own wake word (e.g. "Hey Gemma" or "Hey Friday")
-
-Each phrase needs its own small model. Training one takes about an hour, once:
-
-1. Train it with openWakeWord's training tools. The original Colab notebook is outdated, so use a maintained one, such as the community "openwakeword-colab-2026" notebook. (`livekit-wakeword` now makes models in a format of its own, which don't work here.) You type the phrase, and the tool generates synthetic voice samples, trains, and exports a small `.onnx` file.
-2. Put the file in the `wakewords` folder (or next to `src`), e.g. `hey_friday.onnx`.
-3. Start with `--wake hey_friday.onnx --name Friday`, or change `--wake` in the launcher.
-
 ### Written and spoken answers: the quick bar
 
 You talk to it like you do to the face, and it answers in writing as well as out loud. It's for text you want to see or use: drafting an email reply, summarizing, fixing grammar, rewriting, translating, reading the text off a picture, or a longer back-and-forth about a document, a problem or what the camera sees.
@@ -518,7 +483,7 @@ You talk to it like you do to the face, and it answers in writing as well as out
 
 | How | What happens |
 |---|---|
-| **The arrows in the [speech bubble](#seeing-what-you-both-say)** | Go on in the bar with a quick exchange that started there. (Holding Right Ctrl or saying the wake word opens the bubble, not the bar. While the bar is open, what you say goes there.) |
+| **The arrows in the [speech bubble](#seeing-what-you-both-say)** | Go on in the bar with a quick exchange that started there. (Holding Right Ctrl opens the bubble, not the bar. While the bar is open, what you say goes there.) |
 | **Ctrl+Alt+Space** in any app | Copies the text you have selected (an email in Outlook, a paragraph in a browser) and opens the [speech bubble](#seeing-what-you-both-say) with that text attached, ready to type in: *From Outlook: "Could we move the…" · 48 words*. Your clipboard is put back the way it was afterwards. **Press it again** in the bubble to go on in the bar. While the bar is open, that's used. |
 | **Left-click the tray icon** | Opens or closes the bar |
 | **Click the face** (when it's showing) | Opens or closes the bar. (Dragging still moves the face.) |
@@ -532,7 +497,7 @@ You talk to it like you do to the face, and it answers in writing as well as out
   - click the **square** (or let go, if you were holding) to stop. Your words wait in the box, so you can edit them, and **Enter** sends them.
   - click the **arrow**, or press **Enter** while you talk, to stop and send in one go.
   - press **Esc** to drop what you were saying.
-- **Right Ctrl and the wake word** send your words as soon as you're done. If you had typed something first, they're added to it and wait for **Enter**.
+- **Right Ctrl** sends your words as soon as you're done. If you had typed something first, they're added to it and wait for **Enter**.
 - **Just say what you want,** for example "reply saying Thursday 2 pm works, Friday doesn't", "summarize this" or "fix the grammar".
 - **The + menu** at the left of the box attaches a file, part of the screen or the camera, lists your [skills](#skills), and sets whether answers are read aloud. A skill you pick shows as a card in the box, like a file, and does your next request.
 - **Esc** closes the bar. (In the [overview](#written-and-spoken-answers-the-quick-bar), it first goes back to the conversation.)
@@ -611,7 +576,7 @@ Attach one and ask, for example *"what are the risks and gaps in this proposal?"
 
 ### Status display
 
-- **In a terminal:** an animated status line ("Listening…", "Transcribing…", "Working on it…", "Speaking…") with a timer, plus a running transcript of the conversation. Wake-ups are logged with their score.
+- **In a terminal:** an animated status line ("Listening…", "Transcribing…", "Working on it…", "Speaking…") with a timer, plus a running transcript of the conversation.
 - **Tray icon** (Windows):
 
   | Color | Meaning |
@@ -624,11 +589,11 @@ Attach one and ask, for example *"what are the risks and gaps in this proposal?"
 
   Left-click the icon to open or close the quick bar. Right-click it for the menu, in groups:
   - **Ask Gemma** (the speech bubble, ready to type in) and **Overview**
-  - What it listens to and sees: **Listen for "Hey Jarvis"**, **Hands-free: listen for my reply after speaking**, **Send my screen when I talk**, **Do not disturb**
+  - What it listens to and sees: **Hands-free: listen for my reply after speaking**, **Send my screen when I talk**, **Do not disturb**
   - What you see of it: **Show face**, **Show what you both say (speech bubble)**, **Suggest what to ask next**, **Copy replies to the clipboard**
   - **Model** (see [Switching models](#switching-models)), **Context window** (see [The context window](#the-context-window)), **Open Gemma's folder** and **Open today's log**
   - **Quit Gemma**
-- **Beeps** (Windows): when recording starts (Right Ctrl or the wake word) and stops, and when do-not-disturb or the wake word is toggled.
+- **Beeps** (Windows): when recording starts (Right Ctrl) and stops, and when do-not-disturb is toggled.
 - **Animated face:** hidden until you tick **Show face** in the tray menu; your choice is remembered. It's a small always-on-top round window (bottom-right) with two eyes and a dot of a mouth, like the screen on a desk robot. A faint ring around it takes on the mood color. Drag it to move it; click it to open or close the quick bar; right-click it for Ask Gemma, Do something silly, Sounds, Random antics, Bigger, Smaller, Round frame (untick for a rectangle), Keep on top and Hide. Its size, frame shape, keep-on-top setting and position are remembered across restarts, in `face.json` in the assistant's folder (delete it to go back to the defaults). While it's hidden, the quick bar and the speech bubble open just above the taskbar. The quick bar needs the face window: with `--no-face` it isn't available.
 
   | The assistant is… | The face |
@@ -640,7 +605,7 @@ Attach one and ask, for example *"what are the risks and gaps in this proposal?"
   | Done answering | A quick happy squint and smile |
   | Didn't catch you | Confused: one eye squints, it glances around |
   | Do not disturb | Asleep, purple |
-  | Woken (wake word, or talked to while dozing) | Startled wide eyes for a moment |
+  | Woken (talked to while dozing) | Startled wide eyes for a moment |
 
   It uses `tkinter`, which comes with the python.org installer on Windows (keep "tcl/tk and IDLE" ticked). Run `python src/face.py` on its own for a demo of every mood. Timings and colors are at the top of `face.py`.
 
@@ -656,7 +621,7 @@ Attach one and ask, for example *"what are the risks and gaps in this proposal?"
 
 While another app is using your microphone, the assistant holds back everything it would say by itself: reminders, greetings, routines and check-ins. They come once the microphone has been free for a minute, and they still ask *"Hey Kapil?"* first. A welcome back is skipped. A routine that repeats through the day skips the times it missed.
 
-- **You can still use it yourself** during a call: Right Ctrl, the quick bar and the wake word work as always.
+- **You can still use it yourself** during a call: Right Ctrl and the quick bar work as always.
 - **To see it:** the tray icon says *"quiet while Teams uses the microphone"*, and the log shows `[call] Teams is using the microphone: staying quiet until it's done`.
 - **How it knows:** Windows notes which apps use the microphone (**Settings > Privacy & security > Microphone** shows the same). The assistant only reads those notes, every 5 seconds. It doesn't listen to the call. If an app crashed during a call, that call counts as over.
 - **What it can't see:** a call you joined without a microphone, or on your phone.
@@ -667,7 +632,7 @@ While another app is using your microphone, the assistant holds back everything 
 
 It helps you run your day: it looks at your tasks, reminders and memory, asks about what matters, and keeps track of what you answer.
 
-- **It asks first.** It only says *"Hey Kapil?"* and listens for about six seconds. It goes on when you say yes (*"yes"*, *"yeah, go ahead"*, *"what's up?"*). If you don't answer, say no, or it hears other talk, such as a meeting, it stays quiet and tries again 10 to 15 minutes later. You can also answer within three minutes with Right Ctrl or the wake word. [Reminders](#reminders) and [routines](#routines-scheduled-jobs) ask first too, and one yes is enough for everything that's waiting.
+- **It asks first.** It only says *"Hey Kapil?"* and listens for about six seconds. It goes on when you say yes (*"yes"*, *"yeah, go ahead"*, *"what's up?"*). If you don't answer, say no, or it hears other talk, such as a meeting, it stays quiet and tries again 10 to 15 minutes later. You can also answer within three minutes with Right Ctrl. [Reminders](#reminders) and [routines](#routines-scheduled-jobs) ask first too, and one yes is enough for everything that's waiting.
 - **The first one of the day** comes about ten minutes after the greeting. It says what matters today (your [meetings](#your-outlook-calendar), tasks that are overdue or due, then [goal](#goals) tasks for this week, the next two reminders, something for today from memory) and asks what you'll start with.
 - **After that**, each one is about a single thing, the most pressing first: a task that's due or overdue, what you said you were doing (*"Earlier you were working on the budget slides. How did that go?"*), something from memory, someone who's unwell, a task that's in progress or blocked, or what you're working on. It doesn't raise the same thing twice in a day, except a high-priority task that's due (every three hours). When there's nothing to ask, it's a short friendly check-in as before.
 - **Answer in your own words**, right away or within three minutes: *"yes, done"*, *"not yet, move it to Friday"*, *"I'm stuck on it"*, *"remind me about it at 4"*. It updates the task and tells you exactly what it changed. What you say you're doing is noted, and it asks later how it went.
@@ -1171,7 +1136,7 @@ A page is about its subject and changes in place, so it doesn't show when someth
 ```
 Assistant/
   settings.json         the assistant's name ({"name": "Gemma"}), the speech bubble and clipboard
-                        choices ("wake_word", "hands_free", "speech_bubble", "suggest_prompts", "copy_reply", "read_quick_bar"), the model you picked ("model"), its context window ("context"), "thinking", the calendars it reads ("calendar"), whether it reads your emails ("email"), whether it asks after meetings ("debrief"), the folders it may manage ("folders")
+                        choices ("hands_free", "speech_bubble", "suggest_prompts", "copy_reply", "read_quick_bar"), the model you picked ("model"), its context window ("context"), "thinking", the calendars it reads ("calendar"), whether it reads your emails ("email"), whether it asks after meetings ("debrief"), the folders it may manage ("folders")
                         and when memory was last tidied
                         ("not_a_call": apps that use the microphone without it being a call)
   soul.md               its mission, who it is and how it talks ({name} = its name; edit to change its personality)
@@ -1239,7 +1204,7 @@ If an older `Gemma` folder sits next to `src` from an earlier version, it is ren
 - **Quick replies:**
   - The model stays loaded in memory.
   - The system prompt changes rarely, so Ollama can reuse it from cache.
-  - Whisper and the wake word run on the CPU, so the GPU (e.g. a 4 GB card) is left entirely to the language model.
+  - Whisper runs on the CPU, so the GPU (e.g. a 4 GB card) is left entirely to the language model.
 
 ---
 

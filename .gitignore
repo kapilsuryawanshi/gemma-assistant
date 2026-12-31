@@ -2,11 +2,8 @@
 Assistant/
 
 # Downloaded models (fetched again automatically, or by the setup steps in README.md)
-wakewords/
 *.onnx
 *.onnx.json
-# To commit a wake word model you trained yourself, un-ignore it, e.g.:
-# !wakewords/hey_friday.onnx
 
 # Python
 __pycache__/

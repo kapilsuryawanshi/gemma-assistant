@@ -1,10 +1,10 @@
 """
 assistant.py - an always-available local voice assistant for Windows.
 
-    Hold Right Ctrl (from any app), or say "Hey Jarvis" (the wake word, if turned on) -> talk -> it answers out loud.
+    Hold Right Ctrl (from any app) -> talk -> it answers out loud.
 
 Everything runs locally: Ollama (gemma4:e2b by default) for listening and thinking, Piper for the
-voice, openWakeWord for the wake word. It goes online only to search the web or read a page for you.
+voice. It goes online only to search the web or read a page for you.
 
 The assistant's name
   It's set with --name (e.g. --name Friday) and remembered in settings.json in its folder, so
@@ -12,8 +12,6 @@ The assistant's name
   every window title, menu and label ("Ask Gemma"), and in soul.md wherever it says {name}.
 
 Controls
-  Say the wake word ....... "Hey Jarvis", then what you want; a short pause ends it
-                            (off; tick it in the tray menu)
   Hold Right Ctrl ......... talk (release when you're done; no waiting for silence)
   Tap Right Ctrl .......... stop it mid-sentence
   Double-tap Right Ctrl ... do not disturb on/off (no check-ins or welcome-backs)
@@ -24,15 +22,15 @@ Controls
   tray menu; drag it to move it, right-click it for more.
 
 What you both say, on screen
-  A speech bubble (bubble.py) opens when it speaks up by itself, when you hold Right Ctrl or say the wake
-  word, and with Ctrl+Alt+Space. It shows your words as they're understood and types out what it says in step with the voice, and it has
+  A speech bubble (bubble.py) opens when it speaks up by itself, when you hold Right Ctrl,
+  and with Ctrl+Alt+Space. It shows your words as they're understood and types out what it says in step with the voice, and it has
   the quick bar's text box, so you can answer right there. It stays until you close it. (With the quick bar
   open, that's used instead.)
   Its spoken answers to you are also copied to the clipboard (not its own greetings and
   check-ins). Both can be turned off in the tray menu; the choice is kept in settings.json.
 
 It can see your screen when you talk (off unless you turn it on)
-  Tick "Send my screen when I talk" in the tray menu, or start with --screen. Then each time you talk to it (wake word, Right Ctrl, or answering it), a screenshot of the monitor
+  Tick "Send my screen when I talk" in the tray menu, or start with --screen. Then each time you talk to it (with Right Ctrl, or by answering it), a screenshot of the monitor
   your mouse pointer is on goes along with what you said, so "what does this error mean?" just
   works. The face itself is left out of the picture. Nothing is sent while the quick bar is open,
   or with the assistant's own check-ins.
@@ -52,7 +50,7 @@ Written answers: the quick bar (quickbar.py)
   touches and your reminders. Drag its top-left corner to make it bigger; answers can use simple formatting. Document shows what the conversation came to. Saying "open the chat" opens it too.
 
 Sounds (so you never need to look at the screen)
-  High beep ............... it's recording you (Right Ctrl held long enough, or wake word heard)
+  High beep ............... it's recording you (Right Ctrl held long enough)
   Lower beep .............. recording done: it's working on it
   Rising two-note chime ... it's completely done and the mic is open: your turn (hands-free mode)
   Falling two-note tone ... it didn't catch anything (nothing heard, or an error)
@@ -79,7 +77,7 @@ It can use the internet when you ask (web.py; --no-web turns that off)
 
 Everything it knows lives in one folder (default: "Assistant" next to the src folder):
   Assistant/
-    settings.json        the assistant's name and the tray menu's wake word / hands-free / speech bubble / clipboard choices
+    settings.json        the assistant's name and the tray menu's hands-free / speech bubble / clipboard choices
     soul.md              its mission, who it is and how it talks (yours to edit; {name} = its name)
     memory.md            the index: core facts + one line per topic file
     memories/*.md        one file per topic (family.md, work.md, ...), created as it learns
@@ -110,7 +108,7 @@ Everything it knows lives in one folder (default: "Assistant" next to the src fo
 
 Usage
     python src/assistant.py
-    python src/assistant.py --name Friday --wake hey_jarvis
+    python src/assistant.py --name Friday
     python src/assistant.py --checkin 30 --quiet 22-7
     python src/assistant.py --stt whisper --voice en_US-amy-medium.onnx
 """
@@ -194,7 +192,6 @@ from thinking import Thinking
 from toolbox import Toolbox
 from tracked import ShowOverview, Tracked
 from triage import Sorter
-from wakeword import WakeWord
 from web import Web, answer_messages
 from workfolder import within
 from workfacts import Projects, WorkFacts
@@ -217,7 +214,7 @@ except ImportError:
 CALL_AGAIN_MINUTES = (10, 15)  # no yes to "Hey Kapil?": it waits this long (at random) and tries again
 REMIND_AGAIN_MINUTES = 2      # ... but a reminder is tied to its time, so it tries again sooner
 ONE_YES_MINUTES = 5           # after a yes, what else was waiting may follow this long without another call
-CALL_ANSWER_SECONDS = 180     # a yes by Right Ctrl or the wake word still counts this long after the call
+CALL_ANSWER_SECONDS = 180     # a yes by Right Ctrl still counts this long after the call
 FOLLOWUP_SECONDS = 6          # how long the mic stays open for a reply after the assistant speaks
 LIVE_WORDS_EVERY = 0.4        # seconds from one live transcription to the next while you talk (the words you
                               # see), counted from its start; longer when one takes longer than this
@@ -378,8 +375,6 @@ class Assistant:
         self.name = self._resolve_name(args.name)
         self.dnd = False
         self.running = True
-        self.wake = None                       # the wake word listener (see WakeWord), if on
-        self.wake_listening = threading.Event()  # set while recording after the wake word
         self.screen_on = args.screen           # voice questions come with a screenshot (tray menu toggles it)
         self.screen_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="screen")
         self._screen_warned = False
@@ -387,7 +382,6 @@ class Assistant:
         self.bubble_on = bool(saved.get("speech_bubble", True))  # show what it says in a bubble
         self.copy_on = bool(saved.get("copy_reply", True))       # copy its answers to the clipboard
         self.bar_reads = bool(saved.get("read_quick_bar", True))  # read the quick bar's answers aloud
-        self.wake_on = bool(saved.get("wake_word", False)) or args.wake_debug  # listen for the wake word
         self.hands_free = bool(saved.get("hands_free", False))    # listen for a reply after it speaks
         self.suggest_on = bool(saved.get("suggest_prompts", True))  # suggest what you could ask next
         self.bubble_now = False                # the reply being spoken goes into the bubble
@@ -534,7 +528,6 @@ class Assistant:
         if pasting.WORKS and args.dictate_key != "none":
             self.dictation = Dictation(self, args.dictate_key, args.mic, on=bool(saved.get("dictation", True)))
             self.presence.refresh_menu()
-        self._start_wake_word()
         self.models.watch()
         threading.Thread(target=self.memory.prepare, daemon=True).start()
 
@@ -554,67 +547,9 @@ class Assistant:
                 print(f"Couldn't save the name to {self.home.settings_path}: {e}")
         return name
 
-    def _start_wake_word(self):
-        spec = (self.args.wake or "none").strip()
-        if spec.lower() == "none":
-            return
-        try:
-            self.wake = WakeWord(self, spec, self.args.wake_threshold, self.args.mic,
-                                 debug=self.args.wake_debug, enabled=self.wake_on)
-        except ImportError as e:
-            self.presence.note(f"[wake] WAKE WORD OFF: openWakeWord isn't installed ({e}). Run: "
-                               "pip install openwakeword   (Right Ctrl still works.)")
-            return
-        except Exception as e:
-            self.presence.note(f"[wake] WAKE WORD OFF: {e}   (Right Ctrl still works.)")
-            return
-        if self.wake.enabled:
-            self.presence.note(f'[wake] ready: say "{self.wake.phrase}" (model {self.wake.model_path}, '
-                               f"threshold {self.args.wake_threshold})")
-        else:
-            self.presence.note(f'[wake] off. To turn it on: tray menu, Listen for "{self.wake.phrase}"')
-        self.presence.refresh_menu()  # shows the tray's "Listen for ..." item
-
-    # ---------------------------------------------------------- the wake word
-    def on_wake(self, frames):
-        """The wake word was heard (called from the wake word thread): listen for the request.
-        frames: the list it's being recorded into."""
-        self.bg_cancel.set()  # free the model now, while you're still talking
-        self.last_activity = time.time()
-        self.presence.react("wake")
-        beep(880, 60)
-        self.presence.set("listening", "Listening (just talk; a pause ends it)")
-        self.show_words(frames, at_once=not self._open_for_voice())
-        self._read_ahead()
-
-    def on_wake_end(self, audio):
-        """What was said after the wake word (None: nothing)."""
-        self.last_activity = time.time()
-        if audio is None or len(audio) < MIC_RATE * 0.3:
-            self.presence.note("[wake] didn't hear a request after the wake word")
-            self.drop_words()
-            self.presence.set("idle")
-            missed_tone()
-            return
-        self.hearing = None
-        beep(660, 60)
-        self.presence.set("thinking", "Transcribing")
-        self.jobs.put(("speech", audio))
-
-    def toggle_wake(self):
-        if self.wake is None:
-            return
-        self.wake.enabled = not self.wake.enabled
-        self._save_setting("wake_word", self.wake.enabled)
-        beep(990 if self.wake.enabled else 520, 120)
-        self.presence.note(f'[wake word {"ON: say " + repr(self.wake.phrase) if self.wake.enabled else "OFF (Right Ctrl still works)"}]')
-        self.presence.refresh_menu()
-
     # ---------------------------------------------------------- Right Ctrl callbacks
     def on_talk_start(self):
         self.bg_cancel.set()  # free the model now, while you're still talking
-        if self.wake is not None:
-            self.wake.abort.set()  # Right Ctrl wins over a wake-word recording in progress
         self.last_activity = time.time()
         self.talking.set()
         self.abort_followup.set()
@@ -1165,11 +1100,11 @@ class Assistant:
         return (self.running and (self.read_due or self.read_bar != self._asks_in_bar()) and self.jobs.empty()
                 and not self._dictating()
                 and not self.suggesting.is_set()
-                and not self.busy.is_set() and not self.talking.is_set() and not self.wake_listening.is_set())
+                and not self.busy.is_set() and not self.talking.is_set())
 
     def _say_unless_talking(self, text):
         """Loading can take a while: if you've started talking or asked something, that goes first."""
-        if self.talking.is_set() or self.wake_listening.is_set():
+        if self.talking.is_set():
             return
         if self.jobs.empty():
             self.say_fixed(text)
@@ -1427,7 +1362,7 @@ class Assistant:
             return count != self.suggest_count or not self.running or not self.jobs.empty()
 
         def talks():
-            return self.talking.is_set() or self.wake_listening.is_set() or self._dictating()
+            return self.talking.is_set() or self._dictating()
 
         def stop():
             return gone_on() or talks()
@@ -2284,13 +2219,8 @@ class Assistant:
         return Commands(self)
 
     def address_names(self):
-        """Words that count as calling the assistant: its name, and the wake word's last word."""
-        names = [self.name]
-        if self.wake is not None:
-            last = self.wake.phrase.split()[-1]
-            if last.lower() != self.name.lower():
-                names.append(last)
-        return names + [n for name in names for n in SOUNDS_LIKE.get(name.lower(), ())]
+        """Words that count as calling the assistant: its name, however it's written."""
+        return [self.name, *SOUNDS_LIKE.get(self.name.lower(), ())]
 
     answers = collections.deque(maxlen=20)  # what was said in reply to you (a new list each time)
     shown_talk = None   # the conversation that the quick bar shows
@@ -2733,7 +2663,7 @@ class Assistant:
                     event += (f"What you and {name} talked about {when} ({name} is the person you're "
                               "greeting): " + lines[-1][-1200:] +
                               " After the greeting, say only ONE short question about how the most important "
-                              "thing in it is going (e.g. 'How did the wake word testing go?'). Don't say "
+                              "thing in it is going (e.g. 'How did the microphone testing go?'). Don't say "
                               "what you talked about, and don't mention the rest. ")
             event += "Mention a reminder only if one is due today. " + talk
         elif kind == "welcome":
@@ -2970,17 +2900,12 @@ class Assistant:
     # ---------------------------------------------------------- main loop
     def run(self):
         n_core, n_topics = (len(x) for x in self.home.read_index())
-        wake = (f'Say "{self.wake.phrase}" or hold Right Ctrl to talk.' if self.wake is not None and self.wake.enabled
-                else "Hold Right Ctrl to talk.")
         self.read_due = True
         self.presence.note(
             f"\n{self.name} is ready ({self.args.model}). Memory folder: {self.home.root}\n"
             f"{n_core} core facts, {n_topics} topic files, {len(self.convo.turns) // 2} recent exchanges.\n"
-            f"{wake} Tap Right Ctrl to stop. Double-tap for do not disturb. "
+            f"Hold Right Ctrl to talk. Tap Right Ctrl to stop. Double-tap for do not disturb. "
             + ("Ctrl+C here to quit.\n" if sys.stdout.isatty() else "Quit from the tray icon.\n"))
-        if self.wake is not None and self.wake.enabled and self.name.lower() not in self.wake.phrase.lower():
-            self.presence.note(f'(The wake word is "{self.wake.phrase}" but the name is {self.name}. '
-                               "Use --name or --wake if you'd like them to match.)")
         self.presence.set("idle")
         while self.running:
             try:
@@ -3076,7 +3001,7 @@ class Assistant:
         out, or right after it. It stops as soon as the model is needed."""
         def free():
             return ((self.reading_out or not self.busy.is_set()) and not self.talking.is_set() and self.jobs.empty()
-                    and not self.wake_listening.is_set() and not self.suggesting.is_set() and not self._dictating())
+                    and not self.suggesting.is_set() and not self._dictating())
         try:
             while self.convo.behind() and free():
                 self.convo.compact(self.bg_cancel, catch_up=True)
@@ -3154,7 +3079,7 @@ class Assistant:
 
     def _in_use(self):
         """Are you talking to it, or is it busy with something for you?"""
-        return (self.busy.is_set() or self.talking.is_set() or self.wake_listening.is_set() or not self.jobs.empty()
+        return (self.busy.is_set() or self.talking.is_set() or not self.jobs.empty()
                 or self._dictating())
 
     def _checkin_due(self, idle, now):
@@ -3209,15 +3134,6 @@ def main():
     ap.add_argument("--name", default=None,
                     help=f"The assistant's name, used in every title and label (default {DEFAULT_NAME}). "
                          "Remembered in settings.json, so you only need to pass it once.")
-    ap.add_argument("--wake", default="hey_jarvis",
-                    help="Wake word: an openWakeWord model name (hey_jarvis, alexa, hey_mycroft, ...), "
-                         "a path to your own .onnx model, or 'none' to turn it off (default hey_jarvis)")
-    ap.add_argument("--wake-threshold", type=float, default=0.5,
-                    help="How sure the wake word detector must be, 0-1 (default 0.5). Higher = fewer "
-                         "false wake-ups, lower = wakes more easily")
-    ap.add_argument("--wake-debug", action="store_true",
-                    help="Print the wake word detector's score every second (to check it hears you "
-                         "and to pick a --wake-threshold)")
     ap.add_argument("--model", default="", help="Ollama model (default: the one picked in the tray menu "
                     f"last time, or {DEFAULT_MODEL})")
     ap.add_argument("--tool-model", default="", help="Another Ollama model to pick functions with, such as "

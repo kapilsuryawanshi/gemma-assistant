@@ -139,8 +139,6 @@ class Dictation:
         if self.alt:
             pasting.no_menu()     # or letting go of Alt would open the app's menu, and the text would go there
         a.bg_cancel.set()         # the model and the microphone are for you now
-        if a.wake is not None:
-            a.wake.abort.set()
         a.last_activity = time.time()
         a.talking.set()
         a.abort_followup.set()

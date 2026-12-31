@@ -73,7 +73,7 @@ def jarvis(home, monkeypatch):
     a.memory, a.convo, a.reminders = (SimpleNamespace(model="gemma4:e2b") for _ in range(3))
     a.models = models.Models(on_change=lambda: None)
     a.models.found = [{"name": "gemma3:4b", "can": ["completion", "vision"], "cloud": False}]
-    a.jobs, a.talking, a.wake_listening = queue.Queue(), threading.Event(), threading.Event()
+    a.jobs, a.talking = queue.Queue(), threading.Event()
     a._vision = True
     a._read_ahead = lambda even_if_busy=False: None
     a.said, a.calls = [], []

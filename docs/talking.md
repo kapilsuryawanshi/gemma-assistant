@@ -28,12 +28,6 @@ While the quick bar is open, what you say goes there instead.
 
 Each answer to a question of yours is also put on the clipboard. To stop that, untick **Copy replies to the clipboard** in the tray menu.
 
-## Use the wake word
-
-Right-click the tray icon and tick **Listen for "Hey Jarvis"**. Then say "Hey Jarvis" and your question, in one breath or after the beep. A pause of about 1.5 seconds ends it.
-
-It's off until you turn it on. The listening happens on your computer, and nothing is kept until it hears the wake word. It's "Hey Jarvis" although the assistant is called Gemma, because another wake word needs [its own small model](../README.md#your-own-wake-word-eg-hey-gemma-or-hey-friday).
-
 ## Have a conversation without keys
 
 Tick **Hands-free: listen for my reply after speaking** in the tray menu. After each answer it chimes and listens for about 6 seconds, so you can just answer.

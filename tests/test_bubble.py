@@ -36,9 +36,9 @@ def app(home, monkeypatch):
     face.cmds, face.bar_open, face.bubble_open, face.bar_ready, face.bar_capture_hidden = queue.Queue(), threading.Event(), threading.Event(), threading.Event(), False
     face.bar_ready.set()
     a.presence = SimpleNamespace(face=face, set=lambda *_: None, note=lambda *_, **__: None, react=lambda *_: None)
-    a.bubble_on, a.bar_reads, a.copy_on, a.hearing, a.wake, a.read_due = True, False, False, None, None, False
+    a.bubble_on, a.bar_reads, a.copy_on, a.hearing, a.read_due = True, False, False, None, False
     a.running, a.jobs, a.background, a.told_room = True, queue.Queue(), MagicMock(), None
-    a.busy, a.talking, a.wake_listening, a.abort_followup, a.bg_cancel, a.ask_cancel = (threading.Event() for _ in range(6))
+    a.busy, a.talking, a.abort_followup, a.bg_cancel, a.ask_cancel = (threading.Event() for _ in range(5))
     a.last_asked, a.stt_lock, a.ptt, a.transcribe = threading.Event(), threading.Lock(), SimpleNamespace(frames=[]), LongSpeech(lambda *_: "")
     a.speaker = MagicMock(cancelled=threading.Event())
     a.stop_speaking = lambda: a.quiet.append(1)

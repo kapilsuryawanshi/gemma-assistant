@@ -523,7 +523,6 @@ def test_one_yes_is_enough_for_a_routine_and_a_check_in(app):
 
 def test_a_late_yes_runs_the_routine(app):
     app.yes, app.last_interaction = False, 0
-    app.wake = None
     app._run_routine(1)
     assert app.handle_text("Yes, go ahead") is True
     assert app.said == ["Call the bank today."] and len(app.calls) == 1
@@ -544,7 +543,7 @@ def test_a_waiting_check_in_follows_after_a_yes(app, monkeypatch, waiting, yes, 
     app.checkin_waiting, app.yes_until, app.last_activity = waiting, now + yes, now - quiet_for
     app.last_proactive = app.last_interaction = now - quiet_for  # the routine just spoke
     app.next_checkin, app.away, app.greeted_on = now + 2000, False, date.today()
-    app.busy, app.wake_listening, app.bar_is_open = threading.Event(), threading.Event(), lambda: False
+    app.busy, app.bar_is_open = threading.Event(), lambda: False
     app.args.away, app.running = 10, True
     app.reminders_queued, app.reminders_called = set(), set()
     monkeypatch.setattr(assistant, "idle_seconds", lambda: 1)

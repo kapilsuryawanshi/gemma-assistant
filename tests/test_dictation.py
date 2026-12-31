@@ -126,13 +126,13 @@ def app(monkeypatch, model):
     monkeypatch.setattr(pasting, "front", lambda: a.front)
     monkeypatch.setattr(pasting, "no_menu", lambda: a.pasted.append("no menu"))
     monkeypatch.setattr(pasting, "paste", lambda text, window: a.pasted.append((text, window)) or a.front == window)
-    a.running, a.bubble_on, a.screen_on, a.hearing, a.wake, a.read_due = True, False, False, None, None, False
+    a.running, a.bubble_on, a.screen_on, a.hearing, a.read_due = True, False, False, None, False
     a.args, a.name = SimpleNamespace(model="m", stt="whisper"), "Jarvis"
     face = SimpleNamespace(pill=lambda *said: a.shown.append(said), bar_open=threading.Event(), bubble_open=threading.Event(), bar_ready=threading.Event())
     a.presence = SimpleNamespace(face=face, set=lambda state, *_: a.states.append(state), note=lambda *_: None, react=lambda *_: None, refresh_menu=lambda: None)
     a.convo, a.speaker = FakeTalks(), SimpleNamespace(interrupt=lambda: None, reset=lambda: None)
     a.stt_lock, a.jobs, a.last_activity = threading.Lock(), queue.Queue(), 0
-    a.talking, a.abort_followup, a.bg_cancel, a.busy, a.wake_listening = (threading.Event() for _ in range(5))
+    a.talking, a.abort_followup, a.bg_cancel, a.busy = (threading.Event() for _ in range(4))
     a.transcribe = LongSpeech(lambda _audio, _model: HEARD)
     model.says = lambda _: "Let's meet on Wednesday at 3:30."
     a.dictation = Dictation(a)

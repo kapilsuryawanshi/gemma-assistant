@@ -17,7 +17,7 @@ def a(monkeypatch):
     """Nothing going on for a while, and a check-in is due."""
     a = object.__new__(assistant.Assistant)
     a.args = types.SimpleNamespace(away=5, quiet="", no_proactive=False)
-    a.busy, a.talking, a.wake_listening = (threading.Event() for _ in range(3))
+    a.busy, a.talking = threading.Event(), threading.Event()
     a.jobs, a.routines = queue.Queue(), MagicMock()
     a.routines.due_soon.return_value = False
     a.meetings = a.emails = a.debriefs = a.wrapup = None
@@ -50,7 +50,7 @@ def test_no_check_in_now(a, change):
     assert said(a) is None
 
 
-@pytest.mark.parametrize("event", ["busy", "talking", "wake_listening"])
+@pytest.mark.parametrize("event", ["busy", "talking"])
 def test_nothing_while_you_talk_to_it(a, event):
     getattr(a, event).set()
     assert said(a) is None and a.queued == [False]  # reminders have their own rules

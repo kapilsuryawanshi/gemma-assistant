@@ -10,10 +10,6 @@ There is a file for each day, kept for a week. It has what you both said in it, 
 2. In Windows, open **Settings > Privacy & security > Microphone** and let desktop apps use it.
 3. If it listens to the wrong microphone, run `python src/assistant.py --list-mics` in the project folder, and start the assistant with `--mic` and the number of the right one.
 
-## "Hey Jarvis" doesn't work
-
-Check that **Listen for "Hey Jarvis"** is ticked in the tray menu. If it is, quit the assistant, run `python src/assistant.py --stt whisper --wake-debug` in the project folder and watch the score while you say it. Lower the limit if the score stays below 0.5, for example `--wake-threshold 0.35`. If it wakes up without being called, raise it.
-
 ## Dictation doesn't type anything
 
 - Hold **right Alt**, not the left one, and check that **Dictate into any app** is ticked in the tray menu.

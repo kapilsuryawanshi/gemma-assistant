@@ -1,4 +1,4 @@
-"""Only one assistant at a time: two would both hear the wake word, answer over each other and write to the
+"""Only one assistant at a time: two would both hear Right Ctrl, answer over each other and write to the
 same files. Starting it again opens the chat of the one that's already running.
 
 The running one holds a lock on a file. The operating system lets go of it when the program ends, however it

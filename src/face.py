@@ -15,8 +15,7 @@ A small always-on-top window that shows what the assistant is doing, like the sc
 Plus short reactions:
   happy ....... squinty smiling eyes when it's done answering
   confused .... one eye squints and it looks around when it didn't catch you
-  wake ........ startled wide eyes ("huh?") when you talk to it while it's dozing, or say the
-                wake word
+  wake ........ startled wide eyes ("huh?") when you talk to it while it's dozing
 
 And some silliness:
   pet it ...... rub the mouse pointer back and forth over the face: it blushes, smiles,

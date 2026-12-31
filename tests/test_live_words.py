@@ -33,7 +33,7 @@ def app(monkeypatch):
     monkeypatch.setattr(assistant, "missed_tone", lambda: None)
     a = object.__new__(assistant.Assistant)
     a.running, a.bubble_on, a.screen_on, a.hearing = True, False, False, None
-    a.args, a.name, a.wake = SimpleNamespace(model="m", stt="ollama"), "Jarvis", None
+    a.args, a.name = SimpleNamespace(model="m", stt="ollama"), "Jarvis"
     a.presence = SimpleNamespace(face=FakeFace(), set=lambda *_: None, note=lambda *_: None, react=lambda *_: None)
     a.convo = FakeTalks()
     a.presence.face.bar_ready, a.presence.face.bubble_open = threading.Event(), threading.Event()
@@ -82,8 +82,8 @@ def test_after_a_reply_the_box_only_changes_once_there_are_words(app):
 
 
 def test_nothing_said_takes_them_away(app):
-    app.on_wake([])
-    app.on_wake_end(None)
+    app.on_talk_start()
+    app.on_talk_end(None)
     assert app.hearing is None
     assert app.presence.face.said("bar_listening")[-1] == (False,)
 
@@ -121,7 +121,8 @@ def test_live_words_use_the_quicker_transcription(app):
         def live(self, *_):
             return "quick"
     app.transcribe = LongSpeech(Whisper())
-    app.on_wake([SECOND])
+    app.ptt.frames.append(SECOND)
+    app.on_talk_start()
     assert wait_for(lambda: ("quick",) in app.presence.face.said("bar_partial"))
     app.address_names, app.handle_text = lambda: ["jarvis"], lambda *_: None
     app.handle_speech(SECOND.flatten())
@@ -132,7 +133,7 @@ def test_live_words_use_the_quicker_transcription(app):
 @pytest.fixture
 def reader(app, monkeypatch):
     """The app with a read_ahead that goes on until it's stopped. app.stopped: how each one ended."""
-    app.args.stt, app.busy, app.wake_listening = "whisper", threading.Event(), threading.Event()
+    app.args.stt, app.busy = "whisper", threading.Event()
     app.suggesting = threading.Event()
     app.reading_ahead, app.read_due, app.read_bar = threading.Lock(), True, True
     app.system_prompt, app._history = lambda: "s", lambda _s: []
