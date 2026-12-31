@@ -23,6 +23,7 @@ Thumbs.db
 desktop.ini
 
 # ---- Logs and temporary files ----
+logs/
 *.log
 *.tmp
 

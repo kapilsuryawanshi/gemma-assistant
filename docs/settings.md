@@ -20,6 +20,7 @@ Most settings are in the tray menu: right-click the tray icon. Others are option
 | **Context window** | [How much it can read at once](#give-the-model-more-room) |
 | **Folders I can manage** | [The folders it may work in](files.md#give-it-a-folder) |
 | **Open Jarvis's folder** | Its memory, goals, reports and settings |
+| **Open today's log** | [What it did and what went wrong](troubleshooting.md) |
 | **Quit Jarvis** | Stops it |
 
 ## Pick another model
