@@ -117,6 +117,15 @@ def test_the_email_and_the_choices_of_a_suggestion(bar):
         assert bar.overview.told.cget("text") == said
 
 
+def test_what_takes_a_while_says_so_at_once(bar):
+    bar.pages["tasks"] = [Section("Today", [Item("Reply", link=Action("Email", lambda: done.append(bar.overview.told.cget("text")) or "It's open.", wait="Opening it\u2026"))])]
+    done = []
+    bar.open_overview("tasks")
+    titles(bar)
+    click(bar, bar.overview.rows[0].link)
+    assert done == ["Opening it\u2026"] and bar.overview.told.cget("text") == "It's open."
+
+
 def test_the_menu_of_an_entry(bar):
     bar.open_overview("tasks")
     menu = bar.overview.options(TASK)
