@@ -13,7 +13,7 @@ import threading
 import time
 from pathlib import Path
 
-ALREADY_RUNNING = 3    # the exit code of a second start; "Start Assistant.bat" closes its window on it
+ALREADY_RUNNING = 3    # the exit code of a second start; start.py says nothing about it
 ANSWER_SECONDS = 90    # longest a second start waits: the first may still be loading, or saving before it quits
 LOOK_EVERY = 0.5       # seconds between looks for a second start (and for its answer)
 

@@ -134,6 +134,7 @@ import requests
 import sounddevice as sd
 from pynput import keyboard
 
+import daylog
 from audio import (MIC_RATE, SENTENCE_END, PushToTalk, Speaker, WhisperSTT, beep, joined,
                    listen_for_followup, missed_tone, transcribe_with_ollama)
 from background import Background
@@ -2478,7 +2479,7 @@ class Assistant:
             self.drop_words()
             self.presence.react("confused")
             self.say_trouble(what_went_wrong(e, self.args.model) if self.args.stt == "ollama" else
-                             "Sorry, I couldn't turn what you said into text. The details are in the console window.")
+                             "Sorry, I couldn't turn what you said into text. The details are in today's log file.")
             return False
         if not text or not re.search(r"\w", text):
             self.drop_words()
@@ -2951,7 +2952,8 @@ class Assistant:
         self.presence.note(
             f"\n{self.name} is ready ({self.args.model}). Memory folder: {self.home.root}\n"
             f"{n_core} core facts, {n_topics} topic files, {len(self.convo.turns) // 2} recent exchanges.\n"
-            f"{wake} Tap Right Ctrl to stop. Double-tap for do not disturb. Ctrl+C here to quit.\n")
+            f"{wake} Tap Right Ctrl to stop. Double-tap for do not disturb. "
+            + ("Ctrl+C here to quit.\n" if sys.stdout.isatty() else "Quit from the tray icon.\n"))
         if self.wake is not None and self.wake.enabled and self.name.lower() not in self.wake.phrase.lower():
             self.presence.note(f'(The wake word is "{self.wake.phrase}" but the name is {self.name}. '
                                "Use --name or --wake if you'd like them to match.)")
@@ -3252,4 +3254,5 @@ def main():
 
 
 if __name__ == "__main__":
+    daylog.start()
     main()

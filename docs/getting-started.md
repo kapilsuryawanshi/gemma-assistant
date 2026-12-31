@@ -4,10 +4,10 @@ In about 20 minutes you'll have talked to the assistant, set a reminder, made a 
 
 ## 1. Start it
 
-- **Windows:** double-click `Start Assistant.bat`. A minimized window opens, and an icon appears in the tray, next to the clock. If you don't see the icon, click the small arrow there.
+- **Windows:** double-click `Start Assistant.bat`. A black window flashes by, and after a while an icon appears in the tray, next to the clock. No window stays open. If you don't see the icon, click the small arrow there.
 - **Linux or macOS:** run `./start_assistant.sh`.
 
-It's ready when the window says `Gemma is ready`. The first answer can take a while, because the model is still being loaded.
+The first answer can take a while, because the model is still being loaded.
 
 ## 2. Say something
 

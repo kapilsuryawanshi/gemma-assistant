@@ -1,4 +1,4 @@
-"""How it shows what it's doing: the status line in the console, the tray icon with its menu, and the face
+"""How it shows what it's doing: the status line in the console (if there is one), the tray icon with its menu, and the face
 window (face.py), which it opens.
 
 Nothing in here needs assistant.py, which hands itself over when it starts this.
@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 
+import daylog
 from models import CONTEXT_CHOICES, context_label, context_size, label, missing, same_model
 from onscreen import THINKING
 from phrases import count_label, counted
@@ -90,6 +91,8 @@ class Presence:
                                  pystray.Menu(self._context_items), enabled=app.args.stt != "ollama"),
                 pystray.MenuItem(lambda _: self._folders_label(), pystray.Menu(self._folder_items)),
                 pystray.MenuItem(f"Open {name}'s folder", lambda: os.startfile(app.home.root)),
+                pystray.MenuItem("Open today's log", lambda: os.startfile(daylog.log.path),
+                                 visible=lambda _: bool(daylog.log and daylog.log.path)),
                 line,
                 pystray.MenuItem(f"Quit {name}", lambda: app.quit()),
             )
@@ -201,6 +204,8 @@ class Presence:
 
     @staticmethod
     def _clear():
+        if not sys.stdout.isatty():
+            return  # no status line in the log
         sys.stdout.write("\r" + " " * 46 + "\r")
         sys.stdout.flush()
 
@@ -208,7 +213,7 @@ class Presence:
         i = 0
         while True:
             with self.lock:
-                if self.label:
+                if self.label and sys.stdout.isatty():
                     sys.stdout.write(f"\r{self.FRAMES[i % 4]} {self.label}... {time.time() - self.t0:.0f}s   ")
                     sys.stdout.flush()
                     i += 1
