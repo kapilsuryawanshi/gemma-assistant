@@ -17,13 +17,13 @@ from ollama_client import Interrupted
 def loop(home, monkeypatch):
     """An assistant that only has the background thread, which loop.start() starts."""
     a = object.__new__(assistant.Assistant)
-    a.home, a.presence, a.args = home, MagicMock(), types.SimpleNamespace(model="m", quiet="", no_proactive=False)
+    a.home, a.presence, a.args = home, MagicMock(), types.SimpleNamespace(model="m", quiet="", no_proactive=False, no_learn=False)
     a.background, a.running, a.bg_idle, a.bg_cancel = queue.Queue(), True, threading.Event(), threading.Event()
     a._read_ahead_due = lambda: False
     a.emails = a.sorter = a.checkins = a.finished = a.goals = a.focus = None
     a._quiet_for_background, a._catch_up = lambda: True, lambda: None
     a.memory, a.convo = MagicMock(), MagicMock()
-    a.convo.needs_compaction.return_value = False
+    a.convo.needs_compaction.return_value, a.convo.left_to_learn.return_value = False, []
     a.memory.learn_from.return_value = []
     monkeypatch.setattr(background, "LEARN_AGAIN", 0)
     a.worker = background.Background(a)

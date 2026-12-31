@@ -52,6 +52,7 @@ class Background:
                       Look("check-in", self.scan_due, self.scan_notes, 60, 600),
                       Look("finished", self.documents_due, self.look_at_documents, 300, 1800, at=time.time() + 120),
                       Look("focus", self.day_due, self.judge_day, 120, 120, at=time.time() + 180),
+                      Look("day", self.words_left, self.learn_the_rest, 60, 120, at=time.time() + 60),
                       Look("knowledge", self.knowledge_due, self.read_knowledge, 60, 60, at=time.time() + 30),
                       Look("projects", self.pages_due, self.write_page, 120, 60, at=time.time() + 240)]
 
@@ -203,8 +204,29 @@ class Background:
                 return
             app.presence.note(f"[memory] nothing could be learned from {len(batch)} exchange{'s' if len(batch) != 1 else ''}")
         self.tries = 0
+        if saved is not None:  # (else it's tried once more when the day is over)
+            app.convo.learned(p[0] for p in batch)
         if saved:
             app.presence.note("[memory] + " + " | ".join(saved))
+
+    def words_left(self):
+        """Is there something from a day that's over, or that you've wrapped up, that nothing was learned from yet?"""
+        return not self.app.args.no_learn and bool(self.left())
+
+    def left(self):
+        return self.app.convo.left_to_learn(bool(self.app.wrapup and self.app.wrapup.over()))
+
+    def learn_the_rest(self, _ask):
+        """The end of a day: learns from what you typed, and from what it was switched off before."""
+        app = self.app
+        while (batch := self.left()) and self.free():
+            when = datetime.strptime(batch[0]["at"], "%Y-%m-%d %H:%M")
+            saved = app.memory.learn_from([(i["said"], i["answer"]) for i in batch], self.cancel(), self.conversation({i["talk"] for i in batch}), when, batch[0]["command"])
+            if saved is None:
+                app.convo.not_learned(batch)
+                return
+            app.convo.learned(i["said"] for i in batch)
+            app.presence.note(f"[memory] from {when:%A}: " + (" | ".join(saved) or "nothing new"))
 
     def conversation(self, ids):
         """The name of the conversation, when all of it is from one that has a name by now, and not only your first words."""

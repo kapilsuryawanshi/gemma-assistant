@@ -46,7 +46,7 @@ def app(monkeypatch):
                            bar_status=lambda s: a.statuses.append(s), bar_open=threading.Event())
     a.presence = SimpleNamespace(face=face, set=lambda *_: None, note=lambda *_: None, react=lambda *_: None)
     a.convo, a._show_talks = MagicMock(messages=lambda **_: [], handled=False), lambda **_: None
-    a.args, a.name = SimpleNamespace(model="m", ask_tokens=9999, checkin=30), "Jarvis"
+    a.args, a.name = SimpleNamespace(model="m", ask_tokens=9999, checkin=30, no_learn=True), "Jarvis"
     a.memory = SimpleNamespace(select_topics=lambda *_: [])
     a.toolbox = Toolbox(lambda messages, tools: [])
     a.ask_message, a.text_system_prompt = lambda *_: {"role": "user", "content": "q"}, lambda: "s"

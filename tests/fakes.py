@@ -21,8 +21,14 @@ class FakeTalks:
     def messages(self, _talk=None, pictures=False):
         return list(self._messages())
 
-    def checkins(self):
+    def of_today(self):
         return None
+
+    def learn_later(self, *_):
+        pass
+
+    def new_day(self):
+        pass
 
     def answer_checkins(self):
         return False

@@ -1062,9 +1062,9 @@ class QuickBar(Bubble, Formatted):
             self.images = [[*im, self._thumbnail(im[1])] for im in attached[1] if im[1] not in seen] + images
             self._just_sent, self.kept = ([], []), (self.talk_id, (attached[0], attached[1]))
             self._refresh_attachments()
-        elif not self.told and self.result and exchanges and self.result.strip().startswith(exchanges[-1][1].strip()):
+        elif not self.only_new and not self.told and self.result and exchanges and self.result.strip().startswith(exchanges[-1][1].strip()):
             return  # it's all there already, with what you could ask next
-        self.busy, self.result, self.question, self.end_status = False, "", "", ""
+        self.busy, self.result, self.question, self.end_status, self.only_new = False, "", "", "", False
         self._drop_suggestions()
         self.res_buttons.pack_forget()
         self._clear_log()

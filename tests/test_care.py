@@ -296,8 +296,8 @@ def test_the_greeting_gets_nothing_about_it(home):
     a.memory.care.likeness = Alike()
     a.memory.care.mark_seeded()
     a.convo = assistant.Talks(home, "m", a.presence, "Jarvis")
-    a.convo.add("My son has a fever", "Poor him.", talk=a.convo.checkins())
-    a.convo.add("The deck is finished", "Well done.", talk=a.convo.checkins())
+    a.convo.add("My son has a fever", "Poor him.", talk=a.convo.of_today())
+    a.convo.add("The deck is finished", "Well done.", talk=a.convo.of_today())
     a.memory.recent_topics = {"family.md": ["Son is sick.", "Plays chess."]}
     home.write_topic("family.md", ["Son is sick.", "Plays chess."])
     home.write_index(["Name is Kapil.", "Son is sick."], {"family.md": "Relatives."})

@@ -85,6 +85,7 @@ Everything it knows lives in one folder (default: "Assistant" next to the src fo
     activity/YYYY-MM.json  what was new in which conversation on each day
     conversations/*.md   the page of each conversation, kept up to date while you talk
     conversations/messages/  their last few messages, for the app
+    conversations/to-learn.json  what you said and typed that nothing was learned from yet
     conversations/deleted/   what you deleted or merged, kept for 30 days
     conversation.json    which conversation is selected
     choices.json         which features your requests were offered to, for 30 days (see choosing.py)
@@ -458,7 +459,7 @@ class Assistant:
         self.wrapup = self.checkins.wrapup = WrapUp(
             self.home.wrapup_path, self.tasks, self.goals, self.evidence, self.reviews, self.meetings, self.emails, self.sorter, self.debriefs,
             self.finished, doing=self.checkins.doing_on, ends=work_hours(args.work_hours)[1],
-            talked_about=lambda day: [e["name"] for e in self.convo.activity.day(day)])
+            talked_about=self.convo.subjects)
         self.focus = self.checkins.focus = Focus(
             self.home.focus_path, self.tasks, self.goals, self.checkins, self.evidence, self.meetings, self.finished, self.wrapup, self.sorter,
             lambda prompt, schema: ollama_json(args.model, prompt, schema, self._stops()), self.home.user_name, work_hours(args.work_hours))
@@ -893,7 +894,7 @@ class Assistant:
                 self.presence.face.bubble_more(links)
         if "?" in text and kind != "reminder":
             self.awaiting = time.time()
-        self._show_talks(reload=self.convo.talk.kind == "checkins")
+        self._show_talks(reload=bool(self.convo.talk.kind))
 
     def _email_links(self, said):
         """What goes under an answer in the quick bar: drafts and reports to review, or links to the emails it's about. Or ''."""
@@ -980,9 +981,10 @@ class Assistant:
         asked you goes with the check-ins, and after that it goes back.
         starting=False: you've said it already. opening: the quick bar opens. What it asked and you didn't answer
         (you closed the bubble, for instance) is there then, and waits for as long as you don't pick another one."""
+        self.convo.new_day()
         now, asked = time.time(), self.called[0] if self.called else 0.0
         waits = self.awaiting > self.picked and now - self.awaiting < STILL_TO_ANSWER and (
-            opening or self.convo.talk.kind == "checkins")
+            opening or self.convo.talk.kind)
         if waits or max(self.awaiting, asked) > self.picked and now - max(self.awaiting, asked) < ANSWER_SECONDS:
             self.convo.answer_checkins()
         elif starting:
@@ -994,16 +996,18 @@ class Assistant:
         if not self.bubble_is_open():
             self.in_bubble = self.spoke_up = False
         just_asked = self.awaiting > self.picked and time.time() - self.awaiting < ANSWER_SECONDS
-        new, self.in_bubble = not self.in_bubble, True  # (first: the bar has to know that it's not for there)
+        new, self.in_bubble = not self.in_bubble or self.convo.is_over(), True  # (first: the bar has to know that it's not for there)
         if self.spoke_up or new and just_asked:
             self.convo.answer_checkins()
+            self.only_asks = False
         elif new:
             self.convo.start_quick()
+            self.only_asks = True
         self.spoke_up = False
 
     def on_bar_close(self):
         """You closed the speech bubble (called from the face window's thread)."""
-        self.in_bubble = self.spoke_up = False
+        self.in_bubble = self.spoke_up = self.only_asks = False
         self.last_activity = time.time()
         self.convo.go_back()
         self.shown_talk = None  # the bar has to get it again
@@ -1267,13 +1271,13 @@ class Assistant:
             return
         self.bg_cancel.set()  # background work goes on at the next quiet moment
         spoke_up, in_bubble = self.spoke_up, self.in_bubble
-        self.spoke_up = self.in_bubble = False
+        self.spoke_up = self.in_bubble = self.only_asks = False
         if grown and in_bubble and not spoke_up:
             self.convo.keep_quick(answering=self.in_bar or not self.jobs.empty())
         else:
             self.shown_talk = None  # the bar has to get it again
-            if not (grown and spoke_up and self.convo.answer_checkins()):
-                if self.convo.talk.kind == "quick":
+            if not (grown and spoke_up and (self.convo.answer_checkins() or self.convo.talk.kind)):
+                if in_bubble:
                     self.convo.go_back()
                 self._choose_talk(opening=True)
         self._show_talks(reload=True)
@@ -1287,7 +1291,9 @@ class Assistant:
         self.bg_cancel.set()  # free the model for this
         if self.bubble_is_open():
             self._choose_for_bubble()
-        if self.convo.talk.kind == "checkins":
+        else:
+            self.convo.new_day()
+        if self.convo.talk.kind and not self.only_asks:
             self.awaiting = 0.0  # this is the answer
         request["talk"] = self.convo.talk
         self.jobs.put(("ask", request))
@@ -1640,7 +1646,7 @@ class Assistant:
         closed. The model picks what to talk about from what it's given, so it can't pick that."""
         system = self.system_prompt(on_its_own=True)
         history = []
-        said = self.convo.messages(self.convo.checkins())
+        said = self.convo.messages(self.convo.of_today())
         left = set(self._not_closed(m["content"] for m in said))
         for m in said:
             if m["role"] == "user" or not history or history[-1]["role"] != "user":
@@ -1948,9 +1954,22 @@ class Assistant:
                            sources=sources)
         if not stopped and self.toolbox.about(reply):
             self.offered = (shown, reply, time.time())  # a "yes" next may mean: do what you offered
-        if req.get("voice") and not stopped and not attached and not self.args.no_learn:
-            # (what you type is only remembered when you ask for that; what a page says isn't about you)
-            self.background.put(("learn", shown, "(answered from the internet)" if found else reply))
+        if not stopped and not attached:
+            self._learn(shown, "(answered from the internet)" if found else reply, self.ask_talk, soon=req.get("voice") or self._of_day(self.ask_talk))
+
+    @staticmethod
+    def _of_day(talk):
+        """Is this the conversation of a day? (An empty one is falsy.)"""
+        return talk is not None and bool(talk.kind)
+
+    def _learn(self, said, answer, talk=None, soon=True, command=False):
+        """What you said may be learned from: soon, at a quiet moment, like all that you say or type in the conversation of
+        the day. The rest waits until the day is over: commands, and what you typed in another conversation, which is often
+        about a text."""
+        if not self.args.no_learn:
+            self.convo.learn_later(said, answer, talk, command=command)
+            if soon and not command:
+                self.background.put(("learn", said, answer))
 
     def _bar_failed(self, e, hint=""):
         """There's no answer in the quick bar: says why."""
@@ -2070,6 +2089,8 @@ class Assistant:
         self.presence.set("idle")
         if not done.private and not about_talks:
             self._bar_messages({"role": "user", "content": text}, {"role": "assistant", "content": answer}, talk=self.ask_talk, aside=read == answer, sources=links)
+            if self._of_day(self.ask_talk) and not is_question(text):  # "move the demo to Friday, the client is away": there's more in it than the task
+                self._learn(text, answer, self.ask_talk, command=True)
         self.last_interaction = time.time()
         self.next_checkin = time.time() + self._checkin_gap()
 
@@ -2230,6 +2251,7 @@ class Assistant:
     awaiting = 0.0      # when it asked you something by itself, until you answer
     bubble_on = False   # what it says by itself, and quick exchanges, are shown in the speech bubble
     in_bubble = False   # the conversation that's going on is the one in the speech bubble
+    only_asks = False   # what you say in the bubble is a question of your own, and no answer to what it asked
     spoke_up = False    # it said something by itself in the bubble, and you didn't react to that yet
     picked = 0.0        # when you last picked a conversation yourself
     screen_on = False  # questions by voice come with a screenshot
@@ -2333,9 +2355,7 @@ class Assistant:
             return
         self.presence.note(f"[web] {found.source_list()}")
         self._add(text, reply, sources=found.source_list())
-        if not self.args.no_learn:
-            # what a page says isn't something to remember about you
-            self.background.put(("learn", text, "(answered from the internet)"))
+        self._learn(text, "(answered from the internet)")  # what a page says isn't something to remember about you
         if self.convo.needs_compaction():
             self.background.put(("compact",))
 
@@ -2409,8 +2429,7 @@ class Assistant:
         self._add(text, reply, sources=self._sources(found, topics, reply))
         if self.toolbox.about(reply):
             self.offered = (text, reply, time.time())  # a "yes" next may mean: do what you offered
-        if not self.args.no_learn:
-            self.background.put(("learn", text, reply))
+        self._learn(text, reply)
         if self.convo.needs_compaction():
             self.background.put(("compact",))
         return not self.speaker.cancelled.is_set()

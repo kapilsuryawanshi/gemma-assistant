@@ -458,12 +458,12 @@ def test_what_it_says_by_itself_has_its_own_conversation(two):
     two.add_own("checkin", "How is the report going?")
     assert two.talk is laptop and "report" not in str(two.messages())
     assert not two.leave_checkins(0) and two.answer_checkins()
-    assert two.talk.name == "Check-ins" and two.exchanges() == [("", "How is the report going?")]
+    assert two.talk is two.of_today() and two.exchanges() == [("", "How is the report going?")]
     say(two, "It's done.")
     assert not two.leave_checkins(180)
     two.now[0] += 181
     assert two.leave_checkins(180) and two.talk is laptop
-    two.select(two.checkins().id)  # you chose it, so it stays
+    two.select(two.of_today().id)  # you chose it, so it stays
     two.now[0] += 9999
     assert not two.leave_checkins(180)
     assert two.earlier() == [t for t in two.listing() if not t.kind]
@@ -481,11 +481,11 @@ def test_the_page_of_the_check_ins_has_the_question_with_your_answer(convo):
 
 
 def test_check_ins_without_an_answer_do_not_pile_up(convo):
-    for i in range(50):
+    for i in range(150):
         convo.add_own("checkin", f"Question {i}?")
         convo.now[0] += 700
         work(convo)
-    assert len(convo.checkins().turns) <= talks.SHOWN + 4 and not convo.prompts
+    assert len(convo.of_today().turns) <= talks.SHOWN_OF_DAY + 4 and not convo.prompts
 
 
 @pytest.mark.parametrize("text, name", [
@@ -671,7 +671,7 @@ def test_the_answer_to_a_check_in_goes_with_the_check_ins(shown):
     assert shown.convo.talk is trip  # a reminder needs no answer
     shown._add_own("checkin", "How is the report going?")
     shown._choose_talk()
-    assert shown.convo.talk.kind == "checkins" and shown.shown[-1][1] == [("", "Call Priya?"), ("", "How is the report going?")]
+    assert shown.convo.talk.kind == "day" and shown.shown[-1][1] == [("", "Call Priya?"), ("", "How is the report going?")]
     shown.on_bar_talk("select", trip.id)  # no, I want to ask something else
     shown._choose_talk()
     assert shown.convo.talk is trip
@@ -684,7 +684,7 @@ def test_talking_opens_the_bar(shown):
     face.bar_ready.set()
     assert shown._open_for_voice() and opened == [False] and shown.voice_opens and not shown.convo.talk.kind
     shown.bubble_on = True
-    assert shown._open_for_voice() and opened == [False, True] and shown.convo.talk.kind == "quick"
+    assert shown._open_for_voice() and opened == [False, True] and shown.convo.talk.kind == "day"
 
 
 def test_the_screenshot_is_taken_before_the_bar_opens(shown):
@@ -839,12 +839,12 @@ def test_a_new_one_in_a_folder(two):
 def test_searching_names_pages_and_messages(two):
     trip, laptop = (next(t for t in two.all if t.name == n) for n in ("Trip to Portugal", "Slow laptop"))
     say(two, "Is the caf\u00e9 near the station in Porto open?")
-    two.checkins()
+    two.of_today()
     two.add_own("checkin", "How is Porto?")
     assert two.search("portugal") == [(trip.id, "")]
     assert two.search("MAY 11") == [(trip.id, "May 11")]
     assert two.search("cafe porto") == [(laptop.id, "Is the caf\u00e9 near the station in Porto open?")]
-    assert {id for id, _ in two.search("porto")} == {laptop.id, two.checkins().id}
+    assert {id for id, _ in two.search("porto")} == {laptop.id, two.of_today().id}
     assert two.search("station")[0][1] == "\u2026near the station in Porto open?"
     assert two.search("  ") == [] and two.search("porto zebra") == []
     two.rename(laptop.id, "Portugal, later")

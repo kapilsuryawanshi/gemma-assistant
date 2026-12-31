@@ -16,7 +16,7 @@ import quickbar  # noqa: E402
 from fakes import conversation  # noqa: E402
 from longspeech import LongSpeech  # noqa: E402
 from questions import OpenQuestion, hold  # noqa: E402
-from talks import QUICK, Talks  # noqa: E402
+from talks import Talks, today  # noqa: E402
 from toolbox import Toolbox  # noqa: E402
 
 
@@ -122,7 +122,7 @@ def test_a_check_in_stays_until_you_close_it_and_you_answer_right_there(app):
     types(app, "Half done.")
     assert log(app) == "How is the report going?\n\n> Half done.\nIt's Friday."
     assert app.asked == [["(Jarvis spoke up on its own: checkin)", "How is the report going?", "Half done."]]
-    assert app.convo.checkins().turns[-1]["content"] == "It's Friday." and not app.awaiting
+    assert app.convo.of_today().turns[-1]["content"] == "It's Friday." and not app.awaiting
     types(app, "And tomorrow?")
     assert app.asked[-1][-3:] == ["Half done.", "It's Friday.", "And tomorrow?"]
     bar.close()
@@ -130,7 +130,7 @@ def test_a_check_in_stays_until_you_close_it_and_you_answer_right_there(app):
     assert not app.bar_is_open() and app.convo.talk is app.main
 
 
-def test_what_you_ask_by_voice_starts_with_a_clean_slate_each_time(app):
+def test_what_you_ask_by_voice_goes_in_the_conversation_of_the_day(app):
     talks_to(app, "What day is it?")
     assert app.bubble_is_open() and app.asked == [["What day is it?"]] and "> What day is it?" in log(app)
     talks_to(app, "Sure?")
@@ -139,25 +139,36 @@ def test_what_you_ask_by_voice_starts_with_a_clean_slate_each_time(app):
     show(app)
     assert app.convo.talk is app.main and len(app.main.turns) == 2
     talks_to(app, "Who wrote Emma?")
-    assert app.asked[-1] == ["Who wrote Emma?"] and "What day" not in log(app)
-    quick = app.convo.talk
-    assert quick.name == QUICK and len(quick.turns) == 6 and app.convo._work()[0] is app.main  # still there to look back at
+    assert app.asked[-1] == ["What day is it?", "It's Friday.", "Sure?", "It's Friday.", "Who wrote Emma?"] and "What day" not in log(app)
+    day = app.convo.talk
+    assert day.name.startswith(f"{today():%A, %B} {today().day}") and len(day.turns) == 6 and day is app.convo.of_today()
 
 
-def test_in_the_sidebar_it_becomes_a_conversation_of_its_own(app):
+def test_an_attachment_does_not_go_along_with_the_next_bubble(app):
+    talks_to(app, "What day is it?")
+    app.convo.add("A long text. Shorter?", "Short.", attached=True)
+    for t in app.convo.turns:
+        t["noted"] = True
+    app.bar.close()
+    talks_to(app, "Who wrote Emma?")
+    assert "long text" not in str(app.asked[-1]) and "What day is it?" in app.asked[-1]
+
+
+def test_in_the_sidebar_it_goes_on_in_the_conversation_of_the_day(app):
     talks_to(app, "What day is it?")
     app.bar.close()
     talks_to(app, "Who wrote Emma?")
     app.bar.open()
     show(app)
     assert app.sidebar_is_open() and app.bar.head.winfo_manager() and app.bar.side.winfo_manager()
-    assert log(app) == "> Who wrote Emma?\nIt's Friday." and app.bar.title.cget("text") == "Who wrote Emma?"
+    day = app.convo.of_today()
+    assert "> Who wrote Emma?" in log(app) and "> What day is it?" in log(app) and day.name.startswith(app.bar.title.cget("text").rstrip("\u2026"))
     types(app, "And Persuasion?")
-    assert not app.convo.talk.kind and len(app.convo.talk.turns) == 4
-    assert [t.name for t in app.convo.all if t.kind] == [QUICK] and app.convo.earlier() == [app.main]
+    assert app.convo.talk is day and len(day.turns) == 6
     app.bar.close()
-    talks_to(app, "What day is it?")
-    assert app.asked[-1] == ["What day is it?"]
+    app.bar.open()
+    show(app)
+    assert app.convo.talk is day and app.convo.earlier() == [app.main]  # you chose it, so it stays
 
 
 def test_an_answer_goes_on_when_you_open_it_in_the_sidebar(app):
@@ -175,7 +186,7 @@ def test_an_answer_goes_on_when_you_open_it_in_the_sidebar(app):
     app.stream = stream()
     work(app)
     assert app.sidebar_is_open() and log(app) == "> Explain.\nFirst. Second."
-    assert not app.convo.talk.kind and [t["content"] for t in app.convo.talk.turns] == ["Explain.", "First. Second."]
+    assert app.convo.talk is app.convo.of_today() and [t["content"] for t in app.convo.talk.turns] == ["Explain.", "First. Second."]
 
 
 def test_closing_it_ends_the_answer_and_nothing_of_it_shows_up_later(app):
@@ -199,7 +210,7 @@ def test_a_check_in_you_closed_waits_in_the_sidebar(app):
     app.awaiting -= 3600
     app.bar.open()
     show(app)
-    assert app.convo.talk.kind == "checkins" and "How is the report going?" in log(app)
+    assert app.convo.talk.kind == "day" and "How is the report going?" in log(app)
     app.on_talk_start()  # it stays there when you answer
     show(app)
     app.presence.face.bar_spoken("Done.")
@@ -363,7 +374,7 @@ def test_the_key_opens_the_bubble_to_type_in(app, monkeypatch):
     sent = []
     monkeypatch.setattr(app, "ask_message", lambda req, *_: sent.append(req) or {"role": "user", "content": req["instruction"]})
     types(app, "Make this shorter")
-    assert "It's Friday." in log(app) and app.convo.talk.kind == "quick" and "Could we move the call?" in str(sent[0])
+    assert "It's Friday." in log(app) and app.convo.talk.kind == "day" and "Could we move the call?" in str(sent[0])
     assert app.bar.hint.cget("text") == "Reply\u2026"
     app.bar.close()
     assert app.convo.talk is app.main and draft(app) == "a draft" and not app.bar.texts
@@ -377,7 +388,7 @@ def test_the_key_again_goes_on_in_the_sidebar(app, monkeypatch):
     presses_the_key(app, monkeypatch)  # you're still in another app: now you can type your answer
     assert app.bubble_is_open() and app.fronts and "How is it going?" in log(app) and app.bar.hint.cget("text") == "Reply\u2026"
     types(app, "Halfway")
-    assert app.convo.talk.kind == "checkins"
+    assert app.convo.talk.kind == "day"
     typing.append(1)
     presses_the_key(app, monkeypatch)
     assert app.sidebar_is_open() and "Halfway" in log(app)
@@ -401,7 +412,7 @@ def test_without_the_bubble_the_key_opens_the_sidebar(app, monkeypatch):
 def test_after_a_restart_you_are_back_where_you_were(app, home):
     talks_to(app, "What day is it?")
     again = Talks(home, "m", app.presence, "Jarvis")
-    assert again.talk.id == app.main.id and any(t.kind == "quick" for t in again.all)
+    assert again.talk.id == app.main.id and len(again.of_today().turns) == 2
 
 
 def test_a_question_stays_open_while_you_can_see_it():

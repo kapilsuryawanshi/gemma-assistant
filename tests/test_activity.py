@@ -163,7 +163,7 @@ def test_what_you_forget_leaves_the_log(convo):
 def test_speaking_up_without_an_answer_is_not_logged_and_needs_no_model(convo):
     convo.add_own("checkin", "How is it going?")
     quiet(convo, talks.LEFT_AFTER + 1)
-    assert not convo.calls and not convo.day(date.today()) and not convo.checkins().waiting()
+    assert not convo.calls and not convo.day(date.today()) and not convo.of_today().waiting()
 
 
 def test_what_the_journal_missed_is_there_after_the_update(convo):

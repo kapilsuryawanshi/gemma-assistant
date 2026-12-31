@@ -25,7 +25,7 @@ import time
 from datetime import date, datetime, timedelta
 
 from dates import MONTHS, WEEKDAYS
-from knowledge import Piece, short
+from knowledge import Piece, in_talk, short
 from ollama_client import Interrupted
 from phrases import content_words
 from recall import words
@@ -184,7 +184,7 @@ class ProjectPages:
 
     def _readable(self):
         now = self.going_on()
-        return sorted((p for p in self.pieces() if p.kind in READS and not p.text.startswith("To do for you: ") and p.group != f"talk {now}"), key=lambda p: p.day)
+        return sorted((p for p in self.pieces() if p.kind in READS and not p.text.startswith("To do for you: ") and not in_talk(p, now)), key=lambda p: p.day)
 
     @staticmethod
     def _enough(pieces, least, days, today):

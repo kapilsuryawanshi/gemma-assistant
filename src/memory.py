@@ -353,12 +353,12 @@ class Memory:
         out.append(stamped(fact, stamp, about))
         return out, ("updated" if dropped else "new")
 
-    def save(self, items, cancel=None, tidy=True, source=""):
+    def save(self, items, cancel=None, tidy=True, source="", when=None):
         """items: list of dicts {fact, topic, topic_description, core, replaces, kind}. source: the conversation. Every note is
         stored with the date and time it was noted. A note that's already there (even reworded a
         little) isn't added twice; its date is refreshed. 'replaces' names an outdated note to
-        remove. Returns the notes that are new or updated."""
-        saved, stamp = [], stamp_now()
+        remove. when: it was said then, and not now. Returns the notes that are new or updated."""
+        saved, stamp = [], f"{when:%Y-%m-%d %H:%M}" if when else stamp_now()
         with self.lock:
             core, topics = self.home.read_index()
             touched = set()
@@ -464,9 +464,10 @@ class Memory:
             "known, even in other words."
         )
 
-    def learn_from(self, exchanges, cancel=None, source=""):
+    def learn_from(self, exchanges, cancel=None, source="", when=None, commands=False):
         """exchanges: list of (user_text, reply). source: the name of the conversation, if it has one. One model call for the whole batch. Returns what was saved,
-        or None when that didn't work, so that it can be tried again."""
+        or None when that didn't work, so that it can be tried again. when: they were said then, and not just now.
+        commands: these added a task or a reminder, for instance. That's kept already, so only what else was said is noted."""
         convo = "\n".join(f"User: {u}\nAssistant: {a}" for u, a in exchanges)
         intro = (
             "You maintain long-term memory about the user of a voice assistant.\n\n"
@@ -481,23 +482,27 @@ class Memory:
             prompt = (self._classify_prompt(intro) + "\n\n" +
                       care_instructions(self.home.user_name(), self.care.open_items()))
             out = ollama_json(self.model, prompt, self._fact_schema(care=True), cancel)
-            self._learn_care(out, [u for u, _ in exchanges], cancel)
+            self._learn_care(out, [u for u, _ in exchanges], cancel, when)
             # reminders are kept in reminders.json; a note about one is soon wrong
             facts = [f for f in out.get("facts", []) if not REMINDER_NOTE.search(str(f.get("fact", "")))]
-            return self.save(facts[:8], cancel, source=source)
+            if commands:
+                facts = [f for f in facts if f.get("kind") in ("fact", "preference")]
+            return self.save(facts[:8], cancel, source=source, when=when)
         except Interrupted:
             raise
         except Exception as e:
             self.presence.note(f"[memory] couldn't learn from this now: {e}")
             return None
 
-    def _learn_care(self, out, said, cancel):
+    def _learn_care(self, out, said, cancel, when=None):
         """What's over is closed first, so that the same conversation can't bring it back."""
         closed = [a for about in self._over(said, cancel) for a in self.care.close(about)]
         if closed:
             self.presence.note("[care] over, won't ask again: " + " | ".join(closed))
         # only what you said yourself: the assistant's own questions about it aren't news
         new = [it for it in out.get("care", [])[:3] if self.care.comes_from(it, said)]
+        if when:
+            new = [{**it, "noted": f"{when:%Y-%m-%d %H:%M}"} for it in new]
         added = self.care.add(new, again=lambda old, now: self._worth_asking(old, now, said, cancel))
         if added:
             self.presence.note("[care] will check in about: " + " | ".join(added))

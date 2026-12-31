@@ -178,7 +178,8 @@ def from_meetings(debriefs):
 def from_talks(talks):
     """The pages as they are now, and from the activity log what isn't on a page any more: that's what was true before."""
     with talks.lock:
-        pages = [(t.id, t.name, t.last, document.points(t.doc)) for t in talks.all if t.doc and t.kind != "checkins"]
+        of_day = {t.id for t in talks.all if t.kind}  # the conversation of a day has many subjects: only what's under one heading belongs together
+        pages = [(t.id, t.name, t.last, document.points(t.doc)) for t in talks.all if t.doc]
     logged = []
     for path in sorted(talks.activity.folder.glob("????-??.json")):
         for day, entries in sorted(talks.activity._month(path.stem).load().items()):
@@ -191,8 +192,13 @@ def from_talks(talks):
         for heading, text in points:
             there.add(_flat(text))
             day = came_up.get(_flat(text)) or f"{datetime.fromtimestamp(last):%Y-%m-%d}"
-            out.append(Piece("conversation", name, short(f"{heading}: {text}" if heading else text), day, group=f"talk {id}"))
-    return out + [Piece("day", e["name"], short(ln), day, group=f"talk {e['id']}") for day, e, ln in logged if _flat(ln.rstrip("\u2026")) not in there]
+            out.append(Piece("conversation", name, short(f"{heading}: {text}" if heading else text), day, group=f"talk {id}" + (f" / {heading}" if id in of_day else "")))
+    return out + [Piece("day", e["name"], short(ln), day, group=f"talk {e['id']}" + (f" / {short(ln)}" if e["id"] in of_day else "")) for day, e, ln in logged if _flat(ln.rstrip("\u2026")) not in there]
+
+
+def in_talk(piece, id):
+    """Is this piece from the conversation with this id?"""
+    return bool(id) and piece.group.split(" / ")[0] == f"talk {id}"
 
 
 def from_journal(home):
@@ -393,7 +399,7 @@ class Knowledge:
 
     def _find(self, said, before):
         now = self.going_on()
-        read = [(p, e) for p, e in self._read() if not now or p.group != f"talk {now}"]
+        read = [(p, e) for p, e in self._read() if not in_talk(p, now)]
         if not read:
             return None
         pieces = [p for p, _ in read]

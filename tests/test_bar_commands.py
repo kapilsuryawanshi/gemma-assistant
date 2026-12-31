@@ -21,7 +21,7 @@ from toolbox import Toolbox
 def bar(home, monkeypatch):
     """bar(text) returns what the quick bar shows. bar.calls is what the model calls, bar.offered which functions it had."""
     a = object.__new__(assistant.Assistant)
-    a.home, a.name, a.args = home, "Jarvis", types.SimpleNamespace(model="m", ask_tokens=9999, checkin=30)
+    a.home, a.name, a.args = home, "Jarvis", types.SimpleNamespace(model="m", ask_tokens=9999, checkin=30, no_learn=True)
     shown = []
     a.presence = MagicMock()
     a.presence.face.bar_stream = shown.append

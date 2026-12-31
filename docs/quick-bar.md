@@ -64,6 +64,8 @@ Every conversation stays, and you choose which one you're in. The list on the le
 | rename, pin, merge or delete it, or put it in a folder | Point at it and click the three dots |
 | move a question that I asked in the wrong one | Click **Move this question…** under the answer, or say *"move that to a new conversation"* |
 
+Each day also has a conversation by itself, such as *Thursday, December 31*. It has what you said in the [speech bubble](talking.md#go-on-in-the-speech-bubble) and what the assistant brought up. The next day starts a new one.
+
 What you delete stays in `conversations/deleted` in the assistant's folder for 30 days.
 
 ## See everything it keeps and does for you

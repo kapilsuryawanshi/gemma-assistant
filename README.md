@@ -408,9 +408,10 @@ This is **off by default**: when the assistant has finished speaking, the mic st
   - when you press Ctrl+Alt+Space in any app: then it's ready to type in, and text you had selected is attached.
 - **Answer right there:** it has the same text box as the quick bar, with the plus menu (files, screen, camera, skills) and the mic. Type and press Enter, click the mic, or hold Right Ctrl. You can go on for as long as you like without opening the quick bar.
 - **It stays until you close it**, with the cross in the corner or Esc. That also stops the voice. If you say nothing after holding Right Ctrl, it closes again by itself. A tap of Right Ctrl only stops the voice; the whole text is still there to read.
-- **Answering later:** a question from a check-in that you closed is there when you open the quick bar, for 12 hours or until you answer it or pick another conversation. Everything it says by itself is in the **Check-ins** conversation. When you missed *"Hey Kapil?"*, press **Yes, go ahead** in the bubble.
-- **Quick exchanges are separate:** each new bubble starts with a clean slate, so a quick question doesn't end up in the conversation you were having in the quick bar. The last 20 or so stay in **Quick chats** in the list of conversations, to look back at.
-- **Going on in the quick bar:** the arrows next to the cross (or Ctrl+Alt+Space while you're in the bubble, a click on the tray icon, or *"open the sidebar"*) open the exchange there, and it becomes a conversation of its own.
+- **Answering later:** a question from a check-in that you closed is there when you open the quick bar, for 12 hours or until you answer it or pick another conversation. Everything it says by itself is in the conversation of the day. When you missed *"Hey Kapil?"*, press **Yes, go ahead** in the bubble.
+- **One conversation per day:** what you say in the bubble, and what the assistant brings up by itself, is together in the conversation of the day, such as *Thursday, December 31*. It isn't mixed with the conversation you were having in the quick bar. A new bubble looks empty, but the assistant knows what came up earlier that day: the day's page and the last few messages go along, not everything that was said. An attachment from an earlier bubble stops going along once it's worked into the page.
+- **Nothing gets lost in it:** tasks and reminders are saved right away, and facts, decisions and news go to the [memory](#memory) and the day's page at quiet moments, spoken or typed. See [One conversation for each day](#one-conversation-for-each-day).
+- **Going on in the quick bar:** the arrows next to the cross (or Ctrl+Alt+Space while you're in the bubble, a click on the tray icon, or *"open the sidebar"*) open the conversation of the day there, and you go on in it. For something that deserves a conversation of its own, click **Move this question…** under the answer.
 - While the quick bar is open, that's used instead of the bubble. The bubble never takes the keyboard focus from what you're typing in, until you click in it or press Ctrl+Alt+Space, and like the face it's left out of screenshots.
 - **Copied to the clipboard:** each answer to a question you asked, spoken or in the quick bar, is put on the clipboard as soon as it's finished, ready to paste. The log shows `[clipboard] reply copied`. Its own greetings, check-ins and reminders are *not* copied, so they never overwrite something you copied yourself. Neither are short confirmations like "Got it, I'll remember that."
 - **Turning them off:** untick **Show what you both say (speech bubble)** or **Copy replies to the clipboard** in the tray menu. Without the bubble, holding Right Ctrl or pressing Ctrl+Alt+Space opens the quick bar. Both are on by default, and your choice is remembered in `settings.json`.
@@ -521,7 +522,7 @@ You talk to it like you do to the face, and it answers in writing as well as out
 - **The same menu** lets you **Rename** a conversation, merge it into another one (**Merge into**), or **Delete** it. Merging puts everything from both pages on one page, and at a quiet moment the model gives it one introduction, and fewer headings when there are many. What you delete or merge is kept in `conversations/deleted` for 30 days: to get a page back, move its `.md` file to the `conversations` folder and start the assistant again.
 - **Asked in the wrong conversation?** Click **Move this question…** under the answer, or say *"move that to a new conversation"*. The question and its answer go to a new conversation or the one you pick, and what they added to the page here is taken off it again.
 - **Commands** such as reminders and tasks show in the log, but not on the page.
-- **Check-ins** have a conversation of their own, with everything the assistant brings up by itself. What you answer in the speech bubble goes there, and so does what you say in the bar within 3 minutes after it asked you something. After that, the bar goes back to the conversation you were in.
+- **Each day has a conversation** with everything the assistant brings up by itself and all that you say in the speech bubble. What you say in the bar within 3 minutes after it asked you something goes there too. After that, the bar goes back to the conversation you were in.
 
 **The overview: everything it keeps and does for you**
 
@@ -557,7 +558,7 @@ The list icon at the top of the bar shows an overview in the place of the conver
 
 **Commands work here too.** Reminders, tasks, goals, routines, *"remember that…"* and *"forget about…"* are really carried out, as when you speak. If one doesn't work, it says that nothing has changed. A request that asks for a text (*"write an email asking Bob to remind me"*) or comes with a text or picture is never taken for a command.
 
-**What it knows here.** Its personality (`soul.md`) and core facts about you apply, so replies are written as you. Like the spoken conversation, each request also brings along the memory notes it touches (family, work, …) and your pending reminders; the log shows `[memory] using …` when it does. It learns about you from what you say, as before. What you type or attach isn't added to memory unless you ask it to remember something.
+**What it knows here.** Its personality (`soul.md`) and core facts about you apply, so replies are written as you. Like the spoken conversation, each request also brings along the memory notes it touches (family, work, …) and your pending reminders; the log shows `[memory] using …` when it does. It learns about you from what you say, and from what you type: in the conversation of the day soon after, and in other conversations when the day is over. A text or picture that you attach, and what you asked about it, isn't added to memory unless you ask it to remember something.
 
 **Pictures** (a captured area, a pasted screenshot, the camera) only work if the model can read images. If it can't, the bar shows Ollama's error message.
 
@@ -1119,6 +1120,15 @@ The model only knows what's sent along with each question. Sending everything th
 
 Only your new message can carry a screenshot; earlier ones are never sent again. The page and the messages start at a fixed point until the page changes, so Ollama can reuse what it has read and answers start sooner.
 
+### One conversation for each day
+
+What you say in the speech bubble and what the assistant brings up by itself go to the conversation of the day. A new day has a new one, so it never gets so long that it fills the context window. Older days stay in the list, and you can search them. A day ends at 4 in the morning, so a late evening still belongs to it.
+
+- **During the day**, what you say or type there is worked into the day's page and learned from at quiet moments, so what you say at 10 can help at 3.
+- **When the day is over**, or after the evening wrap-up, the assistant goes over what nothing was learned from yet: what you typed in other conversations, anything that came with a command (*"move the demo to Friday, the client is travelling"*), and what was still waiting when the computer was switched off. That waits in `conversations/to-learn.json` until it's done, so it doesn't matter if the computer is off at night. The log shows `[memory] from Thursday: …`.
+- **A note gets the date on which you said it**, also when it's learned a day later.
+- **From before there was one for each day:** *Check-ins* and *Quick chats* are ordinary conversations now, and what's left in Quick chats is learned from once.
+
 ### What came up on which day
 
 A page is about its subject and changes in place, so it doesn't show when something came up. The activity log does: for each day, which conversations you had and what was new in them. It's one small file for each month in `activity/`, for the app rather than for reading. It takes the place of the journal.
@@ -1149,6 +1159,7 @@ Assistant/
   conversations/messages/  its last messages, for the app
   conversations/attachments/  the texts and pictures attached to each
   conversations/deleted/   what you deleted or merged, for 30 days
+  conversations/to-learn.json  what you said and typed that nothing was learned from yet
   conversation.json     which conversation is selected
   knowledge.npz         numbers for finding what it collected about your work by its meaning (not text; it's made again if you delete it)
   knowledge-forgotten.json  what mustn't come back from there, because you had it forget that (without the words)

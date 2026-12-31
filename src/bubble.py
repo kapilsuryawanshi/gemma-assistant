@@ -34,6 +34,7 @@ class Bubble:
         self.dropped = -1        # requests up to this number aren't shown any more
         self.telling = None      # what it's saying by itself: {"now": (sentence, start, seconds, characters shown), "call", "there"}
         self.call_there = False  # the last thing in it is only "Hey Kapil?": the next one takes its place
+        self.only_new = False    # it was opened from the bubble, so only what was said there is shown yet
         self.type_job = self.fit_job = None
 
     # ------------------------------------------------------------ the two shapes
@@ -55,7 +56,7 @@ class Bubble:
     def _to_bar(self, closing=False):
         """closing: what was in the bar comes back. Else this exchange goes on in the bar, with what you hadn't sent there."""
         self._stop_telling()
-        aside, self.aside, self.small = self.aside, None, False
+        aside, self.aside, self.small, self.only_new = self.aside, None, False, not closing
         if closing:
             self._forget_answer()
             for name in PUT_ASIDE:
