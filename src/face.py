@@ -28,6 +28,9 @@ And some silliness:
 The speech bubble (bubble.py) and the quick bar (quickbar.py) are one window in two shapes, which this one
 passes calls to.
 
+That's the first face. The tray menu ("Face") has others, which are abstract: they show the same states, without the
+antics and the sounds. They're in faces.py, which also says how to add one.
+
 Right-click > "Do something silly" plays any of these on demand. Right-click > "Sounds" mutes
 it, and "Random antics" stops the surprise sneezes, hiccups and snorts. Sounds only ever play
 while it's idle (never while you're talking, while it speaks, or in do not disturb).
@@ -50,17 +53,18 @@ can't do that, the assistant blacks out the face's spot in the picture instead.
 The window title and menu labels use the assistant's name (Face(name=...), from --name).
 The face is hidden until you turn it on in the tray menu ("Show face"). Then the speech bubble and the
 quick bar sit next to it; while it's hidden, they sit at the bottom right, above the taskbar.
-The face remembers whether it's showing, its size, round/rectangle frame, keep-on-top, position, sounds and antics
+The face remembers whether it's showing, which one it is, its size, round/rectangle frame, keep-on-top, position, sounds and antics
 across restarts, in face.json in the assistant's folder (delete that file to go back to the defaults).
 
 Run this file on its own for a demo that cycles through every mood:
-    python src/face.py
+    python src/face.py            (or, for another face:  python src/face.py wave)
 """
 
 import math
 import os
 import queue
 import random
+import sys
 import tempfile
 import threading
 import time
@@ -69,6 +73,7 @@ import wave
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from faces import FACES, known
 from paths import PROGRAM
 from store import JsonStore
 from streams import close_stream, open_stream
@@ -440,6 +445,19 @@ class FaceModel:
         self.hiccups_left, self.next_hiccup = 0, 0.0
         self.next_snore, self.snore_start = None, -10.0
         self._fonts = {}
+        self.pick("eyes")
+
+    def pick(self, name):
+        """Which face it draws: a name from faces.FACES."""
+        self.style = FACES[known(name)]
+        self.abstract = None if self.style.alive else self.style()
+        self.icon = None if self.style.alive else self.style(small=True)  # the same, for the tray
+
+    def tray_picture(self, state, size, t=None):
+        """What the tray icon shows now, or None if this face has nothing for it."""
+        icon = self.icon
+        t = time.monotonic() if t is None else t
+        return icon.render(t, state, self._voice_level(t), self.mic, size, size) if icon else None
 
     # ------------------------------------------------------------ inputs (any thread)
     def set_state(self, state, now=None):
@@ -551,6 +569,16 @@ class FaceModel:
     def mic_level(self, rms):
         """Loudness of the microphone (int16 RMS) while it's listening."""
         self.mic = max(self.mic * 0.7, min(1.0, rms / 2500.0))
+
+    def _voice_level(self, t):
+        """How loud the assistant's voice is at time t (0..1)."""
+        audio = self.audio  # (another thread may take it away)
+        if audio:
+            start, hop, env = audio
+            i = int((t - start) / hop)
+            if 0 <= i < len(env):
+                return max(env[i], env[i + 1] if i + 1 < len(env) else 0.0)
+        return 0.0
 
     # ------------------------------------------------------------ behavior
     def _idle_mood(self, t):
@@ -667,12 +695,7 @@ class FaceModel:
         elif state == "speaking":
             self._glance(t, "speaking")
             T["look_x"], T["look_y"] = self.look
-            e = 0.0
-            if self.audio:
-                start, hop, env = self.audio
-                i = int((t - start) / hop)
-                if 0 <= i < len(env):
-                    e = max(env[i], env[i + 1] if i + 1 < len(env) else 0.0)
+            e = self._voice_level(t)
             T.update(smile=0.18, mouth_w=16 + 14 * e, mouth_h=7 + 34 * e, bob=-2 * e + 0.8 * breathe)
             flags["mouth_speed"] = 30.0
 
@@ -821,6 +844,9 @@ class FaceModel:
     def render(self, t=None, scale=1.0, round_frame=False, key=KEY):
         """One frame. With round_frame, a circle on a `key`-colored square (the key gets made
         see-through by the window, so only the circle shows on screen)."""
+        if self.abstract:
+            layer = self._render_abstract(t, *self.frame_size(scale, round_frame))
+            return self._cut_round(layer, key) if round_frame else layer
         if not round_frame:
             return self._render_face(t, scale)
         face = self._render_face(t, scale * ROUND_FIT)
@@ -832,8 +858,18 @@ class FaceModel:
         ring = tuple(int(max(0, min(255, v * c["glow"] * 0.28))) for v in (c["r"], c["g"], c["b"]))
         w = max(2, round(3 * scale))
         ImageDraw.Draw(layer).ellipse((w // 2, w // 2, D - 1 - w // 2, D - 1 - w // 2), outline=ring, width=w)
-        out = Image.new("RGB", (D, D), key)
-        out.paste(layer, (0, 0), self._circle_mask(D))
+        return self._cut_round(layer, key)
+
+    def _render_abstract(self, t, width, height):
+        t = time.monotonic() if t is None else t
+        with self.lock:
+            state, voice, mic = self.state, self._voice_level(t), self.mic
+            self.mic *= 0.92
+        return self.abstract.render(t, state, voice, mic, width, height)
+
+    def _cut_round(self, layer, key):
+        out = Image.new("RGB", layer.size, key)
+        out.paste(layer, (0, 0), self._circle_mask(layer.width))
         return out
 
     def _circle_mask(self, D):
@@ -1009,6 +1045,7 @@ class Face:
         self.on_top = bool(self.saved.get("on_top", True))
         self.sounds_on = bool(self.saved.get("sounds", True))
         self.model.antics = bool(self.saved.get("antics", True))
+        self.model.pick(self.saved.get("face"))
         sounds_dir = os.path.join(os.path.dirname(self.settings_path), "sounds") \
             if self.settings_path else None
         self.sounds = SoundBox(sounds_dir, self._number(self.saved.get("volume"), SOUND_VOLUME, 0, 1),
@@ -1079,6 +1116,19 @@ class Face:
 
     def toggle(self):
         self.cmds.put("toggle")
+
+    @property
+    def picked(self):
+        """The name of the face it has now (see faces.FACES)."""
+        return self.model.style.name
+
+    def tray_picture(self, state, size):
+        """The face in miniature, for the tray icon (None: this face has none)."""
+        return self.model.tray_picture(state, size)
+
+    def pick(self, name):
+        """Change to another face, and show it."""
+        self.cmds.put(("face", name))
 
     def close(self):
         self.cmds.put("close")
@@ -1252,9 +1302,9 @@ class Face:
         label.pack()
 
         def remember():
-            """Save size, frame, keep-on-top, position, sounds and antics for next time."""
+            """Save which face it is, size, frame, keep-on-top, position, sounds and antics for next time."""
             x, y = state["pos"]
-            data = {"scale": round(state["scale"] / dpi_k, 3), "round_frame": round_var.get(),
+            data = {"face": self.picked, "scale": round(state["scale"] / dpi_k, 3), "round_frame": round_var.get(),
                     "on_top": on_top.get(), "x": x, "y": y, "sounds": sounds_var.get(),
                     "antics": antics_var.get(), "visible": self.visible}
             if "volume" in self.saved:
@@ -1330,7 +1380,7 @@ class Face:
             trail = state["trail"]
             trail.append((now, x, y))
             trail[:] = [p for p in trail if now - p[0] < 0.9]
-            if len(trail) > 4 and max(_reversals(trail, 1), _reversals(trail, 2)) >= 3:
+            if self.model.style.alive and len(trail) > 4 and max(_reversals(trail, 1), _reversals(trail, 2)) >= 3:
                 self.model.shake()
                 trail.clear()
 
@@ -1399,10 +1449,15 @@ class Face:
         menu.add_separator()
         menu.add_command(label="Hide face (show it again from the tray)", command=self.hide)
 
+        def open_menu(e):
+            for item in ("Do something silly", "Sounds", "Random antics"):  # an abstract face has none of those
+                menu.entryconfigure(item, state="normal" if self.model.style.alive else "disabled")
+            menu.tk_popup(e.x_root, e.y_root)
+
         label.bind("<ButtonPress-1>", start_drag)
         label.bind("<B1-Motion>", drag)
         label.bind("<ButtonRelease-1>", release)
-        label.bind("<Button-3>", lambda e: menu.tk_popup(e.x_root, e.y_root))
+        label.bind("<Button-3>", open_menu)
         place(first=True)
 
         def hide_from_capture(on):
@@ -1469,6 +1524,10 @@ class Face:
                 if isinstance(cmd, tuple) and cmd[0] == "capture":
                     hide_from_capture(cmd[1])
                     continue
+                if isinstance(cmd, tuple) and cmd[0] == "face":
+                    self.model.pick(cmd[1])
+                    self.sounds.stop()
+                    cmd = "show"
                 if isinstance(cmd, tuple) and cmd[0] == "folder":
                     root.after(1, choose_folder, *cmd[1:])  # (not from here: the face goes on moving behind the dialog)
                     continue
@@ -1512,7 +1571,8 @@ class Face:
             self.box = (root.winfo_rootx(), root.winfo_rooty(), root.winfo_width(), root.winfo_height(),
                         root.winfo_screenwidth(), root.winfo_screenheight()) if self.visible else None
             if self.visible:
-                track_pointer()
+                if self.model.style.alive:
+                    track_pointer()
                 try:
                     state["photo"].paste(self.model.render(scale=state["scale"],
                                                           round_frame=round_var.get(), key=key))
@@ -1521,7 +1581,7 @@ class Face:
             # sounds only while idle: never over your voice, the assistant's, or do not disturb
             quiet = self.model.state in ("listening", "speaking", "dnd")
             for name in self.model.pop_events():
-                if sounds_var.get() and self.visible and not quiet:
+                if sounds_var.get() and self.visible and not quiet and self.model.style.alive:
                     self.sounds.play(name)
             if quiet:
                 self.sounds.stop()
@@ -1543,10 +1603,10 @@ class Face:
 
 
 # ---------------------------------------------------------------- demo
-def _demo():
+def _demo(name="eyes"):
     """Cycle through every mood. Bored/asleep come quickly here so you don't have to wait."""
     face = Face(settings_path=None)
-    face.show()
+    face.pick(name)
     face.model.bored_after, face.model.asleep_after = 6, 14
     rate = 22050
 
@@ -1568,7 +1628,10 @@ def _demo():
         ("dnd", None, 5, "do not disturb"),
     ]
     time.sleep(0.5)
-    print("tip: rub the mouse back and forth over the face to pet it")
+    if FACES[known(name)].alive:
+        print("tip: rub the mouse back and forth over the face to pet it")
+    else:
+        steps = [(state, None, 5, state) for state in ("idle", "listening", "thinking", "speaking", "dnd")]
     while True:
         for state, reaction, secs, text in steps:
             print(text)
@@ -1587,4 +1650,4 @@ def _demo():
 
 
 if __name__ == "__main__":
-    _demo()
+    _demo(*sys.argv[1:2])

@@ -14,6 +14,7 @@ Most settings are in the tray menu: right-click the tray icon. Others are option
 | **Copy my last dictation** | Puts it on the clipboard. It's there once you've dictated something. |
 | **Do not disturb** | [Keeps it quiet](talking.md#keep-it-quiet), until you quit |
 | **Show face** | An animated face on your screen |
+| **Face** | Which face that is: [eyes and a mouth, or the wave ring](talking.md#see-its-face). Choosing one also shows it. |
 | **Show what you both say (speech bubble)** | [The speech bubble](talking.md#go-on-in-the-speech-bubble). Without it, holding Right Ctrl or pressing Ctrl+Alt+Space opens the quick bar. |
 | **Suggest what to ask next** | Shows up to three suggestions under an answer, which you can click to send. Untick it to have none. |
 | **Copy replies to the clipboard** | Puts each answer on the clipboard |
