@@ -16,7 +16,7 @@ What's in the folder:
 | | |
 |---|---|
 | `src/` | The program itself, in Python (see below) |
-| `Start Assistant.bat` | Windows launcher (starts the assistant in a minimized window) |
+| `Start Assistant.bat` | Windows launcher (starts the assistant without a window) |
 | `start_assistant.sh` | Linux/macOS launcher |
 | `docs/` | The [user manual](docs/README.md): tutorials, and how to use each part |
 | `skills/` | The built-in skills, a folder for each |
@@ -56,7 +56,7 @@ The files in `src`:
 | `longspeech.py` | Splitting long recordings for speech-to-text |
 | `wakeword.py` | The wake word |
 | `desktop.py` | How long you've been away from the keyboard, and screenshots |
-| `presence.py` | The console status line and the tray icon |
+| `presence.py` | The status line in a terminal, and the tray icon |
 | `ollama_client.py` | Calls to the language model |
 | `models.py` | The tray menu's list of models, and switching between them |
 | `wording.py` | Greetings, and cleaning up text before it's spoken |
@@ -95,6 +95,8 @@ The files in `src`:
 | `filehistory.py` | On which days each file was changed |
 | `filedates.py` | Which days you mean in a question about files |
 | `web.py` | The internet: searching, reading pages, and opening them in your browser |
+| `start.py` | Starts it without a window, and shows a message when that fails |
+| `daylog.py` | Writes what it reports to a file for each day |
 | `single.py` | Makes sure only one assistant runs at a time |
 | `behaviour.py` | How you've asked it to behave: the rules it adds to `soul.md` |
 | `thinking.py` | Whether the model thinks before it answers |
@@ -201,7 +203,7 @@ What `requirements.txt` installs:
 | `pynput` | The global Right Ctrl push-to-talk key |
 | `openwakeword` | The "Hey Jarvis" wake word (optional; `--wake none` turns it off) |
 | `faster-whisper` | Whisper speech-to-text (`--stt whisper`) |
-| `pystray`, `Pillow` | Tray icon (optional; the assistant runs without it) |
+| `pystray`, `Pillow` | Tray icon (optional; but without it, you can only quit in Task Manager, unless you start it in a terminal) |
 | `opencv-python` | The camera in the quick bar (optional) |
 | `pypdfium2` | Reading PDF files in the quick bar (optional) |
 | `tkinterdnd2` | Dragging files onto the quick bar (optional) |
@@ -233,7 +235,7 @@ To use a different voice (for example the British male `en_GB-alan-medium`, the 
 
 ### Step 7 – Start the assistant
 
-**Windows:** double-click **`Start Assistant.bat`**. It opens the assistant in a minimized window, and a tray icon shows what it's doing. To quit, right-click the tray icon and choose **Quit Jarvis** (or whatever you named it).
+**Windows:** double-click **`Start Assistant.bat`**. A black window flashes by, and then a tray icon shows what the assistant is doing. No window stays open. To quit, right-click the tray icon and choose **Quit Jarvis** (or whatever you named it).
 
 **Linux / macOS:**
 ```bash
@@ -260,7 +262,7 @@ When you see `Jarvis is ready`, hold **Right Ctrl** and talk. (To say **"Hey Jar
 
 ### Choosing a name
 
-The name is used in every title and label: the face window, "Ask Jarvis" in the quick bar and menus, the tray ("Open Jarvis's folder", "Quit Jarvis"), the console, and the personality.
+The name is used in every title and label: the face window, "Ask Jarvis" in the quick bar and menus, the tray ("Open Jarvis's folder", "Quit Jarvis"), the log, and the personality.
 
 - **Set it once** with `--name`, for example `Start Assistant.bat --name Friday`. It's saved in `Assistant/settings.json`, so later starts use it without the option.
 - **Or edit** `Assistant/settings.json` directly: `{"name": "Friday"}`, then restart. If there's a typing mistake in it, nothing is lost: it goes on with the settings that it read or saved last (`settings.backup.json`), and keeps your version as `settings.unreadable-….json`.
@@ -328,6 +330,12 @@ To find your microphone number:
 python src/assistant.py --list-mics
 ```
 
+### The log
+
+What the assistant reports goes to the `logs` folder next to `src`, in a file for each day, such as `2026-12-31.log`. **Open today's log** in the tray menu shows it. Files older than a week are deleted. They have what you and the assistant said in them, so read one through before you share it. *"Forget about …"* doesn't remove anything from them.
+
+To follow it live, quit the assistant and run `python src/assistant.py` with your options in a terminal. It then shows everything there too. When the assistant can't start without a window, a message says why.
+
 ### Troubleshooting
 
 - **"Ollama transcription failed"**: update Ollama, or use `--stt whisper`.
@@ -337,11 +345,11 @@ python src/assistant.py --list-mics
 - **Voice file not found**: the `.onnx` and `.onnx.json` files must be in the project folder, or you must pass a full path with `--voice`.
 - **"The assistant that's already running doesn't answer"**: it hangs. Quit it from the tray icon, or end its Python process in Task Manager, and start again.
 - **The first reply is slow**: Ollama loads the model into memory on first use. After that it stays loaded (`keep_alive: -1`).
-- **Is the wake word on?** It's off until you tick **Listen for "Hey Jarvis"** in the tray menu. Then look for `[wake] ready: say "Hey Jarvis"` near the top of the console when it starts. If you see `[wake] WAKE WORD OFF: …` instead, the rest of that line says why.
+- **Is the wake word on?** It's off until you tick **Listen for "Hey Jarvis"** in the tray menu. Then look for `[wake] ready: say "Hey Jarvis"` in the log, where it starts. If you see `[wake] WAKE WORD OFF: …` instead, the rest of that line says why.
 - **"openWakeWord isn't installed"**: run `pip install openwakeword` (in the same Python or venv the launcher uses), or start with `--wake none`. Right Ctrl works either way.
 - **"couldn't download …"**: download the file named in the message from openWakeWord's v0.5.1 release on GitHub and save it in the `wakewords` folder.
 - **The wake word fires by itself** (TV, music, meetings): raise `--wake-threshold` to `0.6`–`0.75`, or untick **Listen for "Hey Jarvis"** in the tray menu for a while.
-- **The wake word doesn't react**: start with `--wake-debug` and watch the scores while you say "Hey Jarvis". If they stay near `0.00`, it isn't hearing you: check `--mic` (see `--list-mics`). If they rise but stay under 0.5, lower `--wake-threshold` to the level you see (e.g. `0.35`). The console prints `[wake] heard "Hey Jarvis" (0.87)` whenever it fires.
+- **The wake word doesn't react**: start it in a terminal with `--wake-debug` (`python src/assistant.py --stt whisper --wake-debug`) and watch the scores while you say "Hey Jarvis". If they stay near `0.00`, it isn't hearing you: check `--mic` (see `--list-mics`). If they rise but stay under 0.5, lower `--wake-threshold` to the level you see (e.g. `0.35`). The log prints `[wake] heard "Hey Jarvis" (0.87)` whenever it fires.
 - **The quick bar or the speech bubble doesn't take your typing**: click inside its text box once. Windows sometimes refuses to move keyboard focus away from the app you were in.
 - **The hotkey does nothing**: another app may already use Ctrl+Alt+Space. Pick another one with `--ask-key`.
 
@@ -351,7 +359,7 @@ The assistant was written for Windows. On other systems it runs, but with some l
 
 - **Away detection doesn't work.** Idle time is read through a Windows API, so "welcome back" greetings won't happen. Daily greetings, check-ins and reminders still work.
 - **No beeps.** These come from `winsound`, which is Windows-only.
-- **Tray menu:** the "Open … folder" item won't work.
+- **Tray menu:** the "Open … folder" and "Open today's log" items won't work.
 - **Wayland (Linux):** global key capture through `pynput` may not work. Use an X11 session. (The wake word doesn't need key capture.)
 - **Quick bar:** it opens and works, but the hotkey doesn't copy your selection (paste the text in instead), and Capture area may not work.
 - **Speech bubble and clipboard:** the bubble works but may take the focus for a moment when it appears, and replies are copied through the face window (so with `--no-face` they aren't copied).
@@ -399,7 +407,7 @@ This is **off by default**: when the assistant has finished speaking, the mic st
 - **Quick exchanges are separate:** each new bubble starts with a clean slate, so a quick question doesn't end up in the conversation you were having in the quick bar. The last 20 or so stay in **Quick chats** in the list of conversations, to look back at.
 - **Going on in the quick bar:** the arrows next to the cross (or Ctrl+Alt+Space while you're in the bubble, a click on the tray icon, or *"open the sidebar"*) open the exchange there, and it becomes a conversation of its own.
 - While the quick bar is open, that's used instead of the bubble. The bubble never takes the keyboard focus from what you're typing in, until you click in it or press Ctrl+Alt+Space, and like the face it's left out of screenshots.
-- **Copied to the clipboard:** each answer to a question you asked, spoken or in the quick bar, is put on the clipboard as soon as it's finished, ready to paste. The console shows `[clipboard] reply copied`. Its own greetings, check-ins and reminders are *not* copied, so they never overwrite something you copied yourself. Neither are short confirmations like "Got it, I'll remember that."
+- **Copied to the clipboard:** each answer to a question you asked, spoken or in the quick bar, is put on the clipboard as soon as it's finished, ready to paste. The log shows `[clipboard] reply copied`. Its own greetings, check-ins and reminders are *not* copied, so they never overwrite something you copied yourself. Neither are short confirmations like "Got it, I'll remember that."
 - **Turning them off:** untick **Show what you both say (speech bubble)** or **Copy replies to the clipboard** in the tray menu. Without the bubble, holding Right Ctrl or pressing Ctrl+Alt+Space opens the quick bar. Both are on by default, and your choice is remembered in `settings.json`.
 
 ### Switching models
@@ -407,7 +415,7 @@ This is **off by default**: when the assistant has finished speaking, the mic st
 Right-click the tray icon and open **Model** to pick any model you have in Ollama. The one in use is marked.
 
 - The switch happens once the current answer is finished. The old model is taken out of memory, the new one is loaded, and it tells you when it's ready. If the new one can't be loaded, it stays with the old one.
-- **Comparing speed:** the console shows how long the model took to load, and with `--timings` (on in the launchers) each `[timing]` line ends with the model that answered.
+- **Comparing speed:** the log shows how long the model took to load, and with `--timings` (on in the launchers) each `[timing]` line ends with the model that answered.
 - **More models:** `ollama pull <name>`; it shows up in the list within about 30 seconds. Models that can't hold a conversation, such as embedding models, are left out.
 - **What each model can do** is next to its name, as Ollama reports it. The assistant makes use of three things, and the models that have all three are at the top of the list, above the line:
   - **vision**: it can look at your screen, pictures and the camera.
@@ -426,7 +434,7 @@ A model can only read so much at once: your words, its instructions, your goals 
 - It's for the model in use, and it's remembered for each model in `settings.json`. The model is loaded again, so it takes a moment.
 - **A larger one uses more graphics memory.** What doesn't fit runs on the processor, which is much slower. Go up one step at a time; `ollama ps` shows how much of the model is on the graphics card.
 - **How much is used** is at the top of the quick bar, such as *37% used*: about how much of the window the instructions, your notes and the conversation take up. Hover over it for the number of tokens, and what's free for your next question and its answer. It turns yellow when it's nearly full: press **New** or pick a larger window.
-- **For conversations with `gemma4:e2b`, 8k is a good start.** The instructions, your goals, notes and the conversation nearly fill 4k. When they don't fit, the oldest messages are left out, so there's room to finish the answer, and the console says so once. If an answer still stops halfway, it tells you.
+- **For conversations with `gemma4:e2b`, 8k is a good start.** The instructions, your goals, notes and the conversation nearly fill 4k. When they don't fit, the oldest messages are left out, so there's room to finish the answer, and the log says so once. If an answer still stops halfway, it tells you.
 - With `--stt ollama` this is turned off, because Ollama would load the model again for everything you say. Set the context length in Ollama instead. (The launchers use Whisper.)
 
 ### Thinking before it answers
@@ -442,7 +450,7 @@ Some models, `gemma4:e2b` among them, can think silently before they answer. Tha
 | "Is thinking on?" | It tells you |
 
 - It's only for answers in conversation. Reminders, tasks, check-ins and memory work never wait for it, and neither does a "thank you".
-- While it does, the speech bubble, the quick bar and the console say **Thinking**. For any other request they say **Working on it**. In the quick bar that's under the assistant's name, right where the answer will come, and so is anything else it's busy with, such as *Searching the web* or *Reading part 1 of 2*. When it has what it needs from the internet, that stays in front while it works out the answer: *Searched the web. Working on it*, or *Read the page. Working on it*. While the answer is being written or read out, it's just below the text.
+- While it does, the speech bubble, the quick bar and the status line in a terminal say **Thinking**. For any other request they say **Working on it**. In the quick bar that's under the assistant's name, right where the answer will come, and so is anything else it's busy with, such as *Searching the web* or *Reading part 1 of 2*. When it has what it needs from the internet, that stays in front while it works out the answer: *Searched the web. Working on it*, or *Read the page. Working on it*. While the answer is being written or read out, it's just below the text.
 - What it thinks isn't spoken, shown or saved. Tap Right Ctrl to stop it while it's thinking.
 - With `--timings`, the `[timing]` line ends with `thinking first`, so you can compare.
 
@@ -453,11 +461,11 @@ This is **off by default**. Tick **Send my screen when I talk** in the tray menu
 While it's on, whenever you talk to the face (wake word, Right Ctrl, or answering it hands-free), a screenshot goes along with what you said. That way *"what does this error mean?"*, *"summarize this page"* or *"which of these should I pick?"* just work.
 
 - **Which screen:** the monitor your **mouse pointer** is on, so with several monitors it's the one you're working on. Mixed scaling (e.g. a 150% laptop screen next to a 100% monitor) is handled.
-- **No face in it:** Windows is asked to leave the face window out of screen captures, so the picture shows whatever is behind it. This needs Windows 10 version 2004 or newer. On older systems the face's spot is blacked out instead, and the console says so.
+- **No face in it:** Windows is asked to leave the face window out of screen captures, so the picture shows whatever is behind it. This needs Windows 10 version 2004 or newer. On older systems the face's spot is blacked out instead, and the log says so.
 - **When:** it's taken as you start talking, just before the speech bubble opens, so it adds no waiting. It's used only for normal questions, not for commands like reminders or "remember that…". Only the current question carries the picture; the saved conversation keeps just the words.
 - **The quick bar isn't in it either:** Windows leaves it out, like the face. On older systems that can't be done, so there a question goes without the screen while the bar is already open; use **Capture part of the screen** in its plus menu instead. The assistant's own greetings and check-ins never send the screen.
-- **The model has to read pictures.** If Ollama doesn't list "vision" for your model, voice questions go without a screenshot, and the console says so once.
-- **The console shows** `[screen] attached the screen under the mouse (2560x1440)` each time. To see exactly what it saw, start with `--screen-debug`. The latest screenshot is then saved as `last_screen.jpg` in the assistant's folder.
+- **The model has to read pictures.** If Ollama doesn't list "vision" for your model, voice questions go without a screenshot, and the log says so once.
+- **The log shows** `[screen] attached the screen under the mouse (2560x1440)` each time. To see exactly what it saw, start with `--screen-debug`. The latest screenshot is then saved as `last_screen.jpg` in the assistant's folder.
 - **Turning it off:** untick **Send my screen when I talk** in the tray menu (this also lets the face show up in screenshots again).
 
 > **Side effect:** while this is on, the face is also left out of screen sharing (Teams, Zoom), recordings and the Snipping Tool. You still see it on your screen. To show the face in a screen share, untick **Send my screen when I talk** first.
@@ -563,7 +571,7 @@ The list icon at the top of the bar shows an overview in the place of the conver
 
 **Commands work here too.** Reminders, tasks, goals, routines, *"remember that…"* and *"forget about…"* are really carried out, as when you speak. If one doesn't work, it says that nothing has changed. A request that asks for a text (*"write an email asking Bob to remind me"*) or comes with a text or picture is never taken for a command.
 
-**What it knows here.** Its personality (`soul.md`) and core facts about you apply, so replies are written as you. Like the spoken conversation, each request also brings along the memory notes it touches (family, work, …) and your pending reminders; the console shows `[memory] using …` when it does. It learns about you from what you say, as before. What you type or attach isn't added to memory unless you ask it to remember something.
+**What it knows here.** Its personality (`soul.md`) and core facts about you apply, so replies are written as you. Like the spoken conversation, each request also brings along the memory notes it touches (family, work, …) and your pending reminders; the log shows `[memory] using …` when it does. It learns about you from what you say, as before. What you type or attach isn't added to memory unless you ask it to remember something.
 
 **Pictures** (a captured area, a pasted screenshot, the camera) only work if the model can read images. If it can't, the bar shows Ollama's error message.
 
@@ -582,7 +590,7 @@ Attach one and ask, for example *"what are the risks and gaps in this proposal?"
 
 ### Status display
 
-- **Console:** an animated status line ("Listening…", "Transcribing…", "Working on it…", "Speaking…") with a timer, plus a running transcript of the conversation. Wake-ups are logged with their score.
+- **In a terminal:** an animated status line ("Listening…", "Transcribing…", "Working on it…", "Speaking…") with a timer, plus a running transcript of the conversation. Wake-ups are logged with their score.
 - **Tray icon** (Windows):
 
   | Color | Meaning |
@@ -597,7 +605,7 @@ Attach one and ask, for example *"what are the risks and gaps in this proposal?"
   - **Ask Jarvis** (the speech bubble, ready to type in) and **Overview**
   - What it listens to and sees: **Listen for "Hey Jarvis"**, **Hands-free: listen for my reply after speaking**, **Send my screen when I talk**, **Do not disturb**
   - What you see of it: **Show face**, **Show what you both say (speech bubble)**, **Suggest what to ask next**, **Copy replies to the clipboard**
-  - **Model** (see [Switching models](#switching-models)), **Context window** (see [The context window](#the-context-window)) and **Open Jarvis's folder**
+  - **Model** (see [Switching models](#switching-models)), **Context window** (see [The context window](#the-context-window)), **Open Jarvis's folder** and **Open today's log**
   - **Quit Jarvis**
 - **Beeps** (Windows): when recording starts (Right Ctrl or the wake word) and stops, and when do-not-disturb or the wake word is toggled.
 - **Animated face:** hidden until you tick **Show face** in the tray menu; your choice is remembered. It's a small always-on-top round window (bottom-right) with two eyes and a dot of a mouth, like the screen on a desk robot. A faint ring around it takes on the mood color. Drag it to move it; click it to open or close the quick bar; right-click it for Ask Jarvis, Do something silly, Sounds, Random antics, Bigger, Smaller, Round frame (untick for a rectangle), Keep on top and Hide. Its size, frame shape, keep-on-top setting and position are remembered across restarts, in `face.json` in the assistant's folder (delete it to go back to the defaults). While it's hidden, the quick bar and the speech bubble open just above the taskbar. The quick bar needs the face window: with `--no-face` it isn't available.
@@ -628,7 +636,7 @@ Attach one and ask, for example *"what are the risks and gaps in this proposal?"
 While another app is using your microphone, the assistant holds back everything it would say by itself: reminders, greetings, routines and check-ins. They come once the microphone has been free for a minute, and they still ask *"Hey Kapil?"* first. A welcome back is skipped. A routine that repeats through the day skips the times it missed.
 
 - **You can still use it yourself** during a call: Right Ctrl, the quick bar and the wake word work as always.
-- **To see it:** the tray icon says *"quiet while Teams uses the microphone"*, and the console shows `[call] Teams is using the microphone: staying quiet until it's done`.
+- **To see it:** the tray icon says *"quiet while Teams uses the microphone"*, and the log shows `[call] Teams is using the microphone: staying quiet until it's done`.
 - **How it knows:** Windows notes which apps use the microphone (**Settings > Privacy & security > Microphone** shows the same). The assistant only reads those notes, every 5 seconds. It doesn't listen to the call. If an app crashed during a call, that call counts as over.
 - **What it can't see:** a call you joined without a microphone, or on your phone.
 - **An app that always uses the microphone**, such as a noise remover or a dictation tool, would keep the assistant quiet all day. Run `python src/calls.py` to see the app's name, and list it in `settings.json`: `"not_a_call": ["nvidia broadcast.exe"]`.
@@ -644,7 +652,7 @@ It helps you run your day: it looks at your tasks, reminders and memory, asks ab
 - **Answer in your own words**, right away or within three minutes: *"yes, done"*, *"not yet, move it to Friday"*, *"I'm stuck on it"*, *"remind me about it at 4"*. It updates the task and tells you exactly what it changed. What you say you're doing is noted, and it asks later how it went.
 - **To stop it:** *"not today"* leaves something alone until tomorrow, and *"stop asking me about that"* for good.
 - **Ask any time:** *"What matters today?"* or *"What did I get done today?"* You can also tell it *"I'm working on the budget slides"* without being asked.
-- **From memory:** once a day, at a quiet moment, the model looks through notes from the last week and notes about the next two days, and picks what you still have to do. The console shows `[check-in] from memory, for today: …`. It works out dates like *"tomorrow"* from the day the note was made.
+- **From memory:** once a day, at a quiet moment, the model looks through notes from the last week and notes about the next two days, and picks what you still have to do. The log shows `[check-in] from memory, for today: …`. It works out dates like *"tomorrow"* from the day the note was made.
 - Questions about tasks are worded by the app, so they only name tasks and dates that are real. The model words the ones about notes, and the app replaces a question that names a day or number the note doesn't have. All of it is in `checkins.json`; delete a line under `"quiet"` to be asked about that again.
 
 ### The end of your workday
@@ -684,8 +692,8 @@ Memory notes name you ("Kapil asked about sleep tips"), because that's clearest 
 It remembers what's going on in your life the way a friend would, and checks in about it.
 
 - **What counts:** someone unwell or hurt (you, your family, a pet), a worry or stress, and things coming up such as an exam, interview, deadline, appointment, trip or big event.
-- **How it learns them:** while it learns memories in the background, it also notes these, only from what you said yourself, each with a warm question to ask you later (*"How is your son feeling today? Is the fever coming down?"*) and one way it could help (*"I can remind you when his next dose is due, or look up what helps a fever."*). The console shows `[care] will check in about: …`.
-- **When it asks:** in the daily greeting (the most important one first, health and family before the rest), and sometimes in a check-in for a different one. It asks about each at most once a day, and the console shows `[care] asking about: …`.
+- **How it learns them:** while it learns memories in the background, it also notes these, only from what you said yourself, each with a warm question to ask you later (*"How is your son feeling today? Is the fever coming down?"*) and one way it could help (*"I can remind you when his next dose is due, or look up what helps a fever."*). The log shows `[care] will check in about: …`.
+- **When it asks:** in the daily greeting (the most important one first, health and family before the rest), and sometimes in a check-in for a different one. It asks about each at most once a day, and the log shows `[care] asking about: …`.
 - **When it stops:** when you tell it things are better or over (*"he's fine now"*), after it has asked three times, or after three weeks.
 - **To stop it yourself**, at any time and in your own words: *"he's better, you can forget about this now"*, *"stop asking me about the dentist"*, *"don't ask me again"*. *"Forget about my son being sick"* also removes the notes that say so (*"undo that"* brings them back).
 - **Closed stays closed:** something that's over isn't brought up again by a greeting or a check-in, not from the notes, the activity log or the earlier conversation either. It only comes back when you say that it started again (*"he's sick again"*) or tell it something new.
@@ -894,7 +902,7 @@ For most requests about files and tasks there's no ready-made function, and ther
 
 **What the program can't do:** it's read by `steps.py`, which only knows a small part of Python and the operations of the feature. It can't reach the internet or other files, can't import anything, and is stopped when it takes too long. For files, there's no operation to delete or overwrite.
 
-**How well it works** depends on the model. The small `gemma4:e2b` makes mistakes with unusual requests, so look at the list before you say yes. When it doesn't work out, say it in smaller steps. The console window shows the program.
+**How well it works** depends on the model. The small `gemma4:e2b` makes mistakes with unusual requests, so look at the list before you say yes. When it doesn't work out, say it in smaller steps. The log shows the program.
 
 ### Skills
 
@@ -912,7 +920,7 @@ A function is something the assistant can do, such as reading your emails or add
 
 **Improve one by saying so:** *"In the plan skill, always end with the costs"* or *"when you process my emails, never make a task of a survey"*. It repeats the change and saves it after your yes, in `Assistant/skills/<name>/wishes.md`. *"Undo that"* takes it back. For the status report, this changes [its layout](#your-timesheet-and-status-report).
 
-**Improve one by editing it:** copy its folder from `skills` to `Assistant/skills` and edit the texts there. Yours goes before the built-in one, from the next use on. Keep the words in braces, such as `{email}`: the code fills them in. When one is missing, the built-in text is used and the console says so. To see whether your version is better, run its examples with both: `python tests/eval_skills.py mine process-emails`.
+**Improve one by editing it:** copy its folder from `skills` to `Assistant/skills` and edit the texts there. Yours goes before the built-in one, from the next use on. Keep the words in braces, such as `{email}`: the code fills them in. When one is missing, the built-in text is used and the log says so. To see whether your version is better, run its examples with both: `python tests/eval_skills.py mine process-emails`.
 
 **Add your own:** make a folder in `Assistant/skills` with a `SKILL.md`:
 
@@ -1042,7 +1050,7 @@ It tells you what it set up and when it runs first. If you gave no time, it pick
 - **It asks first**, like a [check-in](#check-ins): *"Hey Kapil?"*, and it goes on only after a yes. Otherwise it tries again 10 to 15 minutes later. It doesn't call you when there's nothing to say. A repeating reminder (*"remind me every day…"*) tries again after 2 minutes, like any other [reminder](#reminders), and is never skipped. A routine you start by hand doesn't ask.
 - **When it speaks:** one thing at a time. Reminders come first, then the daily greeting or welcome back, then routines, then check-ins. A routine waits until nobody has spoken for a minute, and a check-in waits its full time after a routine that spoke. Do-not-disturb and being away hold routines back. Quiet hours hold back only those without a set time, such as *"every hour"*.
 - **If the computer was off:** a daily routine still runs later the same day, and a weekly or monthly one up to three days late. Older ones are skipped.
-- The console shows `[routine] …`, also when there was nothing to say. Everything is in `routines.json`. Like reminders, you can also set them up in the quick bar.
+- The log shows `[routine] …`, also when there was nothing to say. Everything is in `routines.json`. Like reminders, you can also set them up in the quick bar.
 
 ### Memory
 
@@ -1051,7 +1059,7 @@ The assistant remembers you across sessions:
 - **Automatic learning:** after a conversation, while you're quiet (about 20 seconds of idle time), it picks out lasting facts about you and files them by topic. Examples are people in your life, work, preferences, routines and important dates. This happens in the background so it never slows a conversation down.
 - **Voice commands:**
   - *"Remember that my sister's name is Priya"*. It's saved at once, in your words, in `general.md`. When it's quiet, the model turns it into a fact under the topic where it belongs.
-  - *"Forget about Priya"* removes the notes that mention Priya. Every meaningful word you say has to be in a note, as a whole word, so *"forget that I work with Kafka"* leaves your other work notes alone. When one note is removed, it reads it back to you; the console always lists what was removed.
+  - *"Forget about Priya"* removes the notes that mention Priya. Every meaningful word you say has to be in a note, as a whole word, so *"forget that I work with Kafka"* leaves your other work notes alone. When one note is removed, it reads it back to you; the log always lists what was removed.
   - **Other words work too:** *"forget about my uncle's sleeping time"* finds *"Sam's uncle sleeps at 2 p.m."*, and *"delete the note about…"* or *"remove … from your memory"* do the same. When it isn't sure which note you mean, it reads out the closest one and asks before removing it. When it finds nothing, it says so. What was forgotten also leaves the current conversations and the [activity log](#what-came-up-on-which-day), so it doesn't come back from there. Lines in the old journal stay.
   - *"Undo that"*, within 10 minutes, or *"restore that memory"*, any time in the next 30 days, brings back what was last forgotten. Say it again to go one step further back.
   - *"Forget it"*, *"forget that"* and *"forget everything"* don't say which note you mean, so they remove nothing.
@@ -1062,10 +1070,10 @@ The assistant remembers you across sessions:
   - From the topic files (`family.md`, `work.md`, …), only the notes that fit your question go along: usually a few, at most 10. Name a topic (*"how is my health?"*) and up to 15 more of its newest notes come too. All together it's never more than about 3,000 characters, so the prompt stays small however much it learns.
   - **They're found by meaning.** A small extra model, `embeddinggemma`, compares what you just said with every note. It understands indirect references: *"is this satay okay for me?"* finds the note about a peanut allergy. A follow-up like *"and what about her sister?"* is compared together with what you said before it.
   - **And by exact words.** A note with the same words as your question moves up, most of all for words that few notes have, such as names and project codes (*PAY-417*).
-  - The console shows what went along, by topic: `[memory] using 4 notes (work 3, projects 1)`.
-  - This takes a few hundredths of a second, on the processor, so it uses no graphics memory. It's skipped for short reactions like *"thank you"* or *"haha, that's funny"*, which need no notes. With `--timings`, the console splits the wait: `[timing] transcribe 0.8s, memory choice 0.1s, answer 2.0s (first words 2.1s) with gemma4:e2b`.
+  - The log shows what went along, by topic: `[memory] using 4 notes (work 3, projects 1)`.
+  - This takes a few hundredths of a second, on the processor, so it uses no graphics memory. It's skipped for short reactions like *"thank you"* or *"haha, that's funny"*, which need no notes. With `--timings`, the log splits the wait: `[timing] transcribe 0.8s, memory choice 0.1s, answer 2.0s (first words 2.1s) with gemma4:e2b`.
   - **The model reads ahead.** Right after an answer, and when you pick another conversation, it reads its instructions and the conversation so far, so when you ask something it only has to read what you said. If something is still unread when you start talking, it's read then. A model that doesn't fit on the graphics card uses the processor too, where Whisper runs, so then it stops reading while your words are being shown, or they'd appear late. After each answer, `--timings` also shows what the time went on: `[timing] read 3,400 tokens (2,850 of them earlier) in 1.7s, wrote 40 in 1.2s, loading 0.0s`.
-  - **Without `embeddinggemma`** (or if Ollama can't keep it loaded next to the chat model), all core facts are sent, and the chat model picks up to 3 whole topics by their descriptions (the lines under **## Topics** in `memory.md`). That works too, but takes seconds per question. The console says so when it starts.
+  - **Without `embeddinggemma`** (or if Ollama can't keep it loaded next to the chat model), all core facts are sent, and the chat model picks up to 3 whole topics by their descriptions (the lines under **## Topics** in `memory.md`). That works too, but takes seconds per question. The log says so when it starts.
   - This works the same in the quick bar.
 - **Every note is dated.** Each fact is stored with when it was noted: `- [2026-12-23 01:02] Has a sister named Priya.` The model sees the date (*"(noted 2026-12-23) Has a sister named Priya."*) and is told that when notes disagree, the newer one is right, so it can tell a fresh fact from one that may be out of date. Notes from older versions, or ones you add by hand without a date, still work.
 - **Notes say what they are.** Behind the date is the kind of note, its status and the conversation that it's from, as far as that's known: `- [2026-12-23 01:02 | plan, open | from Trip to Lisbon] Flies to Lisbon on May 4.`
@@ -1075,7 +1083,7 @@ The assistant remembers you across sessions:
   - The model fills this in while it learns, so it costs no extra call. You can change it in the file. Older notes stay as they are.
   - The **Memory** tab of the overview shows it under each note.
 - **No duplicates when learning.** The model that picks out new facts also sees what's already known (newest first, about 4,000 characters), and is told never to note something twice, even in other words. When something you said changes a known fact (a new job, a move, a changed plan), it names the old fact, which is removed, and the new one is added with today's date. If a note it adds is word for word what's already there, apart from small wording, the old note just gets today's date (it's been confirmed). Names and numbers must match exactly for that, so *"Birthday is March 3"* never swallows *"Birthday is March 13"*.
-- **Weekly tidy (Sunday).** Once a week, at the first quiet moment after Sunday 00:00, the model goes through every topic file: it merges notes that say the same thing in different words and drops ones a newer note has replaced. A merged note keeps the newest date of the notes it came from. Near-duplicate core facts are merged too. If the computer was off or busy at midnight, it runs as soon as it's quiet, so a week is never skipped; if you start talking, it stops and runs again at the next quiet moment. The console shows `[memory] weekly tidy …`. The first tidy happens on the first quiet moment after you update.
+- **Weekly tidy (Sunday).** Once a week, at the first quiet moment after Sunday 00:00, the model goes through every topic file: it merges notes that say the same thing in different words and drops ones a newer note has replaced. A merged note keeps the newest date of the notes it came from. Near-duplicate core facts are merged too. If the computer was off or busy at midnight, it runs as soon as it's quiet, so a week is never skipped; if you start talking, it stops and runs again at the next quiet moment. The log shows `[memory] weekly tidy …`. The first tidy happens on the first quiet moment after you update.
 - **Also between Sundays:** a topic file that grows past 40 notes is tidied straight away.
 - **Safety:** before a file is tidied, the old version is saved as `memories/<topic>.backup.txt`. A tidy that would throw away most of a file is ignored.
 - **Forgotten notes stay on disk for a while:** they're kept in `forgotten.json` so they can be restored, and are cleared by the first weekly tidy after 30 days. To remove them for good right away, delete that file (and the topic's `.backup.txt`, if there is one).
@@ -1129,7 +1137,7 @@ A page is about its subject and changes in place, so it doesn't show when someth
 
 - **It costs nothing extra:** when a page is updated, the code sees which points are new or changed and writes those down, without another call to the model. If something changes again the same day, only the last version stays. The day is the one on which you said it.
 - **What isn't in it:** commands, such as reminders and tasks, which have their own lists, and small talk.
-- **Asking about the past.** Ask *"what did we talk about yesterday?"*, *"what was I working on last week?"*, *"what did we talk about on Monday?"* or *"what did I say on December 20th?"*, out loud or in the quick bar. What came up on those days goes along with your question, with the names of the conversations, and the console shows `[activity] using …`. Messages that aren't on a page yet are included too. If nothing was written down for those days, it says so instead of guessing.
+- **Asking about the past.** Ask *"what did we talk about yesterday?"*, *"what was I working on last week?"*, *"what did we talk about on Monday?"* or *"what did I say on December 20th?"*, out loud or in the quick bar. What came up on those days goes along with your question, with the names of the conversations, and the log shows `[activity] using …`. Messages that aren't on a page yet are included too. If nothing was written down for those days, it says so instead of guessing.
 - **Picking up where you left off:** the daily greeting asks how something from the last conversation is going, check-ins look at what names a day, and routines can look at it (see [Speaking up on its own](#speaking-up-on-its-own)).
 - **Your old journal** in `journal/` stays as it is, and is still read for the days it's about. Nothing is added to it.
 

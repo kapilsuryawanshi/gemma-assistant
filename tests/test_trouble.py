@@ -16,7 +16,7 @@ from ollama_client import what_went_wrong
 @pytest.mark.parametrize("error, words", [
     (requests.ConnectionError("refused"), "can't reach Ollama"), (requests.ReadTimeout("slow"), "too long"),
     (requests.exceptions.ChunkedEncodingError("gone"), "lost the connection"),
-    (RuntimeError("Ollama error 404: model 'm' not found"), "doesn't have the model m"), (ValueError("x"), "console window")])
+    (RuntimeError("Ollama error 404: model 'm' not found"), "doesn't have the model m"), (ValueError("x"), "today's log")])
 def test_what_is_said(error, words):
     assert words in what_went_wrong(error, "m")
 
