@@ -1,0 +1,102 @@
+"""The faces you can choose from (faces.py)."""
+import json
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+import face
+import presence
+from faces import FACES, SPEED
+
+LOUD = np.full(22050 * 4, 9000, dtype=np.int16)
+
+
+def frames(name, state, audio=None, mic=0, round_frame=True, seconds=2):
+    """What a face shows after some time in a state."""
+    model = face.FaceModel(seed=1)
+    model.pick(name)
+    model.set_state(state, now=0)
+    if audio is not None:
+        model.feed_audio(audio, now=0)
+    for i in range(seconds * 30):
+        model.mic_level(mic)
+        picture = model.render(i / 30, scale=0.5, round_frame=round_frame)
+    return picture
+
+
+def outer_edge(picture):
+    """How far from the middle the drawing reaches."""
+    a = np.asarray(picture).max(axis=2)
+    y, x = np.nonzero((a > 60) & (np.asarray(picture) != face.KEY).any(axis=2))
+    return np.hypot(x - a.shape[1] / 2, y - a.shape[0] / 2).max()
+
+
+@pytest.mark.parametrize("name", FACES)
+@pytest.mark.parametrize("round_frame", [True, False])
+def test_every_face_shows_every_state_differently_and_fits_the_window(name, round_frame):
+    pictures = [frames(name, state, round_frame=round_frame) for state in SPEED]
+    assert {p.size for p in pictures} == {face.FaceModel.frame_size(0.5, round_frame)}
+    assert len({p.tobytes() for p in pictures}) == len(SPEED)
+
+
+def test_the_wave_ring_ripples_with_the_voice_and_the_microphone():
+    assert outer_edge(frames("wave", "speaking", LOUD)) > outer_edge(frames("wave", "speaking")) + 5
+    assert outer_edge(frames("wave", "listening", mic=2500)) > outer_edge(frames("wave", "listening")) + 2
+
+
+def test_a_face_that_does_not_exist_is_the_first_one():
+    model = face.FaceModel()
+    for name in ("gone", None, ["wave"]):
+        model.pick("wave")
+        model.pick(name)
+        assert model.style.name == "eyes"
+
+
+def test_the_tray_menu_lists_the_faces(monkeypatch):
+    monkeypatch.setattr(presence, "pystray", SimpleNamespace(
+        MenuItem=lambda text, action, **options: SimpleNamespace(text=text, action=action, **options)))
+    p, picked = object.__new__(presence.Presence), []
+    p.face = SimpleNamespace(picked="wave", pick=picked.append)
+    items = p._face_items()
+    assert [(i.text, i.checked(i)) for i in items] == [("Eyes and mouth", False), ("Wave ring", True)]
+    items[0].action()
+    assert picked == ["eyes"]
+
+
+# in a program of its own, like in test_face.py
+PROGRAM = """
+import os, sys, time
+import face
+said = []
+f = face.Face(on_error=said.append, settings_path=sys.argv[1])
+before = f.picked
+if len(sys.argv) > 2:
+    f.pick(sys.argv[2])
+    end = time.time() + 10
+    while not f.visible and time.time() < end:
+        time.sleep(0.05)
+    time.sleep(0.3)
+print(before, f.picked, f.visible, said, flush=True)
+os._exit(0)
+"""
+
+
+def test_picking_a_face_shows_it_and_is_remembered(tmp_path):
+    tk = pytest.importorskip("tkinter")
+    try:
+        tk.Tk().destroy()
+    except tk.TclError as e:
+        pytest.skip(str(e))
+    settings = tmp_path / "face.json"
+
+    def run(*args):
+        done = subprocess.run([sys.executable, "-c", PROGRAM, str(settings), *args], capture_output=True, text=True, timeout=60,
+                              cwd=Path(__file__).resolve().parent.parent / "src")
+        return done.stdout.strip() or done.stderr
+    assert run("wave") == "eyes wave True []"
+    assert json.loads(settings.read_text())["face"] == "wave"
+    assert run() == "wave wave True []"

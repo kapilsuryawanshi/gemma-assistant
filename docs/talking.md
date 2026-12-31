@@ -84,4 +84,13 @@ The model has to be able to do this. The **Model** menu shows which ones can.
 | Green | Speaking |
 | Purple | Do not disturb |
 
+## See its face
+
 There's also an animated face. Tick **Show face** in the tray menu if you'd like to see it. Drag it where you want it, and right-click it for its size and sounds.
+
+Under **Face** in the tray menu, choose which one it is:
+
+- **Eyes and mouth** has moods: it gets bored, dozes off and sneezes.
+- **Wave ring** is abstract and makes no sounds. It only shows what the assistant is doing.
+
+![The wave ring when idle, listening, thinking, talking and in do not disturb](images/wave-ring.png)

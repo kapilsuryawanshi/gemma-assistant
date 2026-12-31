@@ -66,6 +66,7 @@ The files in `src`:
 | `longtext.py` | Reads a text that's too long for the context window in parts |
 | `streams.py` | Opens and closes the microphone and the speakers safely |
 | `face.py` | The animated face window |
+| `faces.py` | The faces you can choose from, and how to add one |
 | `quickbar.py` | The quick bar, the chat panel for written answers |
 | `bubble.py` | The speech bubble: the quick bar in a small shape, for a quick exchange |
 | `dictation.py` | Dictating into any app: the key, and cleaning up what you said |
@@ -593,11 +594,11 @@ Attach one and ask, for example *"what are the risks and gaps in this proposal?"
   Left-click the icon to open or close the quick bar. Right-click it for the menu, in groups:
   - **Ask Gemma** (the speech bubble, ready to type in) and **Overview**
   - What it listens to and sees: **Hands-free: listen for my reply after speaking**, **Send my screen when I talk**, **Do not disturb**
-  - What you see of it: **Show face**, **Show what you both say (speech bubble)**, **Suggest what to ask next**, **Copy replies to the clipboard**
+  - What you see of it: **Show face**, **Face** (which one), **Show what you both say (speech bubble)**, **Suggest what to ask next**, **Copy replies to the clipboard**
   - **Model** (see [Switching models](#switching-models)), **Context window** (see [The context window](#the-context-window)), **Open Gemma's folder** and **Open today's log**
   - **Quit Gemma**
 - **Beeps** (Windows): when recording starts (Right Ctrl) and stops, and when do-not-disturb is toggled.
-- **Animated face:** hidden until you tick **Show face** in the tray menu; your choice is remembered. It's a small always-on-top round window (bottom-right) with two eyes and a dot of a mouth, like the screen on a desk robot. A faint ring around it takes on the mood color. Drag it to move it; click it to open or close the quick bar; right-click it for Ask Gemma, Do something silly, Sounds, Random antics, Bigger, Smaller, Round frame (untick for a rectangle), Keep on top and Hide. Its size, frame shape, keep-on-top setting and position are remembered across restarts, in `face.json` in the assistant's folder (delete it to go back to the defaults). While it's hidden, the quick bar and the speech bubble open just above the taskbar. The quick bar needs the face window: with `--no-face` it isn't available.
+- **Animated face:** hidden until you tick **Show face** in the tray menu; your choice is remembered. It's a small always-on-top round window (bottom-right) with two eyes and a dot of a mouth, like the screen on a desk robot. A faint ring around it takes on the mood color. Drag it to move it; click it to open or close the quick bar; right-click it for Ask Gemma, Do something silly, Sounds, Random antics, Bigger, Smaller, Round frame (untick for a rectangle), Keep on top and Hide. Which face it is, its size, frame shape, keep-on-top setting and position are remembered across restarts, in `face.json` in the assistant's folder (delete it to go back to the defaults). While it's hidden, the quick bar and the speech bubble open just above the taskbar. The quick bar needs the face window: with `--no-face` it isn't available.
 
   | The assistant is… | The face |
   |---|---|
@@ -611,6 +612,8 @@ Attach one and ask, for example *"what are the risks and gaps in this proposal?"
   | Woken (talked to while dozing) | Startled wide eyes for a moment |
 
   It uses `tkinter`, which comes with the python.org installer on Windows (keep "tcl/tk and IDLE" ticked). Run `python src/face.py` on its own for a demo of every mood. Timings and colors are at the top of `face.py`.
+
+  **Another face:** choose **Wave ring** under **Face** in the tray menu: three soft lines that overlap in a ring. They drift slowly when it's idle, ripple with your voice, swing wide while it works, ripple with its own voice, and turn a dim purple in do not disturb. It has no antics or sounds, so those are greyed out in its right-click menu. The table above is about **Eyes and mouth**. To add a face of your own, see the top of `faces.py`; `python src/face.py wave` shows the demo for one.
 
 ### Speaking up on its own
 
@@ -1191,7 +1194,7 @@ Assistant/
   checkins.json         what it asked you about, and what you said you were doing
   routines.json         what it does regularly on a schedule
   care.json             things going on in your life it will ask about (a sick child, an exam)
-  face.json             whether the face is showing, and its size, frame shape, keep-on-top and position
+  face.json             whether the face is showing, which one it is, and its size, frame shape, keep-on-top and position
   quickbar.json         the quick bar's size, if you've resized it, whether its list is hidden, and which folders are folded
 ```
 

@@ -23,6 +23,7 @@ except ImportError:
 
 try:
     from face import Face  # the animated face window (optional)
+    from faces import FACES
 except ImportError:
     Face = None
 
@@ -79,6 +80,8 @@ class Presence:
                 pystray.MenuItem("Show face", lambda: self.face.toggle(),
                                  checked=lambda _: bool(self.face and self.face.visible),
                                  visible=self.face is not None),
+                pystray.MenuItem(lambda _: f"Face: {FACES[self.face.picked].title}", pystray.Menu(self._face_items),
+                                 visible=self.face is not None),
                 pystray.MenuItem("Show what you both say (speech bubble)", lambda: app.toggle_bubble(),
                                  checked=lambda _: app.bubble_on, visible=self.face is not None),
                 pystray.MenuItem("Suggest what to ask next", lambda: app.toggle_suggestions(),
@@ -98,6 +101,12 @@ class Presence:
             )
             self.icon = pystray.Icon("assistant", self._image("idle"), name, menu)
             self.icon.run_detached()
+
+    def _face_items(self):
+        """The faces it can have. Picking one also shows it."""
+        def item(name, title):
+            return pystray.MenuItem(title, lambda: self.face.pick(name), radio=True, checked=lambda _: self.face.picked == name)
+        return [item(name, face.title) for name, face in FACES.items()]
 
     def _model_items(self):
         """The tray's list of models, made again each time the menu is refreshed."""
