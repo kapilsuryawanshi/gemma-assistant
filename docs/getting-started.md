@@ -74,4 +74,4 @@ Right-click the tray icon, open **Context window** and pick **8k**. The model ca
 ## What next?
 
 - Give it something to work with: [your goals](goals.md#set-up-your-goals), [your calendar](calendar-and-meetings.md#set-it-up), [your emails](emails.md#set-it-up) and [a folder with your files](files.md#give-it-a-folder).
-- See how it all fits together in [A workday with the assistant](a-workday.md).
+- See how it all fits together in [A day in the life with your assistant](a-day-in-the-life.md).
