@@ -91,6 +91,11 @@ There's also an animated face. Tick **Show face** in the tray menu if you'd like
 Under **Face** in the tray menu, choose which one it is:
 
 - **Eyes and mouth** has moods: it gets bored, dozes off and sneezes.
-- **Wave ring** is abstract and makes no sounds. It only shows what the assistant is doing. The tray icon becomes a small ring too, instead of the colored dot, and moves while the assistant is busy. For the ring in the tray alone, untick **Show face** afterwards.
+- **Wave ring** is three soft lines that ripple like a voice.
+- **Particle sphere** is a globe of golden points of light, which scatter as it talks.
+
+The last two are abstract and make no sounds: they only show what the assistant is doing. The tray icon becomes a small version of them, instead of the colored dot, and moves while the assistant is busy. To have it in the tray alone, untick **Show face** afterwards.
 
 ![The wave ring when idle, listening, thinking, talking and in do not disturb](images/wave-ring.png)
+
+![The particle sphere in the same states](images/particle-sphere.png)
