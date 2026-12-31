@@ -22,7 +22,7 @@ What's in the folder:
 | `skills/` | The built-in skills, a folder for each |
 | `requirements.txt` | Python dependencies |
 | `requirements-dev.txt`, `pytest.ini`, `ruff.toml`, `tests/`, `.github/` | The automated tests and checks (only needed if you change the code) |
-| `en_GB-alan-medium.onnx` (+ `.onnx.json`) | Piper voice, downloaded during setup |
+| `en_US-hfc_female-medium.onnx` (+ `.onnx.json`) | Piper voice, downloaded during setup |
 | `Assistant/` | The assistant's memory and settings folder, created on first run |
 
 The files in `src`:
@@ -213,18 +213,18 @@ What `requirements.txt` installs:
 
 ### Step 5 – Download a Piper voice
 
-The assistant needs a Piper voice model: an `.onnx` file plus its matching `.onnx.json` config file, both in the project folder. The launchers use **`en_GB-alan-medium`**, a British male voice that suits "Jarvis".
+The assistant needs a Piper voice model: an `.onnx` file plus its matching `.onnx.json` config file, both in the project folder. The launchers use **`en_US-hfc_female-medium`**, a natural-sounding American female voice.
 
 With your virtual environment active, run this in the project folder:
 ```bash
-python -m piper.download_voices en_GB-alan-medium
+python -m piper.download_voices en_US-hfc_female-medium
 ```
 
-You can also download the two files by hand from the Piper voices collection on Hugging Face (<https://huggingface.co/rhasspy/piper-voices>, under `en/en_GB/alan/medium/`). Save `en_GB-alan-medium.onnx` and `en_GB-alan-medium.onnx.json` next to `Start Assistant.bat`.
+You can also download the two files by hand from the Piper voices collection on Hugging Face (<https://huggingface.co/rhasspy/piper-voices>, under `en/en_US/hfc_female/medium/`). Save `en_US-hfc_female-medium.onnx` and `en_US-hfc_female-medium.onnx.json` next to `Start Assistant.bat`.
 
-This voice needs Piper 1.5 or newer: older versions load it but get vowels such as those in "day" and "my" wrong. If you installed the requirements earlier, update them with `python -m pip install -r requirements.txt`. The voice's model card also says it's not licensed for commercial use.
+This voice needs Piper 1.5 or newer, according to its model card. If you installed the requirements earlier, update them with `python -m pip install -r requirements.txt`. The recordings it was trained on are licensed for non-commercial use only (CC BY-NC-SA 4.0).
 
-To use a different voice (for example the American `en_US-lessac-medium`, the earlier default), download it the same way and start with `--voice en_US-lessac-medium.onnx`.
+To use a different voice (for example the British male `en_GB-alan-medium`, the earlier default), download it the same way and start with `--voice en_GB-alan-medium.onnx`.
 
 ### Step 6 – Whisper and wake word models (automatic)
 
@@ -253,7 +253,7 @@ Press **Ctrl+C** in the terminal to quit.
 
 **Directly, from any OS:**
 ```bash
-python src/assistant.py --stt whisper --voice en_GB-alan-medium.onnx
+python src/assistant.py --stt whisper --voice en_US-hfc_female-medium.onnx
 ```
 
 When you see `Jarvis is ready`, hold **Right Ctrl** and talk. (To say **"Hey Jarvis"** instead, turn on [the wake word](#the-wake-word) first.)
@@ -272,7 +272,7 @@ The wake word is a separate setting, because each wake phrase needs its own trai
 
 Both launchers start the assistant with these defaults:
 ```
---timings --stt whisper --voice en_GB-alan-medium.onnx --wake hey_jarvis
+--timings --stt whisper --voice en_US-hfc_female-medium.onnx --wake hey_jarvis
 ```
 Any options you add after the launcher name are passed through to the assistant. If you repeat an option, the last one wins, so the defaults can be overridden:
 
@@ -295,7 +295,7 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 | `--wake-threshold N` | `0.5` | How sure the detector must be (0–1). Raise it (e.g. `0.7`) for fewer false wake-ups, lower it if it misses you |
 | `--model NAME` | the one picked in the tray menu last time, else `gemma4:e2b` | Which Ollama model to start with |
 | `--tool-model NAME` | same as `--model` | Another Ollama model for picking which function to call (see [Adding functions](#adding-functions)) |
-| `--voice PATH` | `en_GB-alan-medium.onnx` | Path to the Piper `.onnx` voice |
+| `--voice PATH` | `en_US-hfc_female-medium.onnx` | Path to the Piper `.onnx` voice |
 | `--stt {ollama,whisper}` | `ollama` (launchers use `whisper`) | Speech-to-text engine: the Ollama model, or local Whisper. (`gemma` still works as the old name for `ollama`.) |
 | `--home PATH` | `Assistant` folder next to `src` | Where the assistant keeps its memory, conversations, reminders and settings |
 | `--mic N` | system default | Microphone device number |
