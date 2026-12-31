@@ -276,7 +276,7 @@ def heard(home):
     a.presence = types.SimpleNamespace(note=lambda *_: None, set=lambda *_: None, face=None)
     a.convo = FakeTalks()
     a.background = types.SimpleNamespace(put=lambda _job: None)
-    a.memory = types.SimpleNamespace(
+    a.memory = types.SimpleNamespace(forget_source=lambda about: None, 
         forget=lambda what, notes=None: [what], stopped_asking=[], maybe=[], mentions=lambda *_: lambda _text: False)
     a.reminders = Reminders(home, "test-model")
     a.toolbox = assistant.Toolbox(lambda messages, tools: hear.calls(messages, tools))

@@ -17,7 +17,7 @@ from typing import Callable
 from dates import spoken_day
 from goals import shorten
 from home import RULES_SECTION
-from memory import CORE_KEPT, STAMP as NOTED, fact_text
+from memory import CORE_KEPT, STAMP as NOTED, details, fact_text, is_done
 from phrases import capital, counted
 from reminders import reminder_time
 from routines import STAMP, is_reminder, spoken_clock, spoken_schedule
@@ -360,7 +360,8 @@ class Tracked:
             return f"Forgotten: {text}", back
         noted = NOTED.match(line)
         day = date.fromisoformat(noted[1]) if noted else None
-        return Item(fact_text(line), right=(f"{day:%b} {day.day}" + (f", {day.year}" if day.year != self.now().year else "")) if day else "", actions=(Action("Forget", forget),))
+        more = details(line)
+        return Item(fact_text(line), capital(_joined(", ".join(filter(None, [more.kind, more.status])), more.source and f"from \u201c{more.source}\u201d")), off=is_done(line), right=(f"{day:%b} {day.day}" + (f", {day.year}" if day.year != self.now().year else "")) if day else "", actions=(Action("Forget", forget),))
 
     def _care(self):
         care, items = self.app.memory.care, []

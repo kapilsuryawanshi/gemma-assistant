@@ -7,6 +7,8 @@ The assistant remembers you from one day to the next. Everything it knows is in 
 - **By itself:** when you've stopped talking for about 20 seconds, it picks lasting facts out of what you said: people, work, preferences, dates.
 - **By asking:** *"Remember that my sister's name is Priya"*. That's saved at once.
 
+For a plan or a promise, it also keeps whether it's still open. Tell it when something is done or off, such as *"The Lisbon trip is off"*, and it stops bringing it up.
+
 You don't have to repeat yourself. It finds the notes that fit your question, also when you use other words.
 
 ## Ask what it knows
@@ -16,6 +18,8 @@ You don't have to repeat yourself. It finds the notes that fit your question, al
 - *"What did we talk about yesterday?"*
 - *"What was I working on last week?"*
 - *"What did we talk about on Monday?"*
+
+The **Memory** tab of the [overview](quick-bar.md) lists every note, with what kind it is and the conversation it's from.
 
 ## Ask about your work
 

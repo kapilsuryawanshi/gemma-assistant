@@ -160,7 +160,7 @@ from knowledge import Found, Knowledge, LookBack, Piece, collected
 from longspeech import LongSpeech
 from longtext import how_many, joined_texts, needs_text, part_size, take_notes
 from meetings import WORK_HOURS, Meetings, related_to
-from memory import Memory, fact_text, for_prompt, split_fact
+from memory import Memory, fact_text, for_prompt, is_done, split_fact
 from models import (DEFAULT_MODEL, Models, context_label, context_size, load, load_context_sizes, room_for, same_model,
                     set_context_size, spoken_name, starting_model, unload)
 from ollama_client import (OLLAMA, CutOff, Interrupted, TooLong, all_on_graphics_card, chars_per_token, context_room, context_sizes,
@@ -2528,7 +2528,7 @@ class Assistant:
         """Every memory note and what came up in the last days, as (when it was noted, text), oldest first. Of the
         conversations, that's only what names a day: the rest is mostly what was looked up."""
         core, topics = self.home.read_index()
-        notes = [split_fact(n) for n in core + [f for t in topics for f in self.home.topic_facts(t)]]
+        notes = [split_fact(n) for n in core + [f for t in topics for f in self.home.topic_facts(t)] if not is_done(n)]
         today = datetime.now().date()
         for i in range(1, 4):
             day = today - timedelta(days=i)

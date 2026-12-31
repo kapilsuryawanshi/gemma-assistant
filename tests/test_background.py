@@ -109,7 +109,7 @@ def test_what_you_said_goes_first(loop):
     loop.memory.learn_from.side_effect = lambda *_: order.append("learn") or []
     loop.goals.sort_lines.side_effect = lambda *_: order.append("goals")
     for n in range(background.LEARN_AT_ONCE + 1):
-        loop.worker.pending.append((f"fact {n}", "ok"))
+        loop.worker.pending.append((f"fact {n}", "ok", "talk"))
     loop.worker.turn()
     assert order == ["learn"]
     loop.worker.turn()
@@ -121,7 +121,7 @@ def test_quitting_learns_what_was_said_and_leaves_the_rest(loop):
     loop._quiet_for_background = lambda: False
     loop.background.put(("learn", "I moved to Pune", "Noted."))
     loop.worker.turn()
-    assert loop.memory.learn_from.call_args.args == ([("I moved to Pune", "Noted.")], None)  # nothing may stop it
+    assert loop.memory.learn_from.call_args.args == ([("I moved to Pune", "Noted.")], None, "")  # nothing may stop it
     assert loop.bg_idle.is_set() and not loop.goals.sort_lines.called
 
 
