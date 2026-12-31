@@ -170,6 +170,7 @@ from onscreen import THINKING, WORKING
 from paths import PROGRAM
 from planning import Planner
 from presence import Presence
+from projectpages import ProjectPages
 from questions import hold
 from reminders import (Reminders, answers_call, reminder_time,
                        spoken_when)
@@ -362,6 +363,7 @@ class Assistant:
     sorter = None    # what to do with what others want from you (see triage.py)
     reports = None   # drafts of your timesheet and other reports (see reports.py)
     skills = None    # ways to do a whole job, in plain text (see skills.py)
+    project_pages = None           # a page for each project that keeps coming up (see projectpages.py)
     knowledge = look_back = None   # everything collected about your work, searched together (see knowledge.py)
 
     def __init__(self, args):
@@ -466,6 +468,9 @@ class Assistant:
                                lambda prompt, schema: ollama_json(args.model, prompt, schema), copy=self._copy_draft, note=self.presence.note, on_start=self._report_started)
         self.earlier = EarlierTalks(self.convo, self.show_page)
         self.knowledge = Knowledge(self.home.root, collected(self), self.memory.search, self.presence.note, days_asked, lambda: self.convo.talk.id)
+        self.project_pages = ProjectPages(self.home.root, lambda: [p for p, _ in self.knowledge._read()], self.tasks, self.emails.follow_ups if self.emails else list,
+                                          self.reports.projects, self.home.user_name, self.presence.note, lambda: self.convo.talk.id, self.knowledge.near)
+        self.knowledge.page_about = self.project_pages.about
         self.look_back = LookBack()
         self.debriefs.known_elsewhere = self._known_elsewhere
         self.show_tracked = ShowOverview(self.open_overview)
@@ -1578,7 +1583,7 @@ class Assistant:
         if not own:  # the assistant's own check-ins never ask about the past
             if past := self.past_block(said):
                 ctx.append(past)
-        if found and found.pieces:
+        if found and (found.pieces or found.page):
             ctx.append(found.block())
         if screen:
             ctx.append("A screenshot of the screen they're looking at is attached; use it only if "
@@ -1733,7 +1738,7 @@ class Assistant:
             ctx.append(day)
         if past := self.past_block(instruction):
             ctx.append(past)
-        if found and found.pieces:
+        if found and (found.pieces or found.page):
             ctx.append(found.block())
         parts = ["[" + " | ".join(ctx) + "]"]
         if instruction:
@@ -1782,14 +1787,14 @@ class Assistant:
         """What to do with it, at the end of the message, where a small model follows it best."""
         if not found or not (found.wanted or found.sure):
             return ""
-        return FROM_WORK if found.pieces else NOTHING_COLLECTED
+        return FROM_WORK if found.pieces or found.page else NOTHING_COLLECTED
 
     def _sources(self, found, topics, reply):
         """Which of it the answer used, to show under it. topics: the memory notes that went along too."""
-        if not found or not found.pieces:
+        if not found or not (found.pieces or found.page):
             return ""
         notes = [Piece("note", "", n) for some in topics.values() for n in some]
-        return Found(found.question, found.pieces + notes, found.score).sources(reply, lambda p: self.emails.link(p.key) if self.emails else "")
+        return Found(found.question, found.pieces + notes, found.score, page=found.page).sources(reply, lambda p: self.emails.link(p.key) if self.emails else "")
 
     def _may_look_up(self, text, found):
         """May it still search the web when the model turns out not to know? Not for what's about your own work."""
@@ -1798,7 +1803,7 @@ class Assistant:
     def _known_elsewhere(self, question):
         """Has something other than your meetings anything about this?"""
         found = self.knowledge.find(question)
-        if not found or all(p.kind == "meeting" for p in found.pieces):
+        if not found or not found.page and all(p.kind == "meeting" for p in found.pieces):
             return False
         self.look_back.look()  # so it's answered from all of it
         return True

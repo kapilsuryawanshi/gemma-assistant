@@ -29,6 +29,16 @@ Under the answer you see which meeting, conversation or email it's from. Click a
 
 It can only join what it knows. Tell it what came out of your [meetings](calendar-and-meetings.md), and the answers get better.
 
+## See where a project stands
+
+For a project that comes up often, it keeps a short page by itself: where it stands, what was decided and why, who does what, and what's still open. It updates the page at quiet moments.
+
+- *"Where does Northwind stand?"* is answered from it.
+- To read the page, open the [overview](quick-bar.md), go to **Memory** and click **Open the page** under the project.
+- You can change the page. What you write stays. If you delete it, it isn't made again.
+
+Behind each line you see which meeting, conversation or email it's from.
+
 ## Make it forget
 
 | Say | What happens |

@@ -303,6 +303,8 @@ class Commands:
             restored = self.app.memory.unforget()
             if restored and self.app.knowledge:
                 self.app.knowledge.unforget(self.app.memory.brought_back)
+                if self.app.project_pages:
+                    self.app.project_pages.unforget(self.app.memory.brought_back)
             return Done(f"Okay, I remember {self.count_notes(restored)} again." if restored
                         else "There's nothing I forgot recently that I could bring back.", keep=False)
         # "Forget it. What's the weather?" drops the subject and goes on: the rest is answered as usual.
@@ -359,6 +361,8 @@ class Commands:
         self.app.choosing.forget(about)
         if self.app.knowledge:
             self.app.knowledge.forget(about, phrase)
+        if self.app.project_pages:
+            self.app.project_pages.forget(about, phrase)
         self.app.background.put(("forget", about))
 
     def forget(self, phrase, ask=True, notes=None):

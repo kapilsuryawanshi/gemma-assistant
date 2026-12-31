@@ -79,7 +79,7 @@ Click the **list icon** at the top of the bar, pick **Overview** in the tray men
 | **Reminders** | What it will remind you of, and when |
 | **Jobs** | Your routines, and what it always does in the background |
 | **Goals** | Your goals and how far they are |
-| **Memory** | What it remembers about you |
+| **Memory** | The pages of your projects, and what it remembers about you |
 | **Soul** | How it behaves, and the rules you gave it |
 
 Point at a line and click the three dots to change it, for example to finish, drop, pause or forget it. **Undo** at the bottom takes that back. **Change…** puts the start of a sentence in the text box, and you finish it.

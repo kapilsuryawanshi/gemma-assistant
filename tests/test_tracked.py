@@ -40,7 +40,7 @@ def app(home):
     routines = Routines(home.routines_path, run=started.append)
     a = SimpleNamespace(home=home, name="Jarvis", tasks=tasks, goals=goals, evidence=Evidence(home.evidence_path, goals, tasks), reminders=Reminders(home, "m"), routines=routines,
                         memory=Memory(home, "m", presence, "Jarvis"), behaviour=Behaviour(home), emails=Emails(home.emails_path, tasks, reads=False), sorter=None, meetings=None,
-                        debriefs=None, filing=None, checkins=object(), next_checkin=time.time() + 60, dnd=False, presence=presence, notes=notes, started=started)
+                        debriefs=None, filing=None, checkins=object(), next_checkin=time.time() + 60, dnd=False, presence=presence, notes=notes, started=started, project_pages=None)
     a.tracked = Tracked(a, now=lambda: NOW)
     return a
 
@@ -266,3 +266,12 @@ def test_it_opens_when_you_ask_for_it():
     assert box.use_tools("what's the weather?") is None
     show = ShowOverview(lambda tab: opened.append(tab))
     assert "without the sidebar" in show.open("nonsense") and opened[-1] == "overview"
+
+
+def test_the_pages_of_projects_can_be_opened(app, tmp_path):
+    page_ = SimpleNamespace(stands="Moved to May.")
+    app.project_pages = SimpleNamespace(all=lambda: [("Northwind", page_, tmp_path / "Northwind.md", NOW.date())])
+    item = page(app, "memory")["Projects"]["Northwind"]
+    assert (item.detail, item.right, item.link.label) == ("Moved to May.", "Today", "Open the page")
+    app.project_pages = SimpleNamespace(all=lambda: [])
+    assert "Projects" not in page(app, "memory")
