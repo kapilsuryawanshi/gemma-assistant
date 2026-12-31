@@ -215,7 +215,7 @@ What `requirements.txt` installs:
 
 ### Step 5 – Download a Piper voice
 
-The assistant needs a Piper voice model: an `.onnx` file plus its matching `.onnx.json` config file, both in the project folder. The launchers use **`en_GB-alan-medium`**, a British male voice.
+The assistant needs a Piper voice model: an `.onnx` file plus its matching `.onnx.json` config file, both in the project folder. The launchers use **`en_GB-alan-medium`**, a British male voice that suits "Jarvis".
 
 With your virtual environment active, run this in the project folder:
 ```bash
