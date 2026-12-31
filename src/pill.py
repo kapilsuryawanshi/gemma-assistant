@@ -60,7 +60,7 @@ class Pill:
         self.dot.delete("all")
         size = round(10 * self.k)
         self.dot.create_oval(1, 1, size - 1, size - 1, fill=DOTS[what], outline="")
-        self._say(text or {"listening": "Listening\u2026", "writing": "Writing\u2026"}[what], soft=not text)
+        self._say(text or {"listening": "Listening\u2026", "writing": "Writing\u2026"}.get(what, ""), soft=not text)
         if not self.win.winfo_viewable():
             show_quietly(self.win)
         if what == "told":
