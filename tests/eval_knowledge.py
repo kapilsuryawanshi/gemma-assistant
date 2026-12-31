@@ -23,6 +23,7 @@ for _name in ("sounddevice", "piper", "pynput"):
     sys.modules[_name] = MagicMock()
 
 import assistant  # noqa: E402
+from background import Background  # noqa: E402
 from filing import Found as FileFound  # noqa: E402
 from ollama_client import ollama_chat  # noqa: E402
 from wording import strip_context_echo  # noqa: E402
@@ -147,7 +148,8 @@ def build(model="none"):
             assistant.main()
         except Stop:
             pass
-    a = assistant.Assistant(got[0])
+    with patch.object(Background, "loop", lambda self: None):  # its quiet moments would slow down what's measured
+        a = assistant.Assistant(got[0])
     a.background.put = lambda job: None
     a.presence.set = lambda *_: None
     a.memory.search.fits_with = a.memory.search.chat_model()
@@ -160,11 +162,16 @@ def main():
     parser.add_argument("--answer")
     parser.add_argument("--only", default=":")
     parser.add_argument("--show", action="store_true")
+    parser.add_argument("--pages", help="a folder with project pages (*.md) that eval_projectpages.py wrote, to use for the answers")
     args = parser.parse_args()
     a = build(args.answer or "none")
     k = a.knowledge
     started = time.time()
     k.prepare()
+    for path in Path(args.pages).glob("*.md") if args.pages else ():
+        a.project_pages.folder.mkdir(exist_ok=True)
+        (a.project_pages.folder / path.name).write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+        a.project_pages._change(path.stem, at=time.time())
     print(f"{len(k._read())} pieces read in {time.time() - started:.1f}s; {k.path.stat().st_size / 1024:.0f} KB")
     right = times = 0
     for q, wanted, _ in ASKED:
@@ -188,6 +195,7 @@ def answers(a, args):
     first, _, last = args.only.partition(":")
     asked = [(q, says) for q, _, says in ASKED] + [(q, r"\b(?:no|not|nothing|n't)\b") for q in UNKNOWN] + [(q, "") for q in OTHER]
     a.web = None
+    a.choosing.prepare()
     right = 0
     asked = asked[int(first or 0):int(last) if last else None]
     for q, says in asked:

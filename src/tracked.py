@@ -95,7 +95,7 @@ class Tracked:
         out, self.mails = [], None
         for part in {"overview": (self._coming_up, self._counts), "tasks": (self._suggested, self._tasks, self._waiting_for, self._drafts, self._done),
                      "reminders": (self._reminders,), "jobs": (self._jobs, self._always_on), "goals": (self._goals,),
-                     "memory": (self._notes, self._care), "soul": (self._rules, self._soul)}[tab]:
+                     "memory": (self._projects, self._notes, self._care), "soul": (self._rules, self._soul)}[tab]:
             try:
                 out += part()
             except Exception as e:
@@ -334,6 +334,12 @@ class Tracked:
         return out
 
     # ================================================================ memory
+    def _projects(self):
+        """The pages that it keeps, one for each project that comes up often (projectpages.py)."""
+        pages = self.app.project_pages.all() if self.app.project_pages else ()
+        return [Section("Projects", [Item(name, page.stands, right=short_day(day, self.now().date()), actions=(self._file("Open the page", path),), link=self._file("Open the page", path))
+                                     for name, page, path, day in pages])] if pages else []
+
     def _notes(self):
         core, topics = self.app.home.read_index()
         out = [Section("Always in mind", [self._note(None, f) for f in core[:CORE_KEPT]] or [Item("Nothing yet.", off=True)],

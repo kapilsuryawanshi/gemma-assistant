@@ -52,6 +52,8 @@ MOST_CHARS = 2400    # of all pieces together: they share the context window wit
 LONGEST_PIECE = 300  # characters
 MOST_FILES = 3000    # the files that changed last; the others are found by asking for a file
 MOST_SOURCES = 4     # named under an answer
+PAGE_CHARS = 1800    # of the page of a project (projectpages.py), when the question is about one. Then there are fewer loose pieces
+WITH_PAGE = 1200     # characters of those
 TRY_AGAIN = 600      # seconds, when the embedding model didn't answer while it was reading
 ASK_AGAIN = 60       # and when it didn't in time for a question, which can be because the computer was busy
 
@@ -242,24 +244,28 @@ def from_files(filing):
 class Found:
     """The pieces for one question, the oldest first."""
 
-    def __init__(self, question, pieces, score, today=None):
-        self.question, self.pieces, self.score, self.today = question, pieces, score, today
-        self.wanted = not pieces   # you asked for what was collected, and not only for something that it's about
+    def __init__(self, question, pieces, score, today=None, page=()):
+        """page: the lines of the project's page, as pieces."""
+        self.question, self.pieces, self.score, self.today, self.page = question, pieces, score, today, list(page)
+        self.wanted = not (pieces or page)   # you asked for what was collected, and not only for something that it's about
 
     @property
     def sure(self):
-        return bool(self.pieces) and self.score >= SURE
+        return bool(self.pieces or self.page) and self.score >= SURE
 
     def block(self):
         """For the model, with the question."""
-        return ("What was collected about the user's work that may be about this, oldest first (where it's from is in front):\n"
-                + "\n".join(p.line(self.today).replace("[", "(").replace("]", ")") for p in self.pieces))
+        def lines(pieces):
+            return "\n".join(p.line(self.today).replace("[", "(").replace("]", ")") for p in pieces)
+        page = f"What is known about the project {self.page[0].group}, kept up to date:\n{lines(self.page)}" if self.page else ""
+        return "\n".join(filter(None, [page, "What was collected about the user's work that may be about this, oldest first (where it's from is in front):\n"
+                                       + lines(self.pieces) if self.pieces else ""]))
 
     def used(self, answer):
         """The pieces that the answer took something from: those that have the words in it that weren't in the question. A piece
         that only has what a better one has already isn't named."""
         new, out = words(answer) - words(self.question), []
-        left = list(self.pieces)
+        left = [*self.pieces, *self.page]
 
         def adds(p):
             own = p.words & new
@@ -278,6 +284,7 @@ class Found:
         lines = []
         for p in self.used(answer):
             line = link and p.key and link(p) or p.source(self.today)
+            line = re.sub(rf"(?<=\d), {(self.today or date.today()).year}\b", "", line)   # (a project's page has the year with each day)
             if line not in lines:
                 lines.append(line)
         return "Sources:\n" + "\n".join(f"- {ln[:1].upper() + ln[1:]}" for ln in lines[:MOST_SOURCES]) if lines else ""
@@ -298,6 +305,7 @@ class Knowledge:
         self.vectors = self._load()
         self.again = 0.0       # when to try the embedding model again
         self.trouble = {}      # what went wrong with a source, so that it's said once
+        self.page_about = lambda question, pieces: []   # the page of the project that a question is about (see projectpages.py)
         self.last = None       # (the question, what came before it, what was found)
 
     # ---------------------------------------------------------- the pieces
@@ -416,7 +424,8 @@ class Knowledge:
             scores = scores + IN_TIME * np.array([first <= p.day <= last for p in pieces]) * (scores > 0.2)
         best = float(scores.max())
         if best < LEAST:
-            return None
+            page = self._page(said, [])
+            return Found(said, [], SURE, page=page) if page else None
         picked, per_group = [], {}
         for i in np.argsort(-scores):
             if len(picked) == FOUND or scores[i] < max(LEAST, best - MARGIN):
@@ -425,7 +434,33 @@ class Knowledge:
                 picked.append(int(i))
         if matrix is not None:
             picked += self._belonging(pieces, picked, matrix, there, asked[0])
-        return Found(said, self._fitting(pieces, picked), best)
+        page = self._page(said, [pieces[i] for i in picked])
+        return Found(said, self._fitting(pieces, picked, WITH_PAGE if page else MOST_CHARS), best, page=page)
+
+    def near(self, pieces, others, least):
+        """Which of the others are close in meaning to one of the pieces, as far as they have been read."""
+        with self.lock:
+            rows = [[(p, self.vectors[p.id]) for p in some if p.id in self.vectors] for some in (pieces, others)]
+        if not all(rows):
+            return []
+        these, those = (np.stack([v for _, v in some]).astype(np.float32) for some in rows)
+        return [p for (p, _), close in zip(rows[1], (those @ these.T).max(axis=1) >= least) if close]
+
+    def _page(self, said, pieces):
+        """The lines of a project's page that go along: what it says about the question first, and then the newest."""
+        try:
+            page = self.page_about(said, pieces)
+        except Exception as e:
+            self.note(f"[knowledge] project page: {type(e).__name__}: {e}")
+            return []
+        asked, room, picked = words(said), PAGE_CHARS, set()
+        order = sorted(range(1, len(page)), key=lambda i: (-len(asked & page[i].words), -i))
+        for i in [0, *order] if page else ():
+            size = len(page[i].line()) + 1
+            if size <= room:
+                picked.add(i)
+                room -= size
+        return [page[i] for i in sorted(picked)]
 
     @staticmethod
     def _covered(pieces, asked):
@@ -462,9 +497,9 @@ class Knowledge:
         return out
 
     @staticmethod
-    def _fitting(pieces, picked):
+    def _fitting(pieces, picked, room=MOST_CHARS):
         """As many as may go along, the best first, and then in order of time."""
-        out, room = [], MOST_CHARS
+        out = []
         for i in picked:
             size = len(pieces[i].line()) + 1
             if size <= room:

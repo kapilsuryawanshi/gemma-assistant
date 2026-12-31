@@ -41,6 +41,7 @@ The files in `src`:
 | `store.py` | Saves what it keeps in files, so that a damaged or locked file is never overwritten |
 | `memory.py` | What it remembers about you: learning, finding, tidying and forgetting notes |
 | `knowledge.py` | One search across everything it has collected about your work: meetings, conversations, tasks, emails, evidence and files |
+| `projectpages.py` | A page for each project that keeps coming up: where it stands, what was decided and why |
 | `care.py` | What's going on in your life that it asks about, and keeping closed things closed |
 | `recall.py` | Finds the notes a question needs, and which notes are about the same thing, by meaning, with a small embedding model |
 | `talks.py` | Your conversations, each kept as one page |
@@ -539,7 +540,7 @@ The list icon at the top of the bar shows an overview in the place of the conver
 | **Reminders** | The ones for once, and the repeating ones | Change or remove. A repeating one can also be paused or run now |
 | **Jobs** | Your [routines](#routines-scheduled-jobs) with their next time and what they said last, and what always runs: check-ins, reading your emails, your calendar and your folders | Pause, resume, run now, change, remove |
 | **Goals** | Each goal with its weightage, due date, tasks and evidence. Click one to unfold it | Tick off its tasks, open `goals.md` |
-| **Memory** | The facts that always go along, the notes by topic, and what it may ask you about | Forget a note, or have it stop asking. Open `memory.md` |
+| **Memory** | The pages of your projects, the facts that always go along, the notes by topic, and what it may ask you about | Open a project's page, forget a note, or have it stop asking. Open `memory.md` |
 | **Soul** | Your rules and the rest of `soul.md` | Drop a rule, open `soul.md` |
 
 - **Tick a task** with the circle in front of it. For the rest, point at an entry and click the three dots, or right-click it.
@@ -1086,6 +1087,19 @@ What it learns about your work ends up in different places: decisions from [meet
 - **Files:** `knowledge.npz` has the numbers that make this quick, and none of the texts. You can delete it: it's made again.
 - **Forgetting:** what you have it forget doesn't come back from here either, also when it's still on the page of an older conversation. `knowledge-forgotten.json` keeps track of that, without the words. To see it again, say *"restore that memory"*.
 
+### A page for each project
+
+For a project that keeps coming up it keeps one short page: where it stands, the decisions, what happened and why, who does what, and what's still open. A question about the project is answered with that page, so the assistant doesn't have to piece the story together while you wait.
+
+- **Nothing to do for it.** A project of your tasks, or one in `reports/projects.md`, gets a page once four things came up about it, on two days or more. So does a name that keeps coming up in your work, after the model judged that it's a project and not a person or a product. There are at most 12 pages, and a project that nothing came up about for 60 days isn't updated any more.
+- **When:** at quiet moments, a few pieces at a time, and at most once an hour for each project. That's one call to the language model each time. When you start talking, it stops and goes on later.
+- **To see one:** the **Memory** tab of the [overview](#written-and-spoken-answers-the-quick-bar) has them under *Projects*, or open `Assistant/projects/<name>.md`. Behind each line is where it comes from.
+- **Yours to change.** What you write on a page stays, and it goes on from there. A page that you delete isn't made again. The part *Open* comes from your tasks and from what others owe you, so change it there.
+- **What it can't do wrong:** a line with a number or a name that none of its sources has isn't used, a decision can't be left out, and no line is written again: one that doesn't hold any more keeps its words and says since when it was replaced. It can still put things together that don't belong together, so check the source when it matters.
+- **Conversations that don't name the project** are used too, when they were about the same thing as a decision in the weeks before it.
+- **Forgetting** takes the lines out of the pages too, and *"forget about Northwind"* takes away its page. *"Restore that memory"* brings them back at the next quiet moment.
+- **Change how it writes them:** the questions for the model are in `skills/project-page`. Put a changed copy in `Assistant/skills/project-page/`.
+
 ### Your conversation as a page
 
 The model only knows what's sent along with each question. Sending everything that was said would soon fill its context window, so the assistant keeps **one page for each conversation**: not who said what, but what it came to, with a heading for each subject and a bullet for each point. When you change your mind, the line changes with you. The page goes along with each question, together with the last 3 exchanges word for word, so "make that shorter" still works.
@@ -1136,6 +1150,8 @@ Assistant/
   conversation.json     which conversation is selected
   knowledge.npz         numbers for finding what it collected about your work by its meaning (not text; it's made again if you delete it)
   knowledge-forgotten.json  what mustn't come back from there, because you had it forget that (without the words)
+  projects/*.md         a page for each project that comes up often
+  projects.json         which pieces are on those pages already (without the words), and which names are projects
   choices.json          which features your requests were offered to, for 30 days (see "Adding functions")
   reminders.json        pending reminders
   goals.md              your goals, pasted in by you; it adds the IDs once you confirm them
