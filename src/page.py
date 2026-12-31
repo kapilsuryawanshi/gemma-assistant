@@ -11,6 +11,7 @@ import sys
 import tkinter as tk
 
 from formatted import MUTED, Formatted
+from looks import reading_font
 
 BG, BORDER, TEXT, ACCENT = "#10131A", "#343B49", "#E6EAF0", "#6EE1FF"
 LOOK_EVERY = 700        # ms between two looks at the file
@@ -27,7 +28,7 @@ def open_outside(path):
 
 class PageWindow(Formatted):
     def __init__(self, root, path, title, font):
-        self.path, self.font, self.text, self.job = path, font, None, None
+        self.path, self.font, self.reading, self.text, self.job = path, font, reading_font(root, font), None, None
         w = self.win = tk.Toplevel(root)
         w.withdraw()
         w.title(title)
@@ -44,7 +45,7 @@ class PageWindow(Formatted):
         box.pack(fill="both", expand=True)
         bar = tk.Scrollbar(box, orient="vertical")
         self.out = tk.Text(box, wrap="word", width=58, height=26, bg=BG, fg=TEXT, relief="flat", bd=0, padx=18, pady=14,
-                           font=font(10), highlightthickness=0, cursor="arrow", selectbackground="#2E5560", spacing3=3,
+                           font=self.reading(10), highlightthickness=0, cursor="arrow", selectbackground="#2E5560", spacing3=3,
                            state="disabled", yscrollcommand=bar.set)
         bar.configure(command=self.out.yview)
         bar.pack(side="right", fill="y")
@@ -52,7 +53,7 @@ class PageWindow(Formatted):
         self.out.bind("<Button-1>", lambda _e: self.out.focus_set(), add="+")  # so Ctrl+C copies a selection
         self._format_tags()
         self.out.tag_configure("h", foreground=ACCENT)
-        self.out.tag_configure("title", font=font(15, "bold"))
+        self.out.tag_configure("title", font=self.reading(15, "bold"))
         self.out.tag_configure("note", foreground=MUTED, font=font(9))
 
     def _link(self, parent, text, command):

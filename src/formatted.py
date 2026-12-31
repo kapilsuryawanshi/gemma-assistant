@@ -12,12 +12,13 @@ LINK = "#6EE1FF"
 
 
 class Formatted:
-    """For a class with self.out, a tk.Text with a mark "answer" where the text starts, and self.font."""
+    """For a class with self.out, a tk.Text with a mark "answer" where the text starts, self.font,
+    and self.reading: the font for answers (looks.py)."""
     on_email = None  # on_email(key): a link to an email (emails.py) was clicked
 
     def _format_tags(self):
-        self.out.tag_configure("b", font=self.font(10, "bold"))
-        self.out.tag_configure("h", font=self.font(11, "bold"), spacing1=4)
+        self.out.tag_configure("b", font=self.reading(10, "bold"))
+        self.out.tag_configure("h", font=self.reading(11, "bold"), spacing1=4)
         mono = ("Consolas", 10) if os.name == "nt" else ("DejaVu Sans Mono", 9)
         self.out.tag_configure("code", font=mono, background=PANEL)
         for deep in range(4):  # a bullet, and those under another one
