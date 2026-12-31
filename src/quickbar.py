@@ -703,8 +703,6 @@ def _spoken(name):
 class QuickBar(Bubble, Formatted):
     """The window. Create it and call its methods only from the tkinter thread. It's also the speech bubble (bubble.py)."""
 
-    BAR_EDGE, BUBBLE_EDGE = BORDER, ACCENT
-
     def __init__(self, root, anchor, on_submit, on_talk, on_cancel=None, on_quiet=None, open_flag=None,
                  on_mic=None, camera=None, name="Assistant", settings_path=None, on_reads=None, reads=True, on_open=None,
                  on_room=None, mic_level=None, on_email=None, skills=None, bubble_flag=None, on_close=None, on_overview=None, on_track=None):

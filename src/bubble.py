@@ -48,7 +48,6 @@ class Bubble:
         self.head.pack_forget()
         self.side.pack_forget()
         self.small_head.pack(fill="x", before=self.note_box)
-        self.win.configure(bg=self.BUBBLE_EDGE)
         self._set_hint("Reply\u2026")
         self._fit_size()
         self.body.pack_propagate(True)  # as high as what's in it
@@ -72,7 +71,6 @@ class Bubble:
         self.head.pack(fill="x", before=self.note_box)
         self.body.pack_propagate(False)
         self.win.geometry("")  # its size is what's asked for again
-        self.win.configure(bg=self.BAR_EDGE)
         self._set_hint(self.bar_hint)
         self.out.configure(height=1)
         self._fit_size()

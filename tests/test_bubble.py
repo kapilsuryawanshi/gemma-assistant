@@ -113,6 +113,15 @@ def draft(app):
     return app.bar.input.get("1.0", "end-1c")
 
 
+def test_the_bubble_has_the_same_edge_as_the_bar(app):
+    app.bar.open_to_ask()
+    app.root.update()
+    small = app.bar.win.cget("bg")
+    app.bar.open()
+    app.root.update()
+    assert not app.bar.small and small == app.bar.win.cget("bg") == quickbar.BORDER
+
+
 def test_a_check_in_stays_until_you_close_it_and_you_answer_right_there(app):
     says(app, "How is the report going?")
     bar = app.bar
