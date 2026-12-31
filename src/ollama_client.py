@@ -56,7 +56,7 @@ def what_went_wrong(error, model):
         return "I lost the connection to Ollama. Please try again."
     if "not found" in str(error) and "model" in str(error):
         return f"Ollama doesn't have the model {model}. You can pick another one in the tray menu."
-    return "Sorry, something went wrong. The details are in the console window."
+    return "Sorry, something went wrong. The details are in today's log file."
 
 
 def options(model, **more):
