@@ -1,4 +1,4 @@
-"""Puts a text where your cursor is, in whichever app you're in: through the clipboard and Ctrl+V, the only way that works
+"""Gets the text you've selected (selected), and puts a text where your cursor is (paste), in whichever app you're in: through the clipboard and Ctrl+C or Ctrl+V, the only way that works
 nearly everywhere and keeps new lines from being typed as Enter, which would send a chat message half finished. What was on
 the clipboard is put back after that. Windows only; elsewhere nothing here does anything.
 
@@ -19,8 +19,11 @@ RESTORE_AFTER = 1.5   # seconds that an app gets to read the clipboard: a slow o
 KEYS_UP = 60.0        # how long it waits for you to let go of the keys
 MOST = 50_000_000     # bytes of what's on the clipboard that are kept
 
-CTRL, V, NOTHING_KEY = 0x11, 0x56, 0xE8   # the last one isn't assigned to any key, so no app does anything with it
+CTRL, C, V, INSERT, NOTHING_KEY = 0x11, 0x43, 0x56, 0x2D, 0xE8   # the last one isn't assigned to any key, so no app does anything with it
 HELD = (0x10, 0x11, 0x12, 0x5B, 0x5C)     # Shift, Ctrl, Alt and both Windows keys
+SPACE = 0x20
+# In these, Ctrl+C stops the program that's running when nothing is selected. Ctrl+Insert only copies.
+TERMINALS = {"ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS", "mintty", "PuTTY"}
 TEXT, DIB, FILES, DIBV5 = 13, 8, 15, 17
 NAMED = ("HTML Format", "Rich Text Format", "PNG", "Preferred DropEffect")
 # Windows leaves a text with these out of the clipboard history (Win+V) and doesn't send it to your other devices
@@ -32,6 +35,8 @@ if WORKS:
     _u, _k = win._user32, win._kernel32
     _u.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t]
     _u.keybd_event.restype = None
+    _u.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    _u.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     _u.MapVirtualKeyW.argtypes = [wintypes.UINT, wintypes.UINT]
     _u.IsClipboardFormatAvailable.argtypes = [wintypes.UINT]
     _u.RegisterClipboardFormatW.argtypes = [wintypes.LPCWSTR]
@@ -41,7 +46,8 @@ if WORKS:
 
 
 def _key(vk, up=False):
-    _u.keybd_event(vk, _u.MapVirtualKeyW(vk, 0), 2 if up else 0, 0)
+    # (the 1: the Insert key itself, and not the one of the number pad)
+    _u.keybd_event(vk, _u.MapVirtualKeyW(vk, 0), (2 if up else 0) | (vk == INSERT), 0)
 
 
 def no_menu():
@@ -121,13 +127,62 @@ def copy(text):
     return WORKS and _put(text) is not None
 
 
-def _keys_are_up():
-    end = time.time() + KEYS_UP
-    while any(_u.GetAsyncKeyState(vk) & 0x8000 for vk in HELD):
+def _keys_are_up(seconds=KEYS_UP, keys=HELD):
+    end = time.time() + seconds
+    while any(_u.GetAsyncKeyState(vk) & 0x8000 for vk in keys):
         if time.time() > end:
             return False
         time.sleep(0.02)
     return True
+
+
+def _name(window, ask):
+    buf = ctypes.create_unicode_buffer(300)
+    ask(window, buf, 300)
+    return buf.value
+
+
+def title():
+    """Of the window you're in."""
+    return _name(front(), _u.GetWindowTextW) if WORKS else ""
+
+
+def selected(wait=1.0):
+    """The text you've selected in the window you're in, or None. What was on the clipboard is put back.
+    wait: seconds that the app gets to copy it. Never call this from the tkinter thread: it may be one of our own windows."""
+    if not WORKS or not _keys_are_up(2.0, (*HELD, SPACE)):  # they'd make another shortcut of it
+        return None
+    before = None
+    if win._open_clipboard():
+        try:
+            before = _kept()
+        finally:
+            _u.CloseClipboard()
+    number = _u.GetClipboardSequenceNumber()
+    key = INSERT if _name(front(), _u.GetClassNameW) in TERMINALS else C
+    _key(CTRL)
+    _key(key)
+    _key(key, up=True)
+    _key(CTRL, up=True)
+    end = time.time() + wait
+    while _u.GetClipboardSequenceNumber() == number:
+        if time.time() > end:
+            return None         # nothing was selected, and the clipboard wasn't touched
+        time.sleep(0.02)
+    time.sleep(0.08)            # some apps put several formats on the clipboard one after another
+    text = win.clipboard_text()
+    if before is not None:
+        _put_back(before)
+    return (text or "").strip() or None
+
+
+def grab_selection(own_title=None):
+    """(the selected text or None, that window's title), for the quick bar. own_title: the assistant's name. In its own windows,
+    whose titles start with that, there's nothing to get."""
+    if not WORKS or own_title and title().startswith(own_title):
+        return None, None
+    name = title()
+    return selected(0.6), name
 
 
 def paste(text, window):

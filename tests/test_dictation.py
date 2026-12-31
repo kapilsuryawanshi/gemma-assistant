@@ -230,7 +230,7 @@ def test_right_ctrl_still_belongs_to_the_assistant(app):
 
 def test_only_a_free_key_can_be_picked(monkeypatch):
     monkeypatch.setattr(assistant, "keyboard", SimpleNamespace(Key=Key))
-    assert assistant.dictate_key("<alt_r>") == "alt_r" and assistant.dictate_key("none") == "none"
+    assert assistant.free_key("<alt_r>") == "alt_r" and assistant.free_key("none") == "none"
     for wrong in ("ctrl_r", "nonsense"):
         with pytest.raises(assistant.argparse.ArgumentTypeError):
-            assistant.dictate_key(wrong)
+            assistant.free_key(wrong)

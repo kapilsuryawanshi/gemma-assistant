@@ -105,3 +105,38 @@ def test_the_small_window_leaves_the_keyboard_alone(win):
     assert p.win.winfo_viewable()
     p.show("words", "hello there")
     assert ctypes.WinDLL("user32").IsWindowVisible(int(p.win.wm_frame(), 16))
+
+
+def test_the_selected_text_and_the_clipboard_is_as_it_was(win):
+    picture = b"(\0\0\0" + b"\1\0\0\0" * 2 + b"\1\0\x18\0" + b"\0" * 24 + b"\1\2\3\0"
+    pasting._put_back({pasting.DIB: picture})
+    win.box.insert("1.0", "read \u20ac this, not that")
+    win.box.tag_add("sel", "1.0", "1.11")
+    assert meanwhile(win, pasting.selected) == "read \u20ac this"
+    assert quickbar.clipboard_text() is None and pasting._u.IsClipboardFormatAvailable(pasting.DIB)
+    assert text_in(win) == "read \u20ac this, not that"
+
+
+def test_with_nothing_selected_the_clipboard_is_left_alone(win):
+    pasting.copy("what I had copied")
+    assert meanwhile(win, lambda: pasting.selected(0.3)) is None
+    assert quickbar.clipboard_text() == "what I had copied"
+
+
+def test_in_a_terminal_it_copies_with_another_key(win, monkeypatch):
+    monkeypatch.setattr(pasting, "TERMINALS", {pasting._name(win.handle, pasting._u.GetClassNameW)})
+    pressed = []
+    win.box.bind("<Control-Insert>", lambda _e: pressed.append("insert"), add="+")
+    win.box.bind("<Control-c>", lambda _e: pressed.append("c"), add="+")
+    win.box.insert("1.0", "output")
+    win.box.tag_add("sel", "1.0", "1.6")
+    assert meanwhile(win, pasting.selected) == "output" and pressed == ["insert"]
+
+
+def test_what_is_selected_goes_to_the_quick_bar_but_not_from_its_own_window(win):
+    win.title("Gemma \u2013 chat")
+    win.update()
+    win.box.insert("1.0", "words")
+    win.box.tag_add("sel", "1.0", "1.5")
+    assert meanwhile(win, lambda: pasting.grab_selection("Gemma")) == (None, None)
+    assert meanwhile(win, lambda: pasting.grab_selection("Friday")) == ("words", "Gemma \u2013 chat")

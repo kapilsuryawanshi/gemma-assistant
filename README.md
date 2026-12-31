@@ -72,8 +72,9 @@ The files in `src`:
 | `quickbar.py` | The quick bar, the chat panel for written answers |
 | `bubble.py` | The speech bubble: the quick bar in a small shape, for a quick exchange |
 | `dictation.py` | Dictating into any app: the key, and cleaning up what you said |
-| `pasting.py` | Puts a text where your cursor is, and the clipboard back as it was |
-| `pill.py` | The small window that shows your words while you dictate |
+| `readaloud.py` | Reading selected text aloud: the key, and what is said |
+| `pasting.py` | Gets the text you selected, puts a text where your cursor is, and the clipboard back as it was |
+| `pill.py` | The small window that shows your words while you dictate, and that a text is being read |
 | `tasks.py` | The task list |
 | `goals.py` | Your goals: reads `goals.md`, gives each goal an ID, and knows which one is meant |
 | `finished.py` | Documents you finished, suggested as evidence, and what you worked on in a week |
@@ -319,6 +320,7 @@ The only exception is `--timings`. It is a plain on/off switch, so to turn it of
 | `--no-face` | off | Don't show the animated face window |
 | `--face-size N` | `1.0` | Starting size of the face window (e.g. `1.5`). Once you resize it with Bigger / Smaller, the remembered size wins; delete `Assistant/face.json` to use this again. |
 | `--dictate-key KEY` | `alt_r` | The key to hold to [dictate into any app](#dictating-into-any-app), by its name in `pynput` (e.g. `menu`, `pause` or `f9`). `none` turns it off. |
+| `--read-key KEY` | `shift_r` | The key to press twice to have [selected text read aloud](#reading-selected-text-aloud), by its name in `pynput` (e.g. `pause` or `f8`). `none` turns it off. |
 | `--ask-key KEYS` | `<ctrl>+<alt>+<space>` | Hotkey that opens the speech bubble to type in, written the way `pynput` writes keys (e.g. `<ctrl>+<alt>+g`). `none` turns it off. |
 | `--no-grab` | off | Don't copy the selected text into the speech bubble when the hotkey opens it |
 | `--ask-tokens N` | `3500` | Show a warning in the quick bar when a request is longer than about this many tokens |
@@ -373,6 +375,7 @@ The assistant was written for Windows. On other systems it runs, but with some l
 | **Hold Right Ctrl**, speak, release | It transcribes what you said, thinks, and replies out loud. There's no waiting for silence. Releasing the key sends it. |
 | **Tap Right Ctrl** | Stops it mid-sentence |
 | **Hold right Alt**, speak, release | Types for you in the app you're in. See [Dictating into any app](#dictating-into-any-app). |
+| **Press right Shift twice** | Reads the text you selected aloud, in any app. Twice again stops it. See [Reading selected text aloud](#reading-selected-text-aloud). |
 | **Double-tap Right Ctrl** | Turns do-not-disturb on or off (no check-ins, routines or welcome-backs; reminders still fire) |
 | **Right Ctrl + another key** (e.g. Ctrl+C) | Ignored, so normal shortcuts don't trigger it |
 | **Just answer after it speaks** (hands-free mode, off by default) | The mic stays open for about 6 seconds after it finishes, so you can reply without a key. A pause of about 1.5 seconds ends your reply. See [Hands-free mode](#hands-free-mode). |
@@ -397,6 +400,18 @@ Hold **right Alt**, talk, and let go. What you said is written down, cleaned up 
 - **Right Alt with another key** still works as always, also on keyboards where it's AltGr. A tap goes to the app you're in. Another key: `--dictate-key f9`. To turn it off, untick **Dictate into any app** in the tray menu.
 - **Change how it writes:** *"In the dictation skill, always use British spelling"*, or edit your own copy of `skills/dictation/clean.md` (see [Skills](#skills)).
 - **Where it doesn't work:** in apps that run as administrator, because Windows keeps keys from other programs out of those.
+
+### Reading selected text aloud
+
+Select text in any app, such as a website, a PDF or an email, and press **right Shift** twice quickly. The assistant's own voice (Piper) reads it. (Windows only)
+
+- **To stop,** press right Shift twice again, tap Right Ctrl, or start talking. A small window at the bottom of the screen shows that it's reading.
+- **It reads what's there.** No model has a part in it, so it starts quickly and changes nothing. Of a web address only the site is said, and the numbers of footnotes, such as [12], are left out. The voice is English.
+- **A reminder** that comes up is said between two sentences, and then it reads on.
+- **Your clipboard** is used for a moment and then put back: text, pictures and files. Windows' clipboard history (Win+V) does keep the text, if you have that on.
+- **Private:** the text isn't remembered, isn't part of a conversation and isn't in the log.
+- **Another key:** `--read-key f8`, which is then pressed twice too. In JetBrains apps, such as IntelliJ and PyCharm, pressing Shift twice also opens their search, so pick another key if you use those. To turn it off, untick **Read selected text aloud** in the tray menu.
+- **Where it doesn't work:** in apps that run as administrator, in pictures and scanned pages, and on pages that don't allow copying. In the terminal inside VS Code, always select something first: it gets Ctrl+C, which stops a running program when nothing is selected. Windows' own terminals get a key that only copies.
 
 ### Hands-free mode
 

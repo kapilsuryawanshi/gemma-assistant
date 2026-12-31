@@ -369,7 +369,7 @@ def test_open_the_sidebar(app):
 
 def presses_the_key(app, monkeypatch, selected=None):
     """Ctrl+Alt+Space, with this selected in Outlook."""
-    monkeypatch.setattr(assistant, "grab_selection", lambda own_title: (selected, "Outlook" if selected else None))
+    monkeypatch.setattr(assistant.pasting, "grab_selection", lambda own_title: (selected, "Outlook" if selected else None))
     app.args.no_grab = False
     app.open_to_ask(grab=True)
     show(app)

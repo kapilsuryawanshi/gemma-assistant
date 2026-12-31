@@ -12,6 +12,7 @@ Most settings are in the tray menu: right-click the tray icon. Others are option
 | **Send my screen when I talk** | [Lets it see your screen](talking.md#let-it-see-your-screen), until you quit |
 | **Dictate into any app (hold right Alt)** | [Typing by voice in other apps](dictation.md) |
 | **Copy my last dictation** | Puts it on the clipboard. It's there once you've dictated something. |
+| **Read selected text aloud (press right Shift twice)** | [Listening to a text from any app](reading-aloud.md) |
 | **Do not disturb** | [Keeps it quiet](talking.md#keep-it-quiet), until you quit |
 | **Show face** | An animated face on your screen |
 | **Face** | Which face that is: [eyes and a mouth, the wave ring or the particle sphere](talking.md#see-its-face). Choosing one also shows it. |
@@ -78,6 +79,7 @@ To use an option each time, make a shortcut to `Start Assistant.bat` and add the
 | To stop… | Do this |
 |---|---|
 | dictating with right Alt | Untick **Dictate into any app** in the tray menu. For another key, start with `--dictate-key f9` |
+| reading selected text aloud | Untick **Read selected text aloud** in the tray menu. For another key to press twice, start with `--read-key f8` |
 | the internet | Start with `--no-web` |
 | reading your calendar | Start with `--no-calendar` |
 | reading your emails | *"Stop making tasks from my emails"*, or start with `--no-email` |

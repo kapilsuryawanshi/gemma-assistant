@@ -1,5 +1,5 @@
 """The small window at the bottom of the screen while you dictate into another app: that it's listening, your words, and that
-it's writing. It never takes the keyboard: that has to stay with the app that gets the text."""
+it's writing. It also shows that a selected text is being read aloud. It never takes the keyboard: that has to stay with the app that gets the text."""
 
 import ctypes
 import os
@@ -10,7 +10,7 @@ from looks import round_corners
 from onscreen import LIVE_SECONDS, WordByWord, work_area
 from quickbar import BORDER, MUTED, PANEL, TEXT, show_quietly
 
-DOTS = {"listening": "#DC3232", "writing": "#F0AA00", "told": "#6EE1FF"}   # the first two as on the tray icon
+DOTS = {"listening": "#DC3232", "writing": "#F0AA00", "reading": "#28AA50", "told": "#6EE1FF"}   # the first three as on the tray icon
 LONGEST = 160          # characters of what you say: the newest
 TOLD_SECONDS = 6
 WIDTH, FROM_BOTTOM = 460, 24   # at normal size
@@ -45,7 +45,7 @@ class Pill:
         u.SetWindowLongPtrW(handle, -20, u.GetWindowLongPtrW(handle, -20) | 0x08000000 | 0x80)  # WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
 
     def show(self, what, text=""):
-        """what: "listening", "writing", "told" (goes away by itself), "words" (what you've said so far) or "" (gone)."""
+        """what: "listening", "writing", "reading", "told" (goes away by itself), "words" (what you've said so far) or "" (gone)."""
         if what == "words":
             if self.what == "listening":
                 self.reveal.set(text if len(text) <= LONGEST else "\u2026" + text[-LONGEST:].split(" ", 1)[-1], LIVE_SECONDS)
@@ -61,7 +61,7 @@ class Pill:
         self.dot.delete("all")
         size = round(10 * self.k)
         self.dot.create_oval(1, 1, size - 1, size - 1, fill=DOTS[what], outline="")
-        self._say(text or {"listening": "Listening\u2026", "writing": "Writing\u2026"}.get(what, ""), soft=not text)
+        self._say(text or {"listening": "Listening\u2026", "writing": "Writing\u2026"}.get(what, ""), soft=not text or what == "reading")
         if not self.win.winfo_viewable():
             show_quietly(self.win)
             round_corners(self.win, BORDER)
