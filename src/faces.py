@@ -38,11 +38,12 @@ class Eyes:
 
 
 class Abstract:
-    """A face without eyes. paint() draws it around (0, 0), on a field that's FIELD wide.
+    """A face without eyes. paint() draws it around (0, 0), on a field that's FIELD wide, and see-through around it.
     small: it's the tray icon, some 16 pixels wide on the screen, so its lines have to be thick and its moves large."""
     name = title = ""
     alive = False
     FIELD = 180
+    GROUND = (0, 0, 0)   # what it's on where a window can't be see-through
     SPEED = {"idle": 0.5, "listening": 2.0, "thinking": 4.0, "speaking": 2.5, "dnd": 0.25}  # of the phase, per second
 
     def __init__(self, small=False):
@@ -52,14 +53,14 @@ class Abstract:
         self.last_t = None
 
     def render(self, t, state, voice, mic, width, height):
-        """The picture at time t (in seconds)."""
+        """The picture at time t (in seconds), as RGBA."""
         dt = 0.0 if self.last_t is None else min(0.1, max(0.0, t - self.last_t))
         self.last_t = t
         for name in self.shares:
             self.shares[name] += ((name == state) - self.shares[name]) * (1 - math.exp(-5 * dt))
         self.phase += dt * sum(self.SPEED[name] * share for name, share in self.shares.items())
         self.voice += (voice - self.voice) * (1 - math.exp(-25 * dt))
-        image = Image.new("RGBA" if self.small else "RGB", (width, height))  # (the tray icon is see-through around it)
+        image = Image.new("RGBA", (width, height))
         self.paint(image, min(image.size) / self.FIELD, Moment(t, self.phase, **self.shares, voice=self.voice, mic=mic))
         return image
 
@@ -88,13 +89,9 @@ class Abstract:
         draw, fill = ImageDraw.Draw(mask), round(255 * opacity)
         draw.polygon([*outer, outer[0], inner[0], *reversed(inner)], fill=fill)
         draw.line([outer[0], inner[0]], fill=fill, width=3)  # (where it closes there's a hairline left)
-        mask = mask.reduce(2)
-        if image.mode == "RGBA":
-            layer = Image.new("RGBA", image.size, color)
-            layer.putalpha(mask)
-            image.alpha_composite(layer)
-        else:
-            image.paste(color, (0, 0), mask)
+        layer = Image.new("RGBA", image.size, color)
+        layer.putalpha(mask.reduce(2))
+        image.alpha_composite(layer)
 
 
 class WaveRing(Abstract):
@@ -138,7 +135,7 @@ class ParticleSphere(Abstract):
             r, a = math.sqrt(1 - y * y), i * math.pi * (3 - math.sqrt(5))
             self.points.append((r * math.cos(a), y, r * math.sin(a), i))
         self.shades = [hsl(self.HUE, 90, 55 + 20 * i / 20) for i in range(21)]  # from the back to the front
-        self.glow, self.disc = None, None
+        self.glow = self.disc = None
 
     def paint(self, image, scale, now):
         sin, t = math.sin, now.t
@@ -146,11 +143,12 @@ class ParticleSphere(Abstract):
         strength = 0.6 * dim * ((now.idle + now.dnd) * (0.3 + 0.08 * sin(t * 1.6)) + now.listening * 0.5
                                 + now.thinking * 0.45 + now.speaking * (0.35 + 0.45 * now.voice))
         glow = mix(hsl(self.HUE, 90, 70), PURPLE, now.dnd)
+        edge = mix(hsl(self.HUE, 90, 25), mix(PURPLE, self.GROUND, 0.6), now.dnd)
         scale *= 2  # drawn at twice the size, then shrunk: smooth edges
-        canvas = Image.new("RGB", (image.width * 2, image.height * 2), self.GROUND)
+        canvas = Image.new("RGBA", (image.width * 2, image.height * 2), (*glow, 0))
         cx, cy = canvas.width / 2, canvas.height / 2
         size = 1.12 if self.small else 1
-        self.paint_glow(canvas, round(self.HALO * scale), glow, strength)
+        self.paint_glow(canvas, round(self.HALO * scale), strength)
         draw = ImageDraw.Draw(canvas)
 
         turn, up = now.phase * 0.5, self.TILT
@@ -164,23 +162,30 @@ class ParticleSphere(Abstract):
                 + now.speaking * (-3 + 13 * now.voice * abs(sin(i * 2.3 + t * 3))))
             placed.append(((depth + 1) / 2, x * out, height * out))
         for near, x, y in sorted(placed):  # the ones at the back first
-            behind = mix(self.GROUND, glow, strength * max(0.0, 1 - math.hypot(x, y) / self.HALO))
+            behind = strength * max(0.0, 1 - math.hypot(x, y) / self.HALO)  # how much glow there is
             color = mix(self.shades[round(near * 20)], PURPLE, now.dnd)
             r = ((4.2 if self.small else 0.6 + 1.1 * near) + now.listening * 0.3) * scale
             x, y = cx + x * scale, cy + y * scale
-            draw.ellipse((x - r, y - r, x + r, y + r), fill=mix(behind, color, dim * (0.2 + 0.8 * near)))
-        image.paste(canvas.reduce(2), (0, 0), self.plate(image.size) if self.small else None)
+            opacity = dim * (0.2 + 0.8 * near)
+            both = opacity + behind * (1 - opacity)
+            rim = r + 0.3 * scale  # a thin dark edge: you don't see it on something dark, but on white the gold needs it
+            draw.ellipse((x - rim, y - rim, x + rim, y + rim), fill=(*mix(glow, edge, 0.75), round(255 * 0.6 * both)))
+            draw.ellipse((x - r, y - r, x + r, y + r), fill=(*mix(glow, color, opacity / both), round(255 * both)))
+        if self.small:  # on a dark disc: the few points alone can't be made out on a light taskbar
+            image.paste(self.GROUND, (0, 0), self.plate(image.size))
+        image.alpha_composite(canvas.reduce(2))
 
-    def paint_glow(self, canvas, radius, color, strength):
+    def paint_glow(self, canvas, radius, strength):
         """Light that fades from the middle to `radius`."""
         if self.glow is None or self.glow.width != radius * 2:
             y, x = np.mgrid[:radius * 2, :radius * 2] - radius + 0.5
             self.glow = Image.fromarray((255 * np.clip(1 - np.hypot(x, y) / radius, 0, 1)).astype(np.uint8))
         light = self.glow.point([round(v * strength) for v in range(256)])
-        canvas.paste(color, (canvas.width // 2 - radius, canvas.height // 2 - radius), light)
+        opacity = Image.new("L", canvas.size)
+        opacity.paste(light, (canvas.width // 2 - radius, canvas.height // 2 - radius))
+        canvas.putalpha(opacity)
 
     def plate(self, size):
-        """The dark disc it's on in the tray, where the points alone would be hard to see on a light taskbar."""
         if self.disc is None or self.disc.size != size:
             self.disc = Image.new("L", (size[0] * 4, size[1] * 4))
             ImageDraw.Draw(self.disc).ellipse((0, 0, size[0] * 4 - 1, size[1] * 4 - 1), fill=255)

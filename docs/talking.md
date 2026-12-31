@@ -94,7 +94,7 @@ Under **Face** in the tray menu, choose which one it is:
 - **Wave ring** is three soft lines that ripple like a voice.
 - **Particle sphere** is a globe of golden points of light, which scatter as it talks.
 
-The last two are abstract and make no sounds: they only show what the assistant is doing. The tray icon becomes a small version of them, instead of the colored dot, and moves while the assistant is busy. To have it in the tray alone, untick **Show face** afterwards.
+The last two are abstract and make no sounds: they only show what the assistant is doing. They have no background, so you see your screen through them. You can still click or drag them anywhere in the circle. The tray icon becomes a small version of them, instead of the colored dot, and moves while the assistant is busy. To have it in the tray alone, untick **Show face** afterwards.
 
 ![The wave ring when idle, listening, thinking, talking and in do not disturb](images/wave-ring.png)
 

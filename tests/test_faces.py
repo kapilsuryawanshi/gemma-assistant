@@ -7,11 +7,14 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from PIL import Image
 
 import face
 import presence
 from faces import FACES, STATES
+from glass import pixels
 
+ABSTRACT = [name for name, look in FACES.items() if not look.alive]
 LOUD = np.full(22050 * 4, 9000, dtype=np.int16)
 
 
@@ -39,7 +42,7 @@ def outer_edge(picture):
 @pytest.mark.parametrize("round_frame", [True, False])
 def test_every_face_shows_every_state_differently_and_fits_the_window(name, round_frame):
     pictures = [frames(name, state, round_frame=round_frame) for state in STATES]
-    assert {p.size for p in pictures} == {face.FaceModel.frame_size(0.5, round_frame)}
+    assert {p.size for p in pictures} == {face.FaceModel.frame_size(0.5, round_frame or not FACES[name].alive)}  # (no rectangle)
     assert len({p.tobytes() for p in pictures}) == len(STATES)
 
 
@@ -48,7 +51,7 @@ def test_the_particle_sphere_scatters_with_the_voice_and_the_microphone():
     assert outer_edge(frames("sphere", "listening", mic=2500)) > outer_edge(frames("sphere", "listening")) + 2
 
 
-@pytest.mark.parametrize("name", [name for name, look in FACES.items() if not look.alive])
+@pytest.mark.parametrize("name", ABSTRACT)
 def test_an_abstract_face_has_a_small_one_for_the_tray_that_is_see_through_around_it(name):
     model = face.FaceModel()
     model.pick(name)
@@ -60,6 +63,20 @@ def test_an_abstract_face_has_a_small_one_for_the_tray_that_is_see_through_aroun
 def test_the_wave_ring_ripples_with_the_voice_and_the_microphone():
     assert outer_edge(frames("wave", "speaking", LOUD)) > outer_edge(frames("wave", "speaking")) + 5
     assert outer_edge(frames("wave", "listening", mic=2500)) > outer_edge(frames("wave", "listening")) + 2
+
+
+@pytest.mark.parametrize("name", ABSTRACT)
+def test_an_abstract_face_has_no_background_but_can_be_clicked_anywhere(name):
+    model = face.FaceModel()
+    model.pick(name)
+    picture = model.see_through(0, scale=1)
+    opacity = np.asarray(picture)[..., 3]
+    assert opacity[0, 0] == opacity[150, 5] == 0 and opacity.max() > 200
+    solid = Image.new("L", picture.size)
+    solid.paste(1, (50, 50, 250, 250))
+    blue, green, red, seen = np.moveaxis(np.frombuffer(pixels(picture, solid), np.uint8).reshape(300, 300, 4), 2, 0)
+    assert (seen[50:250, 50:250] >= 1).all() and seen[0, 0] == 0  # Windows sends the mouse to pixels that are above 0
+    assert (np.maximum(np.maximum(blue, green), red) <= seen).all()  # the colors as Windows wants them: times the opacity
 
 
 def test_a_face_that_does_not_exist_is_the_first_one():
