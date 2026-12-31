@@ -5,12 +5,17 @@ few messages word for word. That goes to the model, instead of everything that w
     conversations/messages/*.json  the last messages of each, and what's on its page already
     conversations/attachments/     the texts and pictures attached to each
     conversations/deleted/         what you deleted or merged, for 30 days
+    conversations/to-learn.json    what you said and typed that nothing was learned from yet
 
 Pinning one, or putting it in a folder, only changes where it is in the list: the files stay where they are.
 
 You choose the conversation: the one you used last goes on, however long ago that was, until you pick another one
-or start a new one. What the assistant brings up by itself is in a conversation of its own, and so is what you ask in
-the speech bubble. Each of those starts with a clean slate and has no page: the last ones are only kept to look back at.
+or start a new one. What the assistant brings up by itself, and what you ask in the speech bubble, is together in
+the conversation of the day ("Thursday, December 31"). The next day has a new one, so it never gets long. A new bubble
+goes on with the day's page, and not with all that was said.
+
+What you said is learned from soon after (background.py). What's left of a day, such as what you typed, waits in
+to-learn.json until that day is over, or was wrapped up.
 
 Working on a page takes a model call, so it's done at quiet moments, every few exchanges, and the page is a little
 behind. If you talk on without a pause, it's done while an answer is being read out. The messages it's behind with
@@ -24,7 +29,7 @@ import re
 import threading
 import time
 import unicodedata
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import document
 from activity import Activity, short
@@ -32,7 +37,7 @@ from document import Document
 from memory import surely_same_word
 from ollama_client import Interrupted, context_room, ollama_json
 from phrases import plain_words
-from store import patiently, write_safely
+from store import JsonStore, patiently, write_safely
 from toolbox import Tool
 from wording import is_recital
 
@@ -44,12 +49,16 @@ NOTE_AFTER = 60          # seconds of quiet after which it's done for fewer
 NOTED_AT_ONCE = 8
 LEFT_AFTER = 600         # seconds after which what it brought up by itself won't be answered any more
 SHOWN = 40               # messages that are kept to look back at in the quick bar
+STILL_TO_ANSWER = 12 * 3600  # seconds that what it asked can be answered in the conversation it was asked in
+SHOWN_OF_DAY = 200       # the same, for the conversation of a day
 TRY_AGAIN = 60           # seconds, after the model failed
 TRIES = 3
 OFFERED = 15             # conversations to choose from by voice
 DELETED_DAYS = 30        # how long what you deleted is still there
-CHECKINS = "Check-ins"   # the conversation with what the assistant brings up by itself
-QUICK = "Quick chats"    # the one with what you asked in the speech bubble
+DAY = "day"              # the kind of conversation that a day has
+DAY_STARTS = 4           # o'clock: what you say after midnight still goes with the day before
+LEARN_TRIES = 3          # how often it's tried to learn from something of an earlier day
+_ONCE = {"checkins": "Check-ins", "quick": "Quick chats"}  # the kinds that older versions had, one conversation of each
 NEW = "New conversation"
 EARLIER = "Earlier conversations"  # the page made of the summary that older versions kept
 
@@ -97,18 +106,24 @@ def _named(about):
     return about[:1].upper() + about[1:]
 
 
+def today():
+    """The day that what you say now belongs to."""
+    return (datetime.now() - timedelta(hours=DAY_STARTS)).date()
+
+
 class Talk:
     """One conversation: its page, and its last messages. A message is marked "noted" when it's on the page (or
     doesn't belong there), and "old" when it isn't sent word for word any more. "aside": a command, such
     as a reminder, which is no part of the page."""
 
-    def __init__(self, turns=(), page="", file=None, started=None, last=0.0, lists=None, id=None, title="", kind="", folder=""):
-        """title: the name you gave it. kind: "checkins", "quick", or nothing. folder: the one it's in, in the list."""
+    def __init__(self, turns=(), page="", file=None, started=None, last=0.0, lists=None, id=None, title="", kind="", folder="", day=""):
+        """title: the name you gave it. kind: DAY, or nothing. folder: the one it's in, in the list. day: 2026-12-31, for
+        the conversation of a day."""
         self.turns, self.doc, self.file = list(turns), Document.parse(page), file
         if lists is not None:
             self.doc.lists = set(lists)
         self.started, self.last, self.failed = started or time.time(), last, 0
-        self.id, self.title, self.kind = id, title, kind
+        self.id, self.title, self.kind, self.day = id, title, kind, day
         self.pinned, self.folder = False, folder
         self.undo = None        # the page as it was before the last piece was added (see Talks.move_last)
         self.untidy = False     # two pages were put together: its headings and introduction need another look
@@ -117,7 +132,7 @@ class Talk:
     @classmethod
     def loaded(cls, data):
         talk = cls(data.get("turns") or (), data.get("page", ""), data.get("file"), data.get("started"), data.get("last") or 0.0,
-                   data.get("lists"), data.get("id"), data.get("title") or "", data.get("kind") or "", data.get("folder") or "")
+                   data.get("lists"), data.get("id"), data.get("title") or "", data.get("kind") or "", data.get("folder") or "", data.get("day") or "")
         talk.pinned = bool(data.get("pinned"))
         talk.undo, talk.untidy, talk.on_disk = data.get("undo"), bool(data.get("untidy")), data.get("on_disk")
         return talk
@@ -126,14 +141,19 @@ class Talk:
         """Without the pictures: those are only for as long as it runs."""
         turns = [{**{k: v for k, v in t.items() if k != "images"}, "content": t["content"] + PICTURE_WAS} if t.get("images") else t
                  for t in self.turns]
-        return {"id": self.id, "title": self.title, "kind": self.kind, "pinned": self.pinned, "folder": self.folder, "file": self.file, "started": self.started, "last": self.last,
+        return {"id": self.id, "title": self.title, "kind": self.kind, "day": self.day, "pinned": self.pinned, "folder": self.folder, "file": self.file, "started": self.started, "last": self.last,
                 "page": self.doc.markdown() if self.doc else "", "lists": sorted(self.doc.lists), "undo": self.undo,
                 "untidy": self.untidy, "on_disk": self.on_disk, "turns": turns}
 
     @property
     def name(self):
-        if self.title or self.kind or self.doc.title:
-            return self.title or ({"quick": QUICK}.get(self.kind, CHECKINS) if self.kind else self.doc.title)
+        if self.title:
+            return self.title
+        if self.kind:
+            day = date.fromisoformat(self.day)
+            return f"{day:%A, %B} {day.day}" + (f", {day.year}" if day.year != today().year else "")
+        if self.doc.title:
+            return self.doc.title
         return _short(next((t.get("shown") or t["content"] for t in self.turns if t["role"] == "user" and not t.get("aside")), "")) or NEW
 
     def __bool__(self):
@@ -165,7 +185,11 @@ class Talks:
         self.sent = 8000  # characters of the page that go to the model; the page itself can be longer
         self.try_at = 0.0
         self.handled = False  # what you said was about the conversations themselves (see EarlierTalks)
-        self.back_to = None  # after the check-ins, it goes on with this one (see answer_checkins)
+        self.back_to = None  # after the conversation of the day, it goes on with this one (see _visit)
+        self.picked_on = None  # the day on which the conversation that's going on was picked
+        self.asked_in = None  # the conversation with what it brought up last
+        self.before_bubble = None  # the last message when the speech bubble opened
+        self.to_learn = JsonStore(home.pages / "to-learn.json", presence.note, kind=list)
         self.lock = threading.RLock()
         self.folder, self.deleted = home.pages / "messages", home.pages / "deleted"
         self.attachments, self.sent_now = home.pages / "attachments", set()   # (the ids of what was attached since it started)
@@ -196,6 +220,7 @@ class Talks:
             data = {}
         came = self._from_before(data)
         self._from_summary(data.get("summary"))
+        self._from_one_of_each()
         known = {t.file for t in self.all}
         for path in self.home.pages.glob("*.md"):
             if path.name not in known and (talk := self._from_page(path)):
@@ -204,8 +229,10 @@ class Talks:
             self._read_page(talk)
         self.talk = came or self.find(data.get("current")) or Talk()
         self.back_to = data.get("back_to")
-        if self.talk.kind == "quick" and self.back_to is not None:  # it was closed with the bubble open
+        if self.back_to is not None:  # it was closed with the bubble open
             self.talk, self.back_to = self.find(self.back_to) or Talk(), None
+        elif self.talk.kind and self.talk.day != f"{today()}":
+            self.talk = self.of_today()
         self.save()
         if came or data.get("turns") is not None:
             self.home.page_path.unlink(missing_ok=True)  # (each page has one file now)
@@ -242,6 +269,18 @@ class Talks:
             talk = Talk(page="\n".join([f"# {EARLIER}", "", "## Summary", "", *lines, ""]), started=when, last=when)
             self._write_page(talk)
             self._keep(talk)
+
+    def _from_one_of_each(self):
+        """From before each day had a conversation: the one with all check-ins, and the one with all quick chats, are
+        like the others now. What was typed in the quick chats was never learned from."""
+        for talk in self.all:
+            if talk.kind in _ONCE:
+                if talk.kind == "quick":
+                    for p in _pairs(talk.turns):
+                        if len(p) == 2 and not p[0].get("aside") and not p[0].get("attached"):
+                            self.learn_later(p[0].get("shown") or p[0]["content"], p[1]["content"], talk, said_at(p[0]))
+                talk.title, talk.kind = talk.title or _ONCE[talk.kind], ""
+                self._save(talk)
 
     def _from_page(self, path):
         """A page without messages, such as one from before, or one that you put there."""
@@ -402,7 +441,7 @@ class Talks:
     def listing(self):
         """The conversations, the one you used last at the top."""
         with self.lock:
-            talks = sorted((t for t in self.all if t or t.kind != "quick"), key=lambda t: t.last, reverse=True)
+            talks = sorted((t for t in self.all if t or not t.kind), key=lambda t: t.last, reverse=True)
             return talks if any(t is self.talk for t in talks) else [self.talk, *talks]
 
     def select(self, id):
@@ -415,7 +454,7 @@ class Talks:
                 self._read_page(talk)
                 talk.failed = 0
                 self.talk = talk
-            self.back_to = None
+            self.back_to, self.picked_on = None, today()
         self.save()
         self._changed()
         return True
@@ -514,6 +553,7 @@ class Talks:
                 self.talk = Talk()
             if self.back_to == id:
                 self.back_to = None
+            self._change_to_learn(lambda items: [i for i in items if i["talk"] != id])
         self.save()
         self._changed()
         return True
@@ -541,6 +581,7 @@ class Talks:
             self._save(other)
             self._attach_more(other.id, *self.attached(talk.id))
             self._put_away(talk)
+            self._change_to_learn(lambda items: [{**i, "talk": into} if i["talk"] == id else i for i in items])
             self.log(self.activity.merged, id, into)
         return self.select(into)
 
@@ -588,24 +629,30 @@ class Talks:
             self.talk.last, self.talk.failed, self.back_to = time.time(), 0, None
             self._keep(self.talk)
             self._attach_more(self.talk.id, texts, images)
+            asked = pair[0].get("shown") or pair[0]["content"]
+            self._change_to_learn(lambda items: [{**i, "talk": self.talk.id} if (i["talk"], i["said"]) == (talk.id, asked) else i for i in items])
         self.save()
         self._changed()
         return True
 
-    # ---- the conversation with what the assistant brings up by itself
-    def checkins(self):
-        talk = next((t for t in self.all if t.kind == "checkins"), None)
-        return Talk(kind="checkins") if talk is None else talk
+    # ---- the conversation of the day: what the assistant brings up by itself, and quick exchanges in the speech bubble
+    def of_today(self):
+        """The conversation of today. It's in the list from the first thing that's said in it."""
+        day = f"{today()}"
+        talk = next((t for t in self.all if t.kind and t.day == day), None)
+        return Talk(kind=DAY, day=day) if talk is None else talk  # (an empty one is falsy)
 
     def add_own(self, kind, text, sources=""):
         """What it said by itself."""
-        self.add(f"({self.name} spoke up on its own: {kind})", text, talk=self.checkins(), sources=sources)
+        self.asked_in = self.of_today()
+        self.add(f"({self.name} spoke up on its own: {kind})", text, talk=self.asked_in, sources=sources)
 
     def answer_checkins(self):
-        """What you say next answers a check-in: that goes with the check-ins, and after that it goes back to the
+        """What you say next answers what it brought up: that goes with it, and after that it goes back to the
         conversation you were in. True if that's another one than now."""
         with self.lock:
-            talk = self.checkins()
+            asked = self.asked_in
+            talk = asked if asked is not None and self.find(asked.id) and time.time() - asked.last < STILL_TO_ANSWER else self.of_today()
             if talk is self.talk or not talk:
                 return False
             self._visit(talk)
@@ -613,9 +660,20 @@ class Talks:
 
     def leave_checkins(self, after):
         """Goes back to the conversation you were in, when the answer to a check-in was more than this many seconds
-        ago. Not when you chose the check-ins yourself. True if it did."""
+        ago. Not when you chose the one of the day yourself. True if it did."""
         with self.lock:
-            return self.talk.kind == "checkins" and time.time() - self.talk.last >= after and self.go_back()
+            return bool(self.talk.kind) and time.time() - self.talk.last >= after and self.go_back()
+
+    def is_over(self):
+        """Are you in the conversation of an earlier day, that you didn't pick today and aren't still talking in?"""
+        return bool(self.talk.kind) and self.talk.day < f"{today()}" and self.picked_on != today() and time.time() - self.talk.last > LEFT_AFTER
+
+    def new_day(self):
+        """You were in the conversation of a day that's over: it goes on in today's. Not when you picked it today."""
+        with self.lock:
+            if self.back_to is None and self.is_over():
+                self._keep(talk := self.of_today())
+                self.select(talk.id)
 
     def _visit(self, talk):
         """Goes to one that isn't yours, and remembers which one to go back to."""
@@ -627,7 +685,7 @@ class Talks:
         self.save()
 
     def go_back(self):
-        """From the check-ins or a quick exchange to the conversation you were in. Not when you chose it yourself. True if it did."""
+        """From the conversation of the day to the one you were in. Not when you chose it yourself. True if it did."""
         with self.lock:
             if not self.talk.kind or self.back_to is None:
                 return False
@@ -635,37 +693,66 @@ class Talks:
                 self.new()
             return True
 
-    # ---- quick exchanges, in the speech bubble
     def start_quick(self):
-        """You say something in a new bubble: that has nothing to do with what was said before."""
+        """You say something in a new bubble. That goes on with the page of the day and its last few messages, but not
+        with what you attached: a long text from this morning would go along with every question."""
         with self.lock:
-            talk = next((t for t in self.all if t.kind == "quick"), None) or Talk(kind="quick")
-            self.log_words(talk.id, talk.name, [(said_at(t), t.get("shown") or t["content"]) for t in talk.waiting() if t["role"] == "user"])
+            talk = self.of_today()
             for t in talk.turns:
-                t["noted"] = t["old"] = True
-            talk.turns = talk.turns[-SHOWN:]
+                if t.get("noted") and t.get("attached"):
+                    t["old"] = True
+            self.before_bubble = talk.turns[-1] if talk.turns else None
             self._keep(talk)
             self.attach(talk.id, [], [])
             self._visit(talk)
 
     def keep_quick(self, answering=False):
-        """You go on with it in the quick bar: then it becomes a conversation like the others. answering: an answer is
-        still coming. Without anything in it, it goes back to the one you were in."""
+        """You go on with it in the quick bar: then you stay in the conversation of the day. answering: an answer is
+        still coming. If nothing was said in the bubble, it goes back to the one you were in."""
         with self.lock:
-            talk = self.talk
-            if talk.kind != "quick":
+            if not self.talk.kind:
                 return
-            before, now = [t for t in talk.turns if t.get("old")], [t for t in talk.turns if not t.get("old")]
-            if not now and not answering:
+            if not answering and (self.turns[-1] if self.turns else None) is self.before_bubble:
                 self.go_back()
                 return
-            talk.turns, talk.kind, talk.started, talk.last, self.back_to = now, "", time.time(), time.time(), None
-            if before:  # (the answer that's coming goes to this one, so it's the others that move)
-                when = said_at(before[-1]).timestamp()
-                self._keep(Talk(before, kind="quick", started=when, last=when))
-            self._keep(talk)
+            self.back_to = None
         self.save()
         self._changed()
+
+    # ---- what nothing was learned from yet
+    def _change_to_learn(self, change):
+        """change(the list) returns the new one."""
+        with self.to_learn.lock:
+            items = self.to_learn.load()
+            if (new := change(items)) != items:
+                try:
+                    self.to_learn.save(new)
+                except OSError as e:
+                    self.presence.note(f"[memory] couldn't keep what's still to learn: {e}")
+
+    def learn_later(self, said, answer, talk=None, when=None, command=False):
+        """You said or typed this: it's kept until something was learned from it, also when it's switched off before that.
+        command: it added a task, for instance, which is kept already (see Memory.learn_from)."""
+        talk = self.talk if talk is None else talk
+        self._change_to_learn(lambda items: [*items, {"said": said, "answer": answer, "talk": talk.id, "at": f"{when or datetime.now():%Y-%m-%d %H:%M}", "command": command, "tries": 0}])
+
+    def learned(self, said):
+        """These things you said were learned from."""
+        said = set(said)
+        self._change_to_learn(lambda items: [i for i in items if i["said"] not in said])
+
+    def left_to_learn(self, wrapped_up=False, most=6):
+        """What's left of the oldest day that's over, or of today when you've wrapped that up: a few things from one
+        conversation, all commands or none."""
+        with self.to_learn.lock:
+            items = [i for i in self.to_learn.load() if wrapped_up or i["at"][:10] < f"{today()}"]
+        first = min(items, key=lambda i: i["at"], default=None)
+        return [i for i in items if all(i[k] == first[k] for k in ("talk", "command")) and i["at"][:10] == first["at"][:10]][:most] if first else []
+
+    def not_learned(self, tried):
+        """The model didn't answer. After a few times, these are given up."""
+        said = {i["said"] for i in tried}
+        self._change_to_learn(lambda items: [i for i in ({**i, "tries": i["tries"] + (i["said"] in said)} for i in items) if i["tries"] < LEARN_TRIES])
 
     # ---- during a talk
     def add(self, user, assistant, talk=None, aside=False, attached=False, images=None, shown=None, sources=""):
@@ -689,6 +776,8 @@ class Talks:
                             **({"shown": shown} if shown and shown != user else {})},
                            {"role": "assistant", "content": assistant, **stamp, **({"shown": f"{assistant}\n\n{sources}"} if sources else {})}]
             talk.last, talk.failed = time.time(), 0
+            if talk is self.asked_in and not self._unasked(talk.turns[-2]):
+                self.asked_in = None  # that's the answer
             first = not talk.id
             self._keep(talk)
         if first and talk is self.talk:
@@ -783,15 +872,24 @@ class Talks:
             return []
         return [{**e, "name": talk.name} if (talk := self.find(e["id"])) else e for e in entries]
 
+    def subjects(self, day):
+        """What the conversations of a day were about: their names, and for the one of the day itself its headings."""
+        out = []
+        for e in self.day(day):
+            talk = self.find(e["id"])
+            out += [h for h, _ in talk.doc.sections if h] if talk is not None and talk.kind else [e["name"]]
+        return out
+
     def forget(self, about):
-        """Leaves out the exchanges that about(text) is true for, in all conversations, and the lines of the page of
-        this one: what you asked to forget must not come back from here, nor from the activity log. Other pages
+        """Leaves out the exchanges that about(text) is true for, in all conversations, and the lines on the
+        pages of this one and of today: what you asked to forget must not come back from here, nor from the activity log. Other pages
         stay as they are."""
         with self.lock:
+            day = self.of_today()
             for talk in self.all:
                 pairs = _pairs(talk.turns)
                 kept = [t for p in pairs if not any(about(t["content"]) for t in p) for t in p]
-                lines = talk is self.talk and any(about(ln) for ln in talk.doc.lines())
+                lines = (talk is self.talk or talk is day) and any(about(ln) for ln in talk.doc.lines())
                 if len(kept) == len(talk.turns) and not lines and not (talk.undo and about(f"{talk.undo['page']} {talk.undo.get('logged')}")):
                     continue
                 talk.turns, talk.undo = kept, None
@@ -799,6 +897,7 @@ class Talks:
                     talk.doc = talk.doc.without(about)
                     self._write_page(talk)
                 self._save(talk)
+            self._change_to_learn(lambda items: [i for i in items if not about(i["said"]) and not about(i["answer"])])
             self.log(self.activity.forget, about)
         self._changed()
 
@@ -810,7 +909,7 @@ class Talks:
         """(a conversation, what there is to do for it), or None. The one that's going on is first."""
         quiet = time.time() - self.talk.last > NOTE_AFTER
         for talk in [only] if only else [self.talk, *(t for t in self.all if t is not self.talk)]:
-            if talk.failed < TRIES and talk.kind != "quick":  # (those have no page)
+            if talk.failed < TRIES:
                 waiting = talk.waiting()
                 if self._from_you(waiting) and (only or talk is not self.talk or quiet or len(waiting) >= NOTE_AT):
                     return talk, "note"
@@ -833,7 +932,7 @@ class Talks:
             return False
         with self.lock:
             waiting = self.talk.waiting()
-        return len(waiting) >= BEHIND_AT and self._from_you(waiting) and self.talk.kind != "quick"
+        return len(waiting) >= BEHIND_AT and self._from_you(waiting)
 
     def compact(self, cancel=None, catch_up=False):
         """One step: a few messages worked into a page. An interruption changes nothing.
@@ -898,7 +997,8 @@ class Talks:
         for i, t in enumerate(talk.turns[:-KEEP]):
             if t.get("noted") and i not in (newest - 1, newest):
                 t["old"] = True
-        talk.turns = [t for t in talk.turns[:-SHOWN] if not t.get("old")] + talk.turns[-SHOWN:]
+        most = SHOWN_OF_DAY if talk.kind else SHOWN
+        talk.turns = [t for t in talk.turns[:-most] if not t.get("old")] + talk.turns[-most:]
 
     def _tidy(self, talk, cancel):
         """After two pages were put together: fewer headings, and one introduction."""

@@ -319,7 +319,7 @@ def test_folders_are_added_taken_out_and_remembered(home, work, tmp_path):
 
 def test_a_spoken_answer_from_a_file_goes_without_functions(work):
     a = object.__new__(assistant.Assistant)
-    a.home, a.name, a.args, a.speaker = MagicMock(), "Jarvis", SimpleNamespace(model="m"), SimpleNamespace(cancelled=threading.Event(), reset=lambda: None)
+    a.home, a.name, a.args, a.speaker = MagicMock(), "Jarvis", SimpleNamespace(model="m", no_learn=True), SimpleNamespace(cancelled=threading.Event(), reset=lambda: None)
     a.home.user_name.return_value, a.presence, a.convo, a.background = "Kapil", MagicMock(), MagicMock(), MagicMock()
     a.filing, a._own_rules, a._think, kept, spoken = Filing(work), lambda: "", lambda _: False, [], []
     a.speak_reply = lambda messages, **more: spoken.append(messages) or "It's capped."

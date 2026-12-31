@@ -21,8 +21,9 @@ What you say, and the answer, appear in a small window at the bottom right: the 
 - **Answer or ask more** right there: hold Right Ctrl again, click the mic, or type and press **Enter**. The **+** attaches files, your screen or the camera, as in the [quick bar](quick-bar.md).
 - **To type instead of talk**, press **Ctrl+Alt+Space** in any app. The bubble opens, ready to type in, with the text that you had selected.
 - **It stays until you close it** with the cross or **Esc**.
-- **For something longer**, click the arrows next to the cross, or press **Ctrl+Alt+Space** again. The exchange goes on in the quick bar and becomes a conversation of its own.
-- **Each new bubble starts fresh**, so it doesn't know what you said in the one before. The last 20 or so are in **Quick chats**, in the list of conversations in the quick bar.
+- **For something longer**, click the arrows next to the cross, or press **Ctrl+Alt+Space** again. You go on in the quick bar.
+- **It all goes to one conversation for the day**, such as *Thursday, December 31*, together with what the assistant brings up by itself. You find it in the list of conversations in the quick bar. A new bubble looks empty, but the assistant knows what came up earlier that day.
+- **You don't have to file anything.** Tasks and reminders are saved right away. Decisions, news and facts go to its [memory](memory.md) by themselves, spoken or typed.
 
 While the quick bar is open, what you say goes there instead.
 

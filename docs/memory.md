@@ -63,4 +63,12 @@ Right-click the tray icon and choose **Open Gemma's folder**.
 - `memory.md` has the most important facts. The first eight always go along with your question, so keep your name, place and job at the top.
 - `memories` has one file per subject. Change or delete a line there, and keep the date at the start of it.
 
+## When it learns
+
+| What | When it's learned |
+|---|---|
+| What you say, and what you type in the speech bubble | Soon after, when it's quiet |
+| What you type in other conversations, and news that came with a command | When the day is over, or after the evening wrap-up |
+| Texts and pictures that you attach | Only when you ask it to remember something |
+
 To stop it from learning by itself, start it with `--no-learn`. *"Remember that…"* still works.
