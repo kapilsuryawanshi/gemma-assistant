@@ -90,8 +90,10 @@ def test_the_wave_ring_moves_in_the_tray_while_it_is_busy_and_then_stands_still(
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
-def test_windows_takes_the_icon_from_memory():
+def test_windows_takes_the_icon_from_memory(monkeypatch):
     import ctypes
+    monkeypatch.setitem(sys.modules, "pystray", SimpleNamespace(Icon=object))  # (the tests go without the real one)
+    monkeypatch.delitem(sys.modules, "trayicon", raising=False)
     from trayicon import handle_from
     model = face.FaceModel()
     model.pick("wave")
