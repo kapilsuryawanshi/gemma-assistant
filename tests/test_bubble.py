@@ -46,7 +46,7 @@ def app(home, monkeypatch):
     a.toolbox = Toolbox(lambda messages, tools: [])
     a.convo = Talks(home, "m", a.presence, "Jarvis", a._page_changed)
     a._think, a._checkin_gap = lambda _: False, lambda: 60
-    a.ask_message, a.text_system_prompt = lambda req, _: {"role": "user", "content": req["instruction"]}, lambda: "s"
+    a.ask_message, a.text_system_prompt = lambda req, *_: {"role": "user", "content": req["instruction"]}, lambda: "s"
 
     def stream(_model, messages, **_):
         a.asked.append([m["content"] for m in messages[1:]])
