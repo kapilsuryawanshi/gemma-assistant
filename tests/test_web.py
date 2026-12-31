@@ -435,7 +435,7 @@ def test_the_quick_bar_opens_google(jarvis, net):
 
 
 def test_selected_text_is_not_searched_for(jarvis, net):
-    jarvis.ask_message = lambda req, topics: {"role": "user", "content": "x"}
+    jarvis.ask_message = lambda req, *_: {"role": "user", "content": "x"}
     jarvis.text_system_prompt = lambda: ""
     bar(jarvis, "Summarize this article", context="Some text")
     assert not net.searched and jarvis.sent
@@ -569,7 +569,7 @@ def test_an_ordinary_answer_is_just_said(talk, net):
 
 def test_the_quick_bar_searches_when_it_does_not_know(talk, net):
     talk.toolbox.modules = [net]
-    talk.ask_message = lambda req, topics: {"role": "user", "content": req["instruction"]}
+    talk.ask_message = lambda req, *_: {"role": "user", "content": req["instruction"]}
     talk.text_system_prompt, talk._command_in_bar = lambda: "", lambda req: None
     shown = bar(talk, "I wonder what the Nifty news is")
     assert net.searched == ["nifty 50 today"] and shown.startswith("The answer.") and "live data" not in shown

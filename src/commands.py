@@ -168,8 +168,13 @@ class Commands:
             return None
         modules, recent = self.modules(text, typed), self.recent(typed)
         app.toolbox.called = None
-        if app.toolbox.offered(heard, modules) and (done := self.use_tools(heard, only=modules, recent=recent)):
+        offered = app.toolbox.offered(heard, modules)
+        if self.surely_looks_back(heard, offered):  # there's nothing for the model to choose
+            app.look_back.look()
+        elif offered and (done := self.use_tools(heard, only=modules, recent=recent)):
             return done
+        if app.look_back and app.look_back.wanted:
+            return None  # that's answered in conversation, from what was collected (knowledge.py)
         question = REMIND.split(heard, maxsplit=1)[-1].strip(" ,")
         if app.toolbox.called == "answer_now" and question:
             # 'which meetings I have tomorrow'. Not for the internet: it's something that came up before
@@ -192,6 +197,11 @@ class Commands:
         if len(text) < LONG and claims_a_change(text):
             return Done(NOT_DONE, keep=False)
         return None
+
+    def surely_looks_back(self, text, offered):
+        """Is this a question about past work by its meaning, and for nothing else by its words? That saves a call to the model."""
+        app = self.app
+        return bool(app.look_back in offered and is_question(text) and app.toolbox.by_meaning(text)[:1] == [app.look_back] and not any(m.about(text) for m in offered))
 
     def modules(self, text, typed):
         """The features this can be for. What's typed may be about a text ('make this less formal'), so then only the
@@ -268,9 +278,12 @@ class Commands:
 
     def from_this_talk(self, text):
         """Is this a question about what you've been talking about ("when is Tomas away?")? Then the page has the
-        answer, not the internet. If it doesn't after all, the model says so, and it's searched for (needs_web)."""
+        answer, not the internet. If it doesn't after all, the model says so, and it's searched for (needs_web).
+        The same goes for what was collected about your work."""
         if not is_question(text) or self.app.web.ordered(text) or self.app.web.goes_on(text):
             return False
+        if self.app.knowledge and not self.app.web.surely(text) and (found := self.app.knowledge.find(text)) and found.sure:
+            return True
         known = self.app.convo.came_up(text)
         if self.app.web.surely(text):  # something that changes: only what was, such as what the flights did cost
             return known == 1 and bool(re.search(r"\b(?:did|was|were)\b", text, re.I))
@@ -288,6 +301,8 @@ class Commands:
             return Done("Got it, I'll remember that." if note else "I already knew that one.")
         if UNFORGET.match(text) or (UNDO.match(text) and self.app.memory.forgot_just_now()):
             restored = self.app.memory.unforget()
+            if restored and self.app.knowledge:
+                self.app.knowledge.unforget(self.app.memory.brought_back)
             return Done(f"Okay, I remember {self.count_notes(restored)} again." if restored
                         else "There's nothing I forgot recently that I could bring back.", keep=False)
         # "Forget it. What's the weather?" drops the subject and goes on: the rest is answered as usual.
@@ -342,6 +357,8 @@ class Commands:
         about = self.app.memory.mentions(phrase, notes)
         self.app.convo.forget(about)
         self.app.choosing.forget(about)
+        if self.app.knowledge:
+            self.app.knowledge.forget(about, phrase)
         self.app.background.put(("forget", about))
 
     def forget(self, phrase, ask=True, notes=None):

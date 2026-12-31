@@ -51,7 +51,8 @@ class Background:
         self.looks = [self.goals,
                       Look("check-in", self.scan_due, self.scan_notes, 60, 600),
                       Look("finished", self.documents_due, self.look_at_documents, 300, 1800, at=time.time() + 120),
-                      Look("focus", self.day_due, self.judge_day, 120, 120, at=time.time() + 180)]
+                      Look("focus", self.day_due, self.judge_day, 120, 120, at=time.time() + 180),
+                      Look("knowledge", self.knowledge_due, self.read_knowledge, 60, 60, at=time.time() + 30)]
 
     # ---------------------------------------------------------- the thread
     def loop(self):
@@ -246,6 +247,13 @@ class Background:
     def judge_day(self, ask):
         for p in self.app.focus.work(ask, datetime.now()):
             self.app.presence.note(f"[focus] {p.text}: {p.goal or p.verdict}")
+
+    def knowledge_due(self):
+        """Something was collected that can't be found by its meaning yet (see knowledge.py)."""
+        return self.app.knowledge and self.app.knowledge.due()
+
+    def read_knowledge(self, ask):
+        self.app.knowledge.prepare(self.cancel())
 
     # ---------------------------------------------------------- emails, and what others want from you
     def look_at_emails(self):

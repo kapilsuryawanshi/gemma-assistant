@@ -259,6 +259,7 @@ class Debriefs:
         self.lock = self.file.lock
         self.heard, self.now = "", None
         self.not_before = datetime.min   # you said 'later'
+        self.known_elsewhere = lambda question: False   # assistant.py sets this: other sources have something about it too (knowledge.py)
 
     # ================================================================ debriefs.json
     def _load(self):
@@ -585,6 +586,8 @@ class Debriefs:
 
         def whole(d):
             return " ".join([d["title"], *d["decisions"], *d["mine"], *d["done"], *(f"{w['who']} {w['what']}" for w in d["theirs"])])
+        if telling and self.known_elsewhere(self.heard):
+            return None  # then it's answered from all of them together
         if telling:
             best = max((fits(whole(d), telling) for d in found), default=0)
             if not best:

@@ -111,6 +111,8 @@ Select or attach something first.
 - *"Remember that my sister's name is Priya"*
 - *"What do you remember about my sister?"*
 - *"What did we talk about yesterday?"*
+- *"Why did we postpone the go-live?"*
+- *"Bring me up to speed on Northwind"*
 - *"Forget about Priya"*
 
 [Memory](memory.md)
