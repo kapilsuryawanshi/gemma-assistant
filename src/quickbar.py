@@ -72,6 +72,7 @@ import filetext
 from bubble import BUBBLE_LINES, BUBBLE_WIDTH, Bubble
 from formatted import Formatted
 from longtext import joined_texts
+from looks import reading_font, round_corners
 from onscreen import LIVE_SECONDS, WORKING, WordByWord, work_area
 from phrases import count_label, counted
 from store import JsonStore
@@ -751,6 +752,7 @@ class QuickBar(Bubble, Formatted):
         self.question = ""       # what you sent, shown above the answer
         family = "Segoe UI" if os.name == "nt" else "DejaVu Sans"
         self.font = lambda size, weight="normal": (family, size, weight)
+        self.reading = reading_font(root, self.font)   # for answers
         try:
             self.k = max(1.0, root.winfo_fpixels("1i") / 96.0)   # screen scaling, for the icons
         except tk.TclError:
@@ -893,7 +895,7 @@ class QuickBar(Bubble, Formatted):
         tk.Frame(self.res, bg=BORDER, height=1).pack(side="bottom", fill="x", pady=(12, 4))  # divides it from the box
         log_box.pack(fill="both", expand=True, pady=(6, 0))  # (what comes under it is packed before it, from the bottom up)
         self.out = tk.Text(log_box, height=1, width=1, wrap="word", bg=BG, fg=TEXT, relief="flat", bd=0,
-                           font=self.font(10), padx=0, pady=4, highlightthickness=0, cursor="arrow",
+                           font=self.reading(10), padx=0, pady=4, highlightthickness=0, cursor="arrow",
                            spacing2=round(2 * self.k), spacing3=round(2 * self.k),
                            selectbackground="#2E5560", state="disabled", yscrollcommand=self._log_scrolled)
         self.log_bar = tk.Scrollbar(log_box, orient="vertical", command=self._drag_bar)
@@ -908,7 +910,7 @@ class QuickBar(Bubble, Formatted):
         self.out.tag_configure("said", justify="right", spacing3=round(10 * self.k))  # the line with a bubble in it (see Said)
         self.out.tag_configure("next", spacing3=round(8 * self.k))   # the empty line between two exchanges
         self.out.tag_configure("note", foreground=MUTED, font=self.font(9, "italic"))
-        self.out.tag_configure("err", foreground=ERROR)
+        self.out.tag_configure("err", foreground=ERROR, font=self.font(10))
         self.out.tag_configure("status", foreground=MUTED, font=self.font(9), spacing1=3)
         self.out.mark_set("status", "1.0")  # what it's doing now is written from here on (see _show_status)
         self._format_tags()
@@ -1290,6 +1292,7 @@ class QuickBar(Bubble, Formatted):
             show_quietly(self.win)
         else:
             self.win.deiconify()
+        round_corners(self.win, self.win.cget("bg"))
         self.place()
         self._hide_capture()
         if not quietly:
