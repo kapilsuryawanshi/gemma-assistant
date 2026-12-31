@@ -6,6 +6,7 @@ import os
 import tkinter as tk
 from tkinter import font as tkfont
 
+from looks import round_corners
 from onscreen import LIVE_SECONDS, WordByWord, work_area
 from quickbar import BORDER, MUTED, PANEL, TEXT, show_quietly
 
@@ -63,6 +64,7 @@ class Pill:
         self._say(text or {"listening": "Listening\u2026", "writing": "Writing\u2026"}.get(what, ""), soft=not text)
         if not self.win.winfo_viewable():
             show_quietly(self.win)
+            round_corners(self.win, BORDER)
         if what == "told":
             self.job = self.root.after(TOLD_SECONDS * 1000, self.show, "")
 

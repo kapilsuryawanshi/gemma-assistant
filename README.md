@@ -19,6 +19,7 @@ What's in the folder:
 | `start_assistant.sh` | Linux/macOS launcher |
 | `docs/` | The [user manual](docs/README.md): tutorials, and how to use each part |
 | `skills/` | The built-in skills, a folder for each |
+| `fonts/` | Source Serif 4, the font of the answers, with its license (SIL Open Font License). On Linux and macOS, install the two `.ttf` files to get it; otherwise answers use the same font as the rest |
 | `requirements.txt` | Python dependencies |
 | `requirements-dev.txt`, `pytest.ini`, `ruff.toml`, `tests/`, `.github/` | The automated tests and checks (only needed if you change the code) |
 | `en_US-hfc_female-medium.onnx` (+ `.onnx.json`) | Piper voice, downloaded during setup |
@@ -58,6 +59,7 @@ The files in `src`:
 | `ollama_client.py` | Calls to the language model |
 | `models.py` | The tray menu's list of models, and switching between them |
 | `wording.py` | Greetings, and cleaning up text before it's spoken |
+| `looks.py` | Rounded window corners, and the font of the answers |
 | `onscreen.py` | Your words appearing one by one, and what it says while you wait |
 | `suggest.py` | The three things you could ask next, under an answer in the quick bar |
 | `filetext.py` | Takes the text out of Word, PowerPoint and PDF files |

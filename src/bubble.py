@@ -142,7 +142,7 @@ class Bubble:
         if self.res.winfo_manager() and self.out.winfo_width() > 50:  # (else it isn't laid out yet)
             high = self.out.count("1.0", "end", "update", "ypixels") or 0
             high = high[0] if isinstance(high, tuple) else high
-            line = tkfont.Font(font=self.font(10)).metrics("linespace")
+            line = tkfont.Font(font=self.reading(10)).metrics("linespace")
             lines = max(1, min(BUBBLE_LINES, -(-high // line)))
             if lines != int(self.out.cget("height")):
                 self.out.configure(height=lines)
